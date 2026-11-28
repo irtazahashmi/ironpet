@@ -209,6 +209,51 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(session.background.ordered.map(\.id), ["c", "b", "a"])
     }
 
+    func testAKilledTaskShowsStoppedAndItsTimerStops() {
+        session.handleBackground(.asyncTask(spawn("k", type: "shell", description: "Design an icon")))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "k", state: "killed")))
+        let item = session.background.item("k")
+        XCTAssertEqual(item?.state, .stopped)
+        let ended = item?.endedAt
+        XCTAssertNotNil(ended)
+        XCTAssertEqual(item?.elapsed(at: clock.addingTimeInterval(3600)), item?.elapsed(at: clock.addingTimeInterval(7200)))
+    }
+
+    func testAFailedTaskShowsFailedAndItsTimerStops() {
+        session.handleBackground(.asyncTask(spawn("f", type: "shell", description: "Dispatch agent")))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "f", state: "failed")))
+        let item = session.background.item("f")
+        XCTAssertEqual(item?.state, .failed)
+        XCTAssertEqual(item?.elapsed(at: clock.addingTimeInterval(3600)), item?.elapsed(at: clock.addingTimeInterval(7200)))
+    }
+
+    func testRowsStillRunningWhenTheSessionResumesAreEndedUnlessTheNewProcessReportsThem() {
+        session.handleBackground(.asyncTask(spawn("gone", type: "shell", description: "Old")))
+        session.handleBackground(.asyncTask(spawn("alive", type: "shell", description: "Still going")))
+        let job = Job(id: "job-r", title: "Deploy", prompt: "p", folder: "/tmp", agent: "claude", state: .running, created: clock, started: clock)
+        session.syncJobs([job])
+        session.endStaleBackground()
+        XCTAssertEqual(session.background.item("gone")?.state, .ended)
+        XCTAssertNotNil(session.background.item("gone")?.endedAt)
+        XCTAssertEqual(session.background.item("job:job-r")?.state, .running, "a job belongs to the Mac")
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "alive", state: "running")))
+        XCTAssertEqual(session.background.item("alive")?.state, .running)
+        XCTAssertNil(session.background.item("alive")?.endedAt)
+        XCTAssertEqual(session.background.item("gone")?.state, .ended)
+    }
+
+    func testClearFinishedAlsoRemovesStoppedFailedAndEndedRows() {
+        session.handleBackground(.asyncTask(spawn("s", type: "shell", description: "S")))
+        session.handleBackground(.asyncTask(spawn("f", type: "shell", description: "F")))
+        session.handleBackground(.asyncTask(spawn("e", type: "shell", description: "E")))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "s", state: "killed")))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "f", state: "failed")))
+        session.endStaleBackground()
+        session.handleBackground(.asyncTask(spawn("r", type: "shell", description: "R")))
+        session.clearFinishedBackground()
+        XCTAssertEqual(session.background.items.map(\.id), ["r"])
+    }
+
     func testAsyncTaskUpdateReadsTheWireShape() {
         let update: [String: Any] = ["sessionUpdate": "async_task_spawned", "asyncTaskId": "bx1", "taskType": "monitor", "description": "Watch", "canStop": true,
                                      "outputFilePath": "/tmp/x.out"]

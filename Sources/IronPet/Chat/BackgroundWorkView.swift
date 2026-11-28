@@ -184,7 +184,7 @@ private struct BackgroundRow: View {
         case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(.orange).font(.system(size: 11))
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.system(size: 12))
         case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).font(.system(size: 12))
-        case .stopped: Image(systemName: "stop.circle").foregroundStyle(.secondary).font(.system(size: 12))
+        case .stopped, .ended: Image(systemName: "stop.circle").foregroundStyle(.secondary).font(.system(size: 12))
         }
     }
 
