@@ -75,7 +75,9 @@ final class VoiceRecordingUITests: XCTestCase {
         openChat()
         XCTAssertTrue(app.buttons["mic-button"].appears(timeout: 10))
         XCTAssertFalse(app.buttons["voice-mode-button"].exists, "only one voice button shows")
-        app.buttons["mic-button"].swipeLeft()
+        // swipeLeft() on a 36 pt element moves too short a distance, so drag 60 pt from its centre.
+        let start = app.buttons["mic-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -60, dy: 0)))
         XCTAssertTrue(app.buttons["voice-mode-button"].appears(timeout: 5))
         XCTAssertFalse(app.buttons["mic-button"].exists)
         app.buttons["voice-mode-button"].tap()
