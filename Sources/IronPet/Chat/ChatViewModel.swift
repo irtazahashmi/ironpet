@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import IronPetCore
+import IronPetKit
 
 /// The Mac chat window's side of the chat: the state that belongs to this window and no other client (the draft being typed, the
 /// attachments waiting to go, the message being replied to, the slash popup, the find bar, a file drag, the microphone), plus a copy of
@@ -51,6 +52,15 @@ final class ChatViewModel: ObservableObject {
     @Published var sendAfterDictation = UserDefaults.standard.object(forKey: "sendAfterDictation") as? Bool ?? true {
         didSet { UserDefaults.standard.set(sendAfterDictation, forKey: "sendAfterDictation") }
     }
+    /// What the one voice button of the input does. A two-finger swipe on it or its right-click menu changes it, and the last
+    /// shown mode is kept for the next launch.
+    @Published var voiceButtonMode: VoiceButtonMode {
+        didSet { if persists { voiceButtonMode.save() } }
+    }
+    /// True while a spoken conversation (voice mode) listens or waits for the reply. `AppDelegate` keeps it current.
+    @Published var spokenActive = false
+    /// Starts or ends voice mode, the same as its shortcut. `AppDelegate` sets it.
+    var toggleSpoken: () -> Void = {}
     /// The transcription error that offers Retry, so only that card shows the button.
     @Published private(set) var voiceRetryItem: UUID?
 
@@ -106,6 +116,17 @@ final class ChatViewModel: ObservableObject {
                      showsAgent: switcher.isVisible || api.agentID != AgentOwner.defaultID)
     }
 
+    /// A recording or voice mode runs, so the voice button keeps its mode and shows Stop.
+    var voiceButtonBusy: Bool { voice.phase != .idle || spokenActive }
+
+    /// A two-finger swipe on the voice button. Does nothing while a recording or voice mode runs.
+    func switchVoiceButton() { voiceButtonMode = voiceButtonMode.switched(busy: voiceButtonBusy) }
+
+    /// Picks a mode from the button's right-click menu, which is the way to switch without a trackpad. It has the same limit as the swipe.
+    func chooseVoiceButton(_ mode: VoiceButtonMode) {
+        if mode != voiceButtonMode { voiceButtonMode = voiceButtonMode.switched(busy: voiceButtonBusy) }
+    }
+
     nonisolated static func heading(_ title: String, agent: String?, showsAgent: Bool) -> String {
         guard showsAgent, let agent, !agent.isEmpty else { return title }
         return "\(agent): \(title)"
@@ -116,6 +137,7 @@ final class ChatViewModel: ObservableObject {
         self.voiceAPI = voiceAPI
         self.voice = voice ?? VoiceController()
         self.persists = persists
+        voiceButtonMode = persists ? .load() : .dictate
         self.events = events
         options = api.snapshot().options
         if persists { restoreDraft() }

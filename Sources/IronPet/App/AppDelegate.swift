@@ -406,6 +406,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pet.agents = api.agents
         chatModel = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events)
         chatModel.voice.voiceKey = voiceKey
+        chatModel.toggleSpoken = { [weak self] in
+            guard let spoken = self?.spokenMessages else { return }
+            // A tap on the red button ends voice mode and sends nothing, like Esc. Otherwise it starts listening.
+            if spoken.recorder.isActive { spoken.recorder.cancel() } else { spoken.press() }
+        }
         chatModel.voice.isEnabled = { [weak self] in ConfigStore.shared.config.voice.enabled && !(self?.dictation.voice.isBusy ?? false) }
         api.voice.voiceKey = voiceKey
         api.voice.transcoder = platform.audio
@@ -601,7 +606,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.announcer.automation(AutomationNotice(id: "voice-message", symbol: "mic.slash.fill", tint: .warn, title: "Voice",
                                                         body: message, expires: 15))
         }
-        controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
+        controller.onStateChange = { [weak self, weak controller] in
+            self?.pet.refreshMood()
+            self?.chatModel?.spokenActive = controller?.recorder.isActive ?? false
+        }
         return controller
     }
 
