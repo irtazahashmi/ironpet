@@ -68,6 +68,16 @@ final class FileOutboxStore: OutboxStoring {
         return FileOutboxStore(url: folder.appendingPathComponent(name))
     }
 
+    #if DEBUG
+    /// Deletes every outbox file, of any pairing. UI tests call it at launch, because the mock Mac always hands out the same token, so
+    /// a message left by one test would otherwise come back in the next.
+    static func removeAll() {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix("outbox") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+    #endif
+
     /// The folder with the bytes of attachments and recordings, next to the JSON file.
     private var filesFolder: URL { url.deletingPathExtension().appendingPathExtension("files") }
 
