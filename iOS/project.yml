@@ -85,6 +85,8 @@ targets:
       - IronPetRemote/PetActivityAttributes.swift
       # The recording Live Activity: its attributes and the Stop intent the button runs in the app.
       - IronPetRemote/MeetingRecordingActivity.swift
+      # The voice mode Live Activity: its attributes and the Stop intent.
+      - IronPetRemote/Voice/VoiceListeningActivity.swift
       # The control's intents and the recording flag it reads from the App Group.
       - IronPetRemote/RoomRecordingIntents.swift
     dependencies:

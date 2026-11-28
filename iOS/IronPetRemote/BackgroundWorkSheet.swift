@@ -8,7 +8,6 @@ struct BackgroundCapsuleRow: View {
 
     var body: some View {
         HStack {
-            Spacer(minLength: 0)
             Button { open = true; model.openBackground() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
@@ -24,7 +23,11 @@ struct BackgroundCapsuleRow: View {
             .accessibilityLabel("Background work, \(model.capsule.label)")
             .accessibilityIdentifier("background-capsule")
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal)
+        .opacity(model.capsule.isVisible ? 1 : 0)
+        .allowsHitTesting(model.capsule.isVisible)
+        .accessibilityHidden(!model.capsule.isVisible)
         .sheet(isPresented: $open) { BackgroundWorkSheet(model: model) }
     }
 

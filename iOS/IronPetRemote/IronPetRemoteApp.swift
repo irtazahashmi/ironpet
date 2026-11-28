@@ -18,6 +18,8 @@ struct IronPetRemoteApp: App {
         }
         #endif
         _model = State(initialValue: AppModel(store: store))
+        // The Action button can start the app in the background, where no view exists. The launch code reads the pairing itself.
+        VoiceLaunch.shared.credentials = { store.load() }
     }
 
     /// UI tests launch in dark mode with `--force-dark`, because the simulator's own appearance switch does not apply on every runner.
@@ -125,7 +127,7 @@ struct MainTabs: View {
         _phoneSettings = State(initialValue: PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _phoneAgent = State(initialValue: PhoneAgentModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _dashboards = State(initialValue: DashboardsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _voice = State(initialValue: Self.makeVoice(client: client))
+        _voice = State(initialValue: VoiceLaunch.shared.model(for: client))
     }
 
     /// Files that wait for the Mac (shared from another app while this one was closed) go out as soon as the tabs show, and again
@@ -157,15 +159,6 @@ struct MainTabs: View {
         if let millis = value("--network-retry-ms") { network.retryPolicy = RetryPolicy(attempts: 3, base: .milliseconds(Int(millis)), maxDelay: .milliseconds(Int(millis) * 4)) }
         #endif
         return network
-    }
-
-    private static func makeVoice(client: IronPetClient) -> VoiceModel {
-        #if DEBUG
-        if DebugVoice.enabled {
-            return VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { SilentVoiceChannel() }, makeMic: { PulseMicSource() })
-        }
-        #endif
-        return VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { client.openVoiceChannel() }, makeMic: { EngineMicSource() })
     }
 
     /// Face ID or the passcode. UI tests launch with `--auto-unlock`, because a simulator cannot answer the system prompt.
@@ -216,7 +209,7 @@ struct MainTabs: View {
         .tint(pet.accent)
         .environment(\.macAccent, pet.accent ?? .accentColor)
         // The alert count and the waiting approvals are on their tabs before the user opens it.
-        .task { network.startPathMonitor(); phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); phoneAgent.start(); startMeetingUploads(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; voice.start(); VoiceLaunch.shared.handler = { [voice] in await voice.startVoiceMode() }; RecordingLaunch.shared.recorder = meetingRecorder }
+        .task { network.startPathMonitor(); phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); phoneAgent.start(); startMeetingUploads(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; voice.start(); RecordingLaunch.shared.recorder = meetingRecorder }
         // The five minutes count from the app going to the background, whichever screen is open. Watching only inside the Meetings
         // screen would leave the text unlocked after the person left it and then left the app.
         .onChange(of: scenePhase) { _, phase in
@@ -233,7 +226,6 @@ struct MainTabs: View {
         .onDisappear { [network, inbox, pet, chat, chats, today, agents, alerts, automations, meetings, meetingUploads, memory, screen, phoneSettings, phoneAgent, dashboards, voice] in
             meetingUploads.stop()
             voice.stop()
-            VoiceLaunch.shared.handler = nil
             RecordingLaunch.shared.recorder = nil
             network.stopPathMonitor()
             inbox.stop(); pet.stop(); chat.stop(); chats.stop(); today.stop(); agents.stop(); alerts.stop(); automations.stop(); meetings.stop(); memory.stop(); screen.stop(); phoneSettings.stop(); phoneAgent.stop(); dashboards.stop()
