@@ -1,6 +1,7 @@
 import Foundation
 import IronPetKit
 import Observation
+import os
 import UIKit
 
 /// The part of `UIApplication` that keeps the screen on. A fake in tests.
@@ -67,7 +68,13 @@ final class VoiceModel {
     }
     /// True from the voice mode tap until the user turns it off. The phone ends each message itself after a pause. Silence only ends
     /// the turn: listening starts again. A message sent, or a reply that finishes, brings it back to listening.
-    private(set) var voiceModeOn = false
+    private(set) var voiceModeOn = false {
+        didSet { if voiceModeOn != oldValue { onVoiceModeChange?(voiceModeOn) } }
+    }
+    /// Called when voice mode turns on or off, so the Live Activity that shows it follows.
+    @ObservationIgnored var onVoiceModeChange: ((Bool) -> Void)?
+    /// Why the last start did not listen. Nil after a start that worked. `VoiceLaunch` turns it into the message the system shows.
+    @ObservationIgnored private(set) var startFailure: VoiceStartFailure?
     /// The pause after speech that ends a voice mode message. Seconds. Shared default with the Mac, `voiceMode.endPauseSeconds`.
     @ObservationIgnored var endPause: TimeInterval = VoiceTurnDetector.defaultEndPause
     /// Seconds with nothing said before voice mode ends. Shared default with the Mac, `voiceMode.silenceSeconds`.
@@ -146,6 +153,8 @@ final class VoiceModel {
     @ObservationIgnored private var pendingRead: String?
     @ObservationIgnored private var readTimeout: Task<Void, Never>?
 
+    private static let logger = Logger(subsystem: "com.ironpet.remote", category: "voice-launch")
+
     /// How long the Mac has to start a reply that a speaker button asked for. An older Mac never answers.
     static var readTimeout: Duration = .seconds(20)
     /// How long the Mac has to answer a finished recording with its text before the phone gives up.
@@ -219,10 +228,11 @@ final class VoiceModel {
     }
 
     /// Starts voice mode for the Action button and Shortcuts. Does nothing when it already runs. True when the phone listens.
+    /// Unlike the tap in the app, it does not record without the Mac: nobody sees the screen to learn that the message waits.
     func startVoiceMode() async -> Bool {
         // Already on: a press must not cut the reply that plays or restart a message that uploads.
         if voiceModeOn { return true }
-        if state == .idle { await beginRecording(voiceMode: true) }
+        if state == .idle { await beginRecording(voiceMode: true, requireMac: true) }
         return voiceModeOn
     }
 
@@ -252,14 +262,20 @@ final class VoiceModel {
         turn = nil
     }
 
-    private func beginRecording(voiceMode: Bool = false) async {
+    private func beginRecording(voiceMode: Bool = false, requireMac: Bool = false) async {
         errorMessage = nil
+        startFailure = nil
         // The reply stops here, on the phone, before the Mac hears about it.
         await stopSpeaking()
-        guard let channel = ensureChannel() else { return }
+        guard var channel = ensureChannel() else {
+            startFailure = .macUnreachable
+            return
+        }
         let source = makeMic()
         let audio: AsyncStream<Data>
         do { audio = try await source.start() } catch {
+            Self.logger.error("the microphone did not start: \(error.localizedDescription, privacy: .public)")
+            if case MicError.denied = error { startFailure = .microphoneDenied } else { startFailure = .microphoneUnavailable(error.localizedDescription) }
             errorMessage = error.localizedDescription
             return
         }
@@ -290,15 +306,29 @@ final class VoiceModel {
         startMetering()
         // The Mac hears a message sent at once as a transcript to send (`send`), or as a plain transcript the phone sends (`draft`).
         let wireMode: VoiceMode = carry ? .draft : streamMode
-        do { try await channel.send(text: VoiceClientMessage.start(id: id, mode: wireMode).json) } catch {
-            // A message sent at once keeps recording without the Mac, and waits on the phone.
-            guard streamMode == .send else {
+        let startMessage = VoiceClientMessage.start(id: id, mode: wireMode).json
+        do { try await channel.send(text: startMessage) } catch {
+            if requireMac {
+                // The socket may be one the system closed in the background. One new socket decides whether the Mac answers.
+                Self.logger.error("the voice socket failed, opening a new one: \(error.localizedDescription, privacy: .public)")
+                dropChannel()
+                guard let fresh = ensureChannel(), (try? await fresh.send(text: startMessage)) != nil else {
+                    Self.logger.error("the Mac did not answer on a new voice socket")
+                    startFailure = .macUnreachable
+                    fail("The Mac is not reachable.")
+                    return
+                }
+                channel = fresh
+            } else if streamMode != .send {
                 fail("The Mac is not reachable.")
                 return
+            } else {
+                // A message sent at once keeps recording without the Mac, and waits on the phone.
+                offline = true
             }
-            offline = true
         }
         let levels = levels
+        let active = channel
         pump = Task { [weak self] in
             var framer = VoiceFramer()
             for await pcm in audio {
@@ -309,7 +339,7 @@ final class VoiceModel {
                 for frame in framer.append(pcm) {
                     self?.recorded.append(frame)
                     guard self?.offline != true else { continue }
-                    do { try await channel.send(binary: frame) } catch {
+                    do { try await active.send(binary: frame) } catch {
                         guard self?.streamMode == .send else { self?.fail("The Mac is not reachable."); return framer }
                         self?.offline = true
                     }
@@ -556,6 +586,14 @@ final class VoiceModel {
                 channel = nil
             }
         }
+    }
+
+    /// Closes the socket so the next `ensureChannel` opens a new one.
+    private func dropChannel() {
+        listener?.cancel()
+        listener = nil
+        channel?.close()
+        channel = nil
     }
 
     private func ensureChannel() -> (any VoiceChannel)? {

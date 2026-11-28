@@ -7,5 +7,6 @@ struct IronPetWidgetBundle: WidgetBundle {
         PetStatusWidget()
         PetLiveActivity()
         MeetingRecordingLiveActivity()
+        VoiceListeningLiveActivity()
     }
 }
