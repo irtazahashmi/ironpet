@@ -85,11 +85,16 @@ targets:
       - IronPetRemote/PetActivityAttributes.swift
       # The recording Live Activity: its attributes and the Stop intent the button runs in the app.
       - IronPetRemote/MeetingRecordingActivity.swift
+      # The control's intents and the recording flag it reads from the App Group.
+      - IronPetRemote/RoomRecordingIntents.swift
     dependencies:
       - package: IronPetKit
         product: IronPetKit
     entitlements:
       path: IronPetWidget/IronPetWidget.entitlements
+      # The control reads whether a recording runs from the group the app writes to.
+      properties:
+        com.apple.security.application-groups: [group.dev.ironpet.app]
     info:
       path: IronPetWidget/Info.plist
       properties:

@@ -32,7 +32,7 @@ final class RecordingActivity: RecordingActivityControlling {
 /// nothing. Recording keeps going with the screen locked, because the app has the `audio` background mode and the engine runs a
 /// `playAndRecord` session, the same one voice mode uses.
 @MainActor @Observable
-final class MeetingRecorder {
+final class MeetingRecorder: RoomRecording {
     enum State: Equatable { case idle, starting, recording }
 
     private(set) var state: State = .idle
@@ -45,18 +45,22 @@ final class MeetingRecorder {
     @ObservationIgnored private let queue: MeetingRecordingQueue
     @ObservationIgnored private let makeSource: () -> MicSource
     @ObservationIgnored private let activity: RecordingActivityControlling
+    @ObservationIgnored private let control: RecordingControlState
     @ObservationIgnored private var source: MicSource?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var observer: NSObjectProtocol?
     /// Called after a chunk reached the disk and after the recording ended, so the upload model sends what waits.
     @ObservationIgnored var onChunk: @MainActor () -> Void = {}
 
-    init(queue: MeetingRecordingQueue, makeSource: @escaping () -> MicSource = { EngineMicSource() }, activity: RecordingActivityControlling? = nil) {
+    init(queue: MeetingRecordingQueue, makeSource: @escaping () -> MicSource = { EngineMicSource() }, activity: RecordingActivityControlling? = nil, control: RecordingControlState = RecordingControlState()) {
         self.queue = queue
+        self.control = control
         self.makeSource = makeSource
         self.activity = activity ?? RecordingActivity()
         // A recording the app died in has its chunks on disk. It goes to the Mac as a meeting.
         queue.closeInterrupted()
+        // The app died with a recording running, or this is a fresh start. The control must not show a recording that is gone.
+        control.update(false)
         observer = NotificationCenter.default.addObserver(forName: .stopMeetingRecording, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop() }
         }
@@ -99,6 +103,7 @@ final class MeetingRecorder {
         startedAt = started
         state = .recording
         activity.start(startedAt: started)
+        control.update(true)
         var buffer = Data()
         for await pcm in stream {
             buffer.append(pcm)
@@ -122,6 +127,7 @@ final class MeetingRecorder {
         if let failure { message = failure }
         for recording in queue.pending where !recording.stopped { queue.stop(recording.id) }
         activity.end()
+        control.update(false)
         source?.stop()
         source = nil
         task = nil
