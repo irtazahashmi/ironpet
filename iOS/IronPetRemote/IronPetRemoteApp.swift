@@ -117,6 +117,9 @@ struct MainTabs: View {
         recorder.onChunk = { [weak uploads] in uploads?.kick() }
         _meetingUploads = State(initialValue: uploads)
         _meetingRecorder = State(initialValue: recorder)
+        // Registered here and not only in .task, which may not run when the system launches the app in the background for the intent.
+        // SwiftUI can run init again and drop the new State, so only the first recorder registers; .task then sets the one in use.
+        if RecordLaunch.shared.handler == nil { RecordLaunch.shared.handler = { [recorder] in await recorder.startAndWait() } }
         _screen = State(initialValue: ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: Self.authenticator, reason: "Show screen text"),
                                                   network: network, onUnauthorized: unauthorized))
         _phoneSettings = State(initialValue: PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
@@ -213,7 +216,7 @@ struct MainTabs: View {
         .tint(pet.accent)
         .environment(\.macAccent, pet.accent ?? .accentColor)
         // The alert count and the waiting approvals are on their tabs before the user opens it.
-        .task { network.startPathMonitor(); phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); phoneAgent.start(); startMeetingUploads(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; voice.start(); VoiceLaunch.shared.handler = { [voice] in await voice.startVoiceMode() } }
+        .task { network.startPathMonitor(); phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); phoneAgent.start(); startMeetingUploads(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; voice.start(); VoiceLaunch.shared.handler = { [voice] in await voice.startVoiceMode() }; RecordLaunch.shared.handler = { [meetingRecorder] in await meetingRecorder.startAndWait() } }
         // The five minutes count from the app going to the background, whichever screen is open. Watching only inside the Meetings
         // screen would leave the text unlocked after the person left it and then left the app.
         .onChange(of: scenePhase) { _, phase in
@@ -231,6 +234,7 @@ struct MainTabs: View {
             meetingUploads.stop()
             voice.stop()
             VoiceLaunch.shared.handler = nil
+            RecordLaunch.shared.handler = nil
             network.stopPathMonitor()
             inbox.stop(); pet.stop(); chat.stop(); chats.stop(); today.stop(); agents.stop(); alerts.stop(); automations.stop(); meetings.stop(); memory.stop(); screen.stop(); phoneSettings.stop(); phoneAgent.stop(); dashboards.stop()
             meetings.gate.lock()

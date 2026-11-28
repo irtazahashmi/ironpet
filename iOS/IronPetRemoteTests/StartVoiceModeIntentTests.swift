@@ -47,7 +47,7 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertEqual(starts, 1)
         XCTAssertFalse(StartVoiceModeIntent.openAppWhenRun, "the intent must not unlock the phone")
         XCTAssertTrue(StartVoiceModeIntent() is any AudioRecordingIntent, "the system lets it record from the background")
-        XCTAssertEqual(IronPetShortcuts.appShortcuts.count, 1)
+        XCTAssertEqual(IronPetShortcuts.appShortcuts.count, 2)
     }
 
     @available(iOS 18.0, *)

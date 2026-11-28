@@ -71,5 +71,8 @@ struct IronPetShortcuts: AppShortcutsProvider {
         AppShortcut(intent: StartVoiceModeIntent(),
                     phrases: ["Start voice mode in \(.applicationName)", "Talk to \(.applicationName)"],
                     shortTitle: "Voice mode", systemImageName: "waveform")
+        AppShortcut(intent: StartRecordingIntent(),
+                    phrases: ["Record with \(.applicationName)", "Start recording in \(.applicationName)"],
+                    shortTitle: "Record", systemImageName: "record.circle")
     }
 }

@@ -86,6 +86,16 @@ final class MeetingRecorder {
         }
     }
 
+    /// Starts a recording, or keeps the one that runs, and returns once it records with its Live Activity started. False when the
+    /// microphone did not start within `timeout`. The Action button intent needs this, because the system expects the Live Activity
+    /// of an `AudioRecordingIntent` to exist when the intent returns.
+    func startAndWait(timeout: Duration = .seconds(5)) async -> Bool {
+        start()
+        let deadline = ContinuousClock.now + timeout
+        while state == .starting, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        return state == .recording
+    }
+
     /// Ends the recording. The audio so far becomes a meeting.
     func stop() {
         guard state != .idle else { return }
