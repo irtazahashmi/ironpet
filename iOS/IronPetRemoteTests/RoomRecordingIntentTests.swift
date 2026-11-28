@@ -1,0 +1,179 @@
+import AppIntents
+import IronPetKit
+import XCTest
+@testable import IronPetRemote
+
+@MainActor
+private final class FakeRecorder: RoomRecording {
+    private(set) var isRecording = false
+    private(set) var starts = 0
+    private(set) var stops = 0
+    func start() { starts += 1; isRecording = true }
+    func stop() { stops += 1; isRecording = false }
+}
+
+private final class ScriptedMic: MicSource {
+    var onFailure: (@Sendable (String) -> Void)?
+    var onInterrupted: (@Sendable (String) -> Void)?
+    private var continuation: AsyncStream<Data>.Continuation?
+    func start() async throws -> AsyncStream<Data> {
+        let (stream, continuation) = AsyncStream<Data>.makeStream()
+        self.continuation = continuation
+        return stream
+    }
+    func stop() { continuation?.finish() }
+}
+
+@MainActor
+private final class FakeActivity: RecordingActivityControlling {
+    func start(startedAt: Date) {}
+    func end() {}
+}
+
+/// The Action button and Control Center entry to a room recording. The button itself and the microphone in the background need a phone.
+@MainActor
+final class RoomRecordingIntentTests: XCTestCase {
+    private var dir: URL!
+    private var suite: String!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-intent-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        suite = "ironpet-control-\(UUID().uuidString)"
+        RecordingLaunch.shared.recorder = nil
+    }
+
+    override func tearDownWithError() throws {
+        RecordingLaunch.shared.recorder = nil
+        RecordingLaunch.timeout = .seconds(10)
+        try? FileManager.default.removeItem(at: dir)
+        UserDefaults().removePersistentDomain(forName: suite)
+    }
+
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<300 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    private func state() -> RecordingControlState { RecordingControlState(defaults: UserDefaults(suiteName: suite)) }
+
+    // S1
+    @available(iOS 18.0, *)
+    func testTheIntentStartsARecordingWithoutOpeningTheApp() async throws {
+        let recorder = FakeRecorder()
+        RecordingLaunch.shared.recorder = recorder
+        _ = try await ToggleRoomRecordingIntent().perform()
+        XCTAssertEqual(recorder.starts, 1)
+        XCTAssertTrue(recorder.isRecording)
+        XCTAssertFalse(ToggleRoomRecordingIntent.openAppWhenRun, "the intent must not unlock the phone")
+        XCTAssertTrue(ToggleRoomRecordingIntent() is any AudioRecordingIntent, "the system lets it record from the background")
+        XCTAssertEqual(IronPetShortcuts.appShortcuts.count, 2)
+    }
+
+    // S1
+    @available(iOS 18.0, *)
+    func testARequestBeforeTheTabsExistWaitsForTheRecorder() async throws {
+        let recorder = FakeRecorder()
+        let request = Task { await RecordingLaunch.shared.toggle() }
+        try await Task.sleep(for: .milliseconds(50))
+        RecordingLaunch.shared.recorder = recorder
+        let result = await request.value
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(recorder.starts, 1)
+    }
+
+    @available(iOS 18.0, *)
+    func testTheIntentThrowsWhenNoRecorderComes() async {
+        RecordingLaunch.timeout = .milliseconds(50)
+        do {
+            _ = try await ToggleRoomRecordingIntent().perform()
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertTrue(error is RecordingIntentError)
+        }
+    }
+
+    // S2
+    @available(iOS 18.0, *)
+    func testRunningTheIntentAgainStopsTheRecording() async throws {
+        let recorder = FakeRecorder()
+        RecordingLaunch.shared.recorder = recorder
+        _ = try await ToggleRoomRecordingIntent().perform()
+        _ = try await ToggleRoomRecordingIntent().perform()
+        XCTAssertEqual(recorder.starts, 1)
+        XCTAssertEqual(recorder.stops, 1)
+        XCTAssertFalse(recorder.isRecording)
+    }
+
+    // S2: the stop is the recorder's own stop, which sends the chunks as in the room recording.
+    func testStoppingFromTheIntentUploadsTheRecordingAsAMeeting() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { ScriptedMic() }, activity: FakeActivity(), control: state())
+        RecordingLaunch.shared.recorder = recorder
+        _ = await RecordingLaunch.shared.toggle()
+        try await wait { recorder.state == .recording }
+        let id = try XCTUnwrap(recorder.currentID)
+        _ = await RecordingLaunch.shared.toggle()
+        try await wait { recorder.state == .idle }
+        XCTAssertEqual(queue.pending.first { $0.id == id }?.stopped, true, "the recording is closed and waits for the upload")
+    }
+
+    // S3
+    func testStopInTheLiveActivityEndsTheRecordingAndALaterRunStartsANewOne() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let control = state()
+        let recorder = MeetingRecorder(queue: queue, makeSource: { ScriptedMic() }, activity: FakeActivity(), control: control)
+        RecordingLaunch.shared.recorder = recorder
+        _ = await RecordingLaunch.shared.toggle()
+        try await wait { recorder.state == .recording }
+        let first = recorder.currentID
+        XCTAssertTrue(control.isRecording)
+        _ = try await StopMeetingRecordingIntent().perform()
+        try await wait { recorder.state == .idle }
+        XCTAssertFalse(control.isRecording, "the shared state follows the Stop button")
+        _ = await RecordingLaunch.shared.toggle()
+        try await wait { recorder.state == .recording }
+        XCTAssertNotNil(recorder.currentID)
+        XCTAssertNotEqual(recorder.currentID, first, "a new recording, not the old one")
+        XCTAssertTrue(control.isRecording)
+        recorder.stop()
+        try await wait { recorder.state == .idle }
+    }
+
+    func testARecorderCreatedAfterACrashClearsTheStaleFlag() {
+        let control = state()
+        control.isRecording = true
+        _ = MeetingRecorder(queue: MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings")), makeSource: { ScriptedMic() },
+                            activity: FakeActivity(), control: control)
+        XCTAssertFalse(control.isRecording)
+    }
+
+    // S4
+    @available(iOS 18.0, *)
+    func testTheControlValueFollowsTheRecordingState() async throws {
+        let control = state()
+        let provider = RecordingControlValueProvider(state: control)
+        let idle = try await provider.currentValue()
+        XCTAssertFalse(idle)
+        control.isRecording = true
+        let recording = try await provider.currentValue()
+        XCTAssertTrue(recording)
+        XCTAssertFalse(provider.previewValue)
+    }
+
+    // S4
+    @available(iOS 18.0, *)
+    func testTheControlSwitchStartsAndStopsTheRecording() async throws {
+        let recorder = FakeRecorder()
+        RecordingLaunch.shared.recorder = recorder
+        var on = SetRoomRecordingIntent()
+        on.value = true
+        _ = try await on.perform()
+        _ = try await on.perform()
+        XCTAssertEqual(recorder.starts, 1, "switching on while recording does not start a second one")
+        var off = SetRoomRecordingIntent()
+        off.value = false
+        _ = try await off.perform()
+        XCTAssertEqual(recorder.stops, 1)
+        XCTAssertTrue(SetRoomRecordingIntent() is any AudioRecordingIntent)
+    }
+}

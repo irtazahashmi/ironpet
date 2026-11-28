@@ -8,5 +8,6 @@ struct IronPetWidgetBundle: WidgetBundle {
         PetLiveActivity()
         MeetingRecordingLiveActivity()
         VoiceListeningLiveActivity()
+        if #available(iOS 18.0, *) { RoomRecordingControl() }
     }
 }
