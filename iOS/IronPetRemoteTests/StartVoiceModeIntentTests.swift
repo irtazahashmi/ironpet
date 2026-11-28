@@ -1,63 +1,196 @@
 import AppIntents
+import IronPetKit
 import XCTest
 @testable import IronPetRemote
+
+private final class FakeChannel: VoiceChannel, @unchecked Sendable {
+    private let lock = NSLock()
+    private var texts: [String] = []
+    private let stream: AsyncThrowingStream<VoiceInbound, Error>
+    private let continuation: AsyncThrowingStream<VoiceInbound, Error>.Continuation
+    /// True for a socket the system closed in the background: every send throws.
+    let dead: Bool
+
+    init(dead: Bool = false) {
+        self.dead = dead
+        (stream, continuation) = AsyncThrowingStream.makeStream()
+    }
+
+    var starts: Int { lock.withLock { texts.compactMap(VoiceClientMessage.parse).filter { if case .start = $0 { true } else { false } }.count } }
+
+    func send(text: String) async throws {
+        if dead { throw URLError(.networkConnectionLost) }
+        lock.withLock { texts.append(text) }
+    }
+    func send(binary: Data) async throws {}
+    func incoming() -> AsyncThrowingStream<VoiceInbound, Error> { stream }
+    func close() { continuation.finish() }
+}
+
+private final class FakeMic: MicSource, @unchecked Sendable {
+    var onFailure: (@Sendable (String) -> Void)?
+    let error: Error?
+    init(error: Error? = nil) { self.error = error }
+    func start() async throws -> AsyncStream<Data> {
+        if let error { throw error }
+        return AsyncStream<Data>.makeStream().stream
+    }
+    func stop() {}
+}
+
+@MainActor
+private final class SilentEngine: ClipEngine {
+    var onFailure: (@MainActor (String) -> Void)?
+    func play(_ wav: Data, onFinish: @escaping @MainActor () -> Void) throws {}
+    func stop() {}
+}
+
+private final class Idle: IdleTimerControl { var isIdleTimerDisabled = false }
+
+@MainActor
+private final class FakeActivity: VoiceActivityControlling {
+    var starts = 0
+    var ends = 0
+    func start() -> Bool { starts += 1; return true }
+    func end() { ends += 1 }
+}
 
 /// The Action button and lock screen entry to voice mode. What only a real phone can show (the button, the locked screen, the
 /// microphone in the background) is checked by hand.
 @MainActor
 final class StartVoiceModeIntentTests: XCTestCase {
-    override func setUp() async throws { VoiceLaunch.shared.handler = nil }
+    private var activity = FakeActivity()
+    private var channels: [FakeChannel] = []
+
+    override func setUp() async throws {
+        activity = FakeActivity()
+        channels = []
+        VoiceLaunch.shared.activity = activity
+        pair()
+    }
+
     override func tearDown() async throws {
-        VoiceLaunch.shared.handler = nil
-        VoiceLaunch.timeout = .seconds(10)
+        VoiceLaunch.shared.credentials = { nil }
+        VoiceLaunch.shared.makeModel = VoiceLaunch.liveModel
+    }
+
+    private func pair(token: String = "token-\(UUID().uuidString)") {
+        let device = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.2:47380")!, pin: String(repeating: "a", count: 64)), token: token, deviceID: "d")
+        VoiceLaunch.shared.credentials = { device }
+    }
+
+    /// A model with no SwiftUI view anywhere. `sockets` are handed out in order, one per `openChannel` call.
+    private func useModel(sockets: [FakeChannel], mic: FakeMic = FakeMic()) {
+        var remaining = sockets
+        VoiceLaunch.shared.makeModel = { _ in
+            VoiceModel(player: ReplyPlayer(engine: SilentEngine()), defaults: UserDefaults(suiteName: "launch-\(UUID().uuidString)")!,
+                       openChannel: { let next = remaining.isEmpty ? sockets.last! : remaining.removeFirst(); self.channels.append(next); return next },
+                       makeMic: { mic }, idleTimer: Idle())
+        }
     }
 
     // S1
-    func testARequestStartsVoiceModeThroughTheRegisteredHandler() async {
-        var starts = 0
-        VoiceLaunch.shared.handler = { starts += 1; return true }
-        let started = await VoiceLaunch.shared.start()
-        XCTAssertTrue(started)
-        XCTAssertEqual(starts, 1)
+    func testARequestBuildsTheVoiceModelWithoutAnyViewAndListens() async {
+        let socket = FakeChannel()
+        useModel(sockets: [socket])
+        let failure = await VoiceLaunch.shared.start()
+        XCTAssertNil(failure)
+        XCTAssertEqual(socket.starts, 1)
     }
 
     // S1
-    func testARequestBeforeTheTabsExistWaitsForTheHandler() async {
-        var starts = 0
-        let request = Task { await VoiceLaunch.shared.start() }
-        try? await Task.sleep(for: .milliseconds(50))
-        VoiceLaunch.shared.handler = { starts += 1; return true }
-        let started = await request.value
-        XCTAssertTrue(started)
-        XCTAssertEqual(starts, 1)
+    func testTheTabsAfterTheRequestShareTheModelTheRequestBuilt() async throws {
+        useModel(sockets: [FakeChannel()])
+        _ = await VoiceLaunch.shared.start()
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        let client = IronPetClient(endpoint: device.endpoint, token: device.token)
+        let tabs = VoiceLaunch.shared.model(for: client)
+        XCTAssertTrue(tabs.voiceModeOn, "the screen that shows up later must see the voice mode the request started")
     }
 
-    func testARequestFailsWhenTheTabsNeverCome() async {
-        VoiceLaunch.timeout = .milliseconds(50)
-        let started = await VoiceLaunch.shared.start()
-        XCTAssertFalse(started)
+    // S2
+    func testASocketTheSystemClosedIsReplacedAndTheRequestListens() async {
+        let stale = FakeChannel(dead: true)
+        let fresh = FakeChannel()
+        useModel(sockets: [stale, fresh])
+        let failure = await VoiceLaunch.shared.start()
+        XCTAssertNil(failure)
+        XCTAssertEqual(fresh.starts, 1)
+    }
+
+    // S3
+    func testAStartedRequestShowsTheLiveActivityAndEndsItWhenVoiceModeEnds() async {
+        useModel(sockets: [FakeChannel()])
+        _ = await VoiceLaunch.shared.start()
+        XCTAssertEqual(activity.starts, 1)
+        XCTAssertEqual(activity.ends, 0)
+        await VoiceLaunch.shared.stop()
+        XCTAssertEqual(activity.ends, 1)
+    }
+
+    // S3
+    func testAFailedRequestShowsNoLiveActivity() async {
+        useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.denied))
+        _ = await VoiceLaunch.shared.start()
+        XCTAssertEqual(activity.starts, 0)
+    }
+
+    // S4
+    func testNoPairingSaysTheAppIsNotPaired() async {
+        VoiceLaunch.shared.credentials = { nil }
+        let failure = await VoiceLaunch.shared.start()
+        XCTAssertEqual(failure, .notPaired)
+    }
+
+    // S4
+    func testAMacThatDoesNotAnswerSaysItIsNotReachable() async {
+        useModel(sockets: [FakeChannel(dead: true)])
+        let failure = await VoiceLaunch.shared.start()
+        XCTAssertEqual(failure, .macUnreachable)
+    }
+
+    // S4
+    func testADeniedMicrophoneSaysSo() async {
+        useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.denied))
+        let failure = await VoiceLaunch.shared.start()
+        XCTAssertEqual(failure, .microphoneDenied)
+    }
+
+    // S4
+    func testAMicrophoneThatCannotStartNamesTheReason() async {
+        useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.unavailable("the session is busy")))
+        let failure = await VoiceLaunch.shared.start()
+        guard case .microphoneUnavailable(let reason) = failure else { return XCTFail("got \(String(describing: failure))") }
+        XCTAssertTrue(reason.contains("the session is busy"))
+    }
+
+    // S4
+    func testEachReasonHasItsOwnMessage() {
+        let reasons: [VoiceStartFailure] = [.notPaired, .macUnreachable, .microphoneDenied, .microphoneUnavailable("x")]
+        let texts = Set(reasons.map { String(localized: $0.localizedStringResource) })
+        XCTAssertEqual(texts.count, reasons.count)
     }
 
     // S1
     @available(iOS 18.0, *)
     func testTheIntentStartsVoiceModeAndIsOfferedToShortcuts() async throws {
-        var starts = 0
-        VoiceLaunch.shared.handler = { starts += 1; return true }
+        let socket = FakeChannel()
+        useModel(sockets: [socket])
         _ = try await StartVoiceModeIntent().perform()
-        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(socket.starts, 1)
         XCTAssertFalse(StartVoiceModeIntent.openAppWhenRun, "the intent must not unlock the phone")
         XCTAssertTrue(StartVoiceModeIntent() is any AudioRecordingIntent, "the system lets it record from the background")
         XCTAssertEqual(IronPetShortcuts.appShortcuts.count, 2, "voice mode and the room recording")
     }
 
     @available(iOS 18.0, *)
-    func testTheIntentThrowsWhenListeningCannotStart() async {
-        VoiceLaunch.shared.handler = { false }
+    func testTheIntentThrowsTheReasonListeningCannotStart() async {
+        VoiceLaunch.shared.credentials = { nil }
         do {
             _ = try await StartVoiceModeIntent().perform()
             XCTFail("expected an error")
         } catch {
-            XCTAssertTrue(error is VoiceIntentError)
+            XCTAssertEqual(error as? VoiceStartFailure, .notPaired)
         }
     }
 
