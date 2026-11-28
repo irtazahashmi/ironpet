@@ -47,6 +47,8 @@ To also hear [spoken replies](#spoken-replies) from the same local server, start
 
 Click the microphone button in the chat input (click again to stop), or use the voice shortcut: hold and release, or press to start and press again to stop, depending on **Hold to talk**. The first recording makes macOS ask for microphone access.
 
+The chat input has one voice button, which shows either the microphone (voice note) or the waveform (voice mode, below). Swipe left or right over it with two fingers on the trackpad to switch, or right-click it and pick a mode if your mouse has no swipe. While voice mode runs the button is a red stop button, and a swipe does nothing. The mode you last chose is kept across launches.
+
 While recording, a waveform with the elapsed time replaces the whole input, with only Stop and Cancel left. <kbd>Enter</kbd> stops and transcribes and <kbd>Esc</kbd> cancels. While transcribing, the input shows a spinner and Cancel. A note is cut off after 5 minutes. If the server is unreachable or answers with an error, the chat shows the error with a **Retry** button that sends the same recording again.
 
 The transcript goes into the chat input for you to edit, or is sent right away when **Send voice notes automatically** is on in the chat's settings menu (on by default). Pasted, typed and Wispr Flow text is never sent automatically.

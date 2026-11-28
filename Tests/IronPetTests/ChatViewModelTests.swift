@@ -21,6 +21,20 @@ final class ChatViewModelTests: XCTestCase {
         await h.model.settle()
     }
 
+    func testTheVoiceButtonSwitchesBySwipeAndByMenuButNotWhileVoiceModeRuns() {
+        XCTAssertEqual(h.model.voiceButtonMode, .dictate)
+        h.model.switchVoiceButton()
+        XCTAssertEqual(h.model.voiceButtonMode, .voiceMode)
+        h.model.chooseVoiceButton(.dictate)
+        XCTAssertEqual(h.model.voiceButtonMode, .dictate)
+        h.model.chooseVoiceButton(.dictate)
+        XCTAssertEqual(h.model.voiceButtonMode, .dictate, "picking the shown mode changes nothing")
+        h.model.spokenActive = true
+        h.model.switchVoiceButton()
+        h.model.chooseVoiceButton(.voiceMode)
+        XCTAssertEqual(h.model.voiceButtonMode, .dictate, "voice mode is on, so the button stays")
+    }
+
     func testTheCopyFollowsAStreamingReplyOneMessageAtATime() async throws {
         await h.type("hello")
         await settle()

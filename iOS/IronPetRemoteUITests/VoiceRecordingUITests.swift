@@ -68,4 +68,18 @@ final class VoiceRecordingUITests: XCTestCase {
         app.buttons["mic-button"].tap()
         XCTAssertFalse(app.buttons["voice-cancel"].appears(timeout: 1), "Stop ends the recording and the bar goes")
     }
+
+    // MARK: The one voice button
+
+    func testOneVoiceButtonShowsDictateFirstAndASwipeSwitchesItToVoiceMode() {
+        openChat()
+        XCTAssertTrue(app.buttons["mic-button"].appears(timeout: 10))
+        XCTAssertFalse(app.buttons["voice-mode-button"].exists, "only one voice button shows")
+        app.buttons["mic-button"].swipeLeft()
+        XCTAssertTrue(app.buttons["voice-mode-button"].appears(timeout: 5))
+        XCTAssertFalse(app.buttons["mic-button"].exists)
+        app.buttons["voice-mode-button"].tap()
+        XCTAssertTrue(app.otherElements["voice-recording-bar"].appears(timeout: 10), "a tap starts voice mode")
+        XCTAssertTrue(app.staticTexts["voice-listening"].appears(timeout: 5))
+    }
 }

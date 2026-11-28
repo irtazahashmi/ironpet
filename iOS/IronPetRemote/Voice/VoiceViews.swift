@@ -4,6 +4,8 @@ import IronPetKit
 /// The microphone button of the composer. A tap starts a recording, a second tap ends it and the text lands in the composer.
 struct MicButton: View {
     let voice: VoiceModel
+    /// Set when the button is the shared voice button: VoiceOver then offers the switch to the other mode.
+    var onSwitch: (() -> Void)?
 
     var body: some View {
         Button { Task { await voice.micTapped() } } label: {
@@ -23,6 +25,7 @@ struct MicButton: View {
         .disabled(voice.state == .transcribing)
         .accessibilityLabel(voice.state == .recording ? "Stop recording" : "Dictate")
         .accessibilityIdentifier("mic-button")
+        .switchAction(VoiceButtonMode.dictate, onSwitch)
     }
 }
 
@@ -30,6 +33,7 @@ struct MicButton: View {
 /// the same button ends voice mode and sends nothing.
 struct VoiceModeButton: View {
     let voice: VoiceModel
+    var onSwitch: (() -> Void)?
 
     var body: some View {
         Button { Task { await voice.voiceModeTapped() } } label: {
@@ -46,6 +50,59 @@ struct VoiceModeButton: View {
         .disabled(!voice.voiceModeOn && voice.state != .idle)
         .accessibilityLabel(voice.voiceModeOn ? "End voice mode" : "Voice mode")
         .accessibilityIdentifier("voice-mode-button")
+        .switchAction(VoiceButtonMode.voiceMode, onSwitch)
+    }
+}
+
+private extension View {
+    /// Adds the VoiceOver action "Switch to ..." for the mode this button is not, unless the button is not the shared one.
+    @ViewBuilder
+    func switchAction(_ mode: VoiceButtonMode, _ action: (() -> Void)?) -> some View {
+        if let action { accessibilityAction(named: Text(mode.switchActionName), action) } else { self }
+    }
+}
+
+/// The one voice button of the composer: Dictate or Voice mode. A tap does what it shows, a horizontal swipe switches it, and the last
+/// shown mode is kept on this phone. While a recording or voice mode runs it shows the red stop button and a swipe does nothing.
+struct VoiceButton: View {
+    let voice: VoiceModel
+    @AppStorage(VoiceButtonMode.defaultsKey) private var stored = VoiceButtonMode.dictate.rawValue
+    /// 1 when the last swipe went left (the new button comes in from the right), -1 when it went right.
+    @State private var direction: CGFloat = 1
+    @State private var switches = 0
+
+    private var mode: VoiceButtonMode { VoiceButtonMode(rawValue: stored) ?? .dictate }
+    private var busy: Bool { voice.state != .idle || voice.voiceModeOn }
+
+    var body: some View {
+        ZStack {
+            switch mode {
+            case .dictate:
+                MicButton(voice: voice, onSwitch: { switchMode(towardsLeft: true) }).transition(slide)
+            case .voiceMode:
+                VoiceModeButton(voice: voice, onSwitch: { switchMode(towardsLeft: true) }).transition(slide)
+            }
+        }
+        .frame(width: GlassCircleButtonStyle.size, height: GlassCircleButtonStyle.size)
+        .clipped()
+        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { drag in
+            guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
+            switchMode(towardsLeft: drag.translation.width < 0)
+        })
+        .sensoryFeedback(.impact(weight: .light), trigger: switches)
+    }
+
+    private var slide: AnyTransition {
+        .asymmetric(insertion: .offset(x: direction * GlassCircleButtonStyle.size).combined(with: .opacity),
+                    removal: .offset(x: -direction * GlassCircleButtonStyle.size).combined(with: .opacity))
+    }
+
+    private func switchMode(towardsLeft: Bool) {
+        let next = mode.switched(busy: busy)
+        guard next != mode else { return }
+        direction = towardsLeft ? 1 : -1
+        withAnimation(.easeOut(duration: 0.18)) { stored = next.rawValue }
+        switches += 1
     }
 }
 

@@ -852,8 +852,7 @@ private struct Composer: View {
                     .accessibilityLabel("Attach").accessibilityIdentifier("attach-button")
                 field
                 if let voice {
-                    VoiceModeButton(voice: voice)
-                    MicButton(voice: voice)
+                    VoiceButton(voice: voice)
                 }
             }
         }

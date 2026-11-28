@@ -1064,9 +1064,7 @@ struct ChatView: View {
                 if voiceActive {
                     VoiceStopButton(voice: session.voice)
                 } else if config.config.voice.enabled {
-                    Button { session.voice.start() } label: { Image(systemName: SharedSymbols.microphone) }
-                        .buttonStyle(GlassCircleButtonStyle())
-                        .help("Record a voice note")
+                    VoiceButton(session: session)
                 }
             }
         }
