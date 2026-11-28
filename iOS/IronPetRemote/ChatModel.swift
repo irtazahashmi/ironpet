@@ -214,11 +214,6 @@ final class ChatModel: SocketModel {
     private(set) var uploadFailure: String?
     /// Screenshots and attached images the Mac holds, fetched by the id of their message.
     @ObservationIgnored lazy var images = ChatImages(client: client, agentId: agentId)
-    /// The last message typed on this phone that the Mac has confirmed, which shows the check. Earlier ones stay quiet.
-    var deliveredID: String? {
-        guard let last = items.last(where: { $0.kind == "user" && $0.origin == "ios" }) else { return nil }
-        return outbox.contains { $0.itemID == last.id } ? nil : last.id
-    }
 
     var approvals: [RemoteApproval] { snapshot?.approvals ?? [] }
     /// The Mac's questions with the answers this phone chose and the Mac has not confirmed yet laid over them.

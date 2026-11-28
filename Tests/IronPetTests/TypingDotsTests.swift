@@ -24,6 +24,13 @@ final class TypingDotsTests: XCTestCase {
         XCTAssertFalse(shows(text))
     }
 
+    func testDotsComeBackWhenACommandStartsAfterTextAndHideWhenTheTurnOnlyWaits() {
+        XCTAssertFalse(shows(text), "text is streaming")
+        XCTAssertTrue(shows(ChatItem(kind: .tool("swift test", ok: nil))), "a command starts after the text")
+        XCTAssertFalse(shows(running: false, ChatItem(kind: .tool("swift test", ok: nil))), "the turn ended and only a background job runs")
+        XCTAssertFalse(shows(ChatItem(kind: .tool("swift test", ok: nil)), approvals: true), "waiting for the user's approval")
+    }
+
     func testS4NoDotsWhenTheRunEnded() {
         XCTAssertFalse(shows(running: false, user))
         XCTAssertFalse(shows(running: false, tool))
