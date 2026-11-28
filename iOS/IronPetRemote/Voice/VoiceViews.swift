@@ -87,7 +87,8 @@ struct VoiceButton: View {
         .clipped()
         // A view with a gesture becomes one accessibility element that hides its children, and the buttons keep their own labels and identifiers.
         .accessibilityElement(children: .contain)
-        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { drag in
+        // High priority, so a swipe that starts on the button does not also tap it and start a recording. A tap moves under 14 pt and still reaches the button.
+        .highPriorityGesture(DragGesture(minimumDistance: 14).onEnded { drag in
             guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
             switchMode(towardsLeft: drag.translation.width < 0)
         })
