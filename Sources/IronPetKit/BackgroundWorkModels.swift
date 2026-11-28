@@ -85,6 +85,9 @@ public enum BackgroundCapsule: Equatable {
         return running > 0 ? .running(running) : .idle
     }
 
+    /// The capsule shows only while something runs, waits or has failed.
+    public var isVisible: Bool { self != .idle }
+
     public var label: String {
         switch self {
         case .idle: return "Nothing running"
