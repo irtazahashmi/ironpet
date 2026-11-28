@@ -89,6 +89,8 @@ After the summary of a room recording or an imported file, the summary agent als
 
 **Record** in the iPhone's Meetings screen records the room through the phone's microphone. Recording goes on with the screen locked or the app in the background, and a Live Activity shows a running timer and a **Stop** button. The phone writes the audio in 30 second chunks and sends each one to the Mac while you record. A chunk stays on the phone until the Mac confirms it, so a Mac that is asleep or off the network loses nothing: the phone keeps recording and sends everything once the Mac is back. After you stop, the Mac builds the meeting from the chunks with the same steps as an imported file, and keeps the audio in the meeting folder. The limit is 4 hours. The consent notice applies as for any room recording.
 
+On iOS 18 and later, **Start IronPet recording** starts the same recording without opening the app. Put it on the Action button (Settings → Action Button → Shortcut), or add the **Start IronPet recording** control in Control Center or on the lock screen. One press starts the recording, and a second press or **Stop** in the Live Activity ends it. The control's switch is on while a recording runs. It needs the app to be paired with your Mac. iOS 17 has no shortcut or control.
+
 ### Regenerate
 
 **Regenerate**, the circular arrow next to **Ask**, rebuilds a past meeting from its saved audio, for example after you named a voice or changed the transcription model. It has two choices:
