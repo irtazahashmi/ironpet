@@ -7,7 +7,7 @@ public struct RemoteBackgroundItem: Codable, Equatable, Identifiable {
     /// `agent`, `shell`, `monitor`, `workflow` or `job`.
     public var kind: String
     public var title: String
-    /// `running`, `waiting`, `done`, `failed` or `stopped`.
+    /// `running`, `waiting`, `done`, `failed`, `stopped` or `ended`.
     public var state: String
     public var now: String?
     public var steps: Int
@@ -64,7 +64,7 @@ public struct RemoteBackgroundItem: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(stopHint, forKey: .stopHint); try c.encode(lines, forKey: .lines)
     }
 
-    public var isFinished: Bool { state == "done" || state == "failed" || state == "stopped" }
+    public var isFinished: Bool { state == "done" || state == "failed" || state == "stopped" || state == "ended" }
     public var stoppable: Bool { canStop && !isFinished }
 }
 
@@ -134,6 +134,7 @@ public enum BackgroundWorkStyle {
         case "done": return "Done" + (result.flatMap(firstLine).map { " · \($0)" } ?? "")
         case "failed": return "Failed" + (result.flatMap(firstLine).map { " · \($0)" } ?? "")
         case "stopped": return "Stopped"
+        case "ended": return "Ended"
         default:
             var parts: [String] = []
             if let now, !now.isEmpty { parts.append(now) }

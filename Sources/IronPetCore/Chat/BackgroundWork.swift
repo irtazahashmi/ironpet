@@ -19,8 +19,10 @@ package enum BackgroundState: String, Codable {
     case done
     case failed
     case stopped
+    /// Its process went away without reporting an end, for example when the chat resumed in a new process.
+    case ended
 
-    package var isFinished: Bool { self == .done || self == .failed || self == .stopped }
+    package var isFinished: Bool { self == .done || self == .failed || self == .stopped || self == .ended }
 }
 
 /// One row of the background work list. The Mac builds them and sends them to the iPhone as they are.
@@ -165,7 +167,7 @@ package struct BackgroundWorkList: Equatable {
         items.removeAll { cleared.contains($0.id) }
     }
 
-    /// Removes done, failed and stopped items. Running and waiting ones stay.
+    /// Removes done, failed, stopped and ended items. Running and waiting ones stay.
     package mutating func clearFinished() {
         for item in items where item.state.isFinished { cleared.insert(item.id) }
         items.removeAll { $0.state.isFinished }
@@ -305,9 +307,11 @@ package extension BackgroundWorkList {
     private static func finish(_ item: inout BackgroundItem, state: String, summary: String?, now: Date) {
         switch state {
         case "completed": item.state = .done
-        case "failed": item.state = .failed
-        case "stopped": item.state = .stopped
-        case "running": item.state = .running
+        case "failed", "error", "errored": item.state = .failed
+        case "stopped", "killed", "cancelled", "canceled": item.state = .stopped
+        case "running":
+            item.state = .running
+            item.endedAt = nil
         default: return
         }
         if item.state.isFinished {
@@ -343,6 +347,19 @@ package extension BackgroundWorkList {
         items[index].now = nil
         if let result { items[index].result = result }
         noteTransition(from: before, to: items[index])
+    }
+
+    /// Closes the chat's rows that still run, for a session that resumed in a new process. Jobs belong to the Mac and stay.
+    /// A row the new process reports as running again reopens, because a `running` state update clears its end.
+    mutating func endStale(now: Date) {
+        for index in items.indices where items[index].kind != .job && !items[index].state.isFinished {
+            let before = items[index].state
+            items[index].state = .ended
+            items[index].endedAt = now
+            items[index].now = nil
+            items[index].canStop = false
+            noteTransition(from: before, to: items[index])
+        }
     }
 
     /// Mirrors the job store. A job shows while it is active, and for the day it finished.

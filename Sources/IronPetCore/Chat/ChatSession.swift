@@ -1354,6 +1354,8 @@ package final class ChatSession {
     private func makeBackend() -> ACPBackend {
         if acp != nil { ChatLog.note("agent backend replaced: \(agent.id), thread \(threadID ?? "none") kept") }
         acp?.shutdown()
+        // A new process knows nothing of the old one's tasks. It reports the ones it still runs, which reopens their rows.
+        endStaleBackground()
         let backend = ACPBackend(agent: agent, spawner: spawner)
         backend.usageFeature = .chat
         backend.onPermission = { [weak self] call, respond in self?.handlePermission(call, respond: respond) }
@@ -1758,6 +1760,9 @@ package final class ChatSession {
 
     /// Removes finished rows. Running and waiting ones stay.
     package func clearFinishedBackground() { background.clearFinished() }
+
+    /// The chat resumed in a new process. Rows still running close as Ended, unless the process reports them again.
+    package func endStaleBackground() { background.endStale(now: backgroundClock()) }
 
     /// Stops one row. A shell or workflow gets the agent's stop call and its row changes when the agent reports `stopped`. A job
     /// goes through the job service. An agent or a monitor cannot be stopped.
