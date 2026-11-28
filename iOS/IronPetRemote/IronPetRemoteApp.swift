@@ -13,6 +13,8 @@ struct IronPetRemoteApp: App {
         if ProcessInfo.processInfo.arguments.contains("--reset-credentials") {
             store.delete()
             FileOutboxStore.removeAll()
+            // The voice button keeps its mode between launches, so a test that switched it must not leak into the next one.
+            UserDefaults.standard.removeObject(forKey: VoiceButtonMode.defaultsKey)
         }
         #endif
         _model = State(initialValue: AppModel(store: store))
