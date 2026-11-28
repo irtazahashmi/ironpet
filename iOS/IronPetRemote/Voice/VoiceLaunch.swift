@@ -41,7 +41,7 @@ final class VoiceLaunch {
 
     init() {
         stopObserver = NotificationCenter.default.addObserver(forName: .stopVoiceMode, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { Task { await self?.stop() } }
+            Task { @MainActor in await self?.stop() }
         }
     }
 
