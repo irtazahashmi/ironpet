@@ -103,7 +103,8 @@ enum RecordingIntentError: Error, CustomLocalizedStringResourceConvertible {
 @available(iOS 18.0, *)
 struct ToggleRoomRecordingIntent: AudioRecordingIntent {
     static let title: LocalizedStringResource = "Start IronPet recording"
-    static let description = IntentDescription("Records the room and sends the audio to your Mac as a meeting. Run it again to stop.")
+    // App Store Connect rejects intent metadata that names an Apple product (ITMS-90626), so no "Mac" or "iPhone" here.
+    static let description = IntentDescription("Records the room and sends the audio to your computer as a meeting. Run it again to stop.")
     static let openAppWhenRun = false
 
     @MainActor

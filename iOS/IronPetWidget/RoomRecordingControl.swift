@@ -12,6 +12,6 @@ struct RoomRecordingControl: ControlWidget {
             }
         }
         .displayName("Start IronPet recording")
-        .description("Records the room and sends the audio to your Mac as a meeting.")
+        .description("Records the room and sends the audio to your computer as a meeting.")
     }
 }
