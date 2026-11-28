@@ -421,8 +421,6 @@ struct UserBubble: View {
     /// The send state of a message the Mac has not confirmed. Nil once it has.
     var outgoing: OutgoingLook?
     var onRetry: (() -> Void)?
-    /// The "Delivered" mark of the last confirmed message. It sits on the row with the source and the time.
-    var status: AnyView?
     @Environment(\.openFilePath) private var openFilePath
     private var links: Bool { openFilePath != nil }
     @ChatScale(.body) private var scale
@@ -459,7 +457,6 @@ struct UserBubble: View {
                     Text(badge.label).font(.system(size: 10 * scale))
                 }
                 if let date = item.date { Text(ChatMetrics.timeFormatter.string(from: date)).font(.system(size: 10 * scale)) }
-                if let status { status.padding(.leading, 4) }
             }
             .foregroundStyle(.tertiary)
         }
@@ -655,24 +652,26 @@ struct ErrorRow: View {
 
 // MARK: Working
 
-/// Shown while the agent works: the pet's face, a spinner and how long the turn has run. The row has the same size from the first
-/// frame. The time has its own slot beside the spinner, empty until the turn start arrives.
+/// Shown while the agent works: the pet's face and three dots that pulse in turn. The row has the same size from the first frame.
 struct TypingRow: View {
-    let started: Date?
     var avatar: CGImage?
-    @ChatScale(.caption1) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
             PetAvatar(image: avatar, size: 24)
-            ProgressView().controlSize(.small).frame(width: 20, height: 20)
-            TimelineView(.periodic(from: started ?? Date(), by: 1)) { context in
-                Text(started.map { Self.format(context.date.timeIntervalSince($0)) } ?? "")
-                    .font(.system(size: 10 * scale)).monospacedDigit().foregroundStyle(.tertiary)
-                    .lineLimit(1).minimumScaleFactor(0.7)
+            TimelineView(.animation(minimumInterval: 0.1, paused: reduceMotion)) { context in
+                let phase = context.date.timeIntervalSinceReferenceDate / 1.3
+                HStack(spacing: 5) {
+                    ForEach(0..<3, id: \.self) { index in
+                        Circle().fill(Color.secondary).frame(width: 6, height: 6)
+                            .opacity(reduceMotion ? 0.6 : Self.opacity(phase: phase, index: index))
+                    }
+                }
             }
-            .frame(width: 64 * scale, height: 16 * scale, alignment: .leading)
-            .accessibilityIdentifier("elapsed")
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+            .accessibilityIdentifier("typing-dots")
             Spacer(minLength: 0)
         }
         .frame(minHeight: 28)
@@ -681,9 +680,11 @@ struct TypingRow: View {
         .accessibilityIdentifier("running-row")
     }
 
-    static func format(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        return s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s"
+    /// Each dot peaks a third of a cycle after the one before it.
+    static func opacity(phase: Double, index: Int) -> Double {
+        var t = (phase - Double(index) / 3).truncatingRemainder(dividingBy: 1)
+        if t < 0 { t += 1 }
+        return 0.3 + 0.7 * (0.5 + 0.5 * cos(2 * Double.pi * t))
     }
 }
 

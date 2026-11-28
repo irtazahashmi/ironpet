@@ -361,7 +361,7 @@ struct ChatView: View {
                         groupView(group, highlights: highlights).id(group.id).trackVisible(group.id, in: visibleRows) { checkBlank(proxy) }
                     }
                     if session.showsTyping {
-                        TypingIndicator(started: session.runStartedAt).id("typing").trackVisible("typing", in: visibleRows) { checkBlank(proxy) }
+                        TypingIndicator().id("typing").trackVisible("typing", in: visibleRows) { checkBlank(proxy) }
                     }
                     ForEach(session.approvals) { approval in approvalCard(approval).id(approval.id).trackVisible(approval.id, in: visibleRows) { checkBlank(proxy) } }
                     ForEach(session.forms) { pending in ElicitationCard(session: session, pending: pending).id(pending.id).trackVisible(pending.id, in: visibleRows) { checkBlank(proxy) } }
@@ -1704,38 +1704,19 @@ private struct ToolSteps: View {
     }
 }
 
-/// Shown while the agent works: the pet, animated dots and how long this turn has been running.
+/// Shown while the agent works: the pet and three animated dots.
 /// Nothing here ticks through SwiftUI every frame: a per-frame `TimelineView` re-ran layout of the whole
-/// transcript on each tick, which pinned the main thread at 100% CPU in long chats. The dots animate in
-/// Core Animation, and the elapsed time re-renders once a second.
+/// transcript on each tick, which pinned the main thread at 100% CPU in long chats. The dots animate in Core Animation.
 private struct TypingIndicator: View {
-    let started: Date?
-
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             PetAvatar(size: 24)
-            // Same layout as a finished reply: the bubble, then the elapsed time where its timestamp goes.
-            VStack(alignment: .leading, spacing: 3) {
-                PulsingDots()
-                    .frame(width: 30, height: 6)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Color.primary.opacity(0.08), in: Capsule())
-                if let started {
-                    TimelineView(.periodic(from: started, by: 1)) { context in
-                        Text(Self.format(context.date.timeIntervalSince(started)))
-                            .font(.system(size: 10))
-                            .monospacedDigit()
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
+            PulsingDots()
+                .frame(width: 30, height: 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color.primary.opacity(0.08), in: Capsule())
         }
-    }
-
-    static func format(_ seconds: TimeInterval) -> String {
-        let s = Int(seconds)
-        return s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s"
     }
 }
 

@@ -257,7 +257,6 @@ final class ChatViewModel: ObservableObject {
     // MARK: What ChatView reads
 
     var isRunning: Bool { status.running }
-    var runStartedAt: Date? { status.runStartedAt }
     /// True while a run is going, nothing waits for the user, and the reply is not streaming text right now.
     var showsTyping: Bool {
         Self.showsTyping(running: isRunning, lastItem: items.last, hasApprovals: !approvals.isEmpty, hasForms: !forms.isEmpty)

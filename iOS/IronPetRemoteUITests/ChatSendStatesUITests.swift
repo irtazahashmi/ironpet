@@ -72,7 +72,7 @@ final class ChatSendStatesUITests: XCTestCase {
             attach("message-sending", dark: dark)
             // The Mac's copy replaces the pending bubble. Look it up again until it is there and no longer reads "Sending". A failed
             // snapshot counts as "not yet", since the element can vanish for a moment while the row is replaced.
-            let rows = { self.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-' OR identifier BEGINSWITH 'queued-' OR identifier == 'outgoing-delivered'")).allElementsBoundByIndex.map { "\($0.identifier)|\($0.label)|\($0.value ?? "nil")" } }
+            let rows = { self.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-' OR identifier BEGINSWITH 'queued-'")).allElementsBoundByIndex.map { "\($0.identifier)|\($0.label)|\($0.value ?? "nil")" } }
             let deadline = Date().addingTimeInterval(45)
             var settled = false
             while Date() < deadline, !settled {
@@ -112,8 +112,8 @@ final class ChatSendStatesUITests: XCTestCase {
         let before = failed.frame
         server.brokenRoutes = [:]
         retry.tap()
-        XCTAssertTrue(any("outgoing-delivered").appears(timeout: 20))
-        XCTAssertFalse(retry.exists)
+        XCTAssertTrue(retry.vanishes(timeout: 20))
+        XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
         XCTAssertEqual(bubble("will fail").frame.height, before.height, accuracy: 0.5, "the bubble keeps its height when it recovers")
         XCTAssertFalse((bubble("will fail").value as? String ?? "").hasPrefix("Not sent"), "the failure is gone")
     }
@@ -133,17 +133,18 @@ final class ChatSendStatesUITests: XCTestCase {
         server.publish(RemoteEvent.chatState)
         let row = any("running-row")
         XCTAssertTrue(row.appears(timeout: 10))
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+s'")).firstMatch.exists, "the time is empty before the turn start arrives")
+        XCTAssertTrue(any("typing-dots").appears(timeout: 10), "three dots show while the pet works")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+s'")).firstMatch.exists, "no seconds counter")
+        XCTAssertFalse(app.progressIndicators.firstMatch.exists, "no spinner")
         let above = bubble("Earlier message number 6").frame
         let before = row.frame
         attach("working-before-start", dark: dark)
         server.chat.runStarted = Date().addingTimeInterval(-5)
         server.publish(RemoteEvent.chatState)
-        let counting = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+s'")).firstMatch
-        XCTAssertTrue(counting.appears(timeout: 10))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+s'")).firstMatch.exists, "the turn start does not bring a counter")
         assertSame(before, row.frame, "the working row keeps its place and height")
         XCTAssertEqual(above, bubble("Earlier message number 6").frame, "the rows above do not move")
-        attach("working-counting", dark: dark)
+        attach("working-with-start", dark: dark)
     }
 
     // S7

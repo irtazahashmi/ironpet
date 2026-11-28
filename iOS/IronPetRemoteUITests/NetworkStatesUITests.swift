@@ -142,8 +142,8 @@ final class NetworkStatesUITests: XCTestCase {
 
         server.brokenRoutes = [:]
         app.buttons["outgoing-retry"].tap()
-        XCTAssertTrue(any("outgoing-delivered").appears(timeout: 20), "the check shows once the Mac has the message")
-        waitUntilGone(any("outgoing-retry"), "the retry button goes")
+        waitUntilGone(any("outgoing-retry"), "the retry button goes once the Mac has the message")
+        XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
     }
 
     // S5
@@ -159,8 +159,8 @@ final class NetworkStatesUITests: XCTestCase {
         XCTAssertTrue(waitingBubble().appears(timeout: 20), "the clock shows while it waits")
         XCTAssertTrue(any("network-strip").appears(timeout: 20))
         try server.start()
-        XCTAssertTrue(any("outgoing-delivered").appears(timeout: 30), "it goes out and shows the check")
-        waitUntilGone(waitingBubble(), "the clock goes")
+        waitUntilGone(waitingBubble(), "the clock goes once it went out")
+        XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
     }
 
     // S6: one screenshot of each state, light and dark, for the pull request.
@@ -197,7 +197,8 @@ final class NetworkStatesUITests: XCTestCase {
             attach("message-failed", dark: dark)
             server.brokenRoutes = [:]
             app.buttons["outgoing-retry"].tap()
-            XCTAssertTrue(any("outgoing-delivered").appears(timeout: 20))
+            XCTAssertTrue(app.buttons["outgoing-retry"].vanishes(timeout: 20))
+            XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
             attach("message-delivered", dark: dark)
 
             // The keyboard hides the tab bar, so start the app again. The pairing stays in the Keychain.
