@@ -85,6 +85,8 @@ struct VoiceButton: View {
         }
         .frame(width: GlassCircleButtonStyle.size, height: GlassCircleButtonStyle.size)
         .clipped()
+        // A view with a gesture becomes one accessibility element that hides its children, and the buttons keep their own labels and identifiers.
+        .accessibilityElement(children: .contain)
         .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { drag in
             guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
             switchMode(towardsLeft: drag.translation.width < 0)
