@@ -280,6 +280,16 @@ jobs:
             "${tests[@]}" \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-
 
+      # The result bundle holds the failure screenshots and the view hierarchy of each failed UI test.
+      - name: Upload the test results
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-ui-shard-${{ matrix.shard }}-xcresult
+          path: ${{ runner.temp }}/dd/Logs/Test/*.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
   # IronPetCore on Linux. It is non-blocking for now (continue-on-error), and the "build" gate below does not wait for it.
   linux:
     needs: changes

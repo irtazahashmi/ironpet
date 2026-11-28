@@ -12,6 +12,7 @@ struct IronPetRemoteApp: App {
         // UI tests start from an unpaired app.
         if ProcessInfo.processInfo.arguments.contains("--reset-credentials") {
             store.delete()
+            FileOutboxStore.removeAll()
         }
         #endif
         _model = State(initialValue: AppModel(store: store))
