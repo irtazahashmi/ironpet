@@ -29,8 +29,13 @@ struct BackgroundCapsuleButton: View {
         .popover(isPresented: $open, arrowEdge: .top) {
             BackgroundPopover(session: session)
         }
-        .onChange(of: open) { _, isOpen in if isOpen { session.openBackground() } }
+        .onChange(of: open) { _, isOpen in if isOpen { session.openBackground() } else { session.closeBackground() } }
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
     }
+
+    private var visible: Bool { session.backgroundIndicator.isVisible }
 
     private var label: String {
         switch session.backgroundIndicator {
@@ -64,6 +69,7 @@ struct BackgroundCapsuleButton: View {
 struct BackgroundPopover: View {
     @ObservedObject var session: ChatViewModel
     @State private var expanded: Set<String>
+    @State private var listHeight: CGFloat = 0
 
     init(session: ChatViewModel, expanded: Set<String> = []) {
         self.session = session
@@ -113,8 +119,10 @@ struct BackgroundPopover: View {
                         }
                     }
                     .padding(6)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
                 }
-                .frame(maxHeight: 420)
+                // A popover proposes no height to a ScrollView, so size it to its rows. Without this the first row sits above the visible area.
+                .frame(height: min(max(listHeight, 1), 420))
             }
         }
         .frame(width: 380)

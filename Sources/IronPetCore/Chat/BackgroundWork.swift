@@ -83,6 +83,9 @@ package enum BackgroundIndicator: Equatable {
     case waiting(Int)
     case failed(Int)
 
+    /// The capsule shows only while something runs, waits or has failed.
+    package var isVisible: Bool { self != .idle }
+
     package var count: Int {
         switch self {
         case .idle: return 0
@@ -100,6 +103,10 @@ package struct BackgroundWorkList: Equatable {
     private var unseenFailures: Set<String> = []
     /// Items that Clear finished removed. A later update to one does not bring it back.
     private var cleared: Set<String> = []
+    /// While the list is open, a finished row stays so the user can read it. The time the list opened, or nil while it is closed.
+    private var openedAt: Date?
+    /// How long a finished row stays after it ends.
+    package static let lingerSeconds: TimeInterval = 10
     /// Longest output or step list kept per row.
     package static let lineLimit = 40
 
@@ -129,6 +136,36 @@ package struct BackgroundWorkList: Equatable {
 
     /// The user opened the list: failures count as seen.
     package mutating func markSeen() { unseenFailures = [] }
+
+    /// The list opened or closed. Closing removes the rows that finished while it was open.
+    package mutating func setOpen(_ open: Bool, now: Date) {
+        if open { openedAt = now; markSeen(); return }
+        let opened = openedAt
+        openedAt = nil
+        removeFinished { item in
+            guard let ended = item.endedAt else { return false }
+            return ended >= (opened ?? .distantFuture) || now.timeIntervalSince(ended) >= Self.lingerSeconds
+        }
+    }
+
+    /// Removes finished rows that have shown for `lingerSeconds`. A failure the user has not seen stays, and so does every row while
+    /// the list is open.
+    package mutating func prune(now: Date) {
+        guard openedAt == nil else { return }
+        removeFinished { item in item.endedAt.map { now.timeIntervalSince($0) >= Self.lingerSeconds } ?? false }
+    }
+
+    /// When the next finished row is due to leave, or nil when none waits.
+    package var nextRemoval: Date? {
+        guard openedAt == nil else { return nil }
+        return items.filter { $0.state.isFinished && !unseenFailures.contains($0.id) }.compactMap(\.endedAt).min()
+            .map { $0.addingTimeInterval(Self.lingerSeconds) }
+    }
+
+    private mutating func removeFinished(where due: (BackgroundItem) -> Bool) {
+        for item in items where item.state.isFinished && !unseenFailures.contains(item.id) && due(item) { cleared.insert(item.id) }
+        items.removeAll { cleared.contains($0.id) }
+    }
 
     /// Removes done, failed, stopped and ended items. Running and waiting ones stay.
     package mutating func clearFinished() {

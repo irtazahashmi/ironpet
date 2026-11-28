@@ -29,6 +29,14 @@ final class BackgroundWorkModelsTests: XCTestCase {
         XCTAssertEqual(BackgroundCapsule.running(2).label, "2 running")
     }
 
+    func testCapsuleShowsOnlyWhileSomethingRunsWaitsOrFailed() {
+        XCTAssertFalse(BackgroundCapsule.idle.isVisible)
+        XCTAssertFalse(BackgroundCapsule.make(states: [("d", "done")], seenFailures: []).isVisible)
+        XCTAssertTrue(BackgroundCapsule.running(1).isVisible)
+        XCTAssertTrue(BackgroundCapsule.waiting(1).isVisible)
+        XCTAssertTrue(BackgroundCapsule.failed(1).isVisible)
+    }
+
     func testElapsedAndSubtitleText() {
         XCTAssertEqual(BackgroundWorkStyle.elapsed(372), "6:12")
         XCTAssertEqual(BackgroundWorkStyle.elapsed(3723), "1:02:03")
