@@ -1035,11 +1035,10 @@ struct ChatView: View {
             if !matches.isEmpty {
                 SlashPopup(commands: matches, selection: min(session.slash.selection, matches.count - 1), pick: session.completeSlash)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                queueRows
-                Spacer(minLength: 0)
-                BackgroundCapsuleButton(session: session)
-            }
+            // The capsule keeps its row while hidden, so the field does not move when it appears or disappears.
+            BackgroundCapsuleButton(session: session)
+                .frame(maxWidth: .infinity)
+            queueRows
             composerBar
         }
         .chatColumn(maxWidth: Self.composerWidth, padding: 12, includesPadding: true)

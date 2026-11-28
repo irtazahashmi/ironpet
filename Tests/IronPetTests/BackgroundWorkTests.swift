@@ -185,6 +185,49 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(session.background.item("t2")?.result, "exit 1")
     }
 
+    func testAFinishedRowLeavesTenSecondsAfterItEnds() {
+        session.handleBackground(.asyncTask(spawn("t1", type: "shell", description: "Build")))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "t1", state: "completed")))
+        clock.addTimeInterval(9)
+        session.pruneBackground()
+        XCTAssertEqual(session.background.items.map(\.id), ["t1"])
+        clock.addTimeInterval(1)
+        session.pruneBackground()
+        XCTAssertTrue(session.background.isEmpty)
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "t1", state: "completed")))
+        XCTAssertTrue(session.background.isEmpty, "a later update does not bring a removed row back")
+    }
+
+    func testARowThatFinishesWhileTheListIsOpenLeavesWhenItCloses() {
+        session.handleBackground(.asyncTask(spawn("t1", type: "shell", description: "Build")))
+        session.openBackground()
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "t1", state: "completed")))
+        clock.addTimeInterval(60)
+        session.pruneBackground()
+        XCTAssertEqual(session.background.items.map(\.id), ["t1"], "an open list keeps its rows")
+        session.closeBackground()
+        XCTAssertTrue(session.background.isEmpty)
+        XCTAssertEqual(session.background.indicator, .idle)
+    }
+
+    func testAFailedRowStaysUntilTheListIsOpenedThenLeaves() {
+        session.handleBackground(.asyncTask(spawn("t1", type: "shell", description: "Lint")))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "t1", state: "failed")))
+        clock.addTimeInterval(60)
+        session.pruneBackground()
+        XCTAssertEqual(session.background.items.map(\.id), ["t1"])
+        session.openBackground()
+        session.closeBackground()
+        XCTAssertTrue(session.background.isEmpty)
+    }
+
+    func testPruningKeepsRunningRows() {
+        session.handleBackground(.asyncTask(spawn("run", type: "shell", description: "Server")))
+        clock.addTimeInterval(600)
+        session.pruneBackground()
+        XCTAssertEqual(session.background.items.map(\.id), ["run"])
+    }
+
     func testClearFinishedKeepsRunningAndWaitingRows() {
         session.handleBackground(.asyncTask(spawn("run", type: "shell", description: "Server")))
         session.handleBackground(.asyncTask(spawn("done", type: "shell", description: "Build")))

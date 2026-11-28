@@ -212,6 +212,7 @@ final class ChatViewModel: ObservableObject {
 
     /// The list opened: failures count as seen.
     func openBackground() { read { await $0.api.openBackground(); await $0.refreshBackground() } }
+    func closeBackground() { read { await $0.api.closeBackground(); await $0.refreshBackground() } }
     func clearFinishedBackground() { read { await $0.api.clearFinishedBackground(); await $0.refreshBackground() } }
     func stopBackground(_ id: String) { read { await $0.api.stopBackground(id); await $0.refreshBackground() } }
 

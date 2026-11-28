@@ -612,6 +612,8 @@ package final class ChatAPI {
 
     /// The user opened the list, so failures that waited for them count as seen.
     package func openBackground() async { session.openBackground() }
+    /// The user closed the list. Rows that finished while it was open leave now.
+    package func closeBackground() async { session.closeBackground() }
     package func clearFinishedBackground() async { session.clearFinishedBackground() }
     /// Stops one row, if it can be stopped. The row changes when the agent or the job store reports it.
     package func stopBackground(_ id: String) async { session.stopBackground(id) }

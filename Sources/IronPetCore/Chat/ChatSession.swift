@@ -314,8 +314,12 @@ package final class ChatSession {
     /// Everything still going on in the background, and what finished: subagents, shells, monitors, workflows and IronPet jobs.
     package private(set) var background = BackgroundWorkList() {
         willSet { changes.send() }
-        didSet { publish(.chatState, id: "background") }
+        didSet {
+            publish(.chatState, id: "background")
+            scheduleBackgroundPrune()
+        }
     }
+    private var backgroundPruneTask: Task<Void, Never>?
     /// The clock for background rows. Tests set it.
     package var backgroundClock: () -> Date = Date.init
     /// Reads the last lines of a shell's or monitor's output file off the main actor.
@@ -1732,7 +1736,25 @@ package final class ChatSession {
     // MARK: Background work list
 
     /// The user opened the list. Failures that were waiting for them count as seen.
-    package func openBackground() { background.markSeen() }
+    package func openBackground() { background.setOpen(true, now: backgroundClock()) }
+
+    /// The user closed the list. Rows that finished while it was open leave now.
+    package func closeBackground() { background.setOpen(false, now: backgroundClock()) }
+
+    /// Removes finished rows that have shown for ten seconds.
+    package func pruneBackground() { background.prune(now: backgroundClock()) }
+
+    private func scheduleBackgroundPrune() {
+        backgroundPruneTask?.cancel()
+        backgroundPruneTask = nil
+        guard let due = background.nextRemoval else { return }
+        let delay = max(0, due.timeIntervalSince(backgroundClock()))
+        backgroundPruneTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.pruneBackground()
+        }
+    }
 
     /// Removes finished rows. Running and waiting ones stay.
     package func clearFinishedBackground() { background.clearFinished() }
