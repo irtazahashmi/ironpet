@@ -5,7 +5,7 @@ section: Basics
 order: 1
 ---
 
-ironpet puts a pet on your Mac desktop. The default is Ghost, a small direwolf in a Night's Watch cloak. It watches your coding agents, asks you before they run commands, and opens a chat when you click it. This page covers what you need, how to install it, and what happens on first launch.
+ironpet is a personal assistant that lives on your device. It puts a pet on your desktop — the default is Ghost, a small direwolf in a Night's Watch cloak — that remembers, keeps an inbox, and can watch your coding agents, ask before they run commands, and open a chat when you click it. This page covers what you need, how to install it, and what happens on first launch.
 
 ## Requirements
 

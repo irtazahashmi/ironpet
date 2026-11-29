@@ -1,7 +1,11 @@
 [
   {
     "q": "What is ironpet?",
-    "a": "ironpet is a desktop pet for macOS. The pet (Ghost by default, a small direwolf in a Night's Watch cloak) floats above your windows, shows what your coding agents are doing, asks you before they run commands, and opens a chat with them when you click it."
+    "a": "ironpet is a personal assistant that lives on your device. A pet (Ghost by default, a small direwolf in a Night's Watch cloak) floats above your windows, remembers what matters, keeps one inbox, takes meeting notes and runs reminders. When the work needs a coding agent, it can watch your agents, ask before they run commands, and open a chat with them when you click it."
+  },
+  {
+    "q": "Is it only for coding agents?",
+    "a": "No. ironpet is a personal assistant for everyday work: inbox, memory, meetings, reminders and more. Coding agents are one powerful mode when you want them. The For developers page covers watching agents, chat approvals and multi-agent setups."
   },
   {
     "q": "Which coding agents does it work with?",
@@ -13,7 +17,7 @@
   },
   {
     "q": "Is my data private?",
-    "a": "ironpet keeps its data in ~/.ironpet on your Mac, and its local server listens only on 127.0.0.1 with a token. Your chat messages go to the agent you picked and its model provider, just as if you used the agent directly. Features that would send data elsewhere, such as voice, Telegram and the iPhone connection, are off by default."
+    "a": "ironpet keeps its data locally in ~/.ironpet, and its local server listens only on 127.0.0.1 with a token. Your chat messages go to the agent you picked and its model provider, just as if you used the agent directly. Features that would send data elsewhere, such as voice, Telegram and the iPhone connection, are off by default."
   },
   {
     "q": "Does ironpet send anything over the network?",
@@ -37,7 +41,7 @@
   },
   {
     "q": "Can I change the pet?",
-    "a": "Yes. Open Settings, then General, then Pets, to rename it or pick one of six bundled pets: Ghost, Mochi the mint wolf, a hamster, a panda, a bunny and a cat. You can also add your own sprite sheet, or click Build a new pet to have your agent draw one."
+    "a": "Yes. Open Settings, then General, then Pets, to rename it or pick one of six bundled pets: Ghost, Mochi the mint wolf, a hamster, a panda, a bunny and a cat. You can also add your own sprite sheet, or click Build a new pet to have your agent draw one. Same assistant, different face."
   },
   {
     "q": "Does it work on iPhone?",

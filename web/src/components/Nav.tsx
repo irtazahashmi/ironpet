@@ -27,6 +27,7 @@ export function Nav({ release }: { release: Release }) {
   }, [open]);
 
   const links = [
+    { href: "/developers/", label: "developers" },
     { href: "/faq/", label: "FAQ" },
     { href: "/docs/", label: "docs" },
     { href: "/blog/", label: "blog" },

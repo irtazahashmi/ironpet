@@ -1,21 +1,19 @@
 ---
 title: Introducing ironpet
-description: ironpet is a small desktop pet for macOS that watches your coding agents, asks before they run commands, and chats with them for you.
+description: ironpet is a personal assistant that lives on your device — a pet beside you that remembers, keeps an inbox, and can watch and chat with your coding agents.
 date: 2026-11-27
 author: Irtaza Hashmi
 ---
+
+ironpet is a personal assistant that lives on your device. A pet beside you that remembers, keeps one inbox, takes meeting notes and runs reminders — and when the work needs a coding agent, it can orchestrate those too. The agent story is how it started.
 
 Most of my coding now happens through agents. I start a task in Cursor, another in Claude Code in an iTerm tab, and then I go and do something else while they work. That part is great. The part that isn't great is coming back twenty minutes later to find that one of them finished in the first two minutes, and another has been sitting there the whole time waiting for me to approve a command.
 
 Agents run in the background, and the background is exactly where you stop paying attention. I wanted something that sat on my screen, stayed out of the way, and told me when an agent needed me. So I built ironpet.
 
-## Meet your pet
+## Meet your assistant
 
-ironpet puts a pet on your desktop. The default is Ghost, a chibi white direwolf in a Night's Watch cloak who floats above your windows and reacts to what your agents are doing. Here's what it does today.
-
-**It watches your agents.** Cursor (IDE and CLI), Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi report to it through hooks. Your pet shows the most urgent state across your sessions, whether something needs input, failed, finished or is still working, with a count badge. A speech bubble next to it gives a one-line summary of what the agent did. Clicking a session jumps to its iTerm tab or opens its folder in the app that started it.
-
-**It asks before commands run.** Click your pet or press <kbd>⌥⌘G</kbd> and a chat opens that talks to your coding agent over the Agent Client Protocol, in your current project. When the agent asks for permission to edit a file or run a command, you get an Allow or Deny card, in the chat or right in your pet's bubble. ironpet doesn't invent its own rules here. It shows exactly what the agent asks, with the agent's own options, and the agent's own permission mode decides what it asks about.
+ironpet puts a pet beside you. The default is Ghost, a chibi white direwolf in a Night's Watch cloak who floats above your windows. Here's what it does today.
 
 **It remembers.** Chats are saved and can be reopened. When a chat goes quiet, your pet saves the lasting facts about you, your projects and the people you work with, and every new chat starts with them. You can see and edit every page it keeps in the Memory section.
 
@@ -23,13 +21,15 @@ ironpet puts a pet on your desktop. The default is Ghost, a chibi white direwolf
 
 **It reminds you.** Drink water, stretch, rest your eyes, counted only while you're at the keyboard, and nudged a little early while an agent is working so you take the break while you'd be waiting anyway. Your pet drinks or stretches along with you. These are ordinary automations, so you can ask your agent to add scheduled jobs and watchers too, like PR and CI alerts.
 
-**It's on your iPhone.** Pair a phone in Settings and you can see your pet, chat, answer approvals and check your Inbox away from the Mac. The phone talks only to your Mac, over your Wi-Fi or Tailscale.
+**It can hand hard work to agents.** Cursor (IDE and CLI), Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi report through hooks. Your pet shows the most urgent state across your sessions, and a click jumps to the terminal tab or editor. Press <kbd>⌥⌘G</kbd> to chat with any agent that speaks the Agent Client Protocol; when it asks before editing a file or running a command, you get Allow or Deny. The [For developers](/developers/) page goes deeper.
+
+**It's on your iPhone.** Pair a phone in Settings and you can see your pet, chat, answer approvals and check your Inbox away from your desk. The phone talks only to your device, over your Wi-Fi or Tailscale.
 
 There's more, including voice, screen help and meeting transcripts, and most of it is off until you turn it on.
 
 ## Local and open source
 
-ironpet runs on your Mac and keeps its data in `~/.ironpet`. It has no API keys of its own: chat goes through the sign-in your agents already have, so there's nothing extra to pay for. Every feature that would send something off your Mac, such as voice, alerts, Telegram or the iPhone connection, is off by default, and SECURITY.md lists everything ironpet reads and writes.
+ironpet runs on your device and keeps its data in `~/.ironpet`. It has no API keys of its own: chat goes through the sign-in your agents already have, so there's nothing extra to pay for. Every feature that would send something off your device, such as voice, alerts, Telegram or the iPhone connection, is off by default, and SECURITY.md lists everything ironpet reads and writes.
 
 It's open source under the MIT license.
 
@@ -47,4 +47,4 @@ On first launch, a welcome window asks what your pet may do, and nothing outside
 
 ## What's next
 
-This website is the first step. The docs here on ironpet.ai cover installing, every feature and the full configuration, in smaller pieces than the README. If something is unclear or missing, open an issue on GitHub.
+This website is the first step. The homepage frames ironpet as a personal assistant; the [For developers](/developers/) page keeps the deep agent-watching pitch. The docs cover installing, every feature and the full configuration, in smaller pieces than the README. If something is unclear or missing, open an issue on GitHub.
