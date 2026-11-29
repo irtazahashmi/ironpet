@@ -5,12 +5,13 @@ section: Basics
 order: 1
 ---
 
-ironpet is a personal assistant that lives on your device. It puts a pet on your desktop — the default is Ghost, a small direwolf in a Night's Watch cloak — that remembers, keeps an inbox, and can watch your coding agents, ask before they run commands, and open a chat when you click it. This page covers what you need, how to install it, and what happens on first launch.
+ironpet is a personal assistant that lives on your device. It puts a pet on your desktop (the default is Ghost, a small direwolf in a Night's Watch cloak) that remembers, keeps an inbox, and can watch your coding agents, ask before they run commands, and open a chat when you click it. This page covers what you need, how to install it, and what happens on first launch.
 
 ## Requirements
 
 - macOS 14 or later, on Apple Silicon or Intel.
-- At least one agent CLI that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), installed and signed in. `cursor-agent`, `gemini`, `opencode` and many more run as they are. `claude`, `codex` and `pi` run through small adapters bundled in the app, which need Node 22 or newer on your `PATH`. Without Node, ironpet offers a one-time Bun download and asks before making it.
+- At least one supported AI assistant installed and signed in, such as Cursor, Claude Code, Codex, Gemini CLI or OpenCode. ironpet uses your existing sign-in, so there is no extra account or API key to set up.
+  - **Technical note:** ironpet talks to agent CLIs over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). `cursor-agent`, `gemini`, `opencode` and other ACP CLIs run directly; `claude`, `codex` and `pi` run through small adapters bundled in the app (which use Node 22 or newer on your `PATH`, or offer a one-time Bun download after asking).
 - Optional: iTerm2 and [Wispr Flow](https://wisprflow.ai).
 
 To build from source you also need:

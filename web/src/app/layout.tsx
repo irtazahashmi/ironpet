@@ -8,9 +8,9 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
-  title: { default: "ironpet: a little assistant that lives on your device", template: "%s · ironpet" },
+  title: { default: "ironpet: a personal assistant that lives on your device", template: "%s · ironpet" },
   description:
-    "ironpet is a personal assistant that lives on your device. A pet beside you that remembers, keeps one inbox, takes meeting notes, runs reminders, and can talk to your coding agents when the work needs them. Free and open source.",
+    "A personal assistant that lives on your device. ironpet keeps your meeting follow-ups in one place, remembers people and context, and runs recurring checks while you work. Free and open source.",
   icons: { icon: "/icon.png", apple: "/icon.png" },
   openGraph: { siteName: "ironpet", type: "website" },
 };

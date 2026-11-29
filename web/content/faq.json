@@ -13,7 +13,7 @@
   },
   {
     "q": "Does it need API keys, and what does it cost?",
-    "a": "ironpet is free and open source under the MIT license. It has no API keys of its own: chat goes through the sign-in your agents already have, so it uses your existing Cursor or Claude Code account."
+    "a": "ironpet is free and open source under the MIT license. It has no subscription or API keys of its own: chat goes through the sign-in your existing AI tool already has, such as Claude Code, Cursor, Codex or Gemini CLI."
   },
   {
     "q": "Is my data private?",

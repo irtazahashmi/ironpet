@@ -2,10 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { cellH, cellPosition, cellW, lookIndex, lookRow, rows, sheet, type Row } from "./atlas";
+import { cellH, cellPosition, cellW, lookIndex, lookRow, rows, type Row } from "./atlas";
 
-type Act = "wave" | "working" | "waiting" | "done" | "failed" | "water" | "stretch";
-type AgentState = "idle" | "working" | "waiting" | "done" | "failed";
+export type DemoMode = "assistant" | "developer";
+
+type DevAct = "working" | "waiting" | "done" | "failed" | "water" | "stretch" | "wave";
+type AssistantAct = "meeting" | "memory" | "inbox" | "welcome" | "water" | "stretch" | "wave";
+type Act = DevAct | AssistantAct;
+
+type DevState = "idle" | "working" | "waiting" | "done" | "failed";
+type AssistantState = "idle" | "meeting" | "memory" | "inbox" | "inboxDone" | "welcome";
 type Point = { x: number; y: number };
 
 type Bubble = {
@@ -17,11 +23,21 @@ type Bubble = {
   onExpire?: () => void;
 };
 
-const acts: { act: Act; label: string }[] = [
+const devActs: { act: DevAct; label: string }[] = [
   { act: "working", label: "Agent working" },
   { act: "waiting", label: "Needs you" },
   { act: "done", label: "Done" },
   { act: "failed", label: "CI failed" },
+  { act: "water", label: "Water break" },
+  { act: "stretch", label: "Stretch" },
+  { act: "wave", label: "Wave" },
+];
+
+const assistantActs: { act: AssistantAct; label: string }[] = [
+  { act: "meeting", label: "After a meeting" },
+  { act: "memory", label: "Before a call" },
+  { act: "inbox", label: "Needs a reply" },
+  { act: "welcome", label: "Welcome back" },
   { act: "water", label: "Water break" },
   { act: "stretch", label: "Stretch" },
   { act: "wave", label: "Wave" },
@@ -45,7 +61,7 @@ function useReducedMotion() {
   return reduced;
 }
 
-export function GhostDemo() {
+export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
   const reduced = useReducedMotion();
   const anchorRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
@@ -73,7 +89,8 @@ export function GhostDemo() {
 
   const [bubble, setBubble] = useState<Bubble | null>(null);
   const bubbleRef = useRef<Bubble | null>(null);
-  const [agent, setAgent] = useState<AgentState>("idle");
+  const [devState, setDevState] = useState<DevState>("idle");
+  const [assistantState, setAssistantState] = useState<AssistantState>("idle");
 
   const move = useCallback((p: Point) => {
     posRef.current = p;
@@ -149,7 +166,7 @@ export function GhostDemo() {
     return () => clearTimeout(timer);
   }, [row, frame, playId, reduced, play]);
 
-  // Bubbles fade on their own, except the approval, which waits for an answer.
+  // Bubbles fade on their own, except actionable prompts that wait for an answer.
   useEffect(() => {
     if (!bubble?.ttl) return;
     const timer = setTimeout(() => {
@@ -161,24 +178,85 @@ export function GhostDemo() {
   }, [bubble, say]);
 
   const rest = useCallback(() => {
-    setAgent("idle");
+    setDevState("idle");
     setBase(rows.idle);
   }, [setBase]);
+
+  function markInboxDone() {
+    setAssistantState("inboxDone");
+    baseRef.current = rows.idle;
+    play(rows.jumping);
+    say({ title: "Marked done", body: "Removed from your Inbox.", ttl: 3500 });
+  }
+
+  function deferInbox() {
+    setBase(rows.idle);
+    say({ title: "Still in your Inbox", body: "Your pet will keep it there until you're ready.", ttl: 3500 });
+  }
 
   function act(name: Act) {
     walkingRef.current = false;
     switch (name) {
       case "wave":
         play(rows.waving);
-        say({ title: "Hi, I'm your pet.", body: "Drag me anywhere. In the app, a click on me opens the chat.", ttl: 5000 });
+        say({
+          title: "Hi, I'm your pet.",
+          body:
+            mode === "developer"
+              ? "Drag me anywhere. In the app, a click on me opens the chat."
+              : "Drag me anywhere. In the app, click me to chat, dictate or ask about your screen.",
+          ttl: 5000,
+        });
+        break;
+      case "meeting":
+        setAssistantState("meeting");
+        baseRef.current = rows.idle;
+        play(rows.jumping);
+        say({
+          title: "Design Review · 2 follow-ups",
+          body: "Saved your promises to the Inbox so they don't slip.",
+          ttl: 6500,
+        });
+        break;
+      case "memory":
+        setAssistantState("memory");
+        setBase(rows.working);
+        say({
+          title: "Meeting Maya in 10 min",
+          body: "She owns the Q3 launch. You promised her the updated timeline.",
+          ttl: 6500,
+          onExpire: () => setBase(rows.idle),
+        });
+        break;
+      case "inbox":
+        setAssistantState("inbox");
+        setBase(rows.waiting);
+        say({
+          title: "Reply to Sam about Q4 budget",
+          body: "Flagged by your Gmail watcher.",
+          actions: [
+            { label: "Later", hint: "esc", run: deferInbox },
+            { label: "Mark done", hint: "⌘↩", primary: true, run: markInboxDone },
+          ],
+        });
+        break;
+      case "welcome":
+        setAssistantState("welcome");
+        baseRef.current = rows.idle;
+        play(rows.waving);
+        say({
+          title: "Welcome back (1 h 2 min)",
+          body: "2 meeting follow-ups and 1 reply from Sam are waiting in your Inbox.",
+          ttl: 6500,
+        });
         break;
       case "working":
-        setAgent("working");
+        setDevState("working");
         setBase(rows.working);
         say({ title: "demo-app · Claude Code", body: "Working on the flaky login test…", ttl: 6000, onExpire: rest });
         break;
       case "waiting":
-        setAgent("waiting");
+        setDevState("waiting");
         setBase(rows.waiting);
         say({
           title: "demo-app wants to run a command",
@@ -190,20 +268,20 @@ export function GhostDemo() {
         });
         break;
       case "done":
-        setAgent("done");
+        setDevState("done");
         baseRef.current = rows.idle;
         play(rows.jumping);
         say({ title: "demo-app is done", body: "Edited 3 files · Fixed the flaky login test.", ttl: 6000 });
         break;
       case "failed":
-        setAgent("failed");
+        setDevState("failed");
         setBase(rows.failed);
         say({ title: "CI failed: irtaza/ironpet #84", body: "Ask starts a chat that looks into it.", ttl: 6500, onExpire: rest });
         break;
       case "water":
       case "stretch": {
         const water = name === "water";
-        if (agent === "waiting") setAgent("idle");
+        if (devState === "waiting") setDevState("idle");
         baseRef.current = rows.idle;
         play(water ? rows.drinking : rows.stretching);
         say({
@@ -228,7 +306,7 @@ export function GhostDemo() {
   }
 
   function allow() {
-    setAgent("working");
+    setDevState("working");
     setBase(rows.working);
     say({ title: "Allowed", body: "The agent runs the tests…", ttl: 2400, onExpire: () => act("done") });
   }
@@ -238,7 +316,7 @@ export function GhostDemo() {
     say({ title: "Denied", body: "Nothing ran, and the agent was told no.", ttl: 3500 });
   }
 
-  // ⌘↩ answers the approval, Esc denies or dismisses, as on the app's cards.
+  // ⌘↩ answers the primary action, Esc denies or dismisses, as on the app's cards.
   useEffect(() => {
     if (!bubble?.actions) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -417,18 +495,38 @@ export function GhostDemo() {
             transform: "translateY(-100%)",
           };
 
+  const chips = mode === "developer" ? devActs : assistantActs;
+
   return (
     <div className="demo">
       <div className="desktop-wrap">
-        <div className="desktop" aria-label="A demo desktop with an agent session and the pet">
+        <div
+          className="desktop"
+          aria-label={
+            mode === "developer"
+              ? "A demo desktop with an agent session and the pet"
+              : "A demo desktop with your assistant window and the pet"
+          }
+        >
           <div className="desktop-menubar" aria-hidden="true">
-            <span className="desktop-app">Terminal</span>
-            <span>Shell</span>
-            <span>Edit</span>
-            <span>View</span>
+            {mode === "developer" ? (
+              <>
+                <span className="desktop-app">Terminal</span>
+                <span>Shell</span>
+                <span>Edit</span>
+                <span>View</span>
+              </>
+            ) : (
+              <>
+                <span className="desktop-app">Calendar</span>
+                <span>File</span>
+                <span>Edit</span>
+                <span>View</span>
+              </>
+            )}
             <span className="desktop-clock">Fri 10:42</span>
           </div>
-          <AgentWindow state={agent} />
+          {mode === "developer" ? <AgentWindow state={devState} /> : <AssistantWindow state={assistantState} />}
         </div>
         <div className="desktop-anchor" ref={anchorRef}>
           {!live && <div className="sprite" style={{ backgroundPosition: cellPosition(0, 0) }} aria-hidden="true" />}
@@ -437,7 +535,7 @@ export function GhostDemo() {
 
       <div className="acts" role="group" aria-label="Show what the pet does">
         <span className="acts-label">Try it</span>
-        {acts.map(({ act: name, label }) => (
+        {chips.map(({ act: name, label }) => (
           <button key={name} type="button" className="chip" onClick={() => act(name)}>
             {label}
           </button>
@@ -487,7 +585,91 @@ export function GhostDemo() {
   );
 }
 
-const transcript: Record<AgentState, { tone?: "muted" | "warn" | "ok" | "bad"; text: string }[]> = {
+const assistantCards: Record<
+  AssistantState,
+  { title: string; heading: string; rows: { badge?: "warn" | "ok" | "muted"; primary: string; meta: string }[] }
+> = {
+  idle: {
+    title: "Ghost · Today",
+    heading: "Quiet beside your windows",
+    rows: [
+      { primary: "Send design review notes to the team", meta: "From Design Review · Due Friday" },
+      { primary: "Next up: 1:1 with Maya Chen at 11:00", meta: "Memory ready · 2 open notes" },
+    ],
+  },
+  meeting: {
+    title: "Ghost · Inbox",
+    heading: "Captured from Design Review",
+    rows: [
+      { badge: "ok", primary: "Send design review notes to the team", meta: "Meeting follow-up · Due Friday" },
+      { badge: "ok", primary: "Share updated Q3 timeline with Maya", meta: "Meeting follow-up · Assigned to you" },
+    ],
+  },
+  memory: {
+    title: "Ghost · Memory · Maya Chen",
+    heading: "Before your 11:00 call",
+    rows: [
+      { primary: "Owns the Q3 launch plan and reviews release milestones", meta: "Saved from earlier chats" },
+      { badge: "warn", primary: "Waiting on your updated timeline from last week's call", meta: "Saved from Design Review" },
+    ],
+  },
+  inbox: {
+    title: "Ghost · Inbox",
+    heading: "1 item needs your reply",
+    rows: [
+      { badge: "warn", primary: "Reply to Sam about the Q4 budget", meta: "Gmail watcher · Just now" },
+      { primary: "Send design review notes to the team", meta: "Design Review · Due Friday" },
+    ],
+  },
+  inboxDone: {
+    title: "Ghost · Inbox",
+    heading: "All caught up",
+    rows: [
+      { badge: "ok", primary: "Reply to Sam about the Q4 budget", meta: "Marked done just now" },
+      { primary: "Send design review notes to the team", meta: "Design Review · Due Friday" },
+    ],
+  },
+  welcome: {
+    title: "Ghost · Welcome back",
+    heading: "While you were away (1 h 2 min)",
+    rows: [
+      { badge: "warn", primary: "Reply to Sam about the Q4 budget", meta: "Gmail watcher" },
+      { primary: "Design Review summary and 2 follow-ups ready", meta: "Meetings · Inbox" },
+    ],
+  },
+};
+
+function AssistantWindow({ state }: { state: AssistantState }) {
+  const card = assistantCards[state];
+  return (
+    <div className="agent-window assistant-window" aria-hidden="true">
+      <div className="agent-titlebar">
+        <span className="lights">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="agent-title">{card.title}</span>
+      </div>
+      <div className="assistant-body">
+        <p className="assistant-heading">{card.heading}</p>
+        <div className="assistant-rows">
+          {card.rows.map((row) => (
+            <div key={row.primary} className="assistant-row">
+              <span className={`assistant-dot${row.badge ? ` is-${row.badge}` : ""}`} />
+              <div>
+                <p className="assistant-primary">{row.primary}</p>
+                <p className="assistant-meta">{row.meta}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const transcript: Record<DevState, { tone?: "muted" | "warn" | "ok" | "bad"; text: string }[]> = {
   idle: [{ tone: "muted", text: "Ready when you are." }],
   working: [
     { text: "⏺ Read src/auth/session.ts" },
@@ -510,7 +692,7 @@ const transcript: Record<AgentState, { tone?: "muted" | "warn" | "ok" | "bad"; t
   ],
 };
 
-function AgentWindow({ state }: { state: AgentState }) {
+function AgentWindow({ state }: { state: DevState }) {
   return (
     <div className="agent-window" aria-hidden="true">
       <div className="agent-titlebar">
@@ -519,7 +701,7 @@ function AgentWindow({ state }: { state: AgentState }) {
           <i />
           <i />
         </span>
-        <span className="agent-title">demo-app — claude</span>
+        <span className="agent-title">demo-app · claude</span>
       </div>
       <div className="agent-body">
         <p className="agent-prompt">

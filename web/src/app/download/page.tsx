@@ -14,7 +14,7 @@ export default async function DownloadPage() {
     <div className="page">
       <header className="page-head">
         <h1>Download ironpet</h1>
-        <p>Free and open source. Needs macOS 14 or later and at least one coding agent, signed in.</p>
+        <p>Free and open source. Needs macOS 14 or later and a signed-in AI tool like Claude Code, Cursor, Codex or Gemini CLI.</p>
       </header>
 
       <div className="download-options">
