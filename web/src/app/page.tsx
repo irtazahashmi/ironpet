@@ -18,34 +18,10 @@ const windowClip = { width: 1752, height: 1312 };
 
 const features: { title: string; body: string; clip: Clip; link: { href: string; label: string } }[] = [
   {
-    title: "Knows what every agent is doing.",
-    body: "Sessions from Cursor, Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi report to your pet through hooks. It shows the most urgent one, needs input, failed, done or working, and tells you in a bubble what the agent did. Click a session to jump to its terminal tab or editor.",
-    clip: { name: "agents", ...windowClip, label: "The Agents section as four agents work: one asks for input, one fails and two finish" },
-    link: { href: "/docs/agents/", label: "Watching agents" },
-  },
-  {
-    title: "Puts every request in front of you.",
-    body: "Press ⌥⌘G to chat with any agent that speaks the Agent Client Protocol, in your current project. When the agent asks before editing a file or running a command, you get a card with the agent's own options. Allow with ⌘↩.",
-    clip: { name: "chat", ...windowClip, label: "A chat about a flaky test: the agent runs commands, asks before running one, and reports that the test passes" },
-    link: { href: "/docs/chat/", label: "Chat and approvals" },
-  },
-  {
-    title: "Catches CI, reviews and Sentry.",
-    body: "Opt in to GitHub and Sentry alerts and your pet tells you when CI fails or passes, a review comes in, or an issue escalates. The Ask button on any alert starts a chat that looks into it.",
-    clip: { name: "alerts", ...windowClip, label: "Pull request alerts arrive, then the pet explains in the chat why CI failed" },
-    link: { href: "/docs/alerts/", label: "Alerts" },
-  },
-  {
-    title: "Add more pets if you like.",
-    body: "One pet watches all your agents and its chat can switch between them. Add more and each runs a chat of its own, with its own harness, model and instructions: Bunny can work in Claude Code while Ghost works in Cursor, each asking you in its own bubble.",
-    clip: { name: "multi", width: 1054, height: 1060, label: "Ghost finishes a task while Bunny asks before running a command" },
-    link: { href: "/docs/pets/#several-pets", label: "Several pets" },
-  },
-  {
-    title: "Keeps one inbox.",
-    body: "Action items from your meetings, and what your watchers or agents find, like an email that needs a reply, wait in the Inbox until you mark them done or remove them.",
-    clip: { name: "inbox", ...windowClip, label: "Meeting action items and an email from the Gmail watcher arrive in the Inbox, and one is marked done" },
-    link: { href: "/docs/inbox/", label: "Inbox" },
+    title: "Catches you up.",
+    body: "Step away, and your pet sums up what needs you in one bubble: who's waiting, what failed, what finished. Action items from meetings and what your watchers find wait in one Inbox until you mark them done.",
+    clip: { name: "welcome", width: 1054, height: 684, label: "The pet waves with a welcome back bubble listing what happened while you were away" },
+    link: { href: "/docs/using-ironpet/#welcome-back", label: "Welcome back" },
   },
   {
     title: "Remembers what matters.",
@@ -54,16 +30,16 @@ const features: { title: string; body: string; clip: Clip; link: { href: string;
     link: { href: "/docs/memory/", label: "Memory" },
   },
   {
-    title: "Builds you dashboards.",
-    body: "Ask for “a board of what needs me today” and your pet writes a small native app that sits in the sidebar, with its own data and buttons that act. It reaches only what you approve.",
-    clip: { name: "dashboards", ...windowClip, label: "The pet writes a Work dashboard from a chat message, and it opens from the sidebar" },
-    link: { href: "/docs/dashboards/", label: "Dashboards" },
+    title: "Takes notes and watches for you.",
+    body: "Record and transcribe meetings, then get a summary with action items. Ask for reminders, watchers and scheduled jobs, and your pet keeps an eye on them while you work.",
+    clip: { name: "inbox", ...windowClip, label: "Meeting action items and an email from the Gmail watcher arrive in the Inbox, and one is marked done" },
+    link: { href: "/docs/meetings/", label: "Meetings and automations" },
   },
   {
-    title: "Catches you up.",
-    body: "Step away, and your pet sums up what happened in one bubble: who's waiting, what failed, what finished. It's built from what ironpet already recorded on your Mac, and nothing is sent anywhere.",
-    clip: { name: "welcome", width: 1054, height: 684, label: "The pet waves with a welcome back bubble listing what happened while you were away" },
-    link: { href: "/docs/using-ironpet/#welcome-back", label: "Welcome back" },
+    title: "Hands hard work to agents.",
+    body: "When the work needs a coding agent, press ⌥⌘G and your pet chats with Cursor, Claude Code, Codex and more. Edits and commands wait for Allow or Deny, right in the chat or in a bubble beside your pet.",
+    clip: { name: "chat", ...windowClip, label: "A chat about a flaky test: the agent runs commands, asks before running one, and reports that the test passes" },
+    link: { href: "/developers/", label: "For developers" },
   },
   {
     title: "Looks after you, too.",
@@ -76,9 +52,8 @@ const features: { title: string; body: string; clip: Clip; link: { href: string;
 const more = [
   { title: "Listens", body: "Dictate, hear replies read aloud, or talk to the chat with one shortcut.", href: "/docs/voice/" },
   { title: "Sees your screen", body: "⇧⌥⌘G asks about the front window, ⌃⌥⌘G about a region you drag.", href: "/docs/screen/" },
-  { title: "Runs automations", body: "Reminders, watchers and scheduled jobs that an agent can set up for you.", href: "/docs/automations/" },
-  { title: "Takes meeting notes", body: "Records and transcribes meetings, then writes a summary with action items.", href: "/docs/meetings/" },
-  { title: "Comes with you", body: "Pair an iPhone to chat, approve and check on agents away from the Mac.", href: "/docs/iphone/" },
+  { title: "Builds dashboards", body: "Ask for a board of what needs you today and it sits in the sidebar.", href: "/docs/dashboards/" },
+  { title: "Comes with you", body: "Pair an iPhone to chat, approve and check in away from the Mac.", href: "/docs/iphone/" },
   { title: "Answers on Telegram", body: "Chat with your pet from Telegram when you're away from your desk.", href: "/docs/telegram/" },
 ];
 
@@ -91,13 +66,18 @@ export default async function Home() {
       <section className="hero">
         <div className="hero-glow" aria-hidden="true" />
         <div className="hero-copy">
-          <p className="eyebrow">a little pet that watches your coding agents</p>
-          <h1>Your agents work. Your pet keeps watch.</h1>
+          <p className="eyebrow">a personal assistant that lives on your Mac</p>
+          <h1>One assistant. On your desktop. With a pet.</h1>
           <p className="lede">
-            ironpet is a desktop pet for macOS. It tells you when Cursor, Claude Code or Codex needs you, shows you every
-            command an agent asks to run, and chats with your agents right from your desktop.
+            You juggle chats, meetings and tools that wait in the background. ironpet puts a pet beside you that
+            remembers, keeps one inbox, and can talk to your coding agents when the work needs them.
           </p>
           <DownloadButtons release={release} />
+          <p className="hero-bridge">
+            <Link className="text-link" href="/developers/">
+              Building with agents? →
+            </Link>
+          </p>
         </div>
         <GhostDemo />
       </section>
@@ -106,8 +86,9 @@ export default async function Home() {
         <div className="privacy-copy">
           <h2 id="privacy-title">Private by design.</h2>
           <p>
-            ironpet runs on your Mac and talks to your agents with the sign-in they already have. Anything that reaches the
-            network, like GitHub alerts, voice or the iPhone app, stays off until you turn it on.
+            Your assistant runs on your Mac and keeps its data there. Chat goes through the sign-in your agents already
+            have. Anything that reaches the network, like GitHub alerts, voice or the iPhone app, stays off until you
+            turn it on.
           </p>
           <a className="text-link" href={site.security}>
             Read everything ironpet touches →
@@ -125,7 +106,7 @@ export default async function Home() {
 
       <section className="section" aria-labelledby="features-title">
         <h2 id="features-title" className="section-title">
-          What your pet does
+          What your assistant does
         </h2>
         <div className="features">
           {features.map((f) => (
@@ -155,19 +136,20 @@ export default async function Home() {
 
       <section className="section works-with" aria-labelledby="agents-title">
         <h2 id="agents-title" className="section-title">
-          Works with the agents you already use
+          And when the work needs an agent
         </h2>
+        <p className="muted pets-copy">
+          Your pet can watch and chat with the agents you already use — Cursor, Claude Code, Codex and more.
+        </p>
         <ul className="agent-list">
-          {agents.map((a) => (
+          {agents.slice(0, 4).map((a) => (
             <li key={a}>{a}</li>
           ))}
         </ul>
         <p className="muted">
-          And any other agent in the{" "}
-          <a href="https://github.com/agentclientprotocol/registry" className="text-link">
-            ACP registry
-          </a>{" "}
-          that you have installed.
+          <Link className="text-link" href="/developers/">
+            See how ironpet works with agents →
+          </Link>
         </p>
       </section>
 
@@ -175,7 +157,7 @@ export default async function Home() {
         <h2 id="pets-title" className="section-title">
           Not a wolf person?
         </h2>
-        <p className="muted pets-copy">Pick one of six pets, or ask your agent to draw you a new one.</p>
+        <p className="muted pets-copy">Same assistant, different face. Pick one of six pets, or ask your agent to draw you a new one.</p>
         <img
           src="/screenshots/pets.png"
           width={2304}
@@ -205,7 +187,7 @@ export default async function Home() {
       )}
 
       <section className="section cta" aria-labelledby="cta-title">
-        <h2 id="cta-title">Your pet is one download away.</h2>
+        <h2 id="cta-title">Your assistant is one download away.</h2>
         <DownloadButtons release={release} centered />
       </section>
     </>

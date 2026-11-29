@@ -1,7 +1,7 @@
 export const site = {
   name: "ironpet",
   url: "https://ironpet.ai",
-  tagline: "A desktop pet that keeps an eye on your coding agents.",
+  tagline: "A personal assistant on your Mac — with a pet that can run your agents.",
   repo: "https://github.com/irtazahashmi/ironpet",
   releases: "https://github.com/irtazahashmi/ironpet/releases",
   security: "https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md",

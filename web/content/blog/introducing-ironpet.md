@@ -1,9 +1,11 @@
 ---
 title: Introducing ironpet
-description: ironpet is a small desktop pet for macOS that watches your coding agents, asks before they run commands, and chats with them for you.
+description: ironpet is a personal assistant for macOS — a pet on your desktop that remembers, keeps an inbox, and can watch and chat with your coding agents.
 date: 2026-11-27
 author: Irtaza Hashmi
 ---
+
+ironpet is a personal assistant that lives on your Mac. A pet beside you that remembers, keeps one inbox, takes meeting notes and runs reminders — and when the work needs a coding agent, it can orchestrate those too. The agent story is how it started.
 
 Most of my coding now happens through agents. I start a task in Cursor, another in Claude Code in an iTerm tab, and then I go and do something else while they work. That part is great. The part that isn't great is coming back twenty minutes later to find that one of them finished in the first two minutes, and another has been sitting there the whole time waiting for me to approve a command.
 
@@ -47,4 +49,4 @@ On first launch, a welcome window asks what your pet may do, and nothing outside
 
 ## What's next
 
-This website is the first step. The docs here on ironpet.ai cover installing, every feature and the full configuration, in smaller pieces than the README. If something is unclear or missing, open an issue on GitHub.
+This website is the first step. The homepage frames ironpet as a personal assistant; the [For developers](/developers/) page keeps the deep agent-watching pitch. The docs cover installing, every feature and the full configuration, in smaller pieces than the README. If something is unclear or missing, open an issue on GitHub.

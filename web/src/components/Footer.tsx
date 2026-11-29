@@ -18,6 +18,7 @@ export function Footer({ release }: { release: Release }) {
           <h2>Product</h2>
           <a href={release.dmgUrl}>Download for Mac</a>
           <Link href="/download/">All downloads</Link>
+          <Link href="/developers/">For developers</Link>
           <Link href="/docs/">Docs</Link>
         </div>
         <div>

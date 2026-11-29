@@ -5,7 +5,7 @@ section: Basics
 order: 2
 ---
 
-Most of ironpet is one click or one shortcut away. Click your pet or press <kbd>⌥⌘G</kbd> to open the ironpet window, right-click it for the menu, and press <kbd>⌘,</kbd> for Settings.
+Most of your assistant is one click or one shortcut away. Click your pet or press <kbd>⌥⌘G</kbd> to open the ironpet window, right-click it for the menu, and press <kbd>⌘,</kbd> for Settings.
 
 ## Everyday actions
 
