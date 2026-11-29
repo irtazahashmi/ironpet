@@ -155,7 +155,7 @@ export default async function Home() {
 
       <section className="section pets" aria-labelledby="pets-title">
         <h2 id="pets-title" className="section-title">
-          Not a wolf person?
+          Pick your pet.
         </h2>
         <p className="muted pets-copy">Same assistant, different face. Pick one of six pets, or ask your agent to draw you a new one.</p>
         <img
