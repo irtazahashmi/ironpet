@@ -22,7 +22,7 @@ const pillars: { title: string; problem: string; body: string; clip: Clip }[] = 
     title: "Looks after what needs you",
     problem:
       "Promises from the meeting. An agent waiting on you. Another tool with the open thread. You are the one carrying it all.",
-    body: "Your pet catches you up when you come back, keeps follow-ups in one place, and tells you when something — or someone — is waiting.",
+    body: "Your pet catches you up when you come back, keeps follow-ups in one place, and tells you when something, or someone, is waiting.",
     clip: {
       name: "welcome",
       width: 1054,
@@ -65,8 +65,8 @@ export default async function Home() {
           <p className="eyebrow">your coding agent, looking after the rest</p>
           <h1>Make your coding agent a personal assistant.</h1>
           <p className="lede">
-            One that proactively looks after the stuff you need to do — follow-ups, people, agents, and the work that
-            keeps slipping — so you stop hunting for it.
+            One that proactively looks after the stuff you need to do: follow-ups, people, agents, and the work that
+            keeps slipping, so you stop hunting for it.
           </p>
           <DownloadButtons release={release} />
           <p className="hero-bridge">

@@ -519,7 +519,7 @@ function AgentWindow({ state }: { state: AgentState }) {
           <i />
           <i />
         </span>
-        <span className="agent-title">demo-app — claude</span>
+        <span className="agent-title">demo-app · claude</span>
       </div>
       <div className="agent-body">
         <p className="agent-prompt">

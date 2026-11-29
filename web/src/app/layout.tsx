@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(site.url),
   title: { default: "ironpet: make your coding agent a personal assistant", template: "%s · ironpet" },
   description:
-    "Make your coding agent a personal assistant. ironpet looks after what needs you, remembers the people and context, and keeps the boring work running — on your device. Free and open source.",
+    "Make your coding agent a personal assistant. ironpet looks after what needs you, remembers the people and context, and keeps the boring work running on your device. Free and open source.",
   icons: { icon: "/icon.png", apple: "/icon.png" },
   openGraph: { siteName: "ironpet", type: "website" },
 };

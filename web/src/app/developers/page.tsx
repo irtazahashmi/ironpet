@@ -16,7 +16,7 @@ const windowClip = { width: 1752, height: 1312 };
 const features: { title: string; body: string; clip: Clip; link: { href: string; label: string } }[] = [
   {
     title: "Knows what every agent is doing.",
-    body: "Sessions from Cursor, Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi report to your pet through hooks. It shows the most urgent one — needs input, failed, done or working — and tells you in a bubble what the agent did. Click a session to jump to its terminal tab or editor.",
+    body: "Sessions from Cursor, Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi report to your pet through hooks. It shows the most urgent one (needs input, failed, done or working) and tells you in a bubble what the agent did. Click a session to jump to its terminal tab or editor.",
     clip: { name: "agents", ...windowClip, label: "The Agents section as four agents work: one asks for input, one fails and two finish" },
     link: { href: "/docs/agents/", label: "Watching agents" },
   },
@@ -52,7 +52,7 @@ export default async function DevelopersPage() {
           <h1>Your agents work. Your pet keeps watch.</h1>
           <p className="lede">
             You start a task in Cursor, another in Claude Code, and go do something else. Come back twenty minutes later
-            and one finished in the first two minutes — while another has been waiting the whole time for you to approve
+            and one finished in the first two minutes, while another has been waiting the whole time for you to approve
             a command. ironpet sits on your desktop, stays out of the way, and tells you when an agent needs you.
           </p>
           <DownloadButtons release={release} />
