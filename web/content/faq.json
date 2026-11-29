@@ -1,11 +1,11 @@
 [
   {
     "q": "What is ironpet?",
-    "a": "ironpet is a personal assistant for macOS. A pet (Ghost by default, a small direwolf in a Night's Watch cloak) floats above your windows, remembers what matters, keeps one inbox, takes meeting notes and runs reminders. When the work needs a coding agent, it can watch your agents, ask before they run commands, and open a chat with them when you click it."
+    "a": "ironpet is a personal assistant that lives on your device. A pet (Ghost by default, a small direwolf in a Night's Watch cloak) floats above your windows, remembers what matters, keeps one inbox, takes meeting notes and runs reminders. When the work needs a coding agent, it can watch your agents, ask before they run commands, and open a chat with them when you click it."
   },
   {
     "q": "Is it only for coding agents?",
-    "a": "No. ironpet is a personal assistant for everyday Mac work: inbox, memory, meetings, reminders and more. Coding agents are one powerful mode when you want them. The For developers page covers watching agents, chat approvals and multi-agent setups."
+    "a": "No. ironpet is a personal assistant for everyday work: inbox, memory, meetings, reminders and more. Coding agents are one powerful mode when you want them. The For developers page covers watching agents, chat approvals and multi-agent setups."
   },
   {
     "q": "Which coding agents does it work with?",

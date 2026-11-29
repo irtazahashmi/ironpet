@@ -7,7 +7,7 @@ import { latestRelease } from "@/lib/release";
 import { agents, site } from "@/lib/site";
 
 const privacy = [
-  { label: "Your chats, memory and inbox", value: "On your Mac" },
+  { label: "Your chats, memory and inbox", value: "On your device" },
   { label: "ironpet servers", value: "None" },
   { label: "API keys", value: "None. Your agents' own sign-in" },
   { label: "Network integrations", value: "Off until you turn them on" },
@@ -53,7 +53,7 @@ const more = [
   { title: "Listens", body: "Dictate, hear replies read aloud, or talk to the chat with one shortcut.", href: "/docs/voice/" },
   { title: "Sees your screen", body: "⇧⌥⌘G asks about the front window, ⌃⌥⌘G about a region you drag.", href: "/docs/screen/" },
   { title: "Builds dashboards", body: "Ask for a board of what needs you today and it sits in the sidebar.", href: "/docs/dashboards/" },
-  { title: "Comes with you", body: "Pair an iPhone to chat, approve and check in away from the Mac.", href: "/docs/iphone/" },
+  { title: "Comes with you", body: "Pair an iPhone to chat, approve and check in away from your desk.", href: "/docs/iphone/" },
   { title: "Answers on Telegram", body: "Chat with your pet from Telegram when you're away from your desk.", href: "/docs/telegram/" },
 ];
 
@@ -66,11 +66,11 @@ export default async function Home() {
       <section className="hero">
         <div className="hero-glow" aria-hidden="true" />
         <div className="hero-copy">
-          <p className="eyebrow">a personal assistant that lives on your Mac</p>
-          <h1>One assistant. On your desktop. With a pet.</h1>
+          <p className="eyebrow">a little assistant that lives on your device</p>
+          <h1>Stays with you. Knows what's up. Handles the rest.</h1>
           <p className="lede">
-            You juggle chats, meetings and tools that wait in the background. ironpet puts a pet beside you that
-            remembers, keeps one inbox, and can talk to your coding agents when the work needs them.
+            ironpet puts a pet beside you that remembers, keeps one inbox, and can talk to your coding agents when the
+            work needs them.
           </p>
           <DownloadButtons release={release} />
           <p className="hero-bridge">
@@ -86,9 +86,9 @@ export default async function Home() {
         <div className="privacy-copy">
           <h2 id="privacy-title">Private by design.</h2>
           <p>
-            Your assistant runs on your Mac and keeps its data there. Chat goes through the sign-in your agents already
-            have. Anything that reaches the network, like GitHub alerts, voice or the iPhone app, stays off until you
-            turn it on.
+            Your assistant runs on your device and keeps its data there. Chat goes through the sign-in your agents
+            already have. Anything that reaches the network, like GitHub alerts, voice or the iPhone app, stays off
+            until you turn it on.
           </p>
           <a className="text-link" href={site.security}>
             Read everything ironpet touches →

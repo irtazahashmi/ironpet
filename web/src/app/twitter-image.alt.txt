@@ -1,1 +1,1 @@
-ironpet: a personal assistant for your Mac
+ironpet: a little assistant that lives on your device

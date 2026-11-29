@@ -2,7 +2,7 @@
 
 <img src="Resources/icon-1024.png" width="128" align="right" alt="Ghost, the ironpet app icon">
 
-A personal assistant for macOS — with a pet that can run your agents. Ghost, a chibi direwolf in a Night's Watch cloak, floats above your windows, remembers what matters, keeps an inbox, reacts to what Cursor and Claude Code are doing, and opens a chat where you can type, dictate or show him your screen — on the Mac, or from a paired iPhone.
+A little assistant that lives on your device — with a pet that can run your agents. Ghost, a chibi direwolf in a Night's Watch cloak, floats above your windows, remembers what matters, keeps an inbox, reacts to what Cursor and Claude Code are doing, and opens a chat where you can type, dictate or show him your screen — at your desk, or from a paired iPhone.
 
 Website, docs and downloads: [ironpet.ai](https://ironpet.ai).
 
