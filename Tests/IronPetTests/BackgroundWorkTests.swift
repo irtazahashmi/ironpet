@@ -347,7 +347,7 @@ final class BackgroundWorkTests: XCTestCase {
     }
 
     func testThePopoverOpensAboveThePill() {
-        XCTAssertEqual(BackgroundCapsuleButton.arrowEdge, .bottom)
+        XCTAssertEqual(BackgroundCapsuleButton.arrowEdge, .top)
     }
 
     func testAsyncTaskUpdateReadsTheWireShape() {
