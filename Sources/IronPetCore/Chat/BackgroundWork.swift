@@ -103,6 +103,12 @@ package struct BackgroundWorkList: Equatable {
     private var unseenFailures: Set<String> = []
     /// Items that Clear finished removed. A later update to one does not bring it back.
     private var cleared: Set<String> = []
+    /// Agents whose own tool call finished before they had a row. A background agent does this: its call returns "launched" at once.
+    private var launchedParents: Set<String> = []
+    /// Agent rows that were created after their tool call finished. Nothing ends them but the autonomous turn that reports them.
+    private var detachedAgents: Set<String> = []
+    /// The subagent calls that have started and not finished, by agent.
+    private var openCalls: [String: Set<String>] = [:]
     /// While the list is open, a finished row stays so the user can read it. The time the list opened, or nil while it is closed.
     private var openedAt: Date?
     /// How long a finished row stays after it ends.
@@ -218,6 +224,10 @@ package struct AsyncTaskUpdate: Equatable {
     package var outputFile: String?
     package var canStop: Bool?
 
+    /// The adapter reports each turn the agent starts on its own, after a background task ends, as a task with this type and an
+    /// `autonomous-turn-` id. It is not work the user started, so it gets no row.
+    package var isTurn: Bool { taskType == "turn" || id.hasPrefix("autonomous-turn-") }
+
     package init(phase: Phase, id: String, taskType: String? = nil, description: String? = nil, summary: String? = nil, lastToolName: String? = nil,
                  toolCalls: Int? = nil, state: String? = nil, outputFile: String? = nil, canStop: Bool? = nil) {
         self.phase = phase
@@ -269,6 +279,10 @@ package extension BackgroundKind {
 package extension BackgroundWorkList {
     /// Applies one async task update.
     mutating func apply(_ update: AsyncTaskUpdate, now: Date) {
+        if update.isTurn {
+            if update.phase == .spawned { finishDetachedAgents(now: now) }
+            return
+        }
         let kind = BackgroundKind(taskType: update.taskType)
         upsert(update.id, make: {
             BackgroundItem(id: update.id, kind: kind, title: update.description ?? "Background task", startedAt: now)
@@ -327,22 +341,48 @@ package extension BackgroundWorkList {
 
     /// A subagent's tool call. `parent` is the id of the agent's own tool row.
     mutating func apply(subagentCall id: String, parent: String, summary: String, ok: Bool?, title: String, startedAt: Date, steps: Int, now: Date) {
+        var open = openCalls[parent] ?? []
+        if ok == nil { open.insert(id) } else { open.remove(id) }
+        openCalls[parent] = open
+        if item(parent) == nil, launchedParents.contains(parent), !cleared.contains(parent) { detachedAgents.insert(parent) }
+        let detached = detachedAgents.contains(parent)
         upsert(parent, make: {
             BackgroundItem(id: parent, kind: .agent, title: title, startedAt: startedAt, canStop: false, stopHint: "Can't stop an agent yet")
         }, change: { item in
             item.title = title
             item.steps = steps
+            // A detached agent that an unrelated autonomous turn closed early is alive again once it starts a call.
+            if ok == nil, item.state.isFinished, item.kind == .agent, detached {
+                item.state = .running
+                item.endedAt = nil
+            }
             if ok == nil { item.now = summary }
             // A call that started and one that finished share their summary, so the step shows once.
             if !item.lines.suffix(Self.lineLimit).contains(summary) { item.lines = Self.appended(item.lines, summary) }
         })
     }
 
-    /// The agent's own tool row finished.
+    /// The agent's own tool row finished. A background agent's row does not exist yet at that point, so the call is remembered.
     mutating func finishAgent(_ parent: String, ok: Bool, result: String?, now: Date) {
-        guard let index = items.firstIndex(where: { $0.id == parent }), !items[index].state.isFinished else { return }
+        guard let index = items.firstIndex(where: { $0.id == parent }) else {
+            launchedParents.insert(parent)
+            return
+        }
+        close(index, state: ok ? .done : .failed, result: result, now: now)
+    }
+
+    /// An autonomous turn started, which is how the adapter reports that a background agent ended. It names no agent, so this closes
+    /// the detached agents that have no call in flight. An agent in the middle of a call has not ended.
+    mutating func finishDetachedAgents(now: Date) {
+        for index in items.indices where detachedAgents.contains(items[index].id) && (openCalls[items[index].id] ?? []).isEmpty {
+            close(index, state: .done, result: nil, now: now)
+        }
+    }
+
+    private mutating func close(_ index: Int, state: BackgroundState, result: String?, now: Date) {
+        guard !items[index].state.isFinished else { return }
         let before = items[index].state
-        items[index].state = ok ? .done : .failed
+        items[index].state = state
         items[index].endedAt = now
         items[index].now = nil
         if let result { items[index].result = result }

@@ -297,6 +297,59 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(session.background.items.map(\.id), ["r"])
     }
 
+    /// What a real background agent sends: its tool call completes at launch, before any subagent call, and an autonomous turn
+    /// starts when it ends. Captured from the Claude Code adapter.
+    func testABackgroundAgentLeavesTenSecondsAfterItsAutonomousTurnStarts() {
+        session.handleBackground(.toolStarted(id: "bg", summary: "Research"))
+        session.handleBackground(.toolFinished(id: "bg", ok: true))
+        session.handleBackground(.subagentTool(parent: "bg", id: "c1", summary: "Ran `sleep 3`", ok: nil))
+        session.handleBackground(.subagentTool(parent: "bg", id: "c1", summary: "Ran `sleep 3`", ok: true))
+        XCTAssertEqual(session.background.item("bg")?.state, .running, "its launch call finishing does not end it")
+        clock.addTimeInterval(20)
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .spawned, id: "autonomous-turn-1", taskType: "turn", description: "Done.")))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .state, id: "autonomous-turn-1", state: "completed")))
+        XCTAssertEqual(session.background.item("bg")?.state, .done)
+        XCTAssertEqual(session.background.item("bg")?.endedAt, clock)
+        XCTAssertEqual(session.background.items.map(\.id), ["bg"], "the turn gets no row of its own")
+        let stopped = session.background.item("bg")?.elapsed(at: clock)
+        XCTAssertEqual(session.background.item("bg")?.elapsed(at: clock.addingTimeInterval(600)), stopped, "its timer stopped")
+        clock.addTimeInterval(10)
+        session.pruneBackground()
+        XCTAssertTrue(session.background.items.isEmpty)
+    }
+
+    func testAnAutonomousTurnDoesNotEndAnAgentWithACallInFlight() {
+        session.handleBackground(.toolStarted(id: "bg", summary: "Research"))
+        session.handleBackground(.toolFinished(id: "bg", ok: true))
+        session.handleBackground(.subagentTool(parent: "bg", id: "c1", summary: "Ran `swift test`", ok: nil))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .spawned, id: "autonomous-turn-2", taskType: "turn", description: "Another task ended")))
+        XCTAssertEqual(session.background.item("bg")?.state, .running)
+    }
+
+    func testADetachedAgentClosedByAnotherTurnReopensWhenItStartsACall() {
+        session.handleBackground(.toolStarted(id: "bg", summary: "Research"))
+        session.handleBackground(.toolFinished(id: "bg", ok: true))
+        session.handleBackground(.subagentTool(parent: "bg", id: "c1", summary: "Read a", ok: true))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .spawned, id: "autonomous-turn-4", taskType: "turn", description: "Other")))
+        XCTAssertEqual(session.background.item("bg")?.state, .done)
+        session.handleBackground(.subagentTool(parent: "bg", id: "c2", summary: "Read b", ok: nil))
+        XCTAssertEqual(session.background.item("bg")?.state, .running)
+        XCTAssertNil(session.background.item("bg")?.endedAt)
+    }
+
+    func testAForegroundAgentStillFinishesWithItsToolCall() {
+        session.handleBackground(.toolStarted(id: "fg", summary: "Research"))
+        session.handleBackground(.subagentTool(parent: "fg", id: "c1", summary: "Read a", ok: true))
+        session.handleBackground(.toolFinished(id: "fg", ok: true))
+        session.handleBackground(.asyncTask(AsyncTaskUpdate(phase: .spawned, id: "autonomous-turn-3", taskType: "turn", description: "x")))
+        XCTAssertEqual(session.background.item("fg")?.state, .done)
+        XCTAssertEqual(session.background.items.count, 1)
+    }
+
+    func testThePopoverOpensAboveThePill() {
+        XCTAssertEqual(BackgroundCapsuleButton.arrowEdge, .bottom)
+    }
+
     func testAsyncTaskUpdateReadsTheWireShape() {
         let update: [String: Any] = ["sessionUpdate": "async_task_spawned", "asyncTaskId": "bx1", "taskType": "monitor", "description": "Watch", "canStop": true,
                                      "outputFilePath": "/tmp/x.out"]

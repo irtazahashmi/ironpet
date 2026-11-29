@@ -8,6 +8,10 @@ struct BackgroundCapsuleButton: View {
     @ObservedObject var session: ChatViewModel
     @State private var open = false
 
+    /// The pill sits above the message field, so the popover opens above it and its arrow points down at the pill. With `.top` the
+    /// popover wants the room below the pill, which the message field and the window edge do not have.
+    static let arrowEdge: Edge = .bottom
+
     var body: some View {
         Button { open.toggle() } label: {
             HStack(spacing: 6) {
@@ -26,7 +30,7 @@ struct BackgroundCapsuleButton: View {
         .pointerCursor()
         .accessibilityLabel("Background work, \(label)")
         .accessibilityIdentifier("background-capsule")
-        .popover(isPresented: $open, arrowEdge: .top) {
+        .popover(isPresented: $open, arrowEdge: Self.arrowEdge) {
             BackgroundPopover(session: session)
         }
         .onChange(of: open) { _, isOpen in if isOpen { session.openBackground() } else { session.closeBackground() } }
