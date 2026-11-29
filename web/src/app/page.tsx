@@ -7,80 +7,128 @@ import { latestRelease } from "@/lib/release";
 import { site } from "@/lib/site";
 
 const privacy = [
-  { label: "Your notes and conversations", value: "On your device" },
+  { label: "Your notes, chats and inbox", value: "On your device" },
   { label: "ironpet servers", value: "None" },
   { label: "Extra accounts to create", value: "None" },
-  { label: "Anything that phones home", value: "Off until you turn it on" },
+  { label: "Optional network features", value: "Off until you turn them on" },
   { label: "Analytics", value: "None" },
 ];
 
 const windowClip = { width: 1752, height: 1312 };
 
-/** Core product pillars: what ironpet stands for, not a feature catalog. */
-const pillars: { title: string; problem: string; body: string; clip: Clip }[] = [
+const pillars: {
+  title: string;
+  problem: string;
+  body: string;
+  clip: Clip;
+  links: { href: string; label: string }[];
+}[] = [
   {
     title: "Looks after what needs you",
     problem:
-      "Promises from the meeting. An agent waiting on you. Another tool with the open thread. You are the one carrying it all.",
-    body: "Your pet catches you up when you come back, keeps follow-ups in one place, and tells you when something, or someone, is waiting.",
+      "Promises from a meeting. An email waiting on a reply. Another tab with an open thread. You are the one carrying it all.",
+    body: "Record a call to get a summary with your action items, let watchers flag messages that need a reply, and review everything in one Inbox. Step away from your desk and your pet sums up what arrived while you were gone.",
     clip: {
-      name: "welcome",
-      width: 1054,
-      height: 684,
-      label: "The pet sums up what needs you when you come back",
+      name: "inbox",
+      ...windowClip,
+      label: "Meeting action items and an email from the Gmail watcher arrive in the Inbox, and one is marked done",
     },
+    links: [
+      { href: "/docs/inbox/", label: "Inbox" },
+      { href: "/docs/meetings/", label: "Meetings" },
+    ],
   },
   {
     title: "Remembers the people and the context",
     problem:
-      "The next meeting starts in ten minutes. Or you need the person you spoke to six months ago about that cool project.",
-    body: "Ask who you're seeing and what you still owe them. Your pet kept who they are, what you worked on, and what you decided.",
+      "The next meeting starts in ten minutes. Or you need the person you spoke to six months ago about that project.",
+    body: "Your pet learns automatically from your chats and meeting summaries, keeping editable pages for every person, project and topic on your device. Before a call, just ask who you're seeing and what you still owe them.",
     clip: {
       name: "memory",
       ...windowClip,
-      label: "A page about a person from an earlier conversation, linked to their project",
+      label: "A Memory page about a person from an earlier conversation, linked to their project",
     },
+    links: [{ href: "/docs/memory/", label: "Memory" }],
   },
   {
     title: "Keeps the boring work running",
-    problem: "The same weekly check. Watching whether something changed. Wondering how close you are to the quarter.",
-    body: "Say it once. Your pet keeps doing it, only taps you when something needs you, and can keep a small board of where things stand.",
+    problem:
+      "The same weekly check. Watching whether something changed. Taking a break before four hours vanish.",
+    body: "Tell your pet once in plain language: check a page every Monday, watch for an update, or remind you to drink water while you work. It runs in the background, taps you only when something changes, and can build a small live board in the sidebar.",
     clip: {
-      name: "alerts",
-      ...windowClip,
-      label: "Something the pet was watching changes, and it tells you",
+      name: "pet",
+      width: 1054,
+      height: 746,
+      label: "The pet runs a reminder and drinks water beside a bubble with Done and Snooze buttons",
     },
+    links: [
+      { href: "/docs/automations/", label: "Automations" },
+      { href: "/docs/dashboards/", label: "Dashboards" },
+    ],
   },
 ];
 
+const howItWorks = [
+  {
+    title: "Click, type, talk or point",
+    body: "Your pet floats above your windows. Click it (or press ⌥⌘G) to chat, dictate with your voice, or ask about what's on your screen.",
+    href: "/docs/using-ironpet/",
+  },
+  {
+    title: "Takes meeting notes locally",
+    body: "Opt-in transcripts and summaries with speaker recognition on your Mac, turning your commitments straight into Inbox items.",
+    href: "/docs/meetings/",
+  },
+  {
+    title: "Comes with you",
+    body: "Pair the iPhone app over your Wi-Fi or Tailscale, or connect a Telegram bot to check your Inbox and chat away from your desk.",
+    href: "/docs/iphone/",
+  },
+  {
+    title: "Uses the AI tool you already have",
+    body: "Connects to Claude Code, Cursor, Codex or Gemini CLI through your existing sign-in, with no ironpet subscription or extra keys.",
+    href: "/docs/getting-started/",
+  },
+];
+
+const homeFaqQuestions = new Set([
+  "What is ironpet?",
+  "Is it only for coding agents?",
+  "Does it need API keys, and what does it cost?",
+  "Does it work on iPhone?",
+  "Can I change the pet?",
+]);
+
 export default async function Home() {
   const release = await latestRelease();
-  const faq = getFaq().slice(0, 5);
+  const allFaq = getFaq();
+  const faq = allFaq.filter((item) => homeFaqQuestions.has(item.q));
 
   return (
     <>
       <section className="hero">
         <div className="hero-glow" aria-hidden="true" />
         <div className="hero-copy">
-          <p className="eyebrow">your coding agent, looking after the rest</p>
-          <h1>Make your coding agent a personal assistant.</h1>
+          <p className="eyebrow">a personal assistant that lives on your device</p>
+          <h1>A little assistant that looks after the rest.</h1>
           <p className="lede">
-            One that proactively looks after the stuff you need to do: follow-ups, people, agents, and the work that
-            keeps slipping, so you stop hunting for it.
+            ironpet puts a pet beside your windows that catches what you promised in meetings, remembers the people and
+            context behind your work, and runs the checks you keep forgetting. Powered by the AI assistant you already
+            use, with no extra account.
           </p>
-          <DownloadButtons release={release} />
+          <DownloadButtons release={release} secondary={{ href: "/docs/", label: "Read the docs" }} />
           <p className="hero-bridge">
             <Link className="text-link" href="/developers/">
-              Building with agents? →
+              Running coding agents like Cursor or Claude Code? See the developer page →
             </Link>
           </p>
         </div>
-        <GhostDemo />
+        <GhostDemo mode="assistant" />
       </section>
 
       <section className="section" aria-labelledby="pillars-title">
         <h2 id="pillars-title" className="section-title">
-          How it looks after you
+          What it takes off your plate
         </h2>
         <div className="features">
           {pillars.map((pillar) => (
@@ -89,11 +137,27 @@ export default async function Home() {
                 <h3>{pillar.title}</h3>
                 <p className="pillar-problem">{pillar.problem}</p>
                 <p>{pillar.body}</p>
+                <div className="feature-links">
+                  {pillar.links.map((link) => (
+                    <Link key={link.href} className="text-link" href={link.href}>
+                      {link.label} →
+                    </Link>
+                  ))}
+                </div>
               </div>
               <figure className="feature-shot is-clip">
                 <FeatureVideo clip={pillar.clip} />
               </figure>
             </article>
+          ))}
+        </div>
+
+        <div className="more how-grid">
+          {howItWorks.map((item) => (
+            <Link key={item.title} href={item.href} className="more-item">
+              <h3>{item.title}</h3>
+              <p>{item.body}</p>
+            </Link>
           ))}
         </div>
       </section>
@@ -102,8 +166,9 @@ export default async function Home() {
         <div className="privacy-copy">
           <h2 id="privacy-title">Stays with you</h2>
           <p>
-            Your assistant lives on your device and keeps what it knows there. It uses the sign-in your agents already
-            have. Anything that would leave your device stays off until you turn it on.
+            Your assistant runs on your device and keeps its notes, memory and inbox there. Chat uses the sign-in your
+            existing AI tool already has (such as Claude Code, Cursor, Codex or Gemini CLI), and optional features like
+            voice, meetings, Telegram and iPhone sync stay off until you turn them on.
           </p>
           <a className="text-link" href={site.security}>
             Read everything ironpet touches →
@@ -154,7 +219,7 @@ export default async function Home() {
 
       <section className="section cta" aria-labelledby="cta-title">
         <h2 id="cta-title">Put it beside you.</h2>
-        <DownloadButtons release={release} centered />
+        <DownloadButtons release={release} centered secondary={{ href: "/docs/", label: "Read the docs" }} />
       </section>
     </>
   );

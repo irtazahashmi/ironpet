@@ -1,10 +1,11 @@
 export const site = {
   name: "ironpet",
   url: "https://ironpet.ai",
-  tagline: "Make your coding agent a personal assistant that looks after the rest.",
+  tagline: "A personal assistant that lives on your device and looks after the rest.",
   repo: "https://github.com/irtazahashmi/ironpet",
   releases: "https://github.com/irtazahashmi/ironpet/releases",
   security: "https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md",
+  spec: "https://github.com/irtazahashmi/ironpet/blob/main/SPEC.md",
   license: "https://github.com/irtazahashmi/ironpet/blob/main/LICENSE",
   brew: "brew install --cask irtazahashmi/ironpet/ironpet",
 };

@@ -2,7 +2,21 @@ import Link from "next/link";
 import type { Release } from "@/lib/release";
 import { site } from "@/lib/site";
 
-export function DownloadButtons({ release, centered = false }: { release: Release; centered?: boolean }) {
+type SecondaryCta = { href: string; label: string; external?: boolean };
+
+const defaultSecondary: SecondaryCta = { href: site.repo, label: "View on GitHub", external: true };
+
+export function DownloadButtons({
+  release,
+  centered = false,
+  secondary = defaultSecondary,
+  showBrew = false,
+}: {
+  release: Release;
+  centered?: boolean;
+  secondary?: SecondaryCta;
+  showBrew?: boolean;
+}) {
   return (
     <div className={`download${centered ? " is-centered" : ""}`}>
       <div className="download-buttons">
@@ -12,10 +26,21 @@ export function DownloadButtons({ release, centered = false }: { release: Releas
           </svg>
           Download for Mac
         </a>
-        <a className="button" href={site.repo}>
-          View on GitHub
-        </a>
+        {secondary.external ? (
+          <a className="button" href={secondary.href}>
+            {secondary.label}
+          </a>
+        ) : (
+          <Link className="button" href={secondary.href}>
+            {secondary.label}
+          </Link>
+        )}
       </div>
+      {showBrew && (
+        <p className="brew-line">
+          <span>or</span> <code>{site.brew}</code>
+        </p>
+      )}
       <p className="download-note">
         macOS 14 or later · Apple silicon · Free and open source.{" "}
         <Link href="/download/">Homebrew and Intel Macs</Link>
