@@ -8,9 +8,9 @@ struct BackgroundCapsuleButton: View {
     @ObservedObject var session: ChatViewModel
     @State private var open = false
 
-    /// The pill sits above the message field, so the popover opens above it and its arrow points down at the pill. With `.top` the
-    /// popover wants the room below the pill, which the message field and the window edge do not have.
-    static let arrowEdge: Edge = .bottom
+    /// `arrowEdge` names the edge of the pill that carries the arrow. `.top` puts the arrow on the pill's top edge, so the popover opens
+    /// above the pill with its arrow pointing down. `.bottom` opens it below, over the message field and past the window edge.
+    static let arrowEdge: Edge = .top
 
     var body: some View {
         Button { open.toggle() } label: {
