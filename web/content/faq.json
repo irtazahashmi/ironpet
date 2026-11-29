@@ -17,7 +17,7 @@
   },
   {
     "q": "Is my data private?",
-    "a": "ironpet keeps its data in ~/.ironpet on your Mac, and its local server listens only on 127.0.0.1 with a token. Your chat messages go to the agent you picked and its model provider, just as if you used the agent directly. Features that would send data elsewhere, such as voice, Telegram and the iPhone connection, are off by default."
+    "a": "ironpet keeps its data locally in ~/.ironpet, and its local server listens only on 127.0.0.1 with a token. Your chat messages go to the agent you picked and its model provider, just as if you used the agent directly. Features that would send data elsewhere, such as voice, Telegram and the iPhone connection, are off by default."
   },
   {
     "q": "Does ironpet send anything over the network?",

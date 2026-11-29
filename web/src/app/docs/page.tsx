@@ -13,7 +13,7 @@ export default function DocsIndex() {
     <div className="page">
       <header className="page-head">
         <h1>Docs</h1>
-        <p>Everything your pet can do, and how to set it up. New here? Start with Getting started.</p>
+        <p>Everything your assistant can do, and how to set it up. New here? Start with Getting started.</p>
       </header>
       <div className="docs-index">
         {docSections.map((section) => {
