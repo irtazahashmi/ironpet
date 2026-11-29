@@ -1,1 +1,1 @@
-ironpet: a little assistant that lives on your device
+ironpet: your coding agent, looking after the rest
