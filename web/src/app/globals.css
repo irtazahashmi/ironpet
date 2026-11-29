@@ -386,30 +386,10 @@ kbd {
   margin-top: -8px;
 }
 
-.trouble-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 8px;
+.pillar-problem {
   color: var(--ink);
-  font-size: clamp(17px, 1.6vw, 19px);
-}
-
-.trouble-list li {
-  padding-left: 1.1em;
-  position: relative;
-}
-
-.trouble-list li::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0.65em;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
+  font-size: clamp(17px, 1.5vw, 19px);
+  line-height: 1.45;
 }
 
 /* Demo desktop */

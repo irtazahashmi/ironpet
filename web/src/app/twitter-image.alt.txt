@@ -1,1 +1,1 @@
-ironpet: your coding agent, looking after the rest
+ironpet: make your coding agent a personal assistant
