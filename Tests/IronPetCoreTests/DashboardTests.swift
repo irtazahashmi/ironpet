@@ -498,7 +498,7 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(store.undecided("work"), ["prompt"], "the prompt capability the dashboard declared is still undecided")
     }
 
-    func testAllowingARefusedHostDeclaresItOnce() throws {
+    func testAllowingARefusedHostDeclaresItOnce() async throws {
         let store = makeStore()
         try store.create(id: "feed", manifest: DashboardManifest(title: "Feed"), script: countScript)
         let need = DashboardClickError.Need(kind: .network, value: "api.example.com")
