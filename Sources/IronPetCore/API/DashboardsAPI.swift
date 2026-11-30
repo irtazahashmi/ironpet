@@ -283,6 +283,9 @@ package final class DashboardsAPI {
 
     package func deny(_ id: String) throws { try store.deny(id) }
 
+    /// The user approved the one command or host a click was refused for, from the banner. Other undecided capabilities stay undecided.
+    package func allow(_ id: String, _ need: DashboardClickError.Need) throws { try store.allow(id, need) }
+
     /// Merges `data` into the storage of a dashboard. An automation or an agent posts through this. A dashboard that does not exist
     /// refuses the post, which is how a deleted dashboard's automations stop feeding it.
     @discardableResult

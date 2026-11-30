@@ -56,7 +56,7 @@ A script can reach nothing outside its sandbox except through `ironpet.*`, and e
 
 - When a dashboard is added, ironpet asks you to approve what it declares.
 - When an edit adds a capability, ironpet asks again and marks the new ones. **Deny** keeps what you approved before.
-- Until you approve, the call throws and the dashboard shows the error instead of the data.
+- Until you approve, the call throws. A failed click shows one line at the top of the dashboard, with Dismiss and a Details disclosure for the stack. When the click was refused for a command or host, the line names it and has an **Approve** button that approves only that command or host. The banner clears on the next successful click.
 
 ## Feeding a dashboard from an automation
 
