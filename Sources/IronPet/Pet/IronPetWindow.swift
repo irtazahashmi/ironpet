@@ -190,6 +190,8 @@ final class IronPetWindowModel: ObservableObject {
         return layout.orderedDashboards(list.map(\.id)).compactMap { byID[$0] }
     }
 
+    func forgetDashboards(_ removed: Set<String>) { layout.forgetDashboards(removed) }
+
     func moveDashboards(from offsets: IndexSet, to destination: Int, in ids: [String]) {
         layout.moveDashboards(from: offsets, to: destination, in: ids)
     }
@@ -410,7 +412,9 @@ struct IronPetWindowView: View {
         // The pages the user followed in Memory are forgotten when they leave the section.
         .onChange(of: model.section) { _, section in if section != .memory { memoryModel.showList() } }
         // A dashboard deleted while it is open leaves the user on the Chat page, not on an empty one.
-        .onChange(of: dashboards.list().map(\.id)) { _, ids in
+        .onChange(of: dashboards.list().map(\.id)) { old, ids in
+            // A deleted dashboard, from here, the page menu or an MCP call, leaves the saved order.
+            model.forgetDashboards(Set(old).subtracting(ids))
             if model.section == .dashboard, let open = model.dashboardID, !ids.contains(open) { model.section = .chat }
         }
         .confirmationDialog("Delete \(deleting?.title ?? "dashboard")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),

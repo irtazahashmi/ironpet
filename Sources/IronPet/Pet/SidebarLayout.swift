@@ -43,6 +43,11 @@ struct SidebarLayout: Equatable {
         return saved + ids.filter { seen.insert($0).inserted }
     }
 
+    /// Drops ids of deleted dashboards from the saved order, so they leave the saved key and a later dashboard cannot inherit their place.
+    mutating func forgetDashboards(_ removed: Set<String>) {
+        dashboardOrder.removeAll { removed.contains($0) }
+    }
+
     /// Moves a dashboard with the offsets and destination of SwiftUI's `onMove`, among `ids` as the sidebar lists them.
     mutating func moveDashboards(from offsets: IndexSet, to destination: Int, in ids: [String]) {
         var rows = orderedDashboards(ids)

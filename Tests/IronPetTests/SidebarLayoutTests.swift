@@ -159,3 +159,20 @@ final class DashboardOrderTests: XCTestCase {
         XCTAssertEqual(SidebarLayout(defaults: store).orderedDashboards(["x", "y"]), ["x", "y"])
     }
 }
+
+@MainActor
+final class DashboardOrderPruneTests: XCTestCase {
+    // S4
+    func testADeletedDashboardLeavesTheSavedOrderAndStaysGoneAfterARestart() {
+        let name = "ironpet-dashboard-prune-\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: name)!
+        store.removePersistentDomain(forName: name)
+        let model = IronPetWindowModel(defaults: store)
+        model.moveDashboard("c", before: "a", in: ["a", "b", "c"])
+        model.forgetDashboards(["b"])
+        XCTAssertEqual(model.layout.dashboardOrder, ["c", "a"])
+        XCTAssertEqual(IronPetWindowModel(defaults: store).layout.dashboardOrder, ["c", "a"])
+        // A new dashboard that reuses the id goes last, not into the old place.
+        XCTAssertEqual(model.layout.orderedDashboards(["a", "c", "b"]), ["c", "a", "b"])
+    }
+}
