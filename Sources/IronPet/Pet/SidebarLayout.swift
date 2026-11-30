@@ -7,26 +7,57 @@ import Foundation
 struct SidebarLayout: Equatable {
     static let orderKey = "ironpetSidebarOrder"
     static let hiddenKey = "ironpetSidebarHidden"
+    static let dashboardOrderKey = "ironpetSidebarDashboardOrder"
 
     /// The only section that cannot be hidden.
     static let pinned: IronPetSection = .chat
 
     private(set) var order: [String]
     private(set) var hidden: Set<String>
+    /// Dashboard ids in the user's order. Ids of deleted dashboards are ignored when reading and dropped on the next move.
+    private(set) var dashboardOrder: [String]
 
-    init(order: [String] = [], hidden: Set<String> = []) {
+    init(order: [String] = [], hidden: Set<String> = [], dashboardOrder: [String] = []) {
         self.order = order
+        self.dashboardOrder = dashboardOrder
         self.hidden = hidden.subtracting([Self.pinned.rawValue])
     }
 
     init(defaults: UserDefaults) {
         self.init(order: defaults.stringArray(forKey: Self.orderKey) ?? [],
-                  hidden: Set(defaults.stringArray(forKey: Self.hiddenKey) ?? []))
+                  hidden: Set(defaults.stringArray(forKey: Self.hiddenKey) ?? []),
+                  dashboardOrder: defaults.stringArray(forKey: Self.dashboardOrderKey) ?? [])
     }
 
     func save(to defaults: UserDefaults) {
         defaults.set(order, forKey: Self.orderKey)
         defaults.set(hidden.sorted(), forKey: Self.hiddenKey)
+        defaults.set(dashboardOrder, forKey: Self.dashboardOrderKey)
+    }
+
+    /// The dashboard ids in the saved order. Ids the order does not mention, such as a new dashboard, follow in the given order.
+    func orderedDashboards(_ ids: [String]) -> [String] {
+        let present = Set(ids)
+        var seen = Set<String>()
+        let saved = dashboardOrder.filter { present.contains($0) && seen.insert($0).inserted }
+        return saved + ids.filter { seen.insert($0).inserted }
+    }
+
+    /// Moves a dashboard with the offsets and destination of SwiftUI's `onMove`, among `ids` as the sidebar lists them.
+    mutating func moveDashboards(from offsets: IndexSet, to destination: Int, in ids: [String]) {
+        var rows = orderedDashboards(ids)
+        rows.move(fromOffsets: offsets, toOffset: destination)
+        dashboardOrder = rows
+    }
+
+    /// Moves a dashboard to the row of `target`, or to the end when `target` is nil.
+    mutating func moveDashboard(_ id: String, before target: String?, in ids: [String]) {
+        var rows = orderedDashboards(ids)
+        guard let from = rows.firstIndex(of: id) else { return }
+        rows.remove(at: from)
+        let to = target.flatMap { rows.firstIndex(of: $0) } ?? rows.count
+        rows.insert(id, at: to)
+        dashboardOrder = rows
     }
 
     /// Every known section in the saved order, then the ones the saved order does not mention, in their default order.
