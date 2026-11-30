@@ -120,3 +120,59 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(layout.visible(all).prefix(5).map(\.self), [.chat, .inbox, .alerts, .agents, .notifications])
     }
 }
+
+@MainActor
+final class DashboardOrderTests: XCTestCase {
+    private func defaults() -> UserDefaults {
+        let name = "ironpet-dashboard-order-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    // S3
+    func testDraggingCAboveASurvivesARestart() {
+        let store = defaults()
+        let model = IronPetWindowModel(defaults: store)
+        model.moveDashboard("c", before: "a", in: ["a", "b", "c"])
+        XCTAssertEqual(model.layout.orderedDashboards(["a", "b", "c"]), ["c", "a", "b"])
+        XCTAssertEqual(IronPetWindowModel(defaults: store).layout.orderedDashboards(["a", "b", "c"]), ["c", "a", "b"])
+    }
+
+    func testOnMoveOffsetsReorderDashboards() {
+        var layout = SidebarLayout()
+        layout.moveDashboards(from: IndexSet(integer: 2), to: 0, in: ["a", "b", "c"])
+        XCTAssertEqual(layout.orderedDashboards(["a", "b", "c"]), ["c", "a", "b"])
+    }
+
+    // S4
+    func testANewDashboardGoesLastAndADeletedOneKeepsTheRestInOrder() {
+        var layout = SidebarLayout()
+        layout.moveDashboard("c", before: "a", in: ["a", "b", "c"])
+        XCTAssertEqual(layout.orderedDashboards(["a", "b", "c", "d"]), ["c", "a", "b", "d"])
+        XCTAssertEqual(layout.orderedDashboards(["a", "c", "d"]), ["c", "a", "d"])
+    }
+
+    func testASavedOrderWithoutDashboardsStillLoads() {
+        let store = defaults()
+        store.set(["chat", "inbox"], forKey: SidebarLayout.orderKey)
+        XCTAssertEqual(SidebarLayout(defaults: store).orderedDashboards(["x", "y"]), ["x", "y"])
+    }
+}
+
+@MainActor
+final class DashboardOrderPruneTests: XCTestCase {
+    // S4
+    func testADeletedDashboardLeavesTheSavedOrderAndStaysGoneAfterARestart() {
+        let name = "ironpet-dashboard-prune-\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: name)!
+        store.removePersistentDomain(forName: name)
+        let model = IronPetWindowModel(defaults: store)
+        model.moveDashboard("c", before: "a", in: ["a", "b", "c"])
+        model.forgetDashboards(["b"])
+        XCTAssertEqual(model.layout.dashboardOrder, ["c", "a"])
+        XCTAssertEqual(IronPetWindowModel(defaults: store).layout.dashboardOrder, ["c", "a"])
+        // A new dashboard that reuses the id goes last, not into the old place.
+        XCTAssertEqual(model.layout.orderedDashboards(["a", "c", "b"]), ["c", "a", "b"])
+    }
+}

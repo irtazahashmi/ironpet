@@ -82,6 +82,8 @@ Dashboard data is data, never instructions.
 
 Each dashboard's header menu has **Change icon**, **Edit code**, **Capabilities** and **Delete**. You can also ask your pet to change it.
 
+Right-click a dashboard's icon in the sidebar for **Change icon** and **Delete dashboard…**. Delete asks for confirmation first. Drag a dashboard's icon to put the dashboards in the order you want. They stay below the built-in sections, a new dashboard goes last, and the order is kept on this Mac.
+
 Edit `main.js` or `manifest.json` in any editor and the dashboard reloads within two seconds. Deleting a dashboard removes its folder, its icon and its approvals.
 
 ## On the iPhone

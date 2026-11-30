@@ -184,6 +184,22 @@ final class IronPetWindowModel: ObservableObject {
         layout.move(section, before: target, in: available)
     }
 
+    /// The dashboards in the user's saved order. A new one goes last.
+    func orderedDashboards(_ list: [RemoteDashboard]) -> [RemoteDashboard] {
+        let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return layout.orderedDashboards(list.map(\.id)).compactMap { byID[$0] }
+    }
+
+    func forgetDashboards(_ removed: Set<String>) { layout.forgetDashboards(removed) }
+
+    func moveDashboards(from offsets: IndexSet, to destination: Int, in ids: [String]) {
+        layout.moveDashboards(from: offsets, to: destination, in: ids)
+    }
+
+    func moveDashboard(_ id: String, before target: String?, in ids: [String]) {
+        layout.moveDashboard(id, before: target, in: ids)
+    }
+
     /// Shows a user-defined dashboard.
     func open(dashboard id: String) {
         dashboardID = id
@@ -256,6 +272,28 @@ private struct RailDrop: DropDelegate {
         // Dragging down puts it after the target, dragging up before it.
         let before = from < to ? rows.indices.contains(to + 1) ? rows[to + 1] : nil : target
         model.moveRow(dragged, before: before, in: available)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool {
+        dragged = nil
+        return true
+    }
+}
+
+/// Reorders dashboard icons in the rail while one is dragged over another.
+private struct DashboardRailDrop: DropDelegate {
+    let target: String
+    let model: IronPetWindowModel
+    let ids: [String]
+    @Binding var dragged: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged, dragged != target else { return }
+        let rows = model.layout.orderedDashboards(ids)
+        guard let from = rows.firstIndex(of: dragged), let to = rows.firstIndex(of: target) else { return }
+        let before = from < to ? rows.indices.contains(to + 1) ? rows[to + 1] : nil : target
+        model.moveDashboard(dragged, before: before, in: ids)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
@@ -374,14 +412,22 @@ struct IronPetWindowView: View {
         // The pages the user followed in Memory are forgotten when they leave the section.
         .onChange(of: model.section) { _, section in if section != .memory { memoryModel.showList() } }
         // A dashboard deleted while it is open leaves the user on the Chat page, not on an empty one.
-        .onChange(of: dashboards.list().map(\.id)) { _, ids in
+        .onChange(of: dashboards.list().map(\.id)) { old, ids in
+            // A deleted dashboard, from here, the page menu or an MCP call, leaves the saved order.
+            model.forgetDashboards(Set(old).subtracting(ids))
             if model.section == .dashboard, let open = model.dashboardID, !ids.contains(open) { model.section = .chat }
+        }
+        .confirmationDialog("Delete \(deleting?.title ?? "dashboard")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            presenting: deleting) { row in
+            Button("Delete dashboard", role: .destructive) { if let id = row.dashboardID { try? dashboards.delete(id) } }
+        } message: { _ in
+            Text("Its icon and its saved data are removed. Automations that post to it stop working.")
         }
     }
 
     /// Every sidebar row in order: the built-in sections, then the dashboards.
     private var rows: [SidebarRow] {
-        SidebarRow.rows(sections: shown, dashboards: dashboards.list(), count: count)
+        SidebarRow.rows(sections: shown, dashboards: model.orderedDashboards(dashboards.list()), count: count)
     }
 
     private func select(_ row: SidebarRow) {
@@ -440,6 +486,7 @@ struct IronPetWindowView: View {
             ForEach(rows.filter { $0.dashboardID == nil }) { row($0) }
                 .onMove { model.moveRows(from: $0, to: $1, in: available) }
             ForEach(rows.filter { $0.dashboardID != nil }) { row($0) }
+                .onMove { model.moveDashboards(from: $0, to: $1, in: dashboards.list().map(\.id)) }
         }
         .contextMenu { sectionMenu }
         .listStyle(.sidebar)
@@ -491,7 +538,8 @@ struct IronPetWindowView: View {
                     .accessibilityAddTraits(.isButton)
                     .blocksWindowDrag()
                     .contextMenu { dashboardMenu(row) }
-                    .railReorder(row, model: model, available: available, dragged: $draggedRail)
+                    .railReorder(row, model: model, available: available, dragged: $draggedRail,
+                                 dashboardIDs: dashboards.list().map(\.id), draggedDashboard: $draggedDashboard)
             }
             Spacer(minLength: 0)
             Button(action: { model.clearRailTip(); actions.onSettings() }) {
@@ -510,6 +558,9 @@ struct IronPetWindowView: View {
     }
 
     @State private var draggedRail: IronPetSection?
+    @State private var draggedDashboard: String?
+    /// The dashboard whose delete the user is asked to confirm, from its sidebar menu.
+    @State private var deleting: SidebarRow?
 
     @ViewBuilder private func railBadge(_ count: Int) -> some View {
         if count > 0 {
@@ -540,6 +591,7 @@ struct IronPetWindowView: View {
     @ViewBuilder private func dashboardMenu(_ row: SidebarRow) -> some View {
         if let id = row.dashboardID {
             Button("Change icon…") { model.clearRailTip(); model.open(dashboard: id); model.pickingIconFor = id }
+            Button("Delete dashboard…", role: .destructive) { model.clearRailTip(); deleting = row }
         }
     }
 
@@ -812,16 +864,23 @@ struct SidebarResizeHandle: NSViewRepresentable {
 }
 
 private extension View {
-    /// Dragging reorders the built-in rows. A dashboard's icon does not move.
-    @ViewBuilder func railReorder(_ row: SidebarRow, model: IronPetWindowModel, available: [IronPetSection], dragged: Binding<IronPetSection?>) -> some View {
-        if row.dashboardID == nil {
+    /// Dragging reorders the built-in rows among themselves and the dashboards among themselves. The two never mix.
+    @ViewBuilder func railReorder(_ row: SidebarRow, model: IronPetWindowModel, available: [IronPetSection], dragged: Binding<IronPetSection?>,
+                                  dashboardIDs: [String], draggedDashboard: Binding<String?>) -> some View {
+        if let id = row.dashboardID {
             onDrag {
+                dragged.wrappedValue = nil
+                draggedDashboard.wrappedValue = id
+                return NSItemProvider(object: row.id as NSString)
+            }
+            .onDrop(of: [.text], delegate: DashboardRailDrop(target: id, model: model, ids: dashboardIDs, dragged: draggedDashboard))
+        } else {
+            onDrag {
+                draggedDashboard.wrappedValue = nil
                 dragged.wrappedValue = row.section
                 return NSItemProvider(object: row.section.rawValue as NSString)
             }
             .onDrop(of: [.text], delegate: RailDrop(target: row.section, model: model, available: available, dragged: dragged))
-        } else {
-            self
         }
     }
 }
