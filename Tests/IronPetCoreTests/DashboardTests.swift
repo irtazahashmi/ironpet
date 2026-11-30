@@ -453,6 +453,71 @@ final class DashboardTests: XCTestCase {
         XCTAssertThrowsError(try rig.api.dashboards.post(id: "feed", patch: ["count": 5]))
         XCTAssertTrue(rig.api.dashboards.list().isEmpty)
     }
+
+    // MARK: Click error banner
+
+    func testClickErrorSplitsTheMessageFromTheStack() {
+        let error = DashboardClickError(message: "Error: boom\n    at run (prelude.js:17:33)\n    at click (prelude.js:30:5)")
+        XCTAssertEqual(error.summary, "boom")
+        XCTAssertEqual(error.stack, "at run (prelude.js:17:33)\nat click (prelude.js:30:5)")
+        XCTAssertNil(error.need)
+        XCTAssertNil(DashboardClickError(message: "plain failure").stack)
+    }
+
+    func testClickErrorNamesTheRefusedCommandAndHost() {
+        let run = DashboardClickError(message: "Error: the dashboard may not run \"/usr/bin/open fabrik://item_m2jbvha2\": it is not an approved command\n    at __host (prelude.js:4:29)")
+        XCTAssertEqual(run.need, .init(kind: .run, value: "/usr/bin/open fabrik://item_m2jbvha2"))
+        XCTAssertEqual(run.need?.token, "run:/usr/bin/open fabrik://item_m2jbvha2")
+        XCTAssertEqual(run.stack, "at __host (prelude.js:4:29)")
+        let host = DashboardClickError(message: "the dashboard may not reach API.Example.com: it is not an approved host")
+        XCTAssertEqual(host.need, .init(kind: .network, value: "api.example.com"))
+        XCTAssertNil(DashboardClickError(message: "the dashboard may not reach bad host!: it is not an approved host").need)
+        XCTAssertNil(DashboardClickError(message: "the dashboard may not read inbox: it is not approved").need)
+    }
+
+    // S2: Approve adds only the refused command, and the same click then runs.
+    func testAllowingARefusedCommandApprovesOnlyThatCommand() async throws {
+        let ran = Counter()
+        let api = makeAPI(host: DashboardRuntime.Host(run: { _, _, _ in ran.value += 1; return CommandResult(code: 0, stdout: "") }))
+        let script = "export default { view() { return Column([Button({ label: 'Go', onClick: () => ironpet.run('/usr/bin/open', ['fabrik://x']) })]); } };"
+        try api.create(CreateDashboardRequest(title: "Work", capabilities: .init(prompt: true), script: script))
+        let view = try await api.view("work")
+        let action = try XCTUnwrap(view.root?.children?.first?.action)
+        let refused = try await api.click(DashboardClickRequest(id: "work", handler: action))
+        let error = DashboardClickError(message: try XCTUnwrap(refused.error))
+        let need = try XCTUnwrap(error.need)
+        XCTAssertEqual(need.value, "/usr/bin/open fabrik://x")
+        XCTAssertEqual(ran.value, 0)
+        try api.allow("work", need)
+        XCTAssertEqual(api.list().first?.capabilities.first { $0.kind == "run" }?.isNew, false)
+        let again = try await api.click(DashboardClickRequest(id: "work", handler: action))
+        XCTAssertNil(again.error)
+        XCTAssertEqual(ran.value, 1)
+        let store = makeStore()
+        XCTAssertEqual(store.allowed("work"), ["run:/usr/bin/open fabrik://x"])
+        XCTAssertEqual(store.undecided("work"), ["prompt"], "the prompt capability the dashboard declared is still undecided")
+    }
+
+    func testAllowingARefusedHostDeclaresItOnce() throws {
+        let store = makeStore()
+        try store.create(id: "feed", manifest: DashboardManifest(title: "Feed"), script: countScript)
+        let need = DashboardClickError.Need(kind: .network, value: "api.example.com")
+        try store.allow("feed", need)
+        try store.allow("feed", need)
+        XCTAssertEqual(store.dashboard("feed")?.manifest.capabilities.network, ["api.example.com"])
+        XCTAssertEqual(store.allowed("feed"), ["network:api.example.com"])
+    }
+
+    // S4: a script that catches its own error gives no error to show.
+    func testAScriptThatCatchesItsOwnErrorReportsNone() async throws {
+        let api = makeAPI()
+        let script = "export default { view() { return Column([Button({ label: 'Go', onClick: () => { try { ironpet.run('rm', []); } catch (e) { ironpet.setData({ caught: true }); } } })]); } };"
+        try api.create(CreateDashboardRequest(title: "Safe", script: script))
+        let view = try await api.view("safe")
+        let action = try XCTUnwrap(view.root?.children?.first?.action)
+        let result = try await api.click(DashboardClickRequest(id: "safe", handler: action))
+        XCTAssertNil(result.error)
+    }
 }
 
 private final class Counter { var value = 0 }

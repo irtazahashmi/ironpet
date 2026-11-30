@@ -227,6 +227,25 @@ package final class DashboardStore {
         events?.publish(.dashboardsChanged, id: id)
     }
 
+    /// Declares and approves one command line or host that a click was refused for. Everything else the dashboard declares keeps
+    /// its current decision, so this never approves another undecided capability.
+    package func allow(_ id: String, _ need: DashboardClickError.Need) throws {
+        guard let dashboard = dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
+        var manifest = dashboard.manifest
+        switch need.kind {
+        case .run: if !manifest.capabilities.run.contains(need.value) { manifest.capabilities.run.append(need.value) }
+        case .network: if !manifest.capabilities.network.map({ $0.lowercased() }).contains(need.value) { manifest.capabilities.network.append(need.value) }
+        }
+        try update(id, manifest: manifest)
+        var decision = approvals[id] ?? DashboardApproval()
+        decision.approved.insert(need.token)
+        decision.denied.remove(need.token)
+        approvals[id] = decision
+        try writeApprovals()
+        changes.send()
+        events?.publish(.dashboardsChanged, id: id)
+    }
+
     /// Refuses what is undecided. The script keeps what was approved before, and the refused capabilities stay off.
     package func deny(_ id: String) throws {
         guard dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }

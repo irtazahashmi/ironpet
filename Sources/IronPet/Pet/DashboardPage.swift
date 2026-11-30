@@ -18,7 +18,8 @@ struct DashboardPage: View {
     @State private var generation = 0
     @State private var showApproval = false
     @State private var confirmDelete = false
-    @State private var notice: String?
+    @State private var clickError: DashboardClickError?
+    @State private var showStack = false
     @State private var detail: DashboardDetail?
     @State private var asked: Set<String> = []
 
@@ -40,6 +41,7 @@ struct DashboardPage: View {
     private func page(_ dashboard: RemoteDashboard) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let clickError { errorBanner(clickError) }
                 if let error = view?.error {
                     errorCard(error)
                 } else if let root = view?.root {
@@ -47,7 +49,6 @@ struct DashboardPage: View {
                 } else {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40)
                 }
-                if let notice { Text(notice).font(.system(size: 11)).foregroundStyle(.orange) }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -92,6 +93,41 @@ struct DashboardPage: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
     }
 
+    /// A failed click: one line, Dismiss, and a disclosure for the stack. A refused command or host also gets Approve, which adds
+    /// only that command line or host to the dashboard's capabilities. The rest of the view stays below it.
+    private func errorBanner(_ error: DashboardClickError) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text(error.summary).font(.system(size: 12)).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                Spacer(minLength: 8)
+                if let need = error.need {
+                    Button("Approve") { approve(need) }.buttonStyle(.borderedProminent).controlSize(.small)
+                        .help("Allow this \(need.kind == .run ? "command" : "host") for this dashboard: \(need.value)")
+                }
+                Button("Dismiss") { clickError = nil }.controlSize(.small)
+            }
+            if let stack = error.stack {
+                DisclosureGroup("Details", isExpanded: $showStack) {
+                    Text(stack).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.system(size: 11))
+            }
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+    }
+
+    private func approve(_ need: DashboardClickError.Need) {
+        do {
+            try dashboards.allow(id, need)
+            clickError = nil
+        } catch {
+            clickError = DashboardClickError(message: error.localizedDescription)
+        }
+    }
+
     // MARK: Running
 
     private func reload() async {
@@ -109,7 +145,8 @@ struct DashboardPage: View {
     private func click(_ action: String) {
         Task {
             guard let result = try? await dashboards.click(DashboardClickRequest(id: id, handler: action)) else { return }
-            notice = result.error
+            clickError = result.error.map { DashboardClickError(message: $0) }
+            showStack = false
             for effect in result.effects { perform(effect) }
         }
     }
