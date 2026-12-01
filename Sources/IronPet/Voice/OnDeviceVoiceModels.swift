@@ -171,6 +171,9 @@ final class OnDeviceVoiceModels: ObservableObject {
         }
     }
 
+    /// Shows a state without downloading anything. Used by the rendered previews.
+    func setStatesForPreview(_ new: [Kind: State]) { states = new }
+
     /// Waits for running downloads. For tests.
     func waitForDownloads() async {
         for task in tasks.values { await task.value }

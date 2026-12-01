@@ -1101,7 +1101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return [:] }
                 self.api.settings.update { $0.nudges = answers.nudges(over: $0.nudges) }
                 return self.api.memory?.saveAboutYou(answers, previous: previous) ?? [:]
-            }
+            },
+            voiceKey: voiceKey,
+            previewVoice: { [weak self] text in try await self?.api.voice.preview(text) }
         ) { [weak self] in
             self?.onboardingWindow = nil
             self?.finishOnboarding()
