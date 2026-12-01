@@ -47,12 +47,12 @@ final class RemoteVoiceSocketTests: XCTestCase {
         task.cancel(with: .goingAway, reason: nil)
     }
 
-    func testTheMacSendsReplyAudioAsTextThenBinary() async throws {
+    func testTheMacSendsReadAloudAudioAsTextThenBinary() async throws {
         h.api.voice.synthesize = { _ in Data("RIFFwav".utf8) }
         let task = socket(token: token)
-        try await task.send(.string(VoiceClientMessage.ttsEnable(true).json))
-        try await Task.sleep(for: .milliseconds(200))
-        chat.onTurn?(ChatOrigin.ios(device: deviceID), .finished("One reply."))
+        let item = ChatItem(kind: .assistant("One reply."))
+        chat.items = [item]
+        try await task.send(.string(VoiceClientMessage.ttsSpeak(item: item.id.uuidString).json))
         var texts: [String] = []
         var frames: [Data] = []
         while texts.count < 2 || frames.isEmpty {

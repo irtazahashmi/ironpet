@@ -215,6 +215,8 @@ package final class ACPBackend {
 
     /// MCP servers every unrestricted session gets, as ACP `mcpServers` entries. ironpet's own automation tools go here.
     package nonisolated(unsafe) static var defaultMCPServers: () -> [JSON] = { [] }
+    /// Runs before a session's MCP servers are read, so a sign-in that needs renewing is renewed first. The app sets Composio's renewal.
+    package nonisolated(unsafe) static var prepareMCPServers: () async -> Void = {}
 
     /// Names this session to ironpet's own MCP server when it is not the user's chat (`automation:<id>`), so a memory note it saves is
     /// marked as outside text and not filed under the chat that happens to be open.
@@ -527,7 +529,8 @@ package final class ACPBackend {
         let agent = agent, spawner = spawner
         let programs = programs()
         // `launch` runs `node --version`, which must not block the main actor.
-        let launch = try await Task.detached { try Self.launch(for: agent, spawner: spawner, programs: programs) }.value
+        let servers = sessionMCPServers
+        let launch = try await Task.detached { try Self.launch(for: agent, spawner: spawner, programs: programs, servers: servers) }.value
         let transport = ACPProcessTransport(executable: launch.executable, arguments: launch.arguments, environment: launch.environment,
                                             directory: workspace, spawner: spawner)
         let client = ACPClient(transport: transport)
@@ -584,11 +587,21 @@ package final class ACPBackend {
         package let environment: [String: String]
     }
 
+    /// `servers` are the MCP servers the session should have. Only the built-in agent needs them here, because Pi reads its MCP
+    /// servers from a file and ignores the ones an ACP client sends.
     nonisolated package static func launch(for agent: ACPAgent, spawner: ProcessSpawner,
-                                          programs: [String: String] = Config.load().config.chat.agentPrograms) throws -> Launch {
+                                          programs: [String: String] = Config.load().config.chat.agentPrograms,
+                                          servers: [JSON] = [], builtinProvider: BuiltinAgentProvider = BuiltinAgent.provider(),
+                                          keys: BuiltinAgentKeys = BuiltinAgent.keys, builtinRoot: URL? = nil) throws -> Launch {
         var env = LoginShell.environment()
         // Cursor and Claude Code run ironpet's status hooks for chats started here too. The hook script skips this run.
         env["IRONPET_ACP_RUN"] = "1"
+        if agent.builtin {
+            // Not downloaded yet (or its runtime is gone): the chat offers the download.
+            guard agent.executable(programs: programs) != nil else { throw ACPLaunchError.runtimeMissing }
+            let folder = try BuiltinAgent.prepareConfig(provider: builtinProvider, servers: servers, root: builtinRoot)
+            env.merge(try BuiltinAgent.environment(provider: builtinProvider, keys: keys, configDirectory: folder)) { _, new in new }
+        }
         guard let cli = agent.executable(programs: programs) else {
             if let value = ACPAgent.configuredProgram(for: agent.id, programs: programs) { throw ACPLaunchError.programInvalid(value) }
             throw ACPLaunchError.cliMissing(agent.command)
@@ -623,7 +636,7 @@ package final class ACPBackend {
     /// The MCP servers this backend's sessions get: all of ironpet's for the chat, none for a restricted run.
     package var sessionMCPServers: [JSON] {
         guard !restricted else { return [] }
-        let servers = mcpServers ?? Self.defaultMCPServers()
+        let servers = Self.supported(mcpServers ?? Self.defaultMCPServers(), by: capabilities)
         guard let mcpCaller else { return servers }
         return servers.map { server in
             guard server["name"] as? String == "ironpet" else { return server }
@@ -631,6 +644,13 @@ package final class ACPBackend {
             named["env"] = (server["env"] as? [JSON] ?? []) + [["name": MCPEndpoint.callerVariable, "value": mcpCaller]]
             return named
         }
+    }
+    /// Drops the HTTP servers (Composio) when the agent has said it cannot connect to one, since an ACP agent rejects a session
+    /// with an entry it does not support. Before the agent has reported its capabilities nothing is dropped. Stdio servers always stay.
+    package nonisolated static func supported(_ servers: [JSON], by capabilities: JSON) -> [JSON] {
+        guard !capabilities.isEmpty else { return servers }
+        let http = (capabilities["mcpCapabilities"] as? JSON)?["http"] as? Bool ?? false
+        return servers.filter { $0["type"] as? String != "http" || http }
     }
     /// Replaces `defaultMCPServers` for this backend's sessions, such as a background job's narrower set.
     package var mcpServers: [JSON]?
@@ -654,6 +674,7 @@ package final class ACPBackend {
         reportedCost = nil
         costAccounted = nil
         costBaselineMissing = false
+        await Self.prepareMCPServers()
         var params: JSON = ["cwd": turn.workspace.path, "mcpServers": sessionMCPServers]
         if let meta = Self.toolRulesMeta(turn) { params["_meta"] = meta }
         let sessionCapabilities = capabilities["sessionCapabilities"] as? JSON ?? [:]
@@ -877,6 +898,7 @@ package final class ACPBackend {
             let before = call.summary
             call.merge(update)
             tools[id] = call
+            announceConnectLinks(update, call)
             if call.summary != before, !finishedTools.contains(id) { emitTool(call, .toolUpdated(id: id, summary: call.summary)) }
             finishIfDone(update, call)
         case "async_task_spawned", "async_task_progress", "async_task_state_update":
@@ -891,6 +913,15 @@ package final class ACPBackend {
         guard let client, !client.isClosed, let sessionID else { return }
         Task { _ = try? await client.request("_session/async_task/stop", ["sessionId": sessionID, "asyncTaskId": id]) }
     }
+
+    /// Composio answers a call for an app that is not connected with a link to approve it. Show the link in the chat, once.
+    private func announceConnectLinks(_ update: JSON, _ call: ACPToolCall) {
+        guard call.mcp?.server == ComposioApproval.server else { return }
+        for link in ComposioConnectLink.find(inUpdate: update) where announcedLinks.insert(link.url).inserted {
+            emitTranscript(.assistant(link.markdown + "\n\n"))
+        }
+    }
+    private var announcedLinks: Set<URL> = []
 
     private func finishIfDone(_ update: JSON, _ call: ACPToolCall) {
         guard let status = update["status"] as? String, status == "completed" || status == "failed", finishedTools.insert(call.id).inserted else { return }
@@ -958,7 +989,8 @@ package enum ACPProbe {
     /// because the adapter answers for them.
     @MainActor
     package static func installed(spawner: ProcessSpawner) async -> [ACPAgent] {
-        let present = AgentCatalog.present()
+        // The built-in agent is always offered: choosing it downloads it.
+        let present = AgentCatalog.present().filter { !$0.builtin }
         var result: [ACPAgent] = []
         await withTaskGroup(of: (ACPAgent, Bool).self) { group in
             for agent in present {
@@ -967,7 +999,7 @@ package enum ACPProbe {
             }
             for await (agent, ok) in group where ok { result.append(agent) }
         }
-        return AgentCatalog.all.filter { agent in result.contains { $0.id == agent.id } }
+        return AgentCatalog.all.filter { agent in agent.builtin || result.contains { $0.id == agent.id } }
     }
 
     @MainActor

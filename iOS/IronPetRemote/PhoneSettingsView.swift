@@ -29,7 +29,6 @@ struct PhoneSettingsView: View {
                     if let voice { VoiceSettingsSection(voice: voice) }
                     Section("Ghost") {
                         Toggle("Welcome-back summary", isOn: binding(config.welcomeBack.enabled) { ["welcomeBack": ["enabled": $0]] })
-                        Toggle("Read replies aloud", isOn: binding(config.speech.enabled) { ["speech": ["enabled": $0]] })
                     }
                     Section {
                         if config.meetings.enabled {

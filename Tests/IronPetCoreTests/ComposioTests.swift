@@ -1,0 +1,327 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import XCTest
+@testable import IronPetCore
+
+/// What the Composio brief's scenarios S1, S3, S4, S5, S6 and S7 check without a Composio account. The network is a stub.
+@MainActor
+final class ComposioTests: XCTestCase {
+    // Each test gets a fresh instance, so nothing needs resetting in setUp. Linux runs setUp off the main actor.
+    private let secrets = InMemorySecretStore()
+    private lazy var store = ComposioCredentialStore(store: secrets)
+    private let log = RequestLog()
+    private var requests: [URLRequest] { log.items }
+    private var clock = Date(timeIntervalSince1970: 1_000_000)
+
+    /// Answers like Composio's authorization server.
+    private func api(expiresIn: Int = 3600, refreshRotates: Bool = true) -> ComposioAPI {
+        let log = log
+        return ComposioAPI(store: store, transport: { request in
+            log.add(request)
+            let path = request.url?.path ?? ""
+            func reply(_ object: [String: Any], _ status: Int = 200) -> (Data, Int) { ((try? JSONSerialization.data(withJSONObject: object)) ?? Data(), status) }
+            switch path {
+            case "/.well-known/oauth-protected-resource": return reply(["authorization_servers": ["https://auth.composio.dev"]])
+            case "/.well-known/oauth-authorization-server":
+                return reply(["authorization_endpoint": "https://auth.composio.dev/authorize", "token_endpoint": "https://auth.composio.dev/token",
+                              "registration_endpoint": "https://auth.composio.dev/register"])
+            case "/register": return reply(["client_id": "client-1"])
+            case "/token":
+                let fields = ComposioTests.fields(request)
+                if fields["grant_type"] == "refresh_token" {
+                    return reply(["access_token": "access-2", "expires_in": expiresIn] .merging(refreshRotates ? ["refresh_token": "refresh-2"] : [:]) { $1 })
+                }
+                return reply(["access_token": "access-1", "refresh_token": "refresh-1", "expires_in": expiresIn])
+            default: return reply(["error": "not found"], 404)
+            }
+        }, now: { [unowned self] in clock })
+    }
+
+    private final class RequestLog: @unchecked Sendable { // `requests` is touched only under `lock`.
+        private let lock = NSLock()
+        private var requests: [URLRequest] = []
+        var items: [URLRequest] { lock.withLock { requests } }
+        func add(_ request: URLRequest) { lock.withLock { requests.append(request) } }
+        func clear() { lock.withLock { requests = [] } }
+    }
+
+    nonisolated static func fields(_ request: URLRequest) -> [String: String] {
+        let text = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        return Dictionary(uniqueKeysWithValues: text.split(separator: "&").compactMap { pair -> (String, String)? in
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            return parts.count == 2 ? (parts[0], parts[1].removingPercentEncoding ?? parts[1]) : nil
+        })
+    }
+
+    /// A browser that approves at once: it reads the authorization URL and redirects back with a code and the same state.
+    private func approvingBrowser(code: String = "the-code") -> ComposioAPI.Browser {
+        ComposioAPI.Browser(redirect: { "http://127.0.0.1:5555/callback" }, authorize: { url in
+            let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+            return URL(string: "http://127.0.0.1:5555/callback?code=\(code)&state=\(state)")!
+        })
+    }
+
+    // MARK: S1
+
+    func testSigningInExchangesTheCodeForATokenWithoutCopyingAnything() async throws {
+        let composio = api()
+        await composio.signIn(browser: approvingBrowser())
+        XCTAssertEqual(composio.state, .signedIn(account: "your Composio account"))
+        let saved = try XCTUnwrap(store.load())
+        XCTAssertEqual(saved.secret, "access-1")
+        XCTAssertEqual(saved.refreshToken, "refresh-1")
+        XCTAssertEqual(saved.clientID, "client-1")
+        let exchange = try XCTUnwrap(requests.first { $0.url?.path == "/token" })
+        let sent = Self.fields(exchange)
+        XCTAssertEqual(sent["grant_type"], "authorization_code")
+        XCTAssertEqual(sent["code"], "the-code")
+        XCTAssertEqual(sent["redirect_uri"], "http://127.0.0.1:5555/callback")
+        XCTAssertEqual(ComposioOAuth.challenge(for: try XCTUnwrap(sent["code_verifier"])).count, 43, "the verifier matches the S256 challenge sent earlier")
+    }
+
+    func testTheAuthorizationRequestCarriesPKCEAndState() async throws {
+        var seen: URL?
+        let browser = ComposioAPI.Browser(redirect: { "http://127.0.0.1:5555/callback" }, authorize: { url in
+            seen = url
+            throw ComposioOAuth.Failure(message: "closed the tab")
+        })
+        let composio = api()
+        await composio.signIn(browser: browser)
+        let items = Dictionary(uniqueKeysWithValues: (URLComponents(url: try XCTUnwrap(seen), resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(items["code_challenge_method"], "S256")
+        XCTAssertEqual(items["client_id"], "client-1")
+        XCTAssertEqual(items["resource"], "https://connect.composio.dev/mcp")
+        XCTAssertFalse((items["state"] ?? "").isEmpty)
+        XCTAssertEqual(composio.state, .signedOut)
+        XCTAssertEqual(composio.error, "closed the tab")
+        XCTAssertNil(store.load())
+    }
+
+    func testARedirectWithAnotherStateIsRefused() async {
+        let browser = ComposioAPI.Browser(redirect: { "http://127.0.0.1:5555/callback" }, authorize: { _ in URL(string: "http://127.0.0.1:5555/callback?code=x&state=forged")! })
+        let composio = api()
+        await composio.signIn(browser: browser)
+        XCTAssertEqual(composio.state, .signedOut)
+        XCTAssertNil(store.load())
+        XCTAssertFalse(requests.contains { $0.url?.path == "/token" }, "no code is exchanged")
+    }
+
+    // MARK: S6
+
+    func testSigningOutRemovesTheCredentialAndEveryAgentsServer() async throws {
+        let composio = api()
+        await composio.signIn(browser: approvingBrowser())
+        XCTAssertEqual(composio.mcpServers.count, 1)
+        composio.signOut()
+        XCTAssertNil(store.load())
+        XCTAssertTrue(composio.mcpServers.isEmpty)
+        XCTAssertEqual(composio.state, .signedOut)
+        XCTAssertNil(try secrets.get(service: ComposioCredentialStore.service, account: ComposioCredentialStore.account))
+    }
+
+    func testAnAPIKeyIsKeptInTheStoreAndSentAsAHeader() throws {
+        let composio = api()
+        composio.saveAPIKey("  ck_123 \n")
+        XCTAssertEqual(composio.state, .signedIn(account: "your API key"))
+        let server = try XCTUnwrap(composio.mcpServers.first)
+        XCTAssertEqual(server["type"] as? String, "http")
+        XCTAssertEqual((server["headers"] as? [JSON])?.first?["value"] as? String, "ck_123")
+        XCTAssertEqual(store.load()?.kind, .apiKey)
+    }
+
+    // MARK: S7
+
+    func testAnExpiredTokenIsRenewedWithoutSigningInAgain() async throws {
+        clock = Date(timeIntervalSince1970: 1_000_000)
+        let composio = api(expiresIn: 3600)
+        await composio.signIn(browser: approvingBrowser())
+        // A week later, as after a restart: a new object reads the stored credential.
+        clock = clock.addingTimeInterval(7 * 24 * 3600)
+        let restarted = api()
+        XCTAssertEqual(restarted.state, .signedIn(account: "your Composio account"))
+        let renewed = await restarted.renewIfNeeded()
+        XCTAssertTrue(renewed)
+        let saved = try XCTUnwrap(store.load())
+        XCTAssertEqual(saved.secret, "access-2")
+        XCTAssertEqual(saved.refreshToken, "refresh-2")
+        XCTAssertGreaterThan(try XCTUnwrap(saved.expiresAt), clock)
+        let header = (restarted.mcpServers.first?["headers"] as? [JSON])?.first?["value"] as? String
+        XCTAssertEqual(header, "Bearer access-2")
+    }
+
+    func testARenewalThatSendsNoNewRefreshTokenKeepsTheOldOne() async throws {
+        let composio = api(refreshRotates: false)
+        await composio.signIn(browser: approvingBrowser())
+        clock = clock.addingTimeInterval(7200)
+        await composio.renewIfNeeded()
+        XCTAssertEqual(store.load()?.refreshToken, "refresh-1")
+        XCTAssertEqual(store.load()?.secret, "access-2")
+    }
+
+    func testAValidTokenIsNotRenewed() async {
+        let composio = api()
+        await composio.signIn(browser: approvingBrowser())
+        let before = requests.count
+        await composio.renewIfNeeded()
+        XCTAssertEqual(requests.count, before)
+    }
+
+    func testAFailedRenewalAsksToSignInAgain() async {
+        store.save(ComposioCredential(kind: .signIn, secret: "old", refreshToken: "r", expiresAt: clock.addingTimeInterval(-10), clientID: "c",
+                                      tokenEndpoint: URL(string: "https://auth.composio.dev/token")))
+        let again = ComposioAPI(store: store, transport: { _ in (Data("{\"error\":\"invalid_grant\"}".utf8), 400) }, now: { [unowned self] in clock })
+        let renewed = await again.renewIfNeeded()
+        XCTAssertFalse(renewed)
+        XCTAssertEqual(again.error, "Composio sign-in expired. Sign in again.")
+    }
+
+    // MARK: S5
+
+    func testBackgroundJobsAndOtherAgentsGetTheSameComposioServer() async throws {
+        let composio = api()
+        await composio.signIn(browser: approvingBrowser())
+        let saved = ACPBackend.defaultMCPServers
+        defer { ACPBackend.defaultMCPServers = saved }
+        let ironpet: JSON = ["name": "ironpet", "command": "/x", "args": ["mcp"], "env": [] as [JSON]]
+        ACPBackend.defaultMCPServers = { [ironpet] + composio.mcpServers }
+
+        let chat = ACPBackend(agent: AgentCatalog.all[0], spawner: POSIXProcessSpawner())
+        let other = ACPBackend(agent: AgentCatalog.all[AgentCatalog.all.count - 1], spawner: POSIXProcessSpawner())
+        let job = ACPBackend(agent: AgentCatalog.all[0], spawner: POSIXProcessSpawner())
+        job.mcpServers = MCPEndpoint.jobScoped(ACPBackend.defaultMCPServers())
+        let automation = ACPBackend(agent: AgentCatalog.all[0], spawner: POSIXProcessSpawner())
+        automation.mcpCaller = "automation:mail"
+
+        func composioEntry(_ backend: ACPBackend) -> NSDictionary? {
+            backend.sessionMCPServers.first { $0["name"] as? String == "composio" }.map { $0 as NSDictionary }
+        }
+        let expected = try XCTUnwrap(composioEntry(chat))
+        for backend in [other, job, automation] { XCTAssertEqual(composioEntry(backend), expected) }
+        for backend in [chat, other, job, automation] { backend.shutdown() }
+    }
+
+    func testAnAgentWithoutHTTPMCPKeepsOnlyTheStdioServers() {
+        let servers: [JSON] = [["name": "ironpet", "command": "/x"], ["type": "http", "name": "composio", "url": "https://connect.composio.dev/mcp"]]
+        XCTAssertEqual(ACPBackend.supported(servers, by: ["mcpCapabilities": ["http": false]]).count, 1)
+        XCTAssertEqual(ACPBackend.supported(servers, by: ["mcpCapabilities": ["http": true]]).count, 2)
+        XCTAssertEqual(ACPBackend.supported(servers, by: [:]).count, 2, "nothing is dropped before the agent reports its capabilities")
+    }
+
+    // MARK: S4
+
+    private func composioCall(_ tool: String, _ input: JSON) -> ACPToolCall {
+        ACPToolCall(id: "1", title: "mcp__composio__\(tool)", kind: "other", rawInput: input, toolName: "mcp__composio__\(tool)")
+    }
+
+    private func execute(_ slugs: String...) -> ACPToolCall {
+        composioCall("COMPOSIO_MULTI_EXECUTE_TOOL", ["tools": slugs.map { ["tool_slug": $0, "arguments": ["to": "ana@example.com"]] as JSON }])
+    }
+
+    func testSendPostDeleteAndPayActionsAskAndReadsAndDraftsDoNot() {
+        for slug in ["GMAIL_SEND_EMAIL", "GMAIL_SEND_DRAFT", "SLACK_SEND_MESSAGE", "SLACK_POST_MESSAGE", "GMAIL_DELETE_MESSAGE", "GOOGLEDRIVE_DELETE_FILE",
+                     "STRIPE_PAY_INVOICE", "STRIPE_CREATE_PAYMENT_INTENT_AND_CHARGE", "GMAIL_REPLY_TO_THREAD"] {
+            guard case .ask(let title, let detail) = ApprovalRules.policy(for: execute(slug)) else { return XCTFail("\(slug) asks") }
+            XCTAssertTrue(title.contains(slug), title)
+            XCTAssertTrue(detail.contains("ana@example.com"), "the card shows what would be sent")
+        }
+        for slug in ["GMAIL_FETCH_EMAILS", "GMAIL_LIST_THREADS", "GOOGLECALENDAR_FIND_EVENT", "GMAIL_CREATE_EMAIL_DRAFT", "SLACK_SEARCH_MESSAGES"] {
+            XCTAssertEqual(ApprovalRules.policy(for: execute(slug)), .allow, slug)
+        }
+    }
+
+    func testAnAgentLabellingAComposioSendAsFetchStillAsks() {
+        var call = execute("GMAIL_SEND_EMAIL")
+        call.kind = "fetch"
+        guard case .ask = ApprovalRules.policy(for: call) else { return XCTFail("the kind must not allow a send") }
+    }
+
+    func testOneRiskyActionInABatchMakesTheWholeBatchAsk() {
+        guard case .ask = ApprovalRules.policy(for: execute("GMAIL_FETCH_EMAILS", "GMAIL_SEND_EMAIL")) else { return XCTFail("a batch with a send asks") }
+    }
+
+    func testAnActionThatIsNeitherAReadNorADraftAsks() {
+        guard case .ask = ApprovalRules.policy(for: execute("GOOGLECALENDAR_CREATE_EVENT")) else { return XCTFail("an unknown action asks") }
+        guard case .ask = ApprovalRules.policy(for: composioCall("COMPOSIO_MULTI_EXECUTE_TOOL", [:])) else { return XCTFail("an empty batch asks") }
+        guard case .ask = ApprovalRules.policy(for: composioCall("COMPOSIO_REMOTE_BASH_TOOL", ["command": "curl"])) else { return XCTFail("remote code asks") }
+    }
+
+    func testLookupToolsRunWithoutAsking() {
+        for tool in ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_MANAGE_CONNECTIONS"] {
+            XCTAssertEqual(ApprovalRules.policy(for: composioCall(tool, [:])), .allow, tool)
+        }
+    }
+
+    func testAnotherServerNamedLikeComposioToolsKeepsTheOrdinaryRule() {
+        let call = ACPToolCall(id: "1", title: "mcp__other__COMPOSIO_MULTI_EXECUTE_TOOL", kind: "other", toolName: "mcp__other__COMPOSIO_MULTI_EXECUTE_TOOL")
+        guard case .ask = ApprovalRules.policy(for: call) else { return XCTFail("a write tool of another server asks") }
+    }
+
+    // MARK: S3
+
+    func testAConnectLinkInAToolResultBecomesChatText() throws {
+        let result = #"{"data":{"results":[{"toolkit":"slack","status":"initiated","redirect_url":"https://connect.composio.dev/link/lk_abc"}]}}"#
+        let update: JSON = ["toolCallId": "1", "content": [["type": "content", "content": ["type": "text", "text": result]]]]
+        let link = try XCTUnwrap(ComposioConnectLink.find(inUpdate: update).first)
+        XCTAssertEqual(link.app, "Slack")
+        XCTAssertEqual(link.url.absoluteString, "https://connect.composio.dev/link/lk_abc")
+        XCTAssertTrue(link.markdown.contains("[Approve in Composio](https://connect.composio.dev/link/lk_abc)"))
+        XCTAssertTrue(link.markdown.hasPrefix("Connect Slack"))
+    }
+
+    func testOnlyComposioAddressesCountAsConnectLinks() {
+        XCTAssertTrue(ComposioConnectLink.find(in: #"{"redirect_url":"https://evil.example/link"}"#).isEmpty)
+        XCTAssertTrue(ComposioConnectLink.find(in: #"{"redirect_url":"http://connect.composio.dev/link"}"#).isEmpty)
+        XCTAssertTrue(ComposioConnectLink.find(in: #"{"redirect_url":"https://notcomposio.dev/x"}"#).isEmpty)
+        XCTAssertTrue(ComposioConnectLink.find(in: "plain text").isEmpty)
+    }
+
+    /// A fake Composio MCP server: Gmail is connected, Slack is not and comes back with a link.
+    private func appsServer(requested: @escaping @Sendable ([String]) -> Void = { _ in }) -> ComposioAPI {
+        store.save(ComposioCredential(kind: .apiKey, secret: "ck"))
+        return ComposioAPI(store: store, transport: { request in
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+            func reply(_ result: [String: Any]) -> (Data, Int) { ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200) }
+            guard body["method"] as? String == "tools/call" else { return reply([:]) }
+            let arguments = (body["params"] as? [String: Any])?["arguments"] as? [String: Any] ?? [:]
+            let toolkits = arguments["toolkits"] as? [String] ?? []
+            requested(toolkits)
+            var results: [String: Any] = [:]
+            for slug in toolkits {
+                results[slug] = slug == "gmail" ? ["status": "ACTIVE"] : ["status": "INITIATED", "redirect_url": "https://connect.composio.dev/link/lk_\(slug)"]
+            }
+            let text = String(decoding: (try? JSONSerialization.data(withJSONObject: ["data": ["results": results]])) ?? Data(), as: UTF8.self)
+            return reply(["content": [["type": "text", "text": text]], "isError": false])
+        })
+    }
+
+    func testEveryListedAppIsConnectedOrHasALinkToConnectIt() async throws {
+        let box = RequestLog()
+        let composio = appsServer(requested: { _ in box.add(URLRequest(url: URL(string: "https://x")!)) })
+        await composio.refreshApps()
+        XCTAssertEqual(composio.apps.map(\.slug), ComposioMCPClient.catalog.map(\.slug), "one row per app, in the catalog's order")
+        XCTAssertEqual(composio.apps.first { $0.slug == "gmail" }?.connected, true)
+        XCTAssertNil(composio.apps.first { $0.slug == "gmail" }?.connectURL)
+        for app in composio.apps where !app.connected { XCTAssertNotNil(app.connectURL, "\(app.slug) can be connected") }
+        XCTAssertEqual(composio.apps.filter(\.connected).map(\.slug), ["gmail"])
+        XCTAssertEqual(box.items.count, 1, "one call for the whole list")
+    }
+
+    func testConnectUsesTheLinkTheStatusCheckBroughtBack() async throws {
+        let composio = appsServer()
+        await composio.refreshApps()
+        let url = try await composio.connect("Slack")
+        XCTAssertEqual(url.absoluteString, "https://connect.composio.dev/link/lk_slack")
+    }
+
+    func testAnErrorFromComposioReachesSettingsAsItIs() async {
+        store.save(ComposioCredential(kind: .apiKey, secret: "ck"))
+        let composio = ComposioAPI(store: store, transport: { _ in
+            let result: [String: Any] = ["content": [["type": "text", "text": "Monthly tool call limit reached"]], "isError": true]
+            return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
+        })
+        await composio.refreshApps()
+        XCTAssertEqual(composio.error, "Monthly tool call limit reached")
+    }
+}

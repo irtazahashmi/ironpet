@@ -53,6 +53,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard window != nil else { return }
         window = nil
+        model.screen.cancel()
         if model.flow.current == .welcome {
             model.finish()
         } else {
@@ -74,14 +75,23 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var flow: OnboardingFlow
     let pet: PetStepModel
     let openSettings: (String) -> Void
+    let screen: ScreenStepModel
     var onFinish: () -> Void = {}
     private let store: OnboardingStore
 
-    init(flow: OnboardingFlow, store: OnboardingStore, pet: PetStepModel, openSettings: @escaping (String) -> Void) {
+    init(flow: OnboardingFlow, store: OnboardingStore, pet: PetStepModel, screen: ScreenStepModel? = nil,
+         openSettings: @escaping (String) -> Void) {
+        let screen = screen ?? ScreenStepModel()
         self.flow = flow
         self.store = store
         self.pet = pet
+        self.screen = screen
         self.openSettings = openSettings
+        screen.onDone = { [weak self] summary in
+            guard let self, self.flow.current == .screen else { return }
+            self.flow.answer(summary)
+            self.next()
+        }
     }
 
     /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.
@@ -113,9 +123,9 @@ final class OnboardingModel: ObservableObject {
         }
     }
 
-    func next() { flow.next(); save() }
-    func back() { flow.back(); save() }
-    func skip() { flow.skip(); save() }
+    func next() { screen.cancel(); flow.next(); save() }
+    func back() { screen.cancel(); flow.back(); save() }
+    func skip() { screen.cancel(); flow.skip(); save() }
 
     /// Not now and Start. The flow is saved as finished so it never opens again.
     func finish() {
@@ -139,8 +149,8 @@ struct OnboardingView: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    // The pet step shows its own avatar in the message, and the grid needs the room.
-                    if step != .pet { PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24) }
+                    // The screen and pet steps have a lot to show, so their pet is the small avatar beside each message.
+                    if step != .screen, step != .pet { PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24) }
                     content
                 }
                 .frame(maxWidth: 700)
@@ -158,9 +168,10 @@ struct OnboardingView: View {
     @ViewBuilder private var content: some View {
         switch step {
         case .welcome: welcome
+        case .screen: ScreenStepView(model: model.screen)
         case .pet: petStep
         case .ready: ready
-        case .agent, .apps, .voice, .screen, .aboutYou: EmptyView()
+        case .agent, .apps, .voice, .aboutYou: EmptyView()
         }
     }
 
@@ -259,6 +270,9 @@ struct OnboardingView: View {
                 Button("Start") { model.finish() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("onboarding.finish")
+            case .screen:
+                Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip")
+                ScreenPrimaryButton(model: model.screen)
             default:
                 if model.flow.canSkip { Button(step == .pet ? "Not now" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
                 Button("Continue") { model.advance() }
@@ -271,8 +285,21 @@ struct OnboardingView: View {
     }
 }
 
+/// "Turn on" while screen memory is chosen, "Continue" otherwise. During the permission walk it is disabled until every
+/// permission is granted, and the step then moves on by itself.
+private struct ScreenPrimaryButton: View {
+    @ObservedObject var model: ScreenStepModel
+
+    var body: some View {
+        Button(model.choices.remember && !model.isWalking ? "Turn on" : "Continue") { model.confirm() }
+            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            .disabled(model.isWalking)
+            .accessibilityIdentifier("onboarding.next")
+    }
+}
+
 /// One message from the pet, on the left. Only the first of a run carries the avatar.
-private struct PetBubble<Content: View>: View {
+struct PetBubble<Content: View>: View {
     var avatar = true
     @ViewBuilder var content: Content
 

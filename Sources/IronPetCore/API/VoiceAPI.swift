@@ -50,7 +50,7 @@ package struct VoiceStatus: Codable, Equatable {
         self.speaking = speaking
     }
 
-    /// Replies are read aloud on their own: Speak replies is not Never (`speech.speakReplies`).
+    /// Voice mode can read replies aloud: a speech model is set. The same as `canSpeak`, kept for phones that read this field.
     package var speechEnabled: Bool
     /// A speech model is set, so the speaker button can read a reply.
     package var canSpeak: Bool
@@ -76,7 +76,7 @@ package final class VoiceAPI {
         let voice = await MainActor.run { SettingsAPI.live.config.voice }
         let key = await MainActor.run { [weak self] in self?.voiceKey ?? .unsupported }
         let prompt = await MainActor.run { VoiceVocabulary.shared.prompt() }
-        let transcriber = Transcriber(baseURL: voice.baseUrl, model: voice.model, apiKey: key.load(), usageFeature: .voiceTranscription, prompt: prompt)
+        let transcriber = Transcriber.configured(voice, apiKey: key.load(), usageFeature: .voiceTranscription, prompt: prompt)
         // Decodes formats the server may not read (Telegram's Opus voice notes) when macOS can, and sends the rest as they are.
         let transcoder = await MainActor.run { [weak self] in self?.transcoder ?? UnsupportedAudioTranscoder() }
         let text = try await TelegramVoice.transcribe(audio, name: name, with: transcriber, transcoder: transcoder)
@@ -98,18 +98,18 @@ package final class VoiceAPI {
         self.settings = settings
         forwarding = [speech.changes.observe { [weak self] in self?.changes.send() }]
         // The player and every client decide from the same settings.
-        speech.isEnabled = { [weak settings] in (settings?.config.speech.speakReplies ?? .never) != .never }
+        speech.isEnabled = { [weak settings] in settings?.config.speech.canSpeak ?? false }
     }
 
     /// The chat message being read aloud, so its speaker button shows Stop.
     package var speakingItem: UUID? { speech.speakingID }
 
     package var status: VoiceStatus {
-        VoiceStatus(speechEnabled: settings.config.speech.speakReplies != .never, canSpeak: settings.config.speech.canSpeak, transcriptionEnabled: settings.config.voice.enabled, speaking: speech.isSpeaking)
+        VoiceStatus(speechEnabled: settings.config.speech.canSpeak, canSpeak: settings.config.speech.canSpeak, transcriptionEnabled: settings.config.voice.enabled, speaking: speech.isSpeaking)
     }
 
-    /// Reads a reply aloud on this Mac's speaker. Replaces whatever is being read. It needs a speech model, not the switch for
-    /// reading every reply: a press on the speaker button reads with spoken replies off.
+    /// Reads a reply aloud on this Mac's speaker. Replaces whatever is being read. It needs a speech model and nothing else: a
+    /// press on the speaker button reads a reply outside voice mode.
     package func speak(_ request: SpeakRequest) throws {
         guard settings.config.speech.canSpeak else { throw APIError.unavailable("no speech model is set in Settings") }
         guard !SpeechText.chunks(of: request.text).isEmpty else { throw APIError.invalid("there is nothing to read in that text") }
@@ -121,7 +121,7 @@ package final class VoiceAPI {
     /// The voice names the server offers for the saved speech model. Empty when it has no list.
     package func voices() async -> [String] { await Synthesizer.saved(voiceKey: voiceKey).voices() }
 
-    /// Speaks one line with the saved settings even with spoken replies off, so Settings can test the server. Throws what the
+    /// Speaks one line with the saved settings without a voice mode message, so Settings can test the server. Throws what the
     /// server answered, or `CancellationError` when `stop()` or a reply cut it short.
     package func preview(_ text: String) async throws {
         try await speech.preview(text, using: Synthesizer.saved(voiceKey: voiceKey))

@@ -28,7 +28,7 @@ A photo or document you send is downloaded to `~/.ironpet/telegram/files/<chat i
 
 ### Voice messages
 
-With voice notes on (**Settings → Voice**), a voice message, audio file or video note is sent to your transcription server; see [Voice notes](/docs/voice/#voice-notes). Telegram gets the transcript first (`🎙 text`), and the chat gets it as the message text.
+With voice notes on (**Settings → Voice**), a voice message, audio file or video note is sent to your transcription server, or transcribed on this Mac when Settings → Voice is set to **This Mac**; see [Voice notes](/docs/voice/#voice-notes). Telegram gets the transcript first (`🎙 text`), and the chat gets it as the message text.
 
 macOS can't decode OGG/Opus, so voice messages are sent to the server as OGG. Use a server that accepts it; OpenAI and Whisper-style servers do. With voice notes off, or when transcription fails, Telegram gets the error and nothing reaches the chat.
 

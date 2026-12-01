@@ -94,7 +94,7 @@ public enum SocketSendError: Error, Equatable, Sendable {
 public protocol ChatSocket: Sendable {
     /// True while the socket is open and the Mac announced `chat.send` in its hello frame.
     var canSendChat: Bool { get }
-    func sendChat(clientID: String, text: String, reply: RemoteReplyRef?) async throws -> ChatAck
+    func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool) async throws -> ChatAck
 }
 
 /// `GET /v1/events` as a stream. It reconnects with back-off and passes the last `seq` it saw as `since`.
@@ -158,8 +158,9 @@ public final class EventConnection: @unchecked Sendable {
 
     /// Writes a `chat.send` frame and waits for the Mac's `chat.ack`. The caller bounds the wait, and a cancel stops it. Throws
     /// `unavailable` before writing anything when the socket cannot take the frame.
-    public func sendChat(clientID: String, text: String, reply: RemoteReplyRef?) async throws -> ChatAck {
+    public func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool = false) async throws -> ChatAck {
         var frame: [String: Any] = ["kind": "chat.send", "client_id": clientID, "text": text]
+        if spoken { frame["spoken"] = true }
         if let reply {
             var quote: [String: Any] = ["item_id": reply.itemID]
             if let selection = reply.selectionText { quote["selection_text"] = selection }

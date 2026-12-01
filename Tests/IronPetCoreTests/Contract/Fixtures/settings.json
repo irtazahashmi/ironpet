@@ -25,6 +25,7 @@
 
             },
             "background" : "default",
+            "builtinProvider" : "anthropic",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,
             "sessionRetentionDays" : 14,
@@ -70,8 +71,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -129,7 +130,6 @@
           },
           "speech" : {
             "model" : "mlx-community/Kokoro-82M-bf16",
-            "speakReplies" : "automatic",
             "speed" : 1,
             "voice" : "am_puck"
           },
@@ -155,7 +155,8 @@
             "baseUrl" : "http://localhost:8000/v1",
             "enabled" : false,
             "holdToTalk" : true,
-            "model" : "mlx-community/parakeet-tdt-0.6b-v3"
+            "model" : "mlx-community/parakeet-tdt-0.6b-v3",
+            "provider" : "server"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
@@ -180,7 +181,7 @@
         "jsonrpc" : "2.0",
         "method" : "settings.patch",
         "params" : {
-          "patch" : "{\"speech\":{\"speakReplies\":\"always\"}}"
+          "patch" : "{\"speech\":{\"speed\":1.5}}"
         }
       },
       "response" : {
@@ -201,6 +202,7 @@
 
             },
             "background" : "default",
+            "builtinProvider" : "anthropic",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,
             "sessionRetentionDays" : 14,
@@ -246,8 +248,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -305,8 +307,7 @@
           },
           "speech" : {
             "model" : "mlx-community/Kokoro-82M-bf16",
-            "speakReplies" : "always",
-            "speed" : 1,
+            "speed" : 1.5,
             "voice" : "am_puck"
           },
           "tasks" : {
@@ -331,7 +332,8 @@
             "baseUrl" : "http://localhost:8000/v1",
             "enabled" : false,
             "holdToTalk" : true,
-            "model" : "mlx-community/parakeet-tdt-0.6b-v3"
+            "model" : "mlx-community/parakeet-tdt-0.6b-v3",
+            "provider" : "server"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
@@ -374,6 +376,7 @@
 
             },
             "background" : "default",
+            "builtinProvider" : "anthropic",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,
             "sessionRetentionDays" : 14,
@@ -419,8 +422,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -478,8 +481,7 @@
           },
           "speech" : {
             "model" : "mlx-community/Kokoro-82M-bf16",
-            "speakReplies" : "always",
-            "speed" : 1,
+            "speed" : 1.5,
             "voice" : "am_puck"
           },
           "tasks" : {
@@ -504,7 +506,8 @@
             "baseUrl" : "http://localhost:8000/v1",
             "enabled" : false,
             "holdToTalk" : true,
-            "model" : "mlx-community/parakeet-tdt-0.6b-v3"
+            "model" : "mlx-community/parakeet-tdt-0.6b-v3",
+            "provider" : "server"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,

@@ -833,6 +833,8 @@ def scenario_setup():
         record("Setup: indicator names the welcome step", label != "missing", f"indicator={label}")
 
         ax(win, "click", "AXButton", "onboarding.start", by_id=True)
+        wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.skip", by_id=True) == "ok", 5)
+        ax(win, "click", "AXButton", "onboarding.skip", by_id=True)   # the screen step
         pets = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.pet.ghost", by_id=True) == "ok", 5)
         record("Setup: Let's set up reaches the pet step with the pets to pick from", bool(pets))
 
@@ -840,8 +842,8 @@ def scenario_setup():
         ready = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.finish", by_id=True) == "ok", 5)
         record("Setup: Continue on the pet step reaches the ready screen", bool(ready))
 
-        ax(win, "click", "AXButton", "onboarding.back", by_id=True)
-        ax(win, "click", "AXButton", "onboarding.back", by_id=True)
+        for _ in range(3):   # ready, pet, screen: back to the welcome
+            ax(win, "click", "AXButton", "onboarding.back", by_id=True)
         back = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.notNow", by_id=True) == "ok", 5)
         record("Setup: Back returns to the welcome", bool(back))
 
@@ -1199,18 +1201,13 @@ def scenario_speech():
             json.dump({"items": [{"id": "00000000-0000-0000-0000-000000000001", "kind": {"user": {"_0": "fix the test"}}},
                                  {"id": "00000000-0000-0000-0000-000000000002", "kind": {"assistant": {"_0": reply}}}]},
                       open(thread, "w"))
-            config = read_config()
-            config["speech"] = {"speakReplies": "never"}
-            json.dump(config, open(CONFIG, "w"), indent=2)
-            time.sleep(2.6)
             call("POST", "/test/show-chat", {"newChat": True})
             call("POST", "/test/seed-transcript", {"file": thread})
-            record("Speech: off, the test endpoint refuses to read", call("POST", "/test/speech/speak").get("error") == "spoken replies are off")
 
             stub = StubSpeech()
             set_voice_config(baseUrl="http://127.0.0.1:8002/v1")
             config = read_config()
-            config["speech"] = {"speakReplies": "automatic", "model": "stub/tts", "voice": "am_puck"}
+            config["speech"] = {"model": "stub/tts", "voice": "am_puck"}
             json.dump(config, open(CONFIG, "w"), indent=2)
             time.sleep(2.6)
             call("POST", "/test/speech/speak")
