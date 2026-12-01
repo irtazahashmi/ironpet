@@ -19,6 +19,8 @@ final class SettingsModel: ObservableObject {
     /// `AppDelegate` sets the Mac one before the window can open.
     var platform: Platform = .unsupported
     var voiceKey: VoiceKey { VoiceKey(store: platform.secrets) }
+    /// The Composio sign-in, for Settings → Connections. Nil in preview renders.
+    var composio: ComposioAPI?
     /// Set once the app has built it, before the window can open.
     var automations: AutomationsAPI?
     /// The pets, for Settings → General → Pets. Nil without a database.
@@ -162,6 +164,7 @@ struct SettingsView: View {
         Page(tag: "prompts", title: "Prompts", symbol: "text.bubble"),
         Page(tag: "automations", title: "Automations", symbol: "clock.arrow.2.circlepath"),
         Page(tag: "integrations", title: "Integrations", symbol: "puzzlepiece.extension"),
+        Page(tag: "connections", title: "Connections", symbol: "link"),
         Page(tag: "voice", title: "Voice", symbol: SharedSymbols.microphone),
         Page(tag: "meetings", title: "Meetings", symbol: "person.2.wave.2"),
         Page(tag: "usage", title: "Usage", symbol: "chart.bar"),
@@ -218,6 +221,7 @@ struct SettingsView: View {
         case "inbox": InboxSettings(model: model)
         case "prompts": PromptsSettings(model: model)
         case "automations": AutomationSettingsPage(model: model)
+        case "connections": ConnectionsSettings(model: model)
         case "integrations": IntegrationsSettings(telegram: model.telegram)
         case "voice": VoiceSettings(model: model)
         case "meetings": MeetingSettings(model: model)
