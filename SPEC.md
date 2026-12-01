@@ -376,9 +376,10 @@ Fn hold-to-talk (`hotkeys.dictation` = `fn`, `Voice/FnKeyDetector.swift`). `FnKe
 `Voice/DictationInsertion.swift` has the delivery rules as plain types over small protocols, so tests drive them with fakes. The bar reads the focused field's frame when recording starts. `DictationDelivery.deliver` reads the focus again, once, when the transcript is ready, and decides from that read:
 
 - a secure text field (`AXSecureTextField`) gets nothing; the text goes to the clipboard;
-- no text field, or Accessibility not trusted, also goes to the clipboard, with a notice;
+- Accessibility not trusted also goes to the clipboard, with a notice;
 - a text field gets the text as `AXSelectedText`. When the value can be read, the insertion counts only if the value changed;
-- if that fails, the text is pasted with Cmd-V and the saved `PasteboardSnapshot` is restored after 300 ms, unless the pasteboard's change count shows someone else wrote to it.
+- if that fails, or when no text field has focus (a terminal or a custom-drawn view can still take a paste), the text is pasted with Cmd-V. The pasteboard item is a lazy `NSPasteboardItem` data provider, so its callback shows that the app read the clipboard. `deliver` checks every 50 ms for up to 500 ms. After a read, the saved `PasteboardSnapshot` is restored, unless the pasteboard's change count shows someone else wrote to it. With no read, the transcript stays on the clipboard and a notice says so;
+- deliveries run one at a time through `DeliveryQueue`, so each restores the clipboard the previous one left.
 
 ## Spoken messages
 
