@@ -140,7 +140,7 @@ extension AppDelegate {
         let id = api.chats.activeAgentID
         if id == AgentOwner.defaultID {
             showChat()
-        } else if let controller = agentPets?.pets[id]?.controller, !controller.isChatVisible {
+        } else if let controller = agentPets?.pets[id]?.controller {
             controller.showWindow(.chat)
         }
     }

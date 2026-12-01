@@ -34,6 +34,7 @@ enum PreviewRenderer {
             render(ChatView(session: Self.chatModel(session)).frame(width: 520, height: 640).panel(), to: dir, file)
         }
         renderBackgroundWork(to: dir)
+        renderOnboarding(to: dir)
         // The composer while a voice note records.
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             let session = ChatSession(restore: false)
@@ -497,6 +498,26 @@ enum PreviewRenderer {
                               state: .needsApproval, lastStep: "Run tasks update 412", waitingFor: "Allow ironpet tasks update 412?", created: clock, started: clock)])
         clock = start
         return session
+    }
+
+    /// The welcome and the ready screen, the latter with every slot filled and one skipped so the summary shows both row kinds.
+    private static func renderOnboarding(to dir: URL) {
+        let store = OnboardingStore(file: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-onboarding.json"))
+        var flow = OnboardingFlow(steps: OnboardingStep.allCases)
+        let welcome = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        let answers = ["Claude Code · found on this Mac", "Gmail, Google Calendar", "On this Mac", "On · kept 30 days", nil, "Ghost"]
+        for answer in answers {
+            flow.next()
+            if let answer { flow.answer(answer) } else { flow.skip() }
+            // skip() already moved on, so step back onto the slot the next answer belongs to.
+            if answer == nil { flow.back() }
+        }
+        flow.next()
+        let ready = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(OnboardingView(model: welcome), to: dir, "onboarding-welcome-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: ready), to: dir, "onboarding-ready-\(suffix)", scheme: scheme)
+        }
     }
 
     /// The capsule above the input in each state with queued messages beside it, the popover with six kinds of work, and the sheet on the phone.

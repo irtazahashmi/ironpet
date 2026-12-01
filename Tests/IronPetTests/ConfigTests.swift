@@ -451,6 +451,21 @@ extension ConfigTests {
         XCTAssertTrue(Config.load(from: file).config.window.autoHide)
     }
 
+    func testKeepOnTopIsOnByDefaultAndSaves() throws {
+        try """
+        { "window": { "autoHide": true } }
+        """.write(to: file, atomically: true, encoding: .utf8)
+        var (config, error) = Config.load(from: file)
+        XCTAssertNil(error)
+        XCTAssertTrue(config.window.keepOnTop)
+        XCTAssertTrue(Config().window.keepOnTop)
+        config.window.keepOnTop = false
+        try config.save(to: file)
+        let loaded = Config.load(from: file).config
+        XCTAssertFalse(loaded.window.keepOnTop)
+        XCTAssertTrue(loaded.window.autoHide)
+    }
+
     func testAnUnknownAppearanceFallsBackToSystem() throws {
         try """
         { "window": { "appearance": "neon" } }

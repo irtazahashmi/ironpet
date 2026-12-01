@@ -168,7 +168,8 @@
           },
           "window" : {
             "appearance" : "system",
-            "autoHide" : false
+            "autoHide" : false,
+            "keepOnTop" : true
           }
         }
       }
@@ -344,7 +345,8 @@
           },
           "window" : {
             "appearance" : "system",
-            "autoHide" : false
+            "autoHide" : false,
+            "keepOnTop" : true
           }
         }
       }
@@ -517,7 +519,8 @@
           },
           "window" : {
             "appearance" : "system",
-            "autoHide" : false
+            "autoHide" : false,
+            "keepOnTop" : true
           }
         }
       }

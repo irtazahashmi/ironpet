@@ -53,7 +53,7 @@ cd ironpet
 ./scripts/install.sh
 ```
 
-ironpet needs macOS 14 or later and at least one agent CLI that is signed in. Building also needs the Xcode command line tools, Bun and npm. [Getting started](https://ironpet.ai/docs/getting-started/) has the full requirements, the permissions macOS asks for, and what the welcome window sets up. [Uninstall](https://ironpet.ai/docs/uninstall/) explains how to remove it.
+ironpet needs macOS 14 or later and at least one agent CLI that is signed in. Building also needs the Xcode command line tools, Bun and npm. [Getting started](https://ironpet.ai/docs/getting-started/) has the full requirements, the permissions macOS asks for, and what the onboarding window sets up. [Uninstall](https://ironpet.ai/docs/uninstall/) explains how to remove it.
 
 ## How it works
 

@@ -11,7 +11,7 @@ ironpet runs on your Mac with your user's permissions. It has no account, no ser
 
 - **Your data lives in `~/.ironpet`.** Settings, saved chats, memory, the Inbox, automation state, notifications and meeting recordings are all in that folder. See [Your data](/docs/your-data/).
 - **The local server listens on `127.0.0.1` only.** Every request must carry a random 256-bit token from `~/.ironpet/token`, or it is refused.
-- **Nothing outside `~/.ironpet` changes until you press Start** in the welcome window. After that, ironpet only writes the agent hook files you chose, the login item if you left it on, and Keychain items for tokens you save.
+- **Nothing outside `~/.ironpet` changes until you confirm a step** in the onboarding window. After that, ironpet only writes the agent hook files you chose, the login item if you left it on, and Keychain items for tokens you save.
 - **Hooks only report status.** They never block or fail your agents (one-second timeout, always succeed) and no longer approve anything. They report only agents you started yourself: a chat ironpet runs over ACP sets `IRONPET_ACP_RUN=1`, and the hook skips it.
 
 ## What goes to your agents
@@ -28,7 +28,7 @@ The agent decides when to ask for permission. Approvals are ACP `session/request
 
 | Feature | Turn on |
 | --- | --- |
-| GitHub PR and CI alerts | Welcome window, or ask your agent in Automations |
+| GitHub PR and CI alerts | Ask your agent in Automations |
 | Sentry alerts | `./scripts/configure_sentry.sh` |
 | Share MCP sign-ins across folders | Right-click → Integrations (shows a warning first) |
 | Remote API for the iPhone | Settings → Devices |

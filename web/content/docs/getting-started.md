@@ -63,19 +63,16 @@ macOS ties Screen Recording, Accessibility, Automation and Microphone permission
 
 ## First launch
 
-On first launch a welcome window asks what your pet may do:
+On first launch one onboarding window opens. Your pet greets you and walks through the setup steps one at a time. A step indicator on top names the current step (for example "Voice · 4 of 8"). Back returns to the previous step with your answers kept, and every step after Agent has a Skip. At the end a ready screen lists what you set up and, for each step you skipped, a **Set up in Settings** link that opens the matching Settings page. It also shows the shortcut that opens the chat from anywhere.
 
-- **Track coding agents** (on by default). Your pet watches the agents it finds on your Mac. ironpet merges a hook into each agent's own config, for example `~/.cursor/hooks.json` and `~/.claude/settings.json`, and backs up the original next to it as `*.ironpet-backup`. Codex also needs you to trust the hooks once in its `/hooks` screen.
-- **Launch at login.**
-- **Break reminders.**
-- **GitHub alerts**, which need the `gh` CLI, signed in.
+**Not now** on the welcome screen closes the window and starts ironpet with the defaults. If you quit halfway, ironpet resumes at the step you left. A Mac that already has a `~/.ironpet/config.json`, such as one copied from another Mac, never shows the window.
 
-Nothing outside `~/.ironpet` changes until you press **Start**, and you can change every choice later in Settings.
+Nothing outside `~/.ironpet` changes until you confirm a step, and you can change every choice later in Settings.
 
 ## Optional setup
 
 - **MCP servers.** Your pet's chat can use the MCP servers you have in Cursor (`~/.cursor/mcp.json`). To sign in to them once instead of in every project, turn on right-click → Integrations → **Share MCP sign-ins across folders**. See [Chat](/docs/chat/#mcp-servers).
-- **GitHub alerts.** If you didn't tick them in the welcome window, ask your agent for them under ironpet window → Automations → **New automation…**. They need the `gh` CLI, signed in. See [Alerts](/docs/alerts/#github-alerts).
+- **GitHub alerts.** Ask your agent for them under ironpet window → Automations → **New automation…**. They need the `gh` CLI, signed in. See [Alerts](/docs/alerts/#github-alerts).
 - **Sentry alerts.** Run `./scripts/configure_sentry.sh` from the repository. See [Alerts](/docs/alerts/#sentry-alerts).
 
 ## Bubbles and macOS notifications
