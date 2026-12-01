@@ -121,8 +121,10 @@ package struct Config: Codable, Equatable {
             enabled: Bool = false,
             baseUrl: String = "http://localhost:8000/v1",
             model: String = "mlx-community/parakeet-tdt-0.6b-v3",
-            holdToTalk: Bool = true
+            holdToTalk: Bool = true,
+            provider: VoiceProvider = .server
         ) {
+            self.provider = provider
             self.enabled = enabled
             self.baseUrl = baseUrl
             self.model = model
@@ -136,6 +138,9 @@ package struct Config: Codable, Equatable {
         package var model = "mlx-community/parakeet-tdt-0.6b-v3"
         /// On: hold the shortcut to record and release to transcribe. Off: press once to start and again to stop.
         package var holdToTalk = true
+        /// `server` uses the base URL, model and key above. `onDevice` runs downloaded models on this Mac and ignores them.
+        /// Stays `server` for every existing config file, so a configured server keeps working unchanged.
+        package var provider = VoiceProvider.server
     }
 
     /// When the chat reads a reply's summary aloud. Config files from before this setting hold `speech.enabled` and

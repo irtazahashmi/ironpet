@@ -1,0 +1,102 @@
+import IronPetCore
+import SwiftUI
+
+/// Settings, Voice: where speech runs. Shows which source is in use, the two on-device models with their sizes and progress, and
+/// Remove. Nothing downloads until the user presses the button, and the button names the size.
+struct OnDeviceVoiceSection: View {
+    @ObservedObject private var store = SettingsAPI.live
+    @ObservedObject var models: OnDeviceVoiceModels = .shared
+    @State private var removing = false
+
+    private var provider: VoiceProvider { store.config.voice.provider }
+
+    static func sizeText(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    /// One line saying what voice uses right now.
+    static func inUseText(provider: VoiceProvider, ready: Bool, baseUrl: String) -> String {
+        switch provider {
+        case .server: return "In use: the speech server at \(baseUrl)"
+        case .onDevice: return ready ? "In use: models on this Mac" : "Not set up. Download the models below."
+        }
+    }
+
+    var body: some View {
+        Section {
+            Picker("Voice runs on", selection: Binding(
+                get: { provider },
+                set: { value in store.update { $0.voice.provider = value } })) {
+                Text("This Mac").tag(VoiceProvider.onDevice)
+                Text("A speech server").tag(VoiceProvider.server)
+            }
+            .pickerStyle(.segmented)
+            Text(Self.inUseText(provider: provider, ready: models.isReady, baseUrl: store.config.voice.baseUrl))
+                .font(.caption).foregroundStyle(.secondary)
+            if !OnDeviceVoiceModels.isSupported {
+                Text(OnDeviceVoiceModels.unsupportedMessage).font(.caption).foregroundStyle(.orange)
+            }
+            ForEach(OnDeviceVoiceModels.Kind.allCases) { kind in
+                modelRow(kind)
+            }
+            if models.isDownloading {
+                ProgressView(value: models.overallFraction)
+            }
+            actions
+        } header: {
+            Text("Speech models")
+        } footer: {
+            Text("On this Mac, voice notes, dictation, spoken messages, meeting transcripts and spoken replies run on models ironpet downloads once. They need no server and no network after the download. Choosing a speech server keeps recordings and reply text going to it, as before.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func modelRow(_ kind: OnDeviceVoiceModels.Kind) -> some View {
+        LabeledContent {
+            switch models.state(kind) {
+            case .notDownloaded:
+                Text("About \(Self.sizeText(OnDeviceVoiceModels.estimatedBytes(kind)))").foregroundStyle(.secondary)
+            case .downloading(let fraction):
+                Text("\(Int(fraction * 100))%").monospacedDigit().foregroundStyle(.secondary)
+            case .ready:
+                Text(Self.sizeText(models.bytesOnDisk(kind))).foregroundStyle(.secondary)
+            case .failed(let message):
+                Text(message).foregroundStyle(.red).lineLimit(2).textSelection(.enabled)
+            }
+        } label: {
+            VStack(alignment: .leading) {
+                Text(kind.title)
+                Text(kind.modelName).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        let missing = OnDeviceVoiceModels.Kind.allCases.filter { models.state($0) != .ready }
+        HStack {
+            if models.isDownloading {
+                Button("Cancel") { models.cancel() }
+            } else if !missing.isEmpty {
+                let bytes = missing.reduce(Int64(0)) { $0 + OnDeviceVoiceModels.estimatedBytes($1) }
+                let retry = missing.contains { if case .failed = models.state($0) { return true } else { return false } }
+                Button(retry ? "Retry download (\(Self.sizeText(bytes)))" : "Download (\(Self.sizeText(bytes)))") {
+                    models.downloadAll()
+                }
+                .disabled(!OnDeviceVoiceModels.isSupported)
+            }
+            if models.totalBytesOnDisk > 0, !models.isDownloading {
+                Button("Remove", role: .destructive) {
+                    removing = true
+                    Task {
+                        await models.removeAll()
+                        removing = false
+                    }
+                }
+                .disabled(removing)
+                Text("Frees \(Self.sizeText(models.totalBytesOnDisk))").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}

@@ -479,6 +479,8 @@ struct VoiceSettings: View {
             SpokenReplySettings(voiceAPI: model.voice)
             SpokenMessageSettings(model: model)
             WordListSection()
+            OnDeviceVoiceSection()
+            if store.config.voice.provider == .server {
             Section {
                 TextField("Base URL", text: $baseUrl)
                     .onSubmit(saveServer)
@@ -524,6 +526,7 @@ struct VoiceSettings: View {
                 Text("One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. Nothing is sent while voice notes are off and Speak replies is Never; with a remote server, recordings and reply text leave your Mac. The key is kept in your Keychain. For mlx-audio with Kokoro, run: uvx --from \"mlx-audio[server]\" --with \"misaki[en]\" mlx_audio.server")
                     .font(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled)
+            }
             }
         }
         .formStyle(.grouped)
@@ -632,7 +635,7 @@ private struct SpokenReplySettings: View {
             Text("A reply that is read aloud starts with a short spoken summary; the full answer stays in the chat. Automatic reads it after a message you said with the voice shortcut and stays silent after typed messages. Always reads it after every message. Never reads nothing until you press a reply's speaker button, which reads the whole reply with the same voice, speed and speech model. Nothing is read during calls and meeting recordings. Esc, the button or your next message stops it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .task(id: "\(store.config.speech.speakReplies.rawValue) \(store.config.voice.baseUrl) \(store.config.speech.model)") {
+        .task(id: "\(store.config.speech.speakReplies.rawValue) \(store.config.voice.provider.rawValue) \(store.config.voice.baseUrl) \(store.config.speech.model)") {
             // Only with the feature on: opening the page must not contact the server. Waits for typing to pause, so
             // every keystroke in the model field doesn't ask the server either.
             guard store.config.speech.speakReplies != .never else { return }
@@ -845,7 +848,7 @@ private struct MeetingSettings: View {
             return
         }
         let voice = store.config.voice
-        let transcriber = Transcriber(baseURL: voice.baseUrl, model: voice.model, apiKey: model.voiceKey.load(), timeout: 30)
+        let transcriber = Transcriber.configured(voice, apiKey: model.voiceKey.load(), timeout: 30)
         testing = true
         enableError = nil
         Task {
@@ -853,7 +856,7 @@ private struct MeetingSettings: View {
                 _ = try await transcriber.transcribe(wav: VoiceSettings.testClip)
                 store.update { $0.meetings.enabled = true }
             } catch {
-                enableError = "Not turned on. The voice server failed Test connection: \(error.localizedDescription)"
+                enableError = "Not turned on. Voice failed its test: \(error.localizedDescription)"
             }
             testing = false
         }

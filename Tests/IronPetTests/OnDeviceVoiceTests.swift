@@ -1,0 +1,224 @@
+import FluidAudio
+import XCTest
+@testable import IronPet
+@testable import IronPetCore
+
+private struct FakeEngine: OnDeviceSpeechEngine {
+    var segments: [TimedSegment] = [TimedSegment(start: 0, end: 1, text: "hello from this mac")]
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] { segments }
+    func synthesize(_ text: String, voice: String, speed: Double) async throws -> Data {
+        WAV.encode([Int16](repeating: 500, count: 100))
+    }
+}
+
+@MainActor
+final class OnDeviceVoiceModelsTests: XCTestCase {
+    private func defaults() -> UserDefaults {
+        let suite = "ironpet.test.ondevice." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        return defaults
+    }
+
+    /// A models object whose "files" are two flags, so no test touches the real FluidAudio cache.
+    private func models(defaults: UserDefaults? = nil, onDownload: @escaping (OnDeviceVoiceModels.Kind) async throws -> Void = { _ in },
+                        files: Box = Box()) -> OnDeviceVoiceModels {
+        OnDeviceVoiceModels(
+            defaults: defaults ?? self.defaults(), engine: nil,
+            download: { kind, progress in
+                progress(0.5)
+                try await onDownload(kind)
+                files.present.insert(kind)
+            },
+            filesPresent: { files.present.contains($0) },
+            deleteFiles: { files.present.remove($0) },
+            bytesOnDisk: { files.present.contains($0) ? 1_000 : 0 })
+    }
+
+    final class Box { var present: Set<OnDeviceVoiceModels.Kind> = [] }
+
+    func testNothingDownloadsUntilAskedAndBothModelsAreNeededToBeReady() async {
+        let files = Box()
+        let models = models(files: files)
+        XCTAssertEqual(models.downloadCount, 0)
+        XCTAssertFalse(models.isReady)
+        models.download(.transcription)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.transcription), .ready)
+        XCTAssertEqual(models.state(.speech), .notDownloaded)
+        XCTAssertFalse(models.isReady)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertTrue(models.isReady)
+        XCTAssertEqual(models.downloadCount, 2, "a ready model is not downloaded again")
+    }
+
+    func testEstimatedSizesAreShownBeforeDownloading() {
+        let total = OnDeviceVoiceModels.Kind.allCases.reduce(Int64(0)) { $0 + OnDeviceVoiceModels.estimatedBytes($1) }
+        XCTAssertGreaterThan(total, 500_000_000)
+        XCTAssertLessThan(total, 1_500_000_000)
+    }
+
+    func testRemoveFreesTheFilesAndVoiceShowsAsNotSetUp() async {
+        let files = Box()
+        let saved = defaults()
+        let models = models(defaults: saved, files: files)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertEqual(models.totalBytesOnDisk, 2_000)
+        await models.removeAll()
+        XCTAssertEqual(models.totalBytesOnDisk, 0)
+        XCTAssertFalse(models.isReady)
+        XCTAssertEqual(models.state(.transcription), .notDownloaded)
+        XCTAssertEqual(models.state(.speech), .notDownloaded)
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+        // A restart after Remove does not think the models are there.
+        XCTAssertFalse(OnDeviceVoiceModels(defaults: saved, engine: nil, filesPresent: { files.present.contains($0) }).isReady)
+    }
+
+    func testAnInterruptedDownloadCanBeRetriedAndKeepsWhatItFetched() async throws {
+        // The partial file stands in for FluidAudio's `<file>.partial`, which a retry continues with a byte range.
+        let partial = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-partial-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: partial) }
+        var attempts = 0
+        var resumedFrom = -1
+        let models = models(onDownload: { kind in
+            guard kind == .transcription else { return }
+            attempts += 1
+            if attempts == 1 {
+                try Data(repeating: 1, count: 400).write(to: partial)
+                throw URLError(.networkConnectionLost)
+            }
+            resumedFrom = (try? Data(contentsOf: partial).count) ?? 0
+        })
+        models.download(.transcription)
+        await models.waitForDownloads()
+        guard case .failed(let message) = models.state(.transcription) else { return XCTFail("expected failed") }
+        XCTAssertFalse(message.isEmpty)
+        XCTAssertFalse(models.isReady)
+        models.download(.transcription)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.transcription), .ready)
+        XCTAssertEqual(resumedFrom, 400)
+    }
+
+    func testCancelLeavesTheModelDownloadableAgain() async {
+        let models = models(onDownload: { _ in try await Task.sleep(for: .seconds(30)) })
+        models.download(.speech)
+        models.cancel()
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.speech), .notDownloaded)
+    }
+
+    func testOverallFractionWeighsBothModels() async {
+        let models = models()
+        XCTAssertEqual(models.overallFraction, 0)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertEqual(models.overallFraction, 1, accuracy: 0.0001)
+    }
+}
+
+final class OnDeviceRoutingTests: XCTestCase {
+    private let wav = WAV.encode((0..<1_600).map { Int16(truncatingIfNeeded: ($0 % 50) * 300) })
+
+    override func setUp() {
+        StubProtocol.requests = []
+        StubProtocol.bodies = []
+    }
+
+    private func stubbedSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    func testOnDeviceTranscriptionSendsNothingOverTheNetwork() async throws {
+        let registry = OnDeviceSpeech()
+        registry.engine = FakeEngine()
+        let transcriber = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession(), onDevice: registry)
+        let text = try await transcriber.transcribe(wav: wav)
+        XCTAssertEqual(text, "hello from this mac")
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
+        let segments = try await transcriber.transcribeSegments(wav: wav)
+        XCTAssertEqual(segments.map(\.text), ["hello from this mac"])
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testOnDeviceWithoutModelsFailsInsteadOfFallingBackToTheServer() async {
+        let transcriber = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession(), onDevice: OnDeviceSpeech())
+        do {
+            _ = try await transcriber.transcribe(wav: wav)
+            XCTFail("expected notSetUp")
+        } catch {
+            XCTAssertEqual(error as? OnDeviceSpeechError, .notSetUp)
+        }
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testOnDeviceRejectsNonWavAudioWithAClearMessage() async {
+        let registry = OnDeviceSpeech()
+        registry.engine = FakeEngine()
+        let transcriber = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession(), onDevice: registry)
+        do {
+            _ = try await transcriber.transcribe(audio: Data("OggS".utf8), filename: "a.ogg", mime: "audio/ogg")
+            XCTFail("expected unsupported")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("WAV"))
+        }
+    }
+
+    func testServerProviderStillPostsToTheConfiguredServerWithTheKey() async throws {
+        StubProtocol.respond = { _ in (200, Data(#"{"text":"from the server"}"#.utf8), nil) }
+        var voice = Config.Voice()
+        voice.baseUrl = "http://stub.test/v1"
+        var transcriber = Transcriber.configured(voice, apiKey: "sk-test")
+        XCTAssertNil(transcriber.onDevice)
+        transcriber.session = stubbedSession()
+        let text = try await transcriber.transcribe(wav: wav)
+        XCTAssertEqual(text, "from the server")
+        XCTAssertEqual(StubProtocol.requests.first?.url?.absoluteString, "http://stub.test/v1/audio/transcriptions")
+        XCTAssertEqual(StubProtocol.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test")
+    }
+
+    func testConfiguredPicksOnDeviceOnlyWhenChosen() {
+        var voice = Config.Voice()
+        XCTAssertEqual(voice.provider, .server, "existing configs keep their server")
+        voice.provider = .onDevice
+        XCTAssertNotNil(Transcriber.configured(voice, apiKey: nil).onDevice)
+    }
+
+    func testProviderDefaultsToServerWhenTheFileHasNoKey() throws {
+        let old = Data(#"{"voice":{"enabled":true,"baseUrl":"http://localhost:9/v1"}}"#.utf8)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: old) as? [String: Any])
+        let defaults = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as? [String: Any])
+        let merged = try JSONSerialization.data(withJSONObject: Config.merge(object, over: defaults))
+        let config = try JSONDecoder().decode(Config.self, from: merged)
+        XCTAssertEqual(config.voice.provider, .server)
+        XCTAssertEqual(config.voice.baseUrl, "http://localhost:9/v1")
+    }
+
+    func testOnDeviceSynthesisReturnsAudioWithoutTheNetwork() async throws {
+        let registry = OnDeviceSpeech()
+        registry.engine = FakeEngine()
+        let synthesizer = Synthesizer(baseURL: "http://stub.test/v1", model: "m", voice: "am_puck", session: stubbedSession(), onDevice: registry)
+        let audio = try await synthesizer.speak("Hello")
+        XCTAssertGreaterThan(audio.count, 44)
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
+        let voices = await synthesizer.voices()
+        XCTAssertTrue(voices.contains("am_puck"))
+    }
+
+    func testTokensBecomeSentenceSegmentsWithTimes() {
+        func token(_ text: String, _ start: Double, _ end: Double) -> TokenTiming {
+            TokenTiming(token: text, tokenId: 0, startTime: start, endTime: end, confidence: 1)
+        }
+        let timings = [token("\u{2581}Hello", 0, 0.4), token("\u{2581}there", 0.4, 0.8), token(".", 0.8, 0.85),
+                       token("\u{2581}Next", 3, 3.3), token("\u{2581}one", 3.3, 3.6)]
+        let segments = FluidSpeechEngine.segments(text: "Hello there. Next one", timings: timings, duration: 4)
+        XCTAssertEqual(segments.map(\.text), ["Hello there.", "Next one"])
+        XCTAssertEqual(segments[1].start, 3, accuracy: 0.001)
+        XCTAssertEqual(FluidSpeechEngine.segments(text: "  ", timings: [], duration: 1), [])
+        XCTAssertEqual(FluidSpeechEngine.segments(text: "plain", timings: [], duration: 2).first?.end, 2)
+    }
+}

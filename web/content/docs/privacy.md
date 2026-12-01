@@ -50,7 +50,7 @@ ironpet sends nothing anywhere on its own, except:
 - **Update checks.** A release build checks GitHub once a day for a newer release and downloads it in the background. The request carries only a User-Agent with the app and updater versions, no identifier. Both can be turned off in Settings → General → Updates. A build from `install.sh` never checks.
 - **A one-time Bun download**, only if you pick Claude Code, Codex or Pi without Node 22 on your `PATH` and click **Download Bun**. The file comes from GitHub and is unpacked only if its checksum matches.
 - **GitHub and Sentry polling**, only if you turn those alerts on.
-- **Voice notes, spoken messages, spoken replies and meeting transcripts**, only if you turn them on or press a reply's speaker button. Audio and reply text go to the transcription and speech server you choose, which can be a server on your own Mac.
+- **Voice notes, spoken messages, spoken replies and meeting transcripts**, only if you turn them on or press a reply's speaker button. With **This Mac** chosen in Settings → Voice, audio and reply text stay on the Mac. With **A speech server**, they go to the transcription and speech server you choose, which can be a server on your own Mac.
 - **Speaker recognition models.** Turning on speaker recognition downloads about 21 MB of models from Hugging Face once.
 - **Telegram**, only if you turn it on. ironpet long-polls Telegram's Bot API for your own bot, so messages to and from it pass through Telegram's servers.
 - **The remote API**, only if you turn it on. It opens a listener on the network address you pick, for your paired phone. On public Wi-Fi, keep it off.

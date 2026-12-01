@@ -194,6 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         announcer.bubbles.events = events
         meeting.events = events
         wirePlatform()
+        // Creating the models object registers the on-device engine when both models are on disk. Without this, voice
+        // would report "not set up" after a restart until Settings, Voice was opened.
+        _ = OnDeviceVoiceModels.shared
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }
         announcer.openChat = { [weak self] in self?.showChat() }
