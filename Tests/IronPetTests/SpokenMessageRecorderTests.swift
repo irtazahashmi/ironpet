@@ -76,8 +76,8 @@ final class SpokenMessageRecorderTests: XCTestCase {
         elapse?()
         await settle()
         XCTAssertEqual(messages, ["what changed in the last hour"])
-        XCTAssertEqual(recorder.state, .waiting, "the conversation goes on while the reply is written")
-        XCTAssertTrue(mic.stopped, "the microphone closes once the message is complete")
+        XCTAssertEqual(recorder.state, .listening, "the conversation goes on while the reply is written")
+        XCTAssertTrue(mic.stopped, "the microphone closes once the message is complete, then opens again")
         XCTAssertEqual(ended, 0)
     }
 
@@ -220,7 +220,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
         recorder.turnEnded(failed: false)
         await say("second")
         XCTAssertEqual(messages, ["first", "second"])
-        XCTAssertEqual(recorder.state, .waiting)
+        XCTAssertEqual(recorder.state, .listening)
         recorder.turnEnded(failed: false)
         XCTAssertEqual(recorder.state, .listening)
         XCTAssertEqual(mic.startCount, 3)
@@ -256,7 +256,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
         recorder.turnEnded(failed: true)
         XCTAssertEqual(recorder.state, .idle)
         XCTAssertEqual(ended, 1)
-        XCTAssertEqual(mic.startCount, 1)
+        XCTAssertEqual(mic.startCount, 2, "opened once to hear the message and once while the turn ran")
     }
 
     func testACallStartingDuringTheReplyEndsVoiceMode() async {
@@ -266,7 +266,60 @@ final class SpokenMessageRecorderTests: XCTestCase {
         recorder.turnEnded(failed: false)
         XCTAssertEqual(recorder.state, .idle)
         XCTAssertEqual(failures, ["Stopped listening: a call started."])
+        XCTAssertEqual(mic.startCount, 2)
+    }
+
+    // MARK: Speech while a turn runs
+
+    func testListensAgainRightAfterSendingSoSpeechDuringTheTurnIsSent() async {
+        await listen()
+        await say("first")
+        XCTAssertEqual(recorder.state, .listening, "the turn is still running")
+        XCTAssertEqual(mic.startCount, 2)
+        await say("second")
+        XCTAssertEqual(messages, ["first", "second"], "both go out in the order spoken, before the turn ends")
+    }
+
+    func testTheMicrophoneStaysClosedWhileThePetReads() async {
+        recorder.isSpeaking = { true }
+        await listen()
+        await say("first")
+        XCTAssertEqual(recorder.state, .waiting)
         XCTAssertEqual(mic.startCount, 1)
+    }
+
+    func testTheMicrophoneClosesWhenThePetStartsReadingAndNothingWasHeard() async {
+        var speaking = false
+        recorder.isSpeaking = { speaking }
+        await listen()
+        await say("first")
+        XCTAssertEqual(recorder.state, .listening)
+        speaking = true
+        recorder.speechEnded()
+        XCTAssertEqual(recorder.state, .waiting)
+        speaking = false
+        recorder.speechEnded()
+        XCTAssertEqual(recorder.state, .listening, "listens again once the pet is quiet")
+    }
+
+    func testTheMicrophoneStaysOpenWhenThePetStartsReadingWhileTheUserTalks() async {
+        var speaking = false
+        recorder.isSpeaking = { speaking }
+        await listen()
+        await say("first")
+        mic.startTalking()
+        speaking = true
+        recorder.speechEnded()
+        XCTAssertEqual(recorder.state, .listening, "the user is talking over the reading, so the message is kept")
+    }
+
+    func testTheTurnEndingWhileListeningKeepsListening() async {
+        await listen()
+        await say("first")
+        let opened = mic.startCount
+        recorder.turnEnded(failed: false)
+        XCTAssertEqual(recorder.state, .listening)
+        XCTAssertEqual(mic.startCount, opened, "the microphone is not opened a second time")
     }
 
     func testAReplyWithNoSpokenMessageDoesNotStartListening() async {
