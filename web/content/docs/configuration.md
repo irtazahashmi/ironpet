@@ -33,7 +33,7 @@ List only the keys you want to change. Anything missing uses the default.
   "window": { "autoHide": false, "appearance": "system" },
   "integrations": { "trackAgents": true, "shareMCPSignIns": false },
   "voice": { "enabled": false, "baseUrl": "http://localhost:8000/v1", "model": "mlx-community/parakeet-tdt-0.6b-v3", "holdToTalk": true },
-  "speech": { "speakReplies": "automatic", "model": "mlx-community/Kokoro-82M-bf16", "voice": "am_puck", "speed": 1.0 },
+  "speech": { "model": "mlx-community/Kokoro-82M-bf16", "voice": "am_puck", "speed": 1.0 },
   "voiceMode": { "silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true },
   "meetings": { "enabled": false, "lastApp": "", "summaryAgent": "claude", "summaryModel": null, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false, "ignoredMicApps": [], "recogniseSpeakers": false, "transcriptCharacters": 300000 },
   "telegram": { "enabled": false, "allowedUsers": [] },
@@ -142,7 +142,7 @@ Pair and revoke devices in Settings → Devices. See [iPhone](/docs/iphone/), [S
 
 ## Voice, screen and meetings
 
-- **Voice** (`voice`) is covered in [Voice notes](/docs/voice/#voice-notes), **speech** (`speech`, including `speech.speakReplies` and `speech.speed`) in [Spoken replies](/docs/voice/#spoken-replies), and **spoken messages** (`voiceMode`, `hotkeys.voiceMode`) in [Talking to the chat](/docs/voice/#talking-to-the-chat). The API key is not in this file; it's stored in the Keychain. Older `speech.enabled` and `voiceMode.enabled` keys are ignored.
+- **Voice** (`voice`) is covered in [Voice notes](/docs/voice/#voice-notes), **speech** (`speech`, including `speech.voice` and `speech.speed`) in [Spoken replies](/docs/voice/#spoken-replies), and **spoken messages** (`voiceMode`, `hotkeys.voiceMode`) in [Talking to the chat](/docs/voice/#talking-to-the-chat). The API key is not in this file; it's stored in the Keychain. Older `speech.speakReplies`, `speech.enabled` and `voiceMode.enabled` keys are ignored.
 - **Screen capture** (`screenCapture`) and **desktop control** (`desktopControl`) are covered in [Screen help](/docs/screen/) and [Desktop control](/docs/desktop/). Both are off by default.
 - **Meetings** (`meetings`, `hotkeys.meeting`) are covered in [Meetings](/docs/meetings/#settings). `meetings.ignoredMicApps` (empty by default) lists apps whose microphone use is never a call; it also stops them holding back spoken replies, and works with meetings off.
 

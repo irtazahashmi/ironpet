@@ -302,10 +302,9 @@ enum PreviewRenderer {
         PromptStore.defaultText = shippedDefault
         PromptStore.directory = savedFolder
         try? FileManager.default.removeItem(at: promptFolder)
-        // Settings → Voice with Speak replies on Automatic, and a reply being read aloud with its Stop button showing.
+        // Settings → Voice with voice notes on: the speech section has no Speak replies picker.
         var speechOn = patterned
         speechOn.voice.enabled = true
-        speechOn.speech.speakReplies = .automatic
         ConfigStore.shared.usePreview(speechOn)
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(VoiceSettings(model: settingsModel).frame(width: 560, height: 1500).panel(), to: dir, "settings-voice" + suffix, scheme: scheme)

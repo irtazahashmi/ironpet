@@ -110,7 +110,7 @@ final class VoiceModeTests: XCTestCase {
         XCTAssertEqual(voice.state, .transcribing)
         XCTAssertTrue(voice.voiceModeOn)
         let id = try XCTUnwrap(streamID(channel))
-        guard case .start(_, let mode)? = channel.messages.first else { return XCTFail("no voice.start") }
+        guard case .start(_, let mode)? = channel.messages.first(where: { if case .start = $0 { true } else { false } }) else { return XCTFail("no voice.start") }
         XCTAssertEqual(mode, .send)
         voice.handle(.text(VoiceServerMessage.transcript(id: id, text: "run the tests").json))
         XCTAssertTrue(events().contains(.transcribed(id: id, text: "run the tests")))
@@ -163,19 +163,6 @@ final class VoiceModeTests: XCTestCase {
         XCTAssertEqual(voice.state, .recording)
     }
 
-    func testAMessageSentWithRepliesSilentStartsTheNextTurn() async throws {
-        let (voice, mic, channel, _) = rig()
-        await voice.voiceModeTapped()
-        mic.feed(loud: true, seconds: 1)
-        mic.feed(loud: false, seconds: 3)
-        await poll { channel.ends == 1 }
-        let id = try XCTUnwrap(streamID(channel))
-        voice.handle(.text(VoiceServerMessage.transcript(id: id, text: "hello").json))
-        await poll { voice.state == .recording }
-        XCTAssertEqual(voice.state, .recording)
-        XCTAssertTrue(voice.voiceModeOn)
-    }
-
     func testTheControlEndsVoiceModeWhileTheMessageUploads() async throws {
         let (voice, mic, channel, _) = rig()
         await voice.voiceModeTapped()
@@ -204,6 +191,85 @@ final class VoiceModeTests: XCTestCase {
         XCTAssertTrue(events().isEmpty)
     }
 
+    private func replyEnables(_ channel: Channel) -> [Bool] {
+        channel.messages.compactMap { if case .ttsEnable(let on) = $0 { on } else { nil } }
+    }
+
+    private func enableComesBeforeStart(_ channel: Channel, expecting on: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let kinds = channel.messages.map { message -> String in
+            switch message {
+            case .ttsEnable(let value): return "enable \(value)"
+            case .start: return "start"
+            default: return "other"
+            }
+        }
+        XCTAssertEqual(kinds.filter { $0 != "other" }.prefix(2), ["enable \(on)", "start"], file: file, line: line)
+    }
+
+    // Spoken replies belong to voice mode: the Mac is told so before the message starts.
+    func testTheInAppVoiceModeTapAsksTheMacForSpokenReplies() async {
+        let (voice, _, channel, _) = rig()
+        await voice.voiceModeTapped()
+        enableComesBeforeStart(channel, expecting: true)
+    }
+
+    func testTheActionButtonAndShortcutEntryAsksTheMacForSpokenReplies() async {
+        let (voice, _, channel, _) = rig()
+        let listening = await voice.startVoiceMode()
+        XCTAssertTrue(listening)
+        enableComesBeforeStart(channel, expecting: true)
+    }
+
+    func testAPlainDictationAsksForNoSpokenReply() async {
+        let (voice, _, channel, _) = rig()
+        await voice.micTapped()
+        enableComesBeforeStart(channel, expecting: false)
+    }
+
+    func testADictationSentAtOnceAsksForNoSpokenReply() async {
+        let (voice, _, channel, _) = rig()
+        voice.sendAtOnce = true
+        await voice.micTapped()
+        enableComesBeforeStart(channel, expecting: false)
+    }
+
+    func testAStoredSpokenRepliesKeyFromAnOlderVersionIsIgnored() async {
+        let defaults = UserDefaults(suiteName: "voice-mode-\(UUID().uuidString)")!
+        defaults.set(true, forKey: "voice.spokenReplies")
+        let channel = Channel()
+        let voice = VoiceModel(player: ReplyPlayer(engine: SilentEngine()), defaults: defaults, openChannel: { channel }, makeMic: { FakeMic() }, idleTimer: Idle())
+        await voice.micTapped()
+        XCTAssertEqual(replyEnables(channel), [false])
+    }
+
+    func testTurningVoiceModeOffWhileTheMessageUploadsTellsTheMacToStopSpeaking() async throws {
+        let (voice, mic, channel, _) = rig()
+        await voice.voiceModeTapped()
+        mic.feed(loud: true, seconds: 1)
+        mic.feed(loud: false, seconds: 3)
+        await poll { channel.ends == 1 }
+        XCTAssertEqual(voice.state, .transcribing)
+        await voice.voiceModeTapped()
+        XCTAssertFalse(voice.voiceModeOn)
+        XCTAssertEqual(replyEnables(channel).last, false)
+    }
+
+    func testTheMicTapStopsThePlayingReplyOfVoiceMode() async throws {
+        let (voice, mic, channel, _) = rig()
+        await voice.voiceModeTapped()
+        mic.feed(loud: true, seconds: 1)
+        mic.feed(loud: false, seconds: 3)
+        await poll { channel.ends == 1 }
+        let id = try XCTUnwrap(streamID(channel))
+        voice.handle(.text(VoiceServerMessage.transcript(id: id, text: "hello").json))
+        voice.handle(.text(VoiceServerMessage.ttsChunk(reply: "r1", index: 0, last: false).json))
+        voice.handle(.binary(VoiceWire.ttsFrame(index: 0, wav: Data([1, 2, 3]))))
+        XCTAssertTrue(voice.speaking)
+        await voice.micTapped()
+        XCTAssertFalse(voice.speaking)
+        XCTAssertTrue(channel.messages.contains(.ttsStop))
+    }
+
     // S5
     func testTheMicButtonStillRecordsUntilTheSecondTapWithoutEndingByItself() async throws {
         let (voice, mic, channel, _) = rig()
@@ -218,10 +284,9 @@ final class VoiceModeTests: XCTestCase {
         XCTAssertEqual(channel.ends, 1)
     }
 
-    // Replies on: the phone waits for the reply, and a reply with no audio ends the wait so it listens again.
-    func testAfterAMessageWithRepliesOnThePhoneWaitsAndThenListensWhenTheReplyEndsWithoutAudio() async throws {
+    // Voice mode: the phone waits for the reply, and a reply with no audio ends the wait so it listens again.
+    func testAfterAVoiceModeMessageThePhoneWaitsAndThenListensWhenTheReplyEndsWithoutAudio() async throws {
         let (voice, mic, channel, _) = rig()
-        voice.spokenReplies = true
         await voice.voiceModeTapped()
         mic.feed(loud: true, seconds: 1)
         mic.feed(loud: false, seconds: 3)
@@ -238,7 +303,6 @@ final class VoiceModeTests: XCTestCase {
 
     func testAReplyThatPlaysResumesListeningOnlyWhenItsAudioHasEnded() async throws {
         let (voice, mic, channel, _) = rig()
-        voice.spokenReplies = true
         await voice.voiceModeTapped()
         mic.feed(loud: true, seconds: 1)
         mic.feed(loud: false, seconds: 3)
