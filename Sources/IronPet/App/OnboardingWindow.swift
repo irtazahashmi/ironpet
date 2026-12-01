@@ -20,9 +20,9 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let onFinish: () -> Void
 
     /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag.
-    init(openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
+    init(agent: OnboardingAgentModel, openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
-        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, openSettings: openSettings)
+        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, agent: agent, openSettings: openSettings)
         self.onFinish = onFinish
         super.init()
         model.onFinish = { [weak self] in self?.finish() }
@@ -69,16 +69,34 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var flow: OnboardingFlow
     let openSettings: (String) -> Void
     var onFinish: () -> Void = {}
+    let agent: OnboardingAgentModel
     private let store: OnboardingStore
 
-    init(flow: OnboardingFlow, store: OnboardingStore, openSettings: @escaping (String) -> Void) {
+    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, openSettings: @escaping (String) -> Void) {
         self.flow = flow
         self.store = store
+        self.agent = agent
         self.openSettings = openSettings
     }
 
     func next() { flow.next(); save() }
-    func back() { flow.back(); save() }
+
+    /// Back inside the Agent step first, then to the previous step.
+    func back() {
+        if flow.current == .agent, agent.back() { return }
+        flow.back()
+        save()
+    }
+
+    /// Continue. The Agent step has three screens, so it moves on only after the last one saves.
+    func advance() {
+        guard flow.current == .agent else { return next() }
+        Task { [weak self] in
+            guard let self, let line = await agent.advance() else { return }
+            flow.answer(line)
+            next()
+        }
+    }
     func skip() { flow.skip(); save() }
 
     /// Not now and Start. The flow is saved as finished so it never opens again.
@@ -103,7 +121,8 @@ struct OnboardingView: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24)
+                    // The agent step's list needs the height, and its bubble already carries the pet.
+                    if step == .welcome || step == .ready { PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24) }
                     content
                 }
                 .frame(maxWidth: 700)
@@ -121,8 +140,9 @@ struct OnboardingView: View {
     @ViewBuilder private var content: some View {
         switch step {
         case .welcome: welcome
+        case .agent: OnboardingAgentStep(model: model.agent, openSettings: model.openSettings)
         case .ready: ready
-        case .agent, .apps, .voice, .screen, .aboutYou, .pet: EmptyView()
+        case .apps, .voice, .screen, .aboutYou, .pet: EmptyView()
         }
     }
 
@@ -153,11 +173,11 @@ struct OnboardingView: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 10) {
-            PetBubble { Text("Hi, I'm **\(petName)**, your desktop pet!") }
-            PetBubble(avatar: false) {
+            OnboardingPetBubble { Text("Hi, I'm **\(petName)**, your desktop pet!") }
+            OnboardingPetBubble(avatar: false) {
                 Text("I live on your desktop and help with your day: I read your mail and calendar when you let me, remember what you're working on, and nudge you before things slip.")
             }
-            PetBubble(avatar: false) { Text("Setup takes about 3 minutes, and you can skip anything.") }
+            OnboardingPetBubble(avatar: false) { Text("Setup takes about 3 minutes, and you can skip anything.") }
             Button("Let's set up") { model.next() }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .keyboardShortcut(.defaultAction)
@@ -168,7 +188,7 @@ struct OnboardingView: View {
 
     private var ready: some View {
         VStack(alignment: .leading, spacing: 10) {
-            PetBubble { Text(model.flow.summary.isEmpty ? "All set!" : "All set! Here's what we picked.") }
+            OnboardingPetBubble { Text(model.flow.summary.isEmpty ? "All set!" : "All set! Here's what we picked.") }
             if !model.flow.summary.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(model.flow.summary.enumerated()), id: \.element.step) { offset, row in
@@ -216,8 +236,9 @@ struct OnboardingView: View {
                     .accessibilityIdentifier("onboarding.finish")
             default:
                 if model.flow.canSkip { Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
-                Button("Continue") { model.next() }
+                Button("Continue") { model.advance() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(step == .agent && model.agent.isDetecting)
                     .accessibilityIdentifier("onboarding.next")
             }
         }
@@ -227,7 +248,7 @@ struct OnboardingView: View {
 }
 
 /// One message from the pet, on the left. Only the first of a run carries the avatar.
-private struct PetBubble<Content: View>: View {
+struct OnboardingPetBubble<Content: View>: View {
     var avatar = true
     @ViewBuilder var content: Content
 

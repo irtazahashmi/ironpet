@@ -503,7 +503,7 @@ enum PreviewRenderer {
     private static func renderOnboarding(to dir: URL) {
         let store = OnboardingStore(file: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-onboarding.json"))
         var flow = OnboardingFlow(steps: OnboardingStep.allCases)
-        let welcome = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        let welcome = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), openSettings: { _ in })
         let answers = ["Claude Code · found on this Mac", "Gmail, Google Calendar", "On this Mac", "On · kept 30 days", nil, "Ghost"]
         for answer in answers {
             flow.next()
@@ -512,7 +512,27 @@ enum PreviewRenderer {
             if answer == nil { flow.back() }
         }
         flow.next()
-        let ready = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        let ready = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), openSettings: { _ in })
+        // The Agent step: agents found, none found, the built-in agent, the model pickers and a model list that could not be read.
+        let claude = AgentCatalog.agent(id: "claude")!
+        let models = [ChatModel(id: "opus", name: "Opus 4.5"), ChatModel(id: "sonnet", name: "Sonnet 4.5 (default)"), ChatModel(id: "haiku", name: "Haiku 4.5 (fast, cheaper)")]
+        let agentScreens: [(String, [ACPAgent], OnboardingAgentModel.Screen, OnboardingModelList, String?, String?)] = [
+            ("agent-found", [AgentCatalog.agent(id: "codex")!, claude], .pick, .loading, nil, nil),
+            ("agent-none", [], .pick, .loading, nil, nil),
+            ("agent-builtin", [], .builtin, .loading, nil, nil),
+            ("agent-models", [claude], .models, .loaded(models), "sonnet", "haiku"),
+            ("agent-models-unavailable", [claude], .models, .unavailable, nil, nil),
+        ]
+        var agentFlow = OnboardingFlow(steps: OnboardingStep.allCases)
+        agentFlow.next()
+        for (name, installed, screen, list, chat, summary) in agentScreens {
+            let agent = OnboardingAgentModel()
+            agent.loadPreview(installed: installed, screen: screen, models: list, chat: chat, summary: summary)
+            let model = OnboardingModel(flow: agentFlow, store: store, agent: agent, openSettings: { _ in })
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                render(OnboardingView(model: model), to: dir, "onboarding-\(name)-\(suffix)", scheme: scheme)
+            }
+        }
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             render(OnboardingView(model: welcome), to: dir, "onboarding-welcome-\(suffix)", scheme: scheme)
             render(OnboardingView(model: ready), to: dir, "onboarding-ready-\(suffix)", scheme: scheme)

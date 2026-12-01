@@ -778,25 +778,32 @@ package final class ACPBackend {
         onModes?(modeID, modes)
     }
 
-    private func readModels(_ result: JSON) {
-        models = []
-        modelConfigID = nil
+    /// The models a `session/new` or `session/load` result offers, from either of the two shapes agents use.
+    package nonisolated static func parseModels(_ result: JSON) -> (current: String?, models: [ChatModel], configID: String?) {
         if let block = result["models"] as? JSON, let list = block["availableModels"] as? [JSON] {
-            models = list.compactMap { item in
+            let models = list.compactMap { item -> ChatModel? in
                 guard let id = item["modelId"] as? String else { return nil }
                 return ChatModel(id: id, name: item["name"] as? String ?? id)
             }
-            currentModel = block["currentModelId"] as? String
-        } else if let options = result["configOptions"] as? [JSON],
-                  let option = options.first(where: { $0["category"] as? String == "model" || $0["id"] as? String == "model" }) {
-            modelConfigID = option["id"] as? String
-            currentModel = option["currentValue"] as? String
+            return (block["currentModelId"] as? String, models, nil)
+        }
+        if let options = result["configOptions"] as? [JSON],
+           let option = options.first(where: { $0["category"] as? String == "model" || $0["id"] as? String == "model" }) {
             let entries = option["options"] as? [JSON] ?? []
-            models = entries.flatMap { entry -> [JSON] in (entry["options"] as? [JSON]) ?? [entry] }.compactMap { item in
+            let models = entries.flatMap { entry -> [JSON] in (entry["options"] as? [JSON]) ?? [entry] }.compactMap { item -> ChatModel? in
                 guard let id = item["value"] as? String else { return nil }
                 return ChatModel(id: id, name: item["name"] as? String ?? id)
             }
+            return (option["currentValue"] as? String, models, option["id"] as? String)
         }
+        return (nil, [], nil)
+    }
+
+    private func readModels(_ result: JSON) {
+        let parsed = Self.parseModels(result)
+        models = parsed.models
+        modelConfigID = parsed.configID
+        currentModel = parsed.current
         emit(.models(current: currentModel, models))
     }
 
@@ -980,6 +987,30 @@ package enum ACPProbe {
             for await (agent, ok) in group where ok { result.append(agent) }
         }
         return AgentCatalog.all.filter { agent in agent.builtin || result.contains { $0.id == agent.id } }
+    }
+
+    /// The models `agent` offers, read by starting it, opening a session in a scratch folder and closing it again, so the list is
+    /// there before the user has chatted. Nil when the agent cannot start, needs a sign-in or answers within no time limit.
+    @MainActor
+    package static func models(for agent: ACPAgent, spawner: ProcessSpawner, timeout: UInt64 = 45_000_000_000) async -> [ChatModel]? {
+        guard let launch = try? ACPBackend.launch(for: agent, spawner: spawner) else { return nil }
+        let transport = ACPProcessTransport(executable: launch.executable, arguments: launch.arguments, environment: launch.environment,
+                                            directory: FileManager.default.temporaryDirectory, spawner: spawner)
+        let client = ACPClient(transport: transport)
+        guard (try? client.start()) != nil else { return nil }
+        let watchdog = Task {
+            try? await Task.sleep(nanoseconds: timeout)
+            if !Task.isCancelled { client.close() }
+        }
+        defer { watchdog.cancel(); client.close() }
+        do {
+            _ = try await client.request("initialize", ["protocolVersion": 1, "clientCapabilities": JSON()])
+            let result = try await client.request("session/new", ["cwd": FileManager.default.temporaryDirectory.path, "mcpServers": [JSON]()])
+            let models = ACPBackend.parseModels(result).models
+            return models.isEmpty ? nil : models
+        } catch {
+            return nil
+        }
     }
 
     @MainActor

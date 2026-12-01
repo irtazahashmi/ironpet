@@ -1052,7 +1052,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboarding() {
-        let onboarding = OnboardingWindow(openSettings: { [weak self] tab in self?.showSettings(tab: tab) }) { [weak self] in
+        let agent = OnboardingAgentModel()
+        let spawner = platform.processes
+        agent.installed = { await ACPProbe.installed(spawner: spawner) }
+        agent.fetchModels = { await ACPProbe.models(for: $0, spawner: spawner) }
+        agent.save = { [weak self] choice in
+            guard let api = self?.api else { return }
+            try await choice.save(setChatAgent: { try await api.chat.setAgent($0) }, setChatModel: { await api.chat.setModel($0) },
+                                  updateConfig: { api.settings.update($0) })
+        }
+        let onboarding = OnboardingWindow(agent: agent, openSettings: { [weak self] tab in self?.showSettings(tab: tab) }) { [weak self] in
             self?.onboardingWindow = nil
             self?.finishOnboarding()
         }
