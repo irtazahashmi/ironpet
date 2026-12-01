@@ -65,6 +65,8 @@ macOS ties Screen Recording, Accessibility, Automation and Microphone permission
 
 On first launch one onboarding window opens. Your pet greets you and walks through the setup steps one at a time. A step indicator on top names the current step (for example "Voice · 4 of 8"). Back returns to the previous step with your answers kept, and every step after Agent has a Skip. At the end a ready screen lists what you set up and, for each step you skipped, a **Set up in Settings** link that opens the matching Settings page. It also shows the shortcut that opens the chat from anywhere.
 
+The **About you** step is a short chat with five questions: what fills most of your days, when you usually work, how you want to be nudged, what you would love taken off your plate, and what you keep forgetting or dropping. Each has chips and a "Something else" box for your own words. The pet then sums up in three or four lines what it will do. **Sounds good** (or Continue) saves your answers to the "About me" page of ironpet's memory on this Mac, and sets how the pet speaks up and your work hours (see [Configuration](/docs/configuration/#reminders-and-automations)). **Change something** reopens one answer. **Skip questions** (or Not now on the summary) saves nothing and changes no setting. You can edit or delete the answers later in Settings, Memory. They never leave the Mac.
+
 **Not now** on the welcome screen closes the window and starts ironpet with the defaults. If you quit halfway, ironpet resumes at the step you left. A Mac that already has a `~/.ironpet/config.json`, such as one copied from another Mac, never shows the window.
 
 Nothing outside `~/.ironpet` changes until you confirm a step, and you can change every choice later in Settings.

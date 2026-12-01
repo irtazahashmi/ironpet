@@ -14,6 +14,7 @@ package final class AutomationEngine {
             presence: PresenceSource = UnsupportedPresenceSource(),
             isAgentWorking: @escaping () -> Bool = { false },
             isBusy: @escaping () -> Bool = { false },
+            isQuiet: @escaping () -> Bool = { false },
             calendar: Calendar = .autoupdatingCurrent,
             spawner: ProcessSpawner = UnsupportedProcessSpawner()
         ) {
@@ -21,6 +22,7 @@ package final class AutomationEngine {
             self.presence = presence
             self.isAgentWorking = isAgentWorking
             self.isBusy = isBusy
+            self.isQuiet = isQuiet
             self.calendar = calendar
             self.spawner = spawner
         }
@@ -32,6 +34,8 @@ package final class AutomationEngine {
         package var isAgentWorking: () -> Bool = { false }
         /// The user is mid-conversation with Ghost or an agent is waiting on them.
         package var isBusy: () -> Bool = { false }
+        /// Outside the user's work hours: reminders hold back and their clocks start over, so they do not all go out at once when the hours begin.
+        package var isQuiet: () -> Bool = { false }
         package var calendar: Calendar = .autoupdatingCurrent
         /// Starts poll commands, scripts' `sh` calls and `stream` commands. `AppDelegate` passes the Mac one.
         package var spawner: ProcessSpawner = UnsupportedProcessSpawner()
@@ -275,6 +279,10 @@ package final class AutomationEngine {
 
     private func tickActive(_ list: [Automation], elapsed: TimeInterval, working: Bool) {
         for a in list { activeElapsed[a.id, default: 0] += elapsed }
+        if env.isQuiet() {
+            for a in list { activeElapsed[a.id] = 0 }
+            return
+        }
         func interval(_ a: Automation) -> TimeInterval { (a.trigger.minutes ?? 1) * 60 }
         let ready = list.filter { activeElapsed[$0.id, default: 0] >= interval($0) * (working ? 0.75 : 1) }
         guard !ready.isEmpty, !env.isBusy() else { return }

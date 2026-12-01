@@ -371,6 +371,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return false }
                 return self.chat.isVisible || !self.chat.approvals.isEmpty || self.store.summary.status == .needsInput
             },
+            isQuiet: { [weak self] in
+                guard let self else { return false }
+                return !self.config.config.nudges.allowsReminder(at: Date().addingTimeInterval(self.testClockOffset))
+            },
             spawner: platform.processes))
         engine.timing = { [config] in
             let r = config.config.reminders
@@ -1050,7 +1054,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboarding() {
-        let onboarding = OnboardingWindow(openSettings: { [weak self] tab in self?.showSettings(tab: tab) }) { [weak self] in
+        let onboarding = OnboardingWindow(
+            openSettings: { [weak self] tab in self?.showSettings(tab: tab) },
+            saveAboutYou: { [weak self] answers, previous in
+                guard let self else { return [:] }
+                self.api.settings.update { $0.nudges = answers.nudges(over: $0.nudges) }
+                return self.api.memory?.saveAboutYou(answers, previous: previous) ?? [:]
+            }
+        ) { [weak self] in
             self?.onboardingWindow = nil
             self?.finishOnboarding()
         }
@@ -1058,8 +1069,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         onboarding.show()
     }
 
-    /// Not now and Start both land here. No step has changed anything yet, so this only writes config.json, which makes the
-    /// defaults visible and keeps the window from opening again.
+    /// Not now and Start both land here. Steps save their own choices when the user confirms them, so this only writes
+    /// config.json when none did, which makes the defaults visible and keeps the window from opening again.
     private func finishOnboarding() {
         if !FileManager.default.fileExists(atPath: Config.file.path) { try? config.config.save() }
         Task { await chat.refreshAgents() }
@@ -1486,7 +1497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !added.isEmpty else { return }
         for suggestion in added { activity?.record(.taskSuggested(suggestion)) }
         announcer.taskSuggestions(added, review: { [weak self] in self?.showTasks() },
-                                  bubble: bubble ?? Self.showsSuggestionBubble(for: added, config: config.config))
+                                  bubble: (bubble ?? Self.showsSuggestionBubble(for: added, config: config.config)) && config.config.nudges.allowsAnnouncement(at: Date()))
     }
 
     /// A meeting's bubble follows its own switch. Suggestions from an automation always get theirs.
@@ -1511,7 +1522,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             micCalls: awayPresence.micCalls)
         env.isPresent = presence.isPresent
         env.presenceNotNeeded = awayPresence.stopMicWatch
-        env.isEnabled = { ConfigStore.shared.config.welcomeBack.enabled }
+        env.isEnabled = {
+            let config = ConfigStore.shared.config
+            return config.welcomeBack.enabled && config.nudges.allowsAnnouncement(at: Date())
+        }
         env.threshold = { ConfigStore.shared.config.reminders.idleResetMinutes * 60 }
         let welcome = WelcomeBack(log: log, bubbles: announcer.bubbles, env: env)
         welcome.live = { [weak self, tasks] in

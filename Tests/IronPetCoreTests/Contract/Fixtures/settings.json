@@ -70,8 +70,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -87,6 +87,21 @@
             "reflectMaxInputChars" : 24000,
             "reflectMaxNotes" : 8,
             "reflectTimeoutSeconds" : 180
+          },
+          "nudges" : {
+            "mode" : "proactive",
+            "workHours" : {
+              "enabled" : false,
+              "end" : "18:00",
+              "start" : "09:00",
+              "weekdays" : [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri"
+              ]
+            }
           },
           "openIn" : "auto",
           "pet" : {
@@ -246,8 +261,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -263,6 +278,21 @@
             "reflectMaxInputChars" : 24000,
             "reflectMaxNotes" : 8,
             "reflectTimeoutSeconds" : 180
+          },
+          "nudges" : {
+            "mode" : "proactive",
+            "workHours" : {
+              "enabled" : false,
+              "end" : "18:00",
+              "start" : "09:00",
+              "weekdays" : [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri"
+              ]
+            }
           },
           "openIn" : "auto",
           "pet" : {
@@ -419,8 +449,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -436,6 +466,21 @@
             "reflectMaxInputChars" : 24000,
             "reflectMaxNotes" : 8,
             "reflectTimeoutSeconds" : 180
+          },
+          "nudges" : {
+            "mode" : "proactive",
+            "workHours" : {
+              "enabled" : false,
+              "end" : "18:00",
+              "start" : "09:00",
+              "weekdays" : [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri"
+              ]
+            }
           },
           "openIn" : "auto",
           "pet" : {

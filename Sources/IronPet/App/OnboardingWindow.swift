@@ -20,9 +20,13 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let onFinish: () -> Void
 
     /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag.
-    init(openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
+    /// `saveAboutYou` writes the About you answers to memory and the nudge settings, and returns where each fact landed.
+    init(openSettings: @escaping (String) -> Void,
+         saveAboutYou: @escaping (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64],
+         onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
         model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, openSettings: openSettings)
+        model.saveAboutYou = saveAboutYou
         self.onFinish = onFinish
         super.init()
         model.onFinish = { [weak self] in self?.finish() }
@@ -71,6 +75,15 @@ final class OnboardingModel: ObservableObject {
     var onFinish: () -> Void = {}
     private let store: OnboardingStore
 
+    // The About you chat. It is not saved with the progress: a quit mid-way asks the questions again.
+    @Published private(set) var aboutYou = AboutYou()
+    @Published var draftPicks: [String] = []
+    @Published var draftOther = ""
+    @Published var otherOpen = false
+    @Published var choosingChange = false
+    private var savedFacts: [AboutYouQuestion: Int64] = [:]
+    var saveAboutYou: (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64] = { _, _ in [:] }
+
     init(flow: OnboardingFlow, store: OnboardingStore, openSettings: @escaping (String) -> Void) {
         self.flow = flow
         self.store = store
@@ -89,6 +102,65 @@ final class OnboardingModel: ObservableObject {
     }
 
     func save() { store.save(flow.progress) }
+
+    // MARK: About you
+
+    var changing: Bool { aboutYou.isChanging }
+
+    /// Picks and typed words in the draft, counting "Something else" once when it has text.
+    var draftCount: Int { draftPicks.count + (draftOther.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1) }
+
+    /// A chip. A single-choice question answers at once, a multiple one toggles the chip and waits for Continue.
+    func chooseChip(_ chip: String) {
+        guard let question = aboutYou.question else { return }
+        if question.multiple {
+            if let at = draftPicks.firstIndex(of: chip) { draftPicks.remove(at: at) } else { draftPicks.append(chip) }
+        } else {
+            aboutYou.answer(picks: [chip])
+            resetDraft()
+        }
+    }
+
+    /// Sends the draft as the answer. Does nothing while it is empty.
+    func submitDraft() {
+        guard let question = aboutYou.question, draftCount > 0 else { return }
+        let order = question.chips
+        aboutYou.answer(picks: draftPicks.sorted { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }, other: draftOther)
+        resetDraft()
+    }
+
+    /// Asks `question` again with the old answer in the draft.
+    func startChange(_ question: AboutYouQuestion) {
+        aboutYou.change(question)
+        choosingChange = false
+        let old = aboutYou.answers[question]
+        draftPicks = question.multiple ? old?.picks ?? [] : []
+        draftOther = old?.other ?? ""
+        otherOpen = !draftOther.isEmpty
+    }
+
+    /// "Sounds good" and Continue on the summary: saves the answers, sets the nudge settings and moves on.
+    func confirmAboutYou() {
+        guard aboutYou.question == nil else { return }
+        savedFacts = saveAboutYou(aboutYou, savedFacts)
+        flow.answer(AboutYou.readyLine(saved: savedFacts.count))
+        flow.next()
+        save()
+    }
+
+    /// "Skip questions" and "Not now". Memory and settings stay as they were.
+    func skipAboutYou() {
+        aboutYou = AboutYou()
+        resetDraft()
+        flow.skip()
+        save()
+    }
+
+    private func resetDraft() {
+        draftPicks = []
+        draftOther = ""
+        otherOpen = false
+    }
 }
 
 struct OnboardingView: View {
@@ -101,14 +173,18 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24)
-                    content
+            if step == .aboutYou {
+                content
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24)
+                        content
+                    }
+                    .frame(maxWidth: 700)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 700)
-                .padding(.vertical, 24)
-                .frame(maxWidth: .infinity)
             }
             Divider()
             footer
@@ -122,7 +198,8 @@ struct OnboardingView: View {
         switch step {
         case .welcome: welcome
         case .ready: ready
-        case .agent, .apps, .voice, .screen, .aboutYou, .pet: EmptyView()
+        case .aboutYou: AboutYouView(model: model)
+        case .agent, .apps, .voice, .screen, .pet: EmptyView()
         }
     }
 
@@ -197,6 +274,24 @@ struct OnboardingView: View {
         }
     }
 
+    @ViewBuilder private var aboutYouFooter: some View {
+        if model.aboutYou.question == nil {
+            Button("Not now") { model.skipAboutYou() }.accessibilityIdentifier("onboarding.skip")
+            Button("Continue") { model.confirmAboutYou() }
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("onboarding.next")
+        } else {
+            Button { model.skipAboutYou() } label: { Label("Skip questions", systemImage: "forward.end") }
+                .accessibilityIdentifier("onboarding.skip")
+            if model.aboutYou.question?.multiple == true || model.draftCount > 0 {
+                Button(model.draftCount > 0 ? "Continue · \(model.draftCount) picked" : "Continue") { model.submitDraft() }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(model.draftCount == 0)
+                    .accessibilityIdentifier("onboarding.next")
+            }
+        }
+    }
+
     private var footer: some View {
         HStack {
             if step == .welcome {
@@ -214,6 +309,8 @@ struct OnboardingView: View {
                 Button("Start") { model.finish() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("onboarding.finish")
+            case .aboutYou:
+                aboutYouFooter
             default:
                 if model.flow.canSkip { Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
                 Button("Continue") { model.next() }
@@ -227,7 +324,7 @@ struct OnboardingView: View {
 }
 
 /// One message from the pet, on the left. Only the first of a run carries the avatar.
-private struct PetBubble<Content: View>: View {
+struct PetBubble<Content: View>: View {
     var avatar = true
     @ViewBuilder var content: Content
 
