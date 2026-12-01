@@ -25,6 +25,7 @@ List only the keys you want to change. Anything missing uses the default.
     "copyVersion": ""
   },
   "reminders": { "paused": false, "idleResetMinutes": 5, "snoozeMinutes": 10 },
+  "nudges": { "mode": "proactive", "workHours": { "enabled": false, "start": "09:00", "end": "18:00", "weekdays": ["mon", "tue", "wed", "thu", "fri"] } },
   "automations": { "logRetentionDays": 14, "autoFix": true, "autoApprove": false, "autoApproveBubbles": true, "ownRunLimit": 50, "keptThreads": 50, "runTimeoutSeconds": 900 },
   "skills": { "autoUpdate": true },
   "tasks": { "meetingSuggestions": true, "meetingSuggestionBubbles": true, "inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true },
@@ -94,6 +95,7 @@ Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. E
 ## Reminders and automations
 
 - **Reminders and alerts** live in `automations.json`; see [Automations](/docs/automations/). `config.json` keeps `reminders.idleResetMinutes` (default 5, at least 1), how long away from the keyboard resets every reminder, and `reminders.snoozeMinutes` (default 10, at least 1). Older `reminders.water`, `stretch`, `eyes` and `integrations.githubAlerts` keys still load, but are only read once, on the first launch with automations. `reminders.paused` still loads but is no longer read; pause reminders under right-click → Automations.
+- **Nudges** (`nudges`, also Settings → Automations → Nudges) decide when the pet speaks up on its own. `nudges.mode` is `proactive` (default, the behaviour of earlier versions) or `quiet`, which holds back the welcome-back summary and new task suggestion bubbles. `nudges.workHours` is off by default. With `enabled` on, reminders and those bubbles wait outside the window from `start` to `end` (24-hour `HH:mm` on this Mac's clock, an `end` before the `start` runs past midnight) on the listed `weekdays` (`mon` to `sun`). Reminders count their interval again when the hours begin, so they do not all go out at once. Approvals, failures and automations you scheduled are never held back. An unreadable time falls back to 09:00 and 18:00. The About you step in onboarding sets these.
 - **Automations** (`automations`):
   - `logRetentionDays` (1 to 365, default 14) is how long run logs are kept.
   - `autoFix` (on by default) asks the chat agent to fix a failing automation.

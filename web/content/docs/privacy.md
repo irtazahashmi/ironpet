@@ -11,6 +11,7 @@ ironpet runs on your Mac with your user's permissions. It has no account, no ser
 
 - **Your data lives in `~/.ironpet`.** Settings, saved chats, memory, the Inbox, automation state, notifications and meeting recordings are all in that folder. See [Your data](/docs/your-data/).
 - **The local server listens on `127.0.0.1` only.** Every request must carry a random 256-bit token from `~/.ironpet/token`, or it is refused.
+- **The About you answers stay on this Mac.** They are saved as facts on the "About me" memory page in `~/.ironpet/ironpet.db` when you confirm, are never sent anywhere by the onboarding step, and you can edit or delete them in Settings, Memory. Memory is later shared with the agent you chat with like any other fact, as described on the [Memory](/docs/memory/) page.
 - **Nothing outside `~/.ironpet` changes until you confirm a step** in the onboarding window. After that, ironpet only writes the agent hook files you chose, the login item if you left it on, and Keychain items for tokens you save.
 - **Hooks only report status.** They never block or fail your agents (one-second timeout, always succeed) and no longer approve anything. They report only agents you started yourself: a chat ironpet runs over ACP sets `IRONPET_ACP_RUN=1`, and the hook skips it.
 

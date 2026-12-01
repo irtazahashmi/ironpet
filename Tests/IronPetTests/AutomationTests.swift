@@ -8,6 +8,7 @@ final class AutomationTestClock {
     var idle: TimeInterval = 0
     var working = false
     var busy = false
+    var quiet = false
     /// UTC unless a test needs a zone with clock changes. Set it before `makeRig`.
     var calendar = AutomationTestClock.calendar
 
@@ -29,7 +30,7 @@ final class AutomationTestClock {
 
     var environment: AutomationEngine.Environment {
         AutomationEngine.Environment(now: { self.now }, presence: FakePresenceSource(idleProvider: { self.idle }), isAgentWorking: { self.working },
-                                     isBusy: { self.busy }, calendar: calendar, spawner: POSIXProcessSpawner())
+                                     isBusy: { self.busy }, isQuiet: { self.quiet }, calendar: calendar, spawner: POSIXProcessSpawner())
     }
 }
 
