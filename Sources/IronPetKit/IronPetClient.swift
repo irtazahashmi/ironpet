@@ -278,8 +278,9 @@ public final class IronPetClient: @unchecked Sendable {
 
     /// Sends a message into the chat the Mac has open. `uploadIDs` come from `upload`. `clientID` is a UUID the phone made for this message.
     @discardableResult
-    public func sendMessage(text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil, agentId: String? = nil) async throws -> RemoteSendResult {
+    public func sendMessage(text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil, agentId: String? = nil, spoken: Bool = false) async throws -> RemoteSendResult {
         var body: [String: Any] = ["text": text]
+        if spoken { body["spoken"] = true }
         // The Mac dedupes on the client id, so a send that is repeated over HTTPS after the socket lost its ack creates one message.
         if let clientID { body["client_id"] = clientID }
         if !uploadIDs.isEmpty { body["upload_ids"] = uploadIDs }

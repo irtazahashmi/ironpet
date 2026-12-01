@@ -34,7 +34,7 @@ The agent decides when to ask for permission. Approvals are ACP `session/request
 | Remote API for the iPhone | Settings → Devices |
 | Voice notes | Settings → Voice |
 | Spoken messages (<kbd>⌃⇧V</kbd>) | Come with voice notes; change or clear the shortcut in Settings → Voice → Talk to the chat |
-| Reading replies aloud | Settings → Voice → Speak replies. The default, Automatic, speaks only replies to a spoken message, so it needs voice notes too |
+| Reading replies aloud | Voice mode. Only replies to a message you said are read, so it needs voice notes too. The speaker button reads one reply on request |
 | Meeting transcripts | Settings → Meetings |
 | Screen capture | Settings → Screen |
 | Desktop control | Settings → Screen |

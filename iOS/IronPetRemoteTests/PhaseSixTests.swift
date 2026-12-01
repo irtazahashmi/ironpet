@@ -123,9 +123,9 @@ final class PhaseSixTests: XCTestCase {
         XCTAssertEqual(model.state, .transcribing)
 
         let texts = channel.sentTexts
-        guard case .start(let id, let mode)? = texts.first.flatMap(VoiceClientMessage.parse) else { return XCTFail("no voice.start in \(texts)") }
+        guard case .start(let id, let mode)? = texts.compactMap(VoiceClientMessage.parse).first(where: { if case .start = $0 { true } else { false } }) else { return XCTFail("no voice.start in \(texts)") }
         XCTAssertEqual(mode, .draft)
-        let format = try XCTUnwrap(texts.first.flatMap(VoiceClientMessage.declaredFormat))
+        let format = try XCTUnwrap(texts.first(where: { if case .start? = VoiceClientMessage.parse($0) { true } else { false } }).flatMap(VoiceClientMessage.declaredFormat))
         XCTAssertEqual(format.format, "pcm_s16le")
         XCTAssertEqual(format.rate, 16_000)
         XCTAssertEqual(format.channels, 1)
@@ -149,7 +149,7 @@ final class PhaseSixTests: XCTestCase {
         var heard: [(String, VoiceMode)] = []
         model.onTranscript = { heard.append(($0, $1)) }
         await model.micTapped()
-        guard case .start(let id, _)? = channel.sentTexts.first.flatMap(VoiceClientMessage.parse) else { return XCTFail() }
+        guard case .start(let id, _)? = channel.sentTexts.compactMap(VoiceClientMessage.parse).first(where: { if case .start = $0 { true } else { false } }) else { return XCTFail() }
         await model.micTapped()
         model.handle(.text(VoiceServerMessage.transcript(id: "other", text: "not mine").json))
         XCTAssertTrue(heard.isEmpty, "a transcript of another stream is ignored")
@@ -165,7 +165,7 @@ final class PhaseSixTests: XCTestCase {
         let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { channel }, makeMic: { SilentMic() })
         model.sendAtOnce = true
         await model.micTapped()
-        guard case .start(_, let mode)? = channel.sentTexts.first.flatMap(VoiceClientMessage.parse) else { return XCTFail() }
+        guard case .start(_, let mode)? = channel.sentTexts.compactMap(VoiceClientMessage.parse).first(where: { if case .start = $0 { true } else { false } }) else { return XCTFail() }
         XCTAssertEqual(mode, .send)
     }
 
@@ -175,7 +175,7 @@ final class PhaseSixTests: XCTestCase {
         let channel = FakeChannel(log: log)
         let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { channel }, makeMic: { mic })
         await model.micTapped()
-        guard case .start(let id, _)? = channel.sentTexts.first.flatMap(VoiceClientMessage.parse) else { return XCTFail() }
+        guard case .start(let id, _)? = channel.sentTexts.compactMap(VoiceClientMessage.parse).first(where: { if case .start = $0 { true } else { false } }) else { return XCTFail() }
         model.handle(.text(VoiceServerMessage.error(id: id, message: "Voice input is off in Settings.").json))
         XCTAssertEqual(model.errorMessage, "Voice input is off in Settings.")
         XCTAssertEqual(model.state, .idle)
@@ -419,32 +419,12 @@ final class PhaseSixTests: XCTestCase {
         XCTAssertEqual(Array(log.entries.suffix(2)), ["engine.stop", "send ttsStop"])
     }
 
-    func testSpokenRepliesAreOffByDefaultAndRememberedOnce() {
-        let store = defaults()
-        let log = Log()
-        let first = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: store, openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
-        XCTAssertFalse(first.spokenReplies)
-        first.spokenReplies = true
-        let second = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: store, openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
-        XCTAssertTrue(second.spokenReplies)
-    }
-
-    func testTurningSpokenRepliesOnTellsTheMac() async {
-        let log = Log()
-        let channel = FakeChannel(log: log)
-        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { channel }, makeMic: { SilentMic() })
-        model.spokenReplies = true
-        await settle { channel.sentTexts.contains { VoiceClientMessage.parse($0) == .ttsEnable(true) } }
-        XCTAssertTrue(channel.sentTexts.contains { VoiceClientMessage.parse($0) == .ttsEnable(true) })
-    }
-
     // MARK: Read aloud
 
     func testTheSpeakerButtonAsksTheMacToReadThatMessage() async {
         let log = Log()
         let channel = FakeChannel(log: log)
         let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { channel }, makeMic: { SilentMic() })
-        XCTAssertFalse(model.spokenReplies, "it works with spoken replies off")
         await model.toggleReading("m1")
         XCTAssertEqual(channel.sentTexts.compactMap(VoiceClientMessage.parse), [.ttsSpeak(item: "m1")])
         XCTAssertEqual(model.readingItem, "m1", "the button shows Stop at once")

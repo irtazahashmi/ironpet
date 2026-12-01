@@ -522,8 +522,8 @@ package final class ChatSession {
     /// Reads replies aloud. The Mac passes its speech player; without one nothing is spoken.
     package let speech: SpeechOutput
     private var speechChanges: [ChangeToken] = []
-    /// The running turn was sent from the chat, not by another client or an automation, and Speak replies says its reply is
-    /// read aloud: the first line of the reply is its spoken summary.
+    /// The running turn was sent from the chat, not by another client or an automation, and it is a voice mode message, so its
+    /// reply is read aloud: the first line of the reply is its spoken summary.
     private var turnSpeaksSummary = false
     /// The running turn was sent by a client that reads the reply aloud itself. Its prompt asks for the summary line, and the
     /// client gets that line through `onSummaryTurn`.
@@ -539,8 +539,6 @@ package final class ChatSession {
     private var turnAskedApproval = false
     /// True during a call or a meeting recording, when a reply is not read aloud on its own. Set by `AppDelegate`.
     package var isQuiet: () -> Bool = { false }
-    /// The Speak replies setting. The app wires it to the config; tests leave Automatic.
-    package var speakRepliesSetting: () -> Config.SpeakReplies = { .automatic }
     /// False for an agent that is not the active one: its replies show as text and are not read aloud on their own. The speaker button
     /// on a reply still works. Set by `AppDelegate`; a chat with no other agent beside it always speaks.
     package var speaksReplies: () -> Bool = { true }
@@ -943,13 +941,13 @@ package final class ChatSession {
     /// Takes a message typed in a thread whose background job is still running (thread id, text). Returns false when no
     /// job runs there, so the chat sends it itself.
     package var jobFollowUp: ((String, String) -> Bool)?
-    /// Whether a reply to a message sent from the chat is read aloud: the Speak replies setting against how the message was
-    /// sent, and the speaker being on. Such a turn tells the agent to start its reply with a summary.
+    /// Whether a reply to a message sent from the chat is read aloud: only a voice mode message is, and only when a speech model
+    /// is set. Such a turn tells the agent to start its reply with a summary.
     /// A turn is running whose reply is read aloud, so a job it starts has its updates said.
     package var readsReply: Bool { isRunning && turnSpeaksSummary }
 
     private func replySpoken(afterSpokenMessage spoken: Bool) -> Bool {
-        speech.isEnabled() && speakRepliesSetting().speaks(afterSpokenMessage: spoken)
+        spoken && speech.isEnabled()
     }
 
     /// What happened to a message typed on this Mac.

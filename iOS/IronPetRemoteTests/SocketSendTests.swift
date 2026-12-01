@@ -22,9 +22,12 @@ final class FakeChatSocket: ChatSocket, @unchecked Sendable {
     /// The reply quote of each message in `sent`.
     var replies: [RemoteReplyRef?] { lock.lock(); defer { lock.unlock() }; return _replies }
     var sent: [(clientID: String, text: String)] { lock.lock(); defer { lock.unlock() }; return _sent }
+    /// The `spoken` flag of each message in `sent`.
+    var spokenFlags: [Bool] { lock.lock(); defer { lock.unlock() }; return _spoken }
+    private var _spoken: [Bool] = []
 
-    func sendChat(clientID: String, text: String, reply: RemoteReplyRef?) async throws -> ChatAck {
-        lock.lock(); _sent.append((clientID, text)); _replies.append(reply); lock.unlock()
+    func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool) async throws -> ChatAck {
+        lock.lock(); _sent.append((clientID, text)); _replies.append(reply); _spoken.append(spoken); lock.unlock()
         await onSend?()
         if refuseTexts.contains(text) { throw SocketSendError.refused(code: "invalid", message: "the message is empty") }
         switch answer {
@@ -82,6 +85,29 @@ final class SocketSendTests: XCTestCase {
         XCTAssertFalse(model.outbox.contains { $0.isFailed }, "the ack settles the message")
         XCTAssertEqual(hops.filter { $0.hasPrefix("phone.socket") }, ["phone.socket", "phone.socket.ack"])
         XCTAssertFalse(hops.contains("phone.post"))
+        model.stop()
+    }
+
+    func testATypedMessageIsNotMarkedSpoken() async {
+        let socket = FakeChatSocket()
+        let model = await started(socket: socket)
+        model.isVoiceMode = { true }
+        model.draft = "typed while voice mode runs"
+        await model.send()
+        XCTAssertEqual(socket.spokenFlags, [false])
+        model.stop()
+    }
+
+    func testAVoiceModeMessageWithComposerContentIsSentSpoken() async {
+        let socket = FakeChatSocket()
+        let model = await started(socket: socket)
+        model.isVoiceMode = { true }
+        model.draft = "typed first"
+        let id = UUID().uuidString.lowercased()
+        model.voiceEvent(.started(id: id, carry: true))
+        model.voiceEvent(.text(id: id, text: "and then said"))
+        await poll { socket.sent.count == 1 }
+        XCTAssertEqual(socket.spokenFlags, [true], "the Mac asks for a summary line and reads it to the phone")
         model.stop()
     }
 

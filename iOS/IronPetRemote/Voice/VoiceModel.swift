@@ -35,9 +35,10 @@ final class ScreenAwake {
 
 /// The phone's side of the voice socket: the mic button, the transcript it gets back, and the spoken replies.
 ///
-/// A tap on the mic streams audio to the Mac. A second tap ends the stream, and the Mac answers with the text. With spoken replies on,
-/// the Mac sends the audio of each reply this phone asked for, and `ReplyPlayer` plays it. A tap on the mic or typing cuts the reply:
-/// the player stops first, then the Mac is told to stop making the rest.
+/// A tap on the mic streams audio to the Mac. A second tap ends the stream, and the Mac answers with the text. In voice mode the Mac
+/// also sends the audio of the summary of each reply, and `ReplyPlayer` plays it. Outside voice mode a reply is read only when its
+/// speaker button asks. A tap on the mic, typing or ending voice mode cuts the reply: the player stops first, then the Mac is told
+/// to stop making the rest.
 @MainActor @Observable
 final class VoiceModel {
     enum State: Equatable {
@@ -47,21 +48,12 @@ final class VoiceModel {
         case transcribing
     }
 
-    static let spokenRepliesKey = "voice.spokenReplies"
     static let sendKey = "voice.sendAtOnce"
 
     private(set) var state: State = .idle { didSet { updateScreenAwake() } }
     var errorMessage: String?
     /// True when `errorMessage` is about microphone permission, so the view offers a way to the Settings app.
     var needsSettings: Bool { errorMessage == MicError.denied.errorDescription }
-    /// Whether the Mac sends the audio of replies to this phone. Off until the user turns it on.
-    var spokenReplies: Bool {
-        didSet {
-            guard spokenReplies != oldValue else { return }
-            defaults.set(spokenReplies, forKey: Self.spokenRepliesKey)
-            Task { await spokenRepliesChanged() }
-        }
-    }
     /// Whether a dictated message is sent at once instead of landing in the composer.
     var sendAtOnce: Bool {
         didSet { defaults.set(sendAtOnce, forKey: Self.sendKey) }
@@ -148,7 +140,6 @@ final class VoiceModel {
     @ObservationIgnored private var recorded: [Data] = []
     /// Streams whose text is known and whose message the Mac is still putting in the chat. An error for one fails its pending message.
     @ObservationIgnored private var awaitingChat: Set<String> = []
-    @ObservationIgnored private var reconnect: Task<Void, Never>?
     /// The message a speaker button asked for, until its first clip or its end arrives.
     @ObservationIgnored private var pendingRead: String?
     @ObservationIgnored private var readTimeout: Task<Void, Never>?
@@ -166,7 +157,6 @@ final class VoiceModel {
         self.defaults = defaults
         self.openChannel = openChannel
         self.makeMic = makeMic
-        spokenReplies = defaults.bool(forKey: Self.spokenRepliesKey)
         sendAtOnce = defaults.bool(forKey: Self.sendKey)
         player.onChange = { [weak self] in
             self?.speaking = self?.player.isBusy ?? false
@@ -182,16 +172,8 @@ final class VoiceModel {
     /// The screen stays on while the mic records and while a reply plays or arrives. Waiting for the text does not need it.
     private func updateScreenAwake() { screen.set(state == .recording || speaking) }
 
-    /// Connects when spoken replies are on, so the Mac knows to send them. Call when the tabs appear.
-    func start() {
-        guard spokenReplies else { return }
-        _ = ensureChannel()
-    }
-
     /// Closes the socket and the mic. Call when the tabs go away.
     func stop() {
-        reconnect?.cancel()
-        reconnect = nil
         mic?.stop()
         mic = nil
         pump?.cancel()
@@ -224,6 +206,9 @@ final class VoiceModel {
             guard voiceModeOn else { return }
             // Turned off while listening, while the message uploads or while the reply plays: nothing partial is sent.
             if state == .recording { await cancelRecording() } else { endVoiceMode() }
+            // Whatever the Mac is still making for this voice mode stops with it.
+            await stopSpeaking()
+            try? await channel?.send(text: VoiceClientMessage.ttsEnable(false).json)
         }
     }
 
@@ -307,6 +292,8 @@ final class VoiceModel {
         // The Mac hears a message sent at once as a transcript to send (`send`), or as a plain transcript the phone sends (`draft`).
         let wireMode: VoiceMode = carry ? .draft : streamMode
         let startMessage = VoiceClientMessage.start(id: id, mode: wireMode).json
+        // The Mac reads the reply to this message aloud only in voice mode. It keeps the last value, so every recording sends one.
+        try? await channel.send(text: VoiceClientMessage.ttsEnable(voiceMode).json)
         do { try await channel.send(text: startMessage) } catch {
             if requireMac {
                 // The socket may be one the system closed in the background. One new socket decides whether the Mac answers.
@@ -476,6 +463,7 @@ final class VoiceModel {
         guard let channel = ensureChannel() else { return fail("The Mac is not reachable.") }
         PhoneHopLog.mark("phone.voice.upload.start")
         do {
+            try await channel.send(text: VoiceClientMessage.ttsEnable(voiceModeOn).json)
             try await channel.send(text: VoiceClientMessage.start(id: id, mode: carry ? .draft : .send).json)
             for frame in frames { try await channel.send(binary: frame) }
             try await channel.send(text: VoiceClientMessage.end(id: id).json)
@@ -532,7 +520,7 @@ final class VoiceModel {
         await send(.ttsStop)
     }
 
-    /// The speaker button of a reply: reads the message aloud, or stops it when it is the one being read. Works with spoken replies off.
+    /// The speaker button of a reply: reads the message aloud, or stops it when it is the one being read. Works outside voice mode.
     func toggleReading(_ item: String) async {
         if readingItem == item {
             pendingRead = nil
@@ -574,20 +562,6 @@ final class VoiceModel {
         try? await (channel ?? ensureChannel())?.send(text: message.json)
     }
 
-    private func spokenRepliesChanged() async {
-        if spokenReplies {
-            _ = ensureChannel()
-        } else {
-            player.stop()
-            try? await channel?.send(text: VoiceClientMessage.ttsEnable(false).json)
-            if state == .idle {
-                listener?.cancel()
-                channel?.close()
-                channel = nil
-            }
-        }
-    }
-
     /// Closes the socket so the next `ensureChannel` opens a new one.
     private func dropChannel() {
         listener?.cancel()
@@ -601,9 +575,7 @@ final class VoiceModel {
         let opened = openChannel()
         channel = opened
         let incoming = opened.incoming()
-        let wantsReplies = spokenReplies
         listener = Task { [weak self] in
-            if wantsReplies { try? await opened.send(text: VoiceClientMessage.ttsEnable(true).json) }
             do {
                 for try await message in incoming { self?.handle(message) }
             } catch {}
@@ -637,12 +609,6 @@ final class VoiceModel {
             if errorMessage == nil { errorMessage = "The connection to the Mac closed, so the reply stopped." }
         }
         player.stop()
-        guard spokenReplies else { return }
-        reconnect = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
-            self?.start()
-        }
     }
 
     private func fail(_ message: String) {
@@ -687,8 +653,8 @@ final class VoiceModel {
                     }
                 }
                 if !text.isEmpty { onTranscript(text, streamMode) }
-                // An empty message, or replies that stay silent: nothing to wait for, so the next turn starts.
-                if text.isEmpty || !spokenReplies { resumeVoiceMode() }
+                // An empty message has no reply to wait for, so the next turn starts.
+                if text.isEmpty { resumeVoiceMode() }
             case .error(let id, let message):
                 if let waiter = savedWaiter, id == streamID {
                     savedWaiter = nil

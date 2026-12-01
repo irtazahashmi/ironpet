@@ -1584,7 +1584,7 @@ private struct RowMenu: View {
     }
 }
 
-/// Reads a reply aloud, whether or not spoken replies are on. Stays visible while its reply is being read, so it can be stopped.
+/// Reads a reply aloud, in or out of voice mode. Stays visible while its reply is being read, so it can be stopped.
 private struct SpeakButton: View {
     struct State {
         var speaking: Bool

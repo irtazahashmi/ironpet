@@ -523,7 +523,7 @@ struct VoiceSettings: View {
             } header: {
                 Text("Server")
             } footer: {
-                Text("One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. Nothing is sent while voice notes are off and Speak replies is Never; with a remote server, recordings and reply text leave your Mac. The key is kept in your Keychain. For mlx-audio with Kokoro, run: uvx --from \"mlx-audio[server]\" --with \"misaki[en]\" mlx_audio.server")
+                Text("One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. While voice notes are off, nothing is sent except a reply you read with its speaker button; with a remote server, recordings and reply text leave your Mac. The key is kept in your Keychain. For mlx-audio with Kokoro, run: uvx --from \"mlx-audio[server]\" --with \"misaki[en]\" mlx_audio.server")
                     .font(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
@@ -570,7 +570,7 @@ struct VoiceSettings: View {
     }()
 }
 
-/// The spoken replies section of the Voice page: Speak replies, the voice and Preview. The speech model is under Server.
+/// The spoken replies section of the Voice page: the voice, speed and Preview. The speech model is under Server.
 private struct SpokenReplySettings: View {
     let voiceAPI: VoiceAPI?
     @ObservedObject private var store = SettingsAPI.live
@@ -591,12 +591,6 @@ private struct SpokenReplySettings: View {
 
     var body: some View {
         Section {
-            Picker("Speak replies", selection: Binding(get: { store.config.speech.speakReplies }, set: setSpeakReplies)) {
-                Text("Automatic").tag(Config.SpeakReplies.automatic)
-                Text("Always").tag(Config.SpeakReplies.always)
-                Text("Never").tag(Config.SpeakReplies.never)
-            }
-            .disabled(previewing)
             if voices.isEmpty {
                 TextField("Voice", text: voice)
             } else {
@@ -618,7 +612,7 @@ private struct SpokenReplySettings: View {
                         ProgressView().controlSize(.small)
                         Button("Stop") { (voiceAPI ?? fallback).stop() }
                     } else {
-                        Button("Preview", action: { preview() })
+                        Button("Preview", action: preview)
                     }
                 }
             }
@@ -631,13 +625,13 @@ private struct SpokenReplySettings: View {
         } header: {
             Text("\(store.config.pet.name) talks back")
         } footer: {
-            Text("A reply that is read aloud starts with a short spoken summary; the full answer stays in the chat. Automatic reads it after a message you said with the voice shortcut and stays silent after typed messages. Always reads it after every message. Never reads nothing until you press a reply's speaker button, which reads the whole reply with the same voice, speed and speech model. Nothing is read during calls and meeting recordings. Esc, the button or your next message stops it.")
+            Text("In voice mode, the reply to each message you say starts with a short spoken summary, and ironpet reads that summary aloud. The full answer stays in the chat. Replies to typed or dictated messages are not read until you press a reply's speaker button, which reads the whole reply with the same voice, speed and speech model. Nothing is read during calls and meeting recordings. Esc, the button or your next message stops it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .task(id: "\(store.config.speech.speakReplies.rawValue) \(store.config.voice.baseUrl) \(store.config.speech.model)") {
-            // Only with the feature on: opening the page must not contact the server. Waits for typing to pause, so
+        .task(id: "\(store.config.voice.enabled) \(store.config.voice.baseUrl) \(store.config.speech.model)") {
+            // Only with voice on: opening the page must not contact the server. Waits for typing to pause, so
             // every keystroke in the model field doesn't ask the server either.
-            guard store.config.speech.speakReplies != .never else { return }
+            guard store.config.voice.enabled else { return }
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard !Task.isCancelled else { return }
             let list = await (voiceAPI ?? fallback).voices()
@@ -645,36 +639,23 @@ private struct SpokenReplySettings: View {
         }
     }
 
-    /// Speaks one line with the saved settings. Turning speech on goes through here, so a server that cannot
-    /// speak shows up now and not after the next reply.
-    private func preview(thenSet setting: Config.SpeakReplies? = nil) {
+    /// Speaks one line with the saved settings, so a server that cannot speak shows up now and not after the next reply.
+    private func preview() {
         previewing = true
         result = nil
         let api = voiceAPI ?? fallback
         let line = "Hi, I'm \(store.config.pet.name). This is how I'll read your replies."
-        let enable = setting != nil
         Task {
             do {
                 try await api.preview(line)
-                if let setting { store.update { $0.speech.speakReplies = setting } }
-                result = (true, enable ? "Replies will be read aloud." : "The server spoke the preview.")
+                result = (true, "The server spoke the preview.")
             } catch is CancellationError {
                 result = nil
             } catch {
-                result = (false, (enable ? "Not turned on. " : "") + error.localizedDescription)
+                result = (false, error.localizedDescription)
             }
             previewing = false
         }
-    }
-
-    private func setSpeakReplies(_ value: Config.SpeakReplies) {
-        // Moving between Automatic and Always, or to Never, needs no check: the server already spoke, or nothing is spoken.
-        guard store.config.speech.speakReplies == .never, value != .never else {
-            result = nil
-            store.update { $0.speech.speakReplies = value }
-            return
-        }
-        preview(thenSet: value)
     }
 }
 
@@ -697,7 +678,7 @@ private struct SpokenMessageSettings: View {
         } header: {
             Text("Talk to the chat")
         } footer: {
-            Text("Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless Speak replies is Never.")
+            Text("Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

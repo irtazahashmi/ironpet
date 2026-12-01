@@ -142,18 +142,15 @@ struct VoiceRecordingBar: View {
     }
 }
 
-/// The two voice switches of this iPhone. They are stored on the phone: the Mac setting "Read replies aloud" is about the Mac's speaker.
+/// The voice switch of this iPhone. It is stored on the phone. Replies are read aloud in voice mode and nowhere else, so there is no switch for that.
 struct VoiceSettingsSection: View {
     @Bindable var voice: VoiceModel
 
     var body: some View {
         Section {
-            Toggle("Spoken replies", isOn: $voice.spokenReplies).accessibilityIdentifier("spoken-replies")
             Toggle("Send dictation at once", isOn: $voice.sendAtOnce).accessibilityIdentifier("send-dictation")
         } header: {
             Text("Voice on this iPhone")
-        } footer: {
-            Text("With spoken replies on, the Mac sends the audio of each reply to a message you sent from this iPhone, and the iPhone plays it. A tap on the microphone or typing stops it.")
         }
     }
 }

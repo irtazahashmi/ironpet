@@ -57,9 +57,10 @@ package struct VoiceStreamBuffer {
 /// through the same voice server and silence filter as a voice note, and answers `voice.transcript`. In mode `send` the text also goes
 /// into the chat as a message from this device.
 ///
-/// Text to speech. After `tts.enable`, when a turn this device started ends, the reply is synthesized chunk by chunk and written as a
-/// `tts.chunk` message followed by its WAV. Nothing plays on this Mac and `isQuiet` is not asked: it guards only the Mac's speaker.
-/// `tts.speak` (`item`) reads one message of the open chat the same way, whether or not spoken replies are on, and answers with the
+/// Text to speech. The phone sends `tts.enable` with `true` while voice mode is on and with `false` otherwise. A message the phone
+/// sends in voice mode asks for a reply that starts with a summary line, and that line is synthesized chunk by chunk and written
+/// as a `tts.chunk` message followed by its WAV. A typed message, or a dictation sent outside voice mode, gets no audio. Nothing plays on this Mac and `isQuiet` is not asked: it guards only the Mac's speaker.
+/// `tts.speak` (`item`) reads one message of the open chat the same way, in or out of voice mode, and answers with the
 /// message id as the `reply`. Only an assistant message is read, and its text comes from the chat, not from the phone.
 /// `tts.stop` drops the reply that is being made.
 @MainActor
@@ -81,7 +82,8 @@ package final class RemoteVoice {
     private var stream: Stream?
     private var transcriptions: [UUID: Task<Void, Never>] = [:]
     private var speech: Task<Void, Never>?
-    private var spokenReplies = false
+    /// The phone is in voice mode, so the messages it sends here get a spoken reply.
+    private var voiceMode = false
     private var unsubscribe: (() -> Void)?
     private var unsubscribeSummary: (() -> Void)?
     /// The summary of a spoken message's reply was just handled, so the same turn's `finished` event must not read the whole reply.
@@ -102,8 +104,8 @@ package final class RemoteVoice {
         unsubscribe = api.chat.onTurn { [weak self] sender, event in
             guard sender == origin else { return }
             switch event {
-            case .finished(let answer):
-                self?.turnFinished(answer)
+            case .finished:
+                self?.turnFinished()
             case .failed:
                 self?.turnFailed()
             default: break
@@ -151,7 +153,7 @@ package final class RemoteVoice {
         case .ttsSpeak(let item):
             speakMessage(item)
         case .ttsEnable(let on):
-            spokenReplies = on
+            voiceMode = on
             if !on { stopSpeech() }
         }
     }
@@ -199,7 +201,7 @@ package final class RemoteVoice {
                 guard finished.mode == .send, !text.isEmpty else { return }
                 let origin = ChatOrigin.ios(device: device)
                 // A spoken message asks for a reply that starts with a summary line, and only that line is read to the phone.
-                let outcome = try await api.chat.send(SendChatRequest(text: text, origin: origin, spoken: spokenReplies)).outcome
+                let outcome = try await api.chat.send(SendChatRequest(text: text, origin: origin, spoken: voiceMode)).outcome
                 hop("mac.voice.item")
                 if outcome == .needsFolder {
                     fail(finished.id, "Choose a folder for this chat on the Mac.")
@@ -213,21 +215,17 @@ package final class RemoteVoice {
 
     // MARK: Text to speech
 
-    private func turnFinished(_ answer: String?) {
-        // A spoken message's reply was handled by `summaryReady`. The flag clears even when the turn has no answer.
-        if summaryHandled {
-            summaryHandled = false
-            return
-        }
-        guard spokenReplies, let answer else { return }
-        speak(answer, reply: UUID().uuidString.lowercased())
+    private func turnFinished() {
+        // A voice mode message's reply was handled by `summaryReady`. The flag clears even when the turn has no answer. Any other
+        // reply stays silent: the speaker button reads it on request.
+        summaryHandled = false
     }
 
     /// The summary line of the reply to a spoken message. Only this line is read to the phone and the full reply stays in the chat.
     /// A reply with no summary still ends the speech, so the phone knows nothing more comes and listens again.
     private func summaryReady(_ summary: String?) {
         summaryHandled = true
-        guard spokenReplies else { return }
+        guard voiceMode else { return }
         guard let summary else { return send(.text(VoiceServerMessage.ttsEnd(reply: UUID().uuidString.lowercased()).json)) }
         speak(summary, reply: UUID().uuidString.lowercased())
     }
@@ -235,7 +233,7 @@ package final class RemoteVoice {
     /// A turn failed or was stopped. Nothing is read, and the phone is told so it listens again.
     private func turnFailed() {
         summaryHandled = false
-        guard spokenReplies else { return }
+        guard voiceMode else { return }
         send(.text(VoiceServerMessage.ttsEnd(reply: UUID().uuidString.lowercased()).json))
     }
 

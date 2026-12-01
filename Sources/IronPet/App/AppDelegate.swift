@@ -111,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return suggester
     }()
     private var roomTimer: Timer?
-    /// Watches for calls while spoken replies are on, so a reply is not read aloud over one.
+    /// Watches for calls while voice notes are on, so a reply is not read aloud over one.
     private lazy var micIgnore = MicIgnoreModel(
         entries: { ConfigStore.shared.config.meetings.ignoredMicApps },
         save: { list in ConfigStore.shared.update { $0.meetings.ignoredMicApps = list } })
@@ -565,7 +565,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.openJob(id)
             }
         }
-        chat.speakRepliesSetting = { ConfigStore.shared.config.speech.speakReplies }
         chat.jobFollowUp = { [weak service] thread, text in
             guard let service, let job = service.job(thread: thread), job.state.isActive else { return false }
             return (try? service.followUp(job.id, message: text)) != nil
@@ -937,7 +936,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled { registerHotKeys() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }
-        if old.speech.speakReplies != .never, new.speech.speakReplies == .never { chat.speech.stop() }
         if !new.meetings.enabled { meeting.dismiss() }
         startCallMonitor()
         syncRoomSuggestions()
@@ -1576,11 +1574,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Call detection
 
-    /// The first poll answers empty, so polling starts when spoken replies are turned on rather than when a reply ends.
+    /// The first poll answers empty, so polling starts when voice notes are turned on rather than when a reply ends.
     /// While the meeting call monitor runs, it answers instead and this watch stays off.
     private func syncSpeechQuiet() {
-        // Automatic speaks only after a spoken message, which needs voice notes. Without them, polling would run for everyone by default.
-        let speaks = config.config.speech.speakReplies == .always || (config.config.speech.speakReplies == .automatic && config.config.voice.enabled)
+        // Replies are read on their own only after a spoken message, which needs voice notes. Without them, polling would run for everyone by default.
+        let speaks = config.config.voice.enabled
         if speaks, callMonitor?.isRunning != true { _ = speechMic.calls() } else { speechMic.stop() }
     }
 

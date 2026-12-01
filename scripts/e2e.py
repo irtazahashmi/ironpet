@@ -1194,18 +1194,13 @@ def scenario_speech():
             json.dump({"items": [{"id": "00000000-0000-0000-0000-000000000001", "kind": {"user": {"_0": "fix the test"}}},
                                  {"id": "00000000-0000-0000-0000-000000000002", "kind": {"assistant": {"_0": reply}}}]},
                       open(thread, "w"))
-            config = read_config()
-            config["speech"] = {"speakReplies": "never"}
-            json.dump(config, open(CONFIG, "w"), indent=2)
-            time.sleep(2.6)
             call("POST", "/test/show-chat", {"newChat": True})
             call("POST", "/test/seed-transcript", {"file": thread})
-            record("Speech: off, the test endpoint refuses to read", call("POST", "/test/speech/speak").get("error") == "spoken replies are off")
 
             stub = StubSpeech()
             set_voice_config(baseUrl="http://127.0.0.1:8002/v1")
             config = read_config()
-            config["speech"] = {"speakReplies": "automatic", "model": "stub/tts", "voice": "am_puck"}
+            config["speech"] = {"model": "stub/tts", "voice": "am_puck"}
             json.dump(config, open(CONFIG, "w"), indent=2)
             time.sleep(2.6)
             call("POST", "/test/speech/speak")
