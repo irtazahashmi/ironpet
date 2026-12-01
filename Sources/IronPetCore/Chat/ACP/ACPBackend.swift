@@ -527,7 +527,8 @@ package final class ACPBackend {
         let agent = agent, spawner = spawner
         let programs = programs()
         // `launch` runs `node --version`, which must not block the main actor.
-        let launch = try await Task.detached { try Self.launch(for: agent, spawner: spawner, programs: programs) }.value
+        let servers = sessionMCPServers
+        let launch = try await Task.detached { try Self.launch(for: agent, spawner: spawner, programs: programs, servers: servers) }.value
         let transport = ACPProcessTransport(executable: launch.executable, arguments: launch.arguments, environment: launch.environment,
                                             directory: workspace, spawner: spawner)
         let client = ACPClient(transport: transport)
@@ -584,11 +585,21 @@ package final class ACPBackend {
         package let environment: [String: String]
     }
 
+    /// `servers` are the MCP servers the session should have. Only the built-in agent needs them here, because Pi reads its MCP
+    /// servers from a file and ignores the ones an ACP client sends.
     nonisolated package static func launch(for agent: ACPAgent, spawner: ProcessSpawner,
-                                          programs: [String: String] = Config.load().config.chat.agentPrograms) throws -> Launch {
+                                          programs: [String: String] = Config.load().config.chat.agentPrograms,
+                                          servers: [JSON] = [], builtinProvider: BuiltinAgentProvider = BuiltinAgent.provider(),
+                                          keys: BuiltinAgentKeys = BuiltinAgent.keys, builtinRoot: URL? = nil) throws -> Launch {
         var env = LoginShell.environment()
         // Cursor and Claude Code run ironpet's status hooks for chats started here too. The hook script skips this run.
         env["IRONPET_ACP_RUN"] = "1"
+        if agent.builtin {
+            // Not downloaded yet (or its runtime is gone): the chat offers the download.
+            guard agent.executable(programs: programs) != nil else { throw ACPLaunchError.runtimeMissing }
+            let folder = try BuiltinAgent.prepareConfig(provider: builtinProvider, servers: servers, root: builtinRoot)
+            env.merge(try BuiltinAgent.environment(provider: builtinProvider, keys: keys, configDirectory: folder)) { _, new in new }
+        }
         guard let cli = agent.executable(programs: programs) else {
             if let value = ACPAgent.configuredProgram(for: agent.id, programs: programs) { throw ACPLaunchError.programInvalid(value) }
             throw ACPLaunchError.cliMissing(agent.command)
@@ -958,7 +969,8 @@ package enum ACPProbe {
     /// because the adapter answers for them.
     @MainActor
     package static func installed(spawner: ProcessSpawner) async -> [ACPAgent] {
-        let present = AgentCatalog.present()
+        // The built-in agent is always offered: choosing it downloads it.
+        let present = AgentCatalog.present().filter { !$0.builtin }
         var result: [ACPAgent] = []
         await withTaskGroup(of: (ACPAgent, Bool).self) { group in
             for agent in present {
@@ -967,7 +979,7 @@ package enum ACPProbe {
             }
             for await (agent, ok) in group where ok { result.append(agent) }
         }
-        return AgentCatalog.all.filter { agent in result.contains { $0.id == agent.id } }
+        return AgentCatalog.all.filter { agent in agent.builtin || result.contains { $0.id == agent.id } }
     }
 
     @MainActor

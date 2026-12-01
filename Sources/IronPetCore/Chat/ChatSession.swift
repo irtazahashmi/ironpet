@@ -1538,6 +1538,14 @@ package final class ChatSession {
         installingRuntime = true
         Task {
             defer { installingRuntime = false }
+            if agent.builtin {
+                // A failure stays on the card with its reason and a retry button, so the user can retry or pick another agent.
+                if await BuiltinAgentSetup.shared.install() {
+                    runtimeOffer = nil
+                    retryAfterFix()
+                }
+                return
+            }
             do {
                 try await BunRuntime.install(spawner: spawner)
                 runtimeOffer = nil
@@ -1552,6 +1560,12 @@ package final class ChatSession {
 
     package func declineRuntime() {
         runtimeOffer = nil
+        if agent.builtin {
+            BuiltinAgentSetup.shared.dismissFailure()
+            items.append(Item(kind: .error("The built-in agent is not downloaded. Pick another agent, or send again to download it.")))
+            state = .failed
+            return
+        }
         items.append(Item(kind: .error("\(agent.name) needs Node 22 or newer, or the Bun download. Install Node, then send again.")))
         state = .failed
     }

@@ -612,6 +612,8 @@ package struct Config: Codable, Equatable {
         /// The program to run for an agent, by `AgentCatalog` id (`"claude": "/opt/bin/my-claude"`): a command name on the
         /// login-shell PATH or an absolute path. A missing or empty entry means the agent's own command.
         package var agentPrograms: [String: String] = [:]
+        /// The model provider the built-in agent uses: `anthropic`, `openai` or `openrouter`. Its API key is in the Keychain.
+        package var builtinProvider = BuiltinAgentProvider.defaultProvider.rawValue
         /// File name of the imported image in `~/.ironpet/backgrounds`.
         package var customImage: String?
         /// A paste over this many characters becomes a `pasted-text.txt` attachment.
@@ -809,6 +811,7 @@ package struct Config: Codable, Equatable {
             c.chat.customImage = name.isEmpty || name.hasPrefix(".") ? nil : name
         }
         if c.chat.background == ChatBackground.customID, c.chat.customImage == nil { c.chat.background = ChatBackground.defaultID }
+        c.chat.builtinProvider = BuiltinAgentProvider.resolve(c.chat.builtinProvider).rawValue
         c.chat.agentPrograms = c.chat.agentPrograms.compactMapValues { value in
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed

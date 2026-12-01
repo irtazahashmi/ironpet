@@ -285,6 +285,7 @@ private struct GeneralSettings: View {
             }
             ChatBackgroundSection()
             PasteLimitsSection()
+            BuiltinAgentSection()
             AgentProgramsSection(spawner: model.platform.processes)
             Section("Shortcuts") {
                 ShortcutRow(title: "Open chat", path: \.chat, model: model)
@@ -1020,8 +1021,8 @@ private struct AgentProgramsSection: View {
     @State private var installed: [ACPAgent] = []
 
     private var agents: [ACPAgent] {
-        let configured = AgentCatalog.all.filter { ACPAgent.configuredProgram(for: $0.id, programs: store.config.chat.agentPrograms) != nil }
-        return AgentCatalog.all.filter { agent in installed.contains { $0.id == agent.id } || configured.contains { $0.id == agent.id } }
+        let configured = AgentCatalog.all.filter { !$0.builtin && ACPAgent.configuredProgram(for: $0.id, programs: store.config.chat.agentPrograms) != nil }
+        return AgentCatalog.all.filter { agent in !agent.builtin && (installed.contains { $0.id == agent.id } || configured.contains { $0.id == agent.id }) }
     }
 
     var body: some View {
