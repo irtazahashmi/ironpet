@@ -13,6 +13,13 @@ final class ChatModelsTests: XCTestCase {
 
     func paired() -> IronPetClient { IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token) }
 
+    func testAnItemDecodesItsOrderAndAnOlderOneHasNone() throws {
+        let json = #"[{"id":"1","kind":"user","order":1767261600000123},{"id":"2","kind":"assistant"}]"#
+        let items = try WireJSON.makeDecoder().decode([RemoteChatItem].self, from: Data(json.utf8))
+        XCTAssertEqual(items[0].order, 1_767_261_600_000_123)
+        XCTAssertNil(items[1].order)
+    }
+
     // S13
     func testAnUnknownKindBetweenTwoKnownItemsDecodesAsAPlainRow() throws {
         let json = """

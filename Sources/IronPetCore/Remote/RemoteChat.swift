@@ -510,6 +510,7 @@ package struct RemoteChat {
     package nonisolated static func json(_ item: ChatItem) -> [String: Any] {
         var object: [String: Any] = ["id": item.id.uuidString]
         if let date = item.date { object["date"] = iso(date) }
+        if let order = item.order { object["order"] = order }
         if let origin = item.origin { object["origin"] = origin }
         if let reply = item.reply { object["reply"] = json(reply) }
         if let selection = item.selection { object["selection"] = json(selection) }

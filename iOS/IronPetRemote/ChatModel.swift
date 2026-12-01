@@ -366,7 +366,7 @@ final class ChatModel: SocketModel {
     private func adoptDelta(_ fresh: RemoteChatSnapshot, etag newETag: String?) {
         var merged = items
         for item in fresh.items {
-            if let index = merged.firstIndex(where: { $0.id == item.id }) { merged[index] = item } else { merged.append(item) }
+            if let index = merged.firstIndex(where: { $0.id == item.id }) { merged[index] = item } else { merged.insert(item, at: Self.position(of: item, in: merged)) }
         }
         items = merged
         var page = fresh
@@ -444,13 +444,28 @@ final class ChatModel: SocketModel {
         return date >= lastDate
     }
 
+    /// Where a new message goes: after every message the Mac created before it. Events can arrive out of order, so a reply whose event
+    /// came first still ends up below the message it answers once that message arrives. Messages with an `order` compare by it, which
+    /// separates two messages in the same second. Older ones compare by `date`. A message with neither goes at the end.
+    static func position(of item: RemoteChatItem, in items: [RemoteChatItem]) -> Int {
+        var index = items.count
+        while index > 0, isLater(items[index - 1], than: item) { index -= 1 }
+        return index
+    }
+
+    private static func isLater(_ a: RemoteChatItem, than b: RemoteChatItem) -> Bool {
+        if let x = a.order, let y = b.order { return x > y }
+        if let x = a.date, let y = b.date { return x > y }
+        return false
+    }
+
     private func apply(_ item: RemoteChatItem, from source: Source) {
         // The shown messages no longer match the saved page, so the saved ETag cannot vouch for them. The saved file stays as it was.
         etag = nil
         if let index = items.firstIndex(where: { $0.id == item.id }) {
             if items[index] != item { items[index] = item }
         } else {
-            items.append(item)
+            items.insert(item, at: Self.position(of: item, in: items))
         }
         if source == .event { revisions[item.id, default: 0] += 1 }
         reconcile()

@@ -27,6 +27,7 @@ package final class ChatSession {
             self.selection = selection
             self.meta = meta
             self.metaSent = metaSent
+            self.order = ItemOrder.next()
         }
 
         package enum Kind: Codable, Equatable {
@@ -54,6 +55,22 @@ package final class ChatSession {
         package var meta: [ItemMeta]?
         /// True once `meta` has gone to the agent in a turn.
         package var metaSent: Bool?
+        /// The order the Mac created the message in, finer than `date`. Nil for messages saved before it existed, which keep their
+        /// place in the thread and fall back to `date`.
+        package var order: Int64?
+    }
+
+    /// Hands out `Item.order` values that only grow, also across restarts: each is the larger of the clock in microseconds and the
+    /// last value plus one, so nothing needs saving.
+    package enum ItemOrder {
+        private static let last = NSLock()
+        nonisolated(unsafe) private static var value: Int64 = 0
+        package static func next() -> Int64 {
+            last.lock()
+            defer { last.unlock() }
+            value = max(value + 1, Int64(Date().timeIntervalSince1970 * 1_000_000))
+            return value
+        }
     }
 
     /// A reference to an earlier message, kept with the message that answers it. It stores the full text, so the agent

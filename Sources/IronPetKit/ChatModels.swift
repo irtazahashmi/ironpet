@@ -72,6 +72,8 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
     /// `user`, `assistant`, `tool`, `error`, `screenshot` or `form` today. The Mac may add more.
     public var kind: String
     public var date: Date?
+    /// The order the Mac created the message in, finer than `date`. Nil from an older Mac and for old messages.
+    public var order: Int64?
     /// The client a user message came from: `ios`, `telegram`, `voice`... Nil for the Mac.
     public var origin: String?
     public var reply: RemoteChatReply?
@@ -85,14 +87,14 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
     public var lines: [RemoteFormLine]?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, date, origin, reply, selection, text, ok, skipped, lines
+        case id, kind, date, order, origin, reply, selection, text, ok, skipped, lines
         case fileName = "file_name"
         case isImage = "is_image"
     }
 
-    public init(id: String, kind: String, date: Date? = nil, origin: String? = nil, reply: RemoteChatReply? = nil, selection: RemoteChatSelection? = nil, text: String? = nil,
+    public init(id: String, kind: String, date: Date? = nil, order: Int64? = nil, origin: String? = nil, reply: RemoteChatReply? = nil, selection: RemoteChatSelection? = nil, text: String? = nil,
                 ok: Bool? = nil, fileName: String? = nil, isImage: Bool? = nil, skipped: Bool? = nil, lines: [RemoteFormLine]? = nil) {
-        self.id = id; self.kind = kind; self.date = date; self.origin = origin; self.reply = reply; self.selection = selection; self.text = text; self.ok = ok
+        self.id = id; self.kind = kind; self.date = date; self.order = order; self.origin = origin; self.reply = reply; self.selection = selection; self.text = text; self.ok = ok
         self.fileName = fileName; self.isImage = isImage; self.skipped = skipped; self.lines = lines
     }
 
@@ -102,6 +104,7 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
         // A date this app cannot read must not hide the message.
         date = try? c.decodeIfPresent(Date.self, forKey: .date)
+        order = try? c.decodeIfPresent(Int64.self, forKey: .order)
         origin = try c.decodeIfPresent(String.self, forKey: .origin)
         reply = try? c.decodeIfPresent(RemoteChatReply.self, forKey: .reply)
         selection = try? c.decodeIfPresent(RemoteChatSelection.self, forKey: .selection)

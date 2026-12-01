@@ -56,6 +56,21 @@ final class RemoteChatTests: XCTestCase {
     private func items(_ reply: RemoteReply) -> [[String: Any]] { reply.json["items"] as? [[String: Any]] ?? [] }
 
     // ETag: the same chat answers 304 to the ETag the phone saved, and a changed chat answers 200 with a new one.
+    func testEachNewItemGetsALaterOrderAndJSONCarriesIt() {
+        let first = ChatItem(kind: .user("a")), second = ChatItem(kind: .assistant("b"), date: first.date)
+        XCTAssertNotNil(first.order)
+        XCTAssertLessThan(first.order!, second.order!, "two items made in the same second still have an order")
+        XCTAssertEqual(RemoteChat.json(first)["order"] as? Int64, first.order)
+    }
+
+    func testAnItemSavedWithoutAnOrderStaysWithoutOne() throws {
+        var old = ChatItem(kind: .user("old"))
+        old.order = nil
+        let data = try JSONEncoder().encode(old)
+        XCTAssertNil(try JSONDecoder().decode(ChatItem.self, from: data).order, "an old message is not renumbered")
+        XCTAssertNil(RemoteChat.json(old)["order"])
+    }
+
     func testAnUnchangedChatAnswers304ToItsETagAndAChangedOneAnswers200() async throws {
         chat.items = [ChatItem(kind: .user("one"))]
         let first = try await get("/v1/chat/current?limit=50")
