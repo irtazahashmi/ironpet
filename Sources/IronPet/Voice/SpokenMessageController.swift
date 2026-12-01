@@ -97,12 +97,12 @@ final class SpokenMessageController {
     // MARK: Job updates
 
     /// A job changed. A job that starts while a spoken reply is being written says when it is done, failed or needs an OK,
-    /// unless Speak replies is Never, a call or meeting is on, or the user is away. Its bubble shows either way.
+    /// unless no speech model is set, a call or meeting is on, or the user is away. Its bubble shows either way.
     func jobChanged(_ job: Job) {
         guard announced[job.id] != nil || spokenTurnRunning() else { return }
         let previous = announced.updateValue(job.state, forKey: job.id)
         let config = ConfigStore.shared.config
-        guard config.voiceMode.speakJobUpdates, config.speech.speakReplies != .never, [.done, .failed, .needsApproval].contains(job.state),
+        guard config.voiceMode.speakJobUpdates, config.speech.canSpeak, [.done, .failed, .needsApproval].contains(job.state),
               previous != job.state, quietReason() == nil, !isAway(), let line = Self.update(for: job) else { return }
         let updates = updates
         Task { try? await updates.say(line) }

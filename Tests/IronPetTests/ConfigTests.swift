@@ -314,26 +314,27 @@ final class ConfigTests: XCTestCase {
         XCTAssertFalse(mode.speakJobUpdates)
     }
 
-    func testSpeakRepliesDefaultsToAutomaticAndRoundTrips() throws {
-        XCTAssertEqual(Config().speech.speakReplies, .automatic)
-        for value in Config.SpeakReplies.allCases {
-            try write(#"{"speech":{"speakReplies":"\#(value.rawValue)"}}"#)
-            XCTAssertEqual(Config.load(from: file).config.speech.speakReplies, value)
+    func testAnOldSpeakRepliesKeyIsIgnoredAndTheRestOfSpeechLoads() throws {
+        for value in ["automatic", "always", "never", "sometimes"] {
+            try write(#"{"speech":{"speakReplies":"\#(value)","voice":"bf_emma"}}"#)
+            let (config, error) = Config.load(from: file)
+            XCTAssertNil(error, "the removed key does not void the file")
+            XCTAssertEqual(config.speech.voice, "bf_emma", "the rest of the section is kept")
         }
-        try write(#"{"speech":{"speakReplies":"sometimes"}}"#)
-        let (config, error) = Config.load(from: file)
-        XCTAssertNil(error, "a value this version does not know does not void the file")
-        XCTAssertEqual(config.speech.speakReplies, .automatic)
     }
 
-    func testOldSpeechAndVoiceModeSwitchesMapToAutomatic() throws {
-        // Automatic reads only after a spoken message, so each old combination keeps what its user could do before: nothing
-        // is read after typing unless they turn on Always, and a spoken message is answered aloud.
+    func testSavingNeverWritesSpeakReplies() throws {
+        try write(#"{"speech":{"speakReplies":"never"}}"#)
+        let config = Config.load(from: file).config
+        try config.save(to: file)
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("speakReplies"))
+    }
+
+    func testOldSpeechAndVoiceModeSwitchesAreStillReadable() throws {
         for (speech, voiceMode) in [(false, false), (true, false), (false, true), (true, true)] {
             try write(#"{"speech":{"enabled":\#(speech),"voice":"bf_emma"},"voiceMode":{"enabled":\#(voiceMode),"listenWith":"wispr","model":"haiku"}}"#)
             let (config, error) = Config.load(from: file)
             XCTAssertNil(error, "the old keys are still readable")
-            XCTAssertEqual(config.speech.speakReplies, .automatic)
             XCTAssertEqual(config.speech.voice, "bf_emma", "the rest of the section is kept")
         }
     }
@@ -368,7 +369,6 @@ final class ConfigTests: XCTestCase {
         try write(#"{"voice":{"enabled":true}}"#)
         let config = Config.load(from: file).config
         XCTAssertEqual(config.speech, Config.Speech())
-        XCTAssertEqual(config.speech.speakReplies, .automatic)
         XCTAssertEqual(config.speech.model, "mlx-community/Kokoro-82M-bf16")
         XCTAssertEqual(config.speech.voice, "am_puck")
         XCTAssertEqual(config.speech.speed, 1)
@@ -384,9 +384,8 @@ final class ConfigTests: XCTestCase {
     }
 
     func testBlankSpeechModelAndVoiceMeanDefaults() throws {
-        try write(#"{"speech":{"speakReplies":"always","model":"  ","voice":" bf_emma "}}"#)
+        try write(#"{"speech":{"model":"  ","voice":" bf_emma "}}"#)
         var speech = Config.load(from: file).config.speech
-        XCTAssertEqual(speech.speakReplies, .always)
         XCTAssertEqual(speech.model, Config.Speech.defaultModel)
         XCTAssertEqual(speech.voice, "bf_emma")
         try write(#"{"speech":{"voice":""}}"#)
@@ -396,7 +395,7 @@ final class ConfigTests: XCTestCase {
 
     func testSpeechKeysRoundTrip() throws {
         var config = Config()
-        config.speech = Config.Speech(speakReplies: .never, model: "gpt-4o-mini-tts", voice: "nova")
+        config.speech = Config.Speech(model: "gpt-4o-mini-tts", voice: "nova")
         try config.save(to: file)
         XCTAssertEqual(Config.load(from: file).config, config)
     }
@@ -449,6 +448,21 @@ extension ConfigTests {
         config.window.autoHide = true
         try config.save(to: file)
         XCTAssertTrue(Config.load(from: file).config.window.autoHide)
+    }
+
+    func testKeepOnTopIsOnByDefaultAndSaves() throws {
+        try """
+        { "window": { "autoHide": true } }
+        """.write(to: file, atomically: true, encoding: .utf8)
+        var (config, error) = Config.load(from: file)
+        XCTAssertNil(error)
+        XCTAssertTrue(config.window.keepOnTop)
+        XCTAssertTrue(Config().window.keepOnTop)
+        config.window.keepOnTop = false
+        try config.save(to: file)
+        let loaded = Config.load(from: file).config
+        XCTAssertFalse(loaded.window.keepOnTop)
+        XCTAssertTrue(loaded.window.autoHide)
     }
 
     func testAnUnknownAppearanceFallsBackToSystem() throws {

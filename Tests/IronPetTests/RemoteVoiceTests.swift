@@ -235,12 +235,13 @@ final class RemoteVoiceTests: XCTestCase {
     private let reply = "The build is done. The tests in the Mac suite all passed on the first run, which is not what the reviewer expected to see today. "
         + "The iPhone suite also passed after the new mic code went in, and the screenshots for the pull request are ready to look at."
 
-    func testAFinishedTurnIsSpokenToTheDeviceChunkByChunk() async throws {
+    func testAReadAloudRequestIsSpokenToTheDeviceChunkByChunk() async throws {
         var synthesized: [String] = []
         api.voice.synthesize = { text in synthesized.append(text); return Data("wav-\(synthesized.count)".utf8) }
         XCTAssertEqual(SpeechText.chunks(of: reply).count, 3)
-        voice.receive(text: VoiceClientMessage.ttsEnable(true).json)
-        try finishTurn(reply)
+        let item = ChatItem(kind: .assistant(reply))
+        session.items = [ChatItem(kind: .user("question")), item]
+        voice.receive(text: VoiceClientMessage.ttsSpeak(item: item.id.uuidString).json)
         await wait("tts.end") { messages.contains { if case .ttsEnd = $0 { return true } else { return false } } }
         let chunks = messages.compactMap { message -> (String, Int, Bool)? in
             if case .ttsChunk(let reply, let index, let last) = message { return (reply, index, last) } else { return nil }
@@ -260,8 +261,16 @@ final class RemoteVoiceTests: XCTestCase {
         XCTAssertFalse(api.voice.status.speaking, "nothing played on this Mac")
     }
 
-    func testRepliesAreOffUntilThePhoneAsks() async throws {
+    func testRepliesAreSilentOutsideVoiceMode() async throws {
         api.voice.synthesize = { _ in Data([1]) }
+        try finishTurn(reply)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(out.isEmpty)
+    }
+
+    func testATypedReplyStaysSilentEvenWhileTheDeviceIsInVoiceMode() async throws {
+        api.voice.synthesize = { _ in Data([1]) }
+        voice.receive(text: VoiceClientMessage.ttsEnable(true).json)
         try finishTurn(reply)
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(out.isEmpty)
@@ -284,8 +293,9 @@ final class RemoteVoiceTests: XCTestCase {
             if synthesized.count == 2 { await withCheckedContinuation { gate = $0 } }
             return Data([1, 2, 3])
         }
-        voice.receive(text: VoiceClientMessage.ttsEnable(true).json)
-        try finishTurn(reply)
+        let item = ChatItem(kind: .assistant(reply))
+        session.items = [ChatItem(kind: .user("question")), item]
+        voice.receive(text: VoiceClientMessage.ttsSpeak(item: item.id.uuidString).json)
         await wait("the first chunk") { messages.contains { if case .ttsChunk(_, 0, _) = $0 { return true } else { return false } } }
         await wait("the second synthesis") { gate != nil }
         voice.receive(text: VoiceClientMessage.ttsStop.json)
@@ -298,9 +308,16 @@ final class RemoteVoiceTests: XCTestCase {
 
     func testTheMacsQuietSettingDoesNotSilenceThePhone() async throws {
         api.voice.synthesize = { _ in Data([1]) }
+        session.isQuiet = { true }
+        var deliver: ((AgentEvent) -> Void)?
+        session.turnRunner = { _, onEvent in deliver = onEvent }
         voice.receive(text: VoiceClientMessage.ttsEnable(true).json)
-        try finishTurn("One short reply.")
-        await wait("tts.end") { messages.contains { if case .ttsEnd = $0 { return true } else { return false } } }
+        await sayMessage("status?")
+        await wait("the turn") { deliver != nil }
+        deliver?(.assistant("One short reply."))
+        deliver?(.finished(error: nil))
+        await wait("tts.end") { ended() }
+        XCTAssertFalse(chunks().isEmpty, "the phone got the audio while the Mac's speaker stayed quiet")
     }
 
     // MARK: Read aloud (tts.speak)
@@ -313,7 +330,7 @@ final class RemoteVoiceTests: XCTestCase {
         messages.compactMap { if case .error(_, let message) = $0 { return message } else { return nil } }
     }
 
-    func testASpeakRequestReadsThatMessageWithSpokenRepliesOff() async throws {
+    func testASpeakRequestReadsThatMessageOutsideVoiceMode() async throws {
         var synthesized: [String] = []
         api.voice.synthesize = { text in synthesized.append(text); return Data([1, 2]) }
         let item = ChatItem(kind: .assistant(reply))
@@ -400,7 +417,7 @@ final class RemoteVoiceTests: XCTestCase {
         XCTAssertEqual(messages.filter { if case .ttsEnd = $0 { return true } else { return false } }.count, 1)
     }
 
-    func testATypedMessageFromThePhoneStillHasTheWholeReplyReadAndNoSummaryPrompt() async throws {
+    func testATypedMessageFromThePhoneHasNoSummaryPromptAndNothingIsRead() async throws {
         var prompts: [String] = []
         session.turnRunner = { turn, _ in prompts.append(turn.prompt) }
         _ = try await api.chat.send(SendChatRequest(text: "typed message", origin: ChatOrigin.ios(device: device)))
@@ -410,11 +427,42 @@ final class RemoteVoiceTests: XCTestCase {
         api.voice.synthesize = { text in synthesized.append(text); return Data([1]) }
         voice.receive(text: VoiceClientMessage.ttsEnable(true).json)
         try finishTurn(reply)
-        await wait("tts.end") { ended() }
-        XCTAssertEqual(synthesized.joined(separator: " "), SpeechText.chunks(of: reply).joined(separator: " "))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(synthesized.isEmpty)
+        XCTAssertTrue(out.isEmpty)
     }
 
-    func testASpokenMessageWithRepliesOffAddsNoSummaryPrompt() async throws {
+    func testADictationSentOutsideVoiceModeIsNotSpoken() async throws {
+        var prompts: [String] = []
+        var deliver: ((AgentEvent) -> Void)?
+        session.turnRunner = { turn, onEvent in prompts.append(turn.prompt); deliver = onEvent }
+        var synthesized: [String] = []
+        api.voice.synthesize = { text in synthesized.append(text); return Data([1]) }
+        voice.receive(text: VoiceClientMessage.ttsEnable(false).json)
+        await sayMessage("dictated and sent at once")
+        await wait("the turn") { deliver != nil }
+        XCTAssertFalse(prompts[0].contains(SpokenSummary.note))
+        deliver?(.assistant("Done.\n\nMore detail follows here."))
+        deliver?(.finished(error: nil))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(synthesized.isEmpty)
+        XCTAssertFalse(ended())
+    }
+
+    func testLeavingVoiceModeStopsTheReplyThatIsBeingMade() async throws {
+        var gate: CheckedContinuation<Void, Never>?
+        api.voice.synthesize = { _ in await withCheckedContinuation { gate = $0 }; return Data([1]) }
+        let item = ChatItem(kind: .assistant(reply))
+        session.items = [item]
+        voice.receive(text: VoiceClientMessage.ttsSpeak(item: item.id.uuidString).json)
+        await wait("the synthesis") { gate != nil }
+        voice.receive(text: VoiceClientMessage.ttsEnable(false).json)
+        gate?.resume()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(chunks().isEmpty)
+    }
+
+    func testAMessageOutsideVoiceModeAddsNoSummaryPrompt() async throws {
         var prompts: [String] = []
         session.turnRunner = { turn, _ in prompts.append(turn.prompt) }
         await sayMessage("hello")

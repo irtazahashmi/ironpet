@@ -731,6 +731,35 @@ final class IronPetWindowTests: XCTestCase {
 }
 
 @MainActor
+final class WindowKeepOnTopTests: XCTestCase {
+    func testFloatsByDefaultAndFollowsTheSettingWithoutRebuilding() {
+        let panel = IronPetPanel.chat(ChatHarness())
+        defer { panel.close() }
+        XCTAssertEqual(panel.level, .floating)
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        var keepOnTop = false
+        panel.keepOnTopEnabled = { keepOnTop }
+        panel.syncKeepOnTop()
+        XCTAssertEqual(panel.level, .normal)
+        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(panel.collectionBehavior.contains(.managed))
+        XCTAssertTrue(panel.collectionBehavior.contains(.participatesInCycle))
+        keepOnTop = true
+        panel.syncKeepOnTop()
+        XCTAssertEqual(panel.level, .floating)
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
+    }
+
+    func testOpeningTheWindowAppliesTheSetting() {
+        let panel = IronPetPanel.chat(ChatHarness())
+        defer { panel.close() }
+        panel.keepOnTopEnabled = { false }
+        panel.show(near: .zero)
+        XCTAssertEqual(panel.level, .normal)
+    }
+}
+
+@MainActor
 final class WindowAutoHideTests: XCTestCase {
     private var enabled = false
     private var capturing = false

@@ -304,6 +304,8 @@ private struct GeneralSettings: View {
                                                                       set: { model.alsoSystemNotifications = $0 }))
                 Toggle("Hide the window when another app is in front", isOn: Binding(
                     get: { store.config.window.autoHide }, set: { on in store.update { $0.window.autoHide = on } }))
+                Toggle("Keep IronPet on top of other windows", isOn: Binding(
+                    get: { store.config.window.keepOnTop }, set: { on in store.update { $0.window.keepOnTop = on } }))
             }
             if let updates = model.updates { UpdatesSection(updates: updates) }
             Section {
@@ -473,7 +475,7 @@ struct VoiceSettings: View {
             } header: {
                 Text("Talk to \(name)")
             } footer: {
-                Text("Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box, or is sent at once when \"Send voice notes automatically\" is on in the chat's menu. With Hold to talk off, press once to start and again to stop. Esc cancels.\n\nThe dictation shortcut works in any app: press it, speak, and press it again (or Enter) to type the transcript where the cursor is. Esc cancels and types nothing. Text goes in through Accessibility, or is pasted with your clipboard put back afterwards. Password fields never get text, and when no text field has focus the transcript stays on the clipboard. It needs Accessibility and Microphone access.\n\nChoose Use Fn to hold the Fn (globe) key to talk and let go to type; a quick tap starts dictation and a second tap stops it. Fn is read through Input Monitoring, which macOS asks for only when you choose Fn. ironpet only listens for Fn and never blocks it, so Fn with another key and the emoji picker keep working. Turn the Globe key's own action off in System Settings > Keyboard if it opens the emoji picker on a tap.")
+                Text("Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box, or is sent at once when \"Send voice notes automatically\" is on in the chat's menu. With Hold to talk off, press once to start and again to stop. Esc cancels.\n\nThe dictation shortcut works in any app: press it, speak, and press it again (or Enter) to type the transcript where the cursor is. Esc cancels and types nothing. Text goes in through Accessibility. When the app has no Accessibility text field, as in many terminals, ironpet pastes it with Cmd+V and puts your clipboard back afterwards. Password fields never get text. When the app does not read the paste, the transcript stays on the clipboard. It needs Accessibility and Microphone access.\n\nChoose Use Fn to hold the Fn (globe) key to talk and let go to type; a quick tap starts dictation and a second tap stops it. Fn is read through Input Monitoring, which macOS asks for only when you choose Fn. ironpet only listens for Fn and never blocks it, so Fn with another key and the emoji picker keep working. Turn the Globe key's own action off in System Settings > Keyboard if it opens the emoji picker on a tap.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             SpokenReplySettings(voiceAPI: model.voice)
@@ -523,7 +525,7 @@ struct VoiceSettings: View {
             } header: {
                 Text("Server")
             } footer: {
-                Text("One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. Nothing is sent while voice notes are off and Speak replies is Never; with a remote server, recordings and reply text leave your Mac. The key is kept in your Keychain. For mlx-audio with Kokoro, run: uvx --from \"mlx-audio[server]\" --with \"misaki[en]\" mlx_audio.server")
+                Text("One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. While voice notes are off, nothing is sent except a reply you read with its speaker button; with a remote server, recordings and reply text leave your Mac. The key is kept in your Keychain. For mlx-audio with Kokoro, run: uvx --from \"mlx-audio[server]\" --with \"misaki[en]\" mlx_audio.server")
                     .font(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
@@ -571,7 +573,7 @@ struct VoiceSettings: View {
     }()
 }
 
-/// The spoken replies section of the Voice page: Speak replies, the voice and Preview. The speech model is under Server.
+/// The spoken replies section of the Voice page: the voice, speed and Preview. The speech model is under Server.
 private struct SpokenReplySettings: View {
     let voiceAPI: VoiceAPI?
     @ObservedObject private var store = SettingsAPI.live
@@ -592,12 +594,6 @@ private struct SpokenReplySettings: View {
 
     var body: some View {
         Section {
-            Picker("Speak replies", selection: Binding(get: { store.config.speech.speakReplies }, set: setSpeakReplies)) {
-                Text("Automatic").tag(Config.SpeakReplies.automatic)
-                Text("Always").tag(Config.SpeakReplies.always)
-                Text("Never").tag(Config.SpeakReplies.never)
-            }
-            .disabled(previewing)
             if voices.isEmpty {
                 TextField("Voice", text: voice)
             } else {
@@ -619,7 +615,7 @@ private struct SpokenReplySettings: View {
                         ProgressView().controlSize(.small)
                         Button("Stop") { (voiceAPI ?? fallback).stop() }
                     } else {
-                        Button("Preview", action: { preview() })
+                        Button("Preview", action: preview)
                     }
                 }
             }
@@ -632,13 +628,13 @@ private struct SpokenReplySettings: View {
         } header: {
             Text("\(store.config.pet.name) talks back")
         } footer: {
-            Text("A reply that is read aloud starts with a short spoken summary; the full answer stays in the chat. Automatic reads it after a message you said with the voice shortcut and stays silent after typed messages. Always reads it after every message. Never reads nothing until you press a reply's speaker button, which reads the whole reply with the same voice, speed and speech model. Nothing is read during calls and meeting recordings. Esc, the button or your next message stops it.")
+            Text("In voice mode, the reply to each message you say starts with a short spoken summary, and ironpet reads that summary aloud. The full answer stays in the chat. Replies to typed or dictated messages are not read until you press a reply's speaker button, which reads the whole reply with the same voice, speed and speech model. Nothing is read during calls and meeting recordings. Esc, the button or your next message stops it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .task(id: "\(store.config.speech.speakReplies.rawValue) \(store.config.voice.provider.rawValue) \(store.config.voice.baseUrl) \(store.config.speech.model)") {
-            // Only with the feature on: opening the page must not contact the server. Waits for typing to pause, so
+        .task(id: "\(store.config.voice.enabled) \(store.config.voice.provider.rawValue) \(store.config.voice.baseUrl) \(store.config.speech.model)") {
+            // Only with voice on: opening the page must not contact the server. Waits for typing to pause, so
             // every keystroke in the model field doesn't ask the server either.
-            guard store.config.speech.speakReplies != .never else { return }
+            guard store.config.voice.enabled else { return }
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard !Task.isCancelled else { return }
             let list = await (voiceAPI ?? fallback).voices()
@@ -646,36 +642,23 @@ private struct SpokenReplySettings: View {
         }
     }
 
-    /// Speaks one line with the saved settings. Turning speech on goes through here, so a server that cannot
-    /// speak shows up now and not after the next reply.
-    private func preview(thenSet setting: Config.SpeakReplies? = nil) {
+    /// Speaks one line with the saved settings, so a server that cannot speak shows up now and not after the next reply.
+    private func preview() {
         previewing = true
         result = nil
         let api = voiceAPI ?? fallback
         let line = "Hi, I'm \(store.config.pet.name). This is how I'll read your replies."
-        let enable = setting != nil
         Task {
             do {
                 try await api.preview(line)
-                if let setting { store.update { $0.speech.speakReplies = setting } }
-                result = (true, enable ? "Replies will be read aloud." : "The server spoke the preview.")
+                result = (true, "The server spoke the preview.")
             } catch is CancellationError {
                 result = nil
             } catch {
-                result = (false, (enable ? "Not turned on. " : "") + error.localizedDescription)
+                result = (false, error.localizedDescription)
             }
             previewing = false
         }
-    }
-
-    private func setSpeakReplies(_ value: Config.SpeakReplies) {
-        // Moving between Automatic and Always, or to Never, needs no check: the server already spoke, or nothing is spoken.
-        guard store.config.speech.speakReplies == .never, value != .never else {
-            result = nil
-            store.update { $0.speech.speakReplies = value }
-            return
-        }
-        preview(thenSet: value)
     }
 }
 
@@ -698,7 +681,7 @@ private struct SpokenMessageSettings: View {
         } header: {
             Text("Talk to the chat")
         } footer: {
-            Text("Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless Speak replies is Never.")
+            Text("Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

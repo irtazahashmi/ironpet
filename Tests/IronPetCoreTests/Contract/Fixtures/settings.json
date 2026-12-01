@@ -129,7 +129,6 @@
           },
           "speech" : {
             "model" : "mlx-community/Kokoro-82M-bf16",
-            "speakReplies" : "automatic",
             "speed" : 1,
             "voice" : "am_puck"
           },
@@ -168,7 +167,8 @@
           },
           "window" : {
             "appearance" : "system",
-            "autoHide" : false
+            "autoHide" : false,
+            "keepOnTop" : true
           }
         }
       }
@@ -180,7 +180,7 @@
         "jsonrpc" : "2.0",
         "method" : "settings.patch",
         "params" : {
-          "patch" : "{\"speech\":{\"speakReplies\":\"always\"}}"
+          "patch" : "{\"speech\":{\"speed\":1.5}}"
         }
       },
       "response" : {
@@ -305,8 +305,7 @@
           },
           "speech" : {
             "model" : "mlx-community/Kokoro-82M-bf16",
-            "speakReplies" : "always",
-            "speed" : 1,
+            "speed" : 1.5,
             "voice" : "am_puck"
           },
           "tasks" : {
@@ -344,7 +343,8 @@
           },
           "window" : {
             "appearance" : "system",
-            "autoHide" : false
+            "autoHide" : false,
+            "keepOnTop" : true
           }
         }
       }
@@ -478,8 +478,7 @@
           },
           "speech" : {
             "model" : "mlx-community/Kokoro-82M-bf16",
-            "speakReplies" : "always",
-            "speed" : 1,
+            "speed" : 1.5,
             "voice" : "am_puck"
           },
           "tasks" : {
@@ -517,7 +516,8 @@
           },
           "window" : {
             "appearance" : "system",
-            "autoHide" : false
+            "autoHide" : false,
+            "keepOnTop" : true
           }
         }
       }

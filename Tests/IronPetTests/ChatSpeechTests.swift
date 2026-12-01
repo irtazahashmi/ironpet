@@ -119,9 +119,9 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertEqual(summary, "This sentence runs on. This sentence runs on.", "an overlong first line is cut to two sentences")
     }
 
-    // MARK: Speak replies: Automatic, Always, Never
+    // MARK: Voice mode speaks, typing does not
 
-    func testTypedMessageAfterASpokenOneIsNotSpokenInAutomatic() async {
+    func testTypedMessageAfterASpokenOneIsNotSpoken() async {
         await say("what changed?")
         await answer(0, "Two files changed.\n\nDetails.")
         XCTAssertEqual(spoken, ["Two files changed."])
@@ -131,16 +131,24 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertEqual(spoken, ["Two files changed."], "speech output received nothing for the typed turn")
     }
 
-    func testAlwaysSpeaksTheSummaryOfATypedMessage() async {
-        session.speakRepliesSetting = { .always }
+    func testATypedMessageAloneIsNeverSpoken() async {
         await type("what changed?")
-        XCTAssertTrue(turns[0].prompt.hasSuffix(SpokenSummary.note))
+        XCTAssertFalse(turns[0].prompt.contains(SpokenSummary.note))
         await answer(0, "Two files changed.\n\nDetails.")
-        XCTAssertEqual(spoken, ["Two files changed."])
+        XCTAssertEqual(spoken, [])
     }
 
-    func testNeverSpeaksNothingButTheMessageAndReplyStillShow() async throws {
-        session.speakRepliesSetting = { .never }
+    func testADictatedMessageIsNotSpoken() async {
+        h.model.sendAfterDictation = true
+        h.model.receiveTranscript("what changed?")
+        await settle()
+        XCTAssertFalse(turns[0].prompt.contains(SpokenSummary.note))
+        await answer(0, "Two files changed.")
+        XCTAssertEqual(spoken, [])
+    }
+
+    func testWithoutASpeechModelAVoiceModeReplyStaysSilentButStillShows() async throws {
+        session.speech.isEnabled = { false }
         await say("what changed?")
         XCTAssertFalse(turns[0].prompt.contains(SpokenSummary.note))
         await answer(0, "Two files changed.\n\nDetails.")
@@ -148,16 +156,6 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertTrue(session.items.contains { if case .user("what changed?") = $0.kind { true } else { false } })
         guard case .assistant(let text) = try lastReply().kind else { return XCTFail("no reply") }
         XCTAssertEqual(text, "Two files changed.\n\nDetails.")
-    }
-
-    func testPolicyByOriginAndSetting() {
-        typealias S = Config.SpeakReplies
-        XCTAssertTrue(S.automatic.speaks(afterSpokenMessage: true))
-        XCTAssertFalse(S.automatic.speaks(afterSpokenMessage: false))
-        XCTAssertTrue(S.always.speaks(afterSpokenMessage: true))
-        XCTAssertTrue(S.always.speaks(afterSpokenMessage: false))
-        XCTAssertFalse(S.never.speaks(afterSpokenMessage: true))
-        XCTAssertFalse(S.never.speaks(afterSpokenMessage: false))
     }
 
     // MARK: One conversation
@@ -183,7 +181,6 @@ final class ChatSpeechTests: XCTestCase {
     // MARK: What stays as it was
 
     func testTelegramAndAutomationRepliesAreNotRead() async {
-        session.speakRepliesSetting = { .always }
         session.submit("status?", from: .telegram(chat: 42))
         await answer(0, "All green.")
         XCTAssertTrue(session.submitFromAutomation("check CI", automation: "ci"))
@@ -251,13 +248,12 @@ final class ChatSpeechTests: XCTestCase {
         await say("then this")
         XCTAssertEqual(session.queue.count, 1)
         await answer(0, "First answer.")
-        XCTAssertEqual(spoken, [], "the typed turn is not read in Automatic")
+        XCTAssertEqual(spoken, [], "the typed turn is not read")
         await answer(1, "Second answer.")
         XCTAssertEqual(spoken, ["Second answer."])
     }
 
     func testSpeakerButtonReadsAnyReplyInFull() async throws {
-        session.speakRepliesSetting = { .never }
         await type("status?")
         await answer(0, "All green.\n\nEverything passed.")
         XCTAssertEqual(spoken, [])
@@ -266,9 +262,8 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertEqual(spoken, ["All green."], "the first chunk of the whole reply")
     }
 
-    func testButtonShowsWithNeverAndAModel() {
+    func testButtonShowsWithAModel() {
         var speech = Config.Speech()
-        speech.speakReplies = .never
         XCTAssertTrue(speech.canSpeak, "the default Kokoro model counts")
         speech.model = "  "
         XCTAssertFalse(speech.canSpeak)

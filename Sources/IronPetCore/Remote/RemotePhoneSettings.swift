@@ -39,7 +39,7 @@ package struct RemotePhoneSettings {
             reminders: .init(paused: c.reminders.paused, water: reminder(c.reminders.water), stretch: reminder(c.reminders.stretch),
                              eyes: reminder(c.reminders.eyes), idleResetMinutes: c.reminders.idleResetMinutes, snoozeMinutes: c.reminders.snoozeMinutes),
             tasks: .init(meetingSuggestions: c.tasks.meetingSuggestions),
-            welcomeBack: .init(enabled: c.welcomeBack.enabled), speech: .init(enabled: c.speech.speakReplies != .never, voice: c.speech.voice),
+            welcomeBack: .init(enabled: c.welcomeBack.enabled), speech: .init(enabled: c.speech.canSpeak, voice: c.speech.voice),
             chat: .init(background: c.chat.background), screenCapture: .init(enabled: c.screenCapture.enabled), meetings: .init(enabled: c.meetings.enabled),
             agents: .init(trackAgents: c.integrations.trackAgents)))
     }
@@ -61,22 +61,17 @@ package struct RemotePhoneSettings {
                 throw RemoteFailure.forbidden("\"\(path)\" cannot be changed from the phone")
             }
         }
-        let body = String(decoding: try JSONSerialization.data(withJSONObject: speakRepliesPatch(patch)), as: UTF8.self)
+        let applied = Self.withoutSpeechSwitch(patch)
+        guard !applied.isEmpty else { return get() }
+        let body = String(decoding: try JSONSerialization.data(withJSONObject: applied), as: UTF8.self)
         _ = try api.settings.patch(PatchSettingsRequest(patch: body))
         return get()
     }
 
-    /// The phone's `speech.enabled` switch is the Mac's Speak replies setting: off is Never, on is Automatic unless the
-    /// Mac already speaks more than that.
-    private func speakRepliesPatch(_ patch: [String: Any]) -> [String: Any] {
-        guard var speech = patch["speech"] as? [String: Any], let enabled = speech["enabled"] else { return patch }
+    /// An older phone still sends `speech.enabled`. Spoken replies have no switch any more, so the key is dropped and the rest applies.
+    private static func withoutSpeechSwitch(_ patch: [String: Any]) -> [String: Any] {
+        guard var speech = patch["speech"] as? [String: Any], speech["enabled"] != nil else { return patch }
         speech["enabled"] = nil
-        let on = (enabled as? NSNumber)?.boolValue ?? false
-        if !on {
-            speech["speakReplies"] = Config.SpeakReplies.never.rawValue
-        } else if api.settings.config.speech.speakReplies == .never {
-            speech["speakReplies"] = Config.SpeakReplies.automatic.rawValue
-        }
         var result = patch
         result["speech"] = speech.isEmpty ? nil : speech
         return result

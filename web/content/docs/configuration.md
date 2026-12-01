@@ -30,10 +30,10 @@ List only the keys you want to change. Anything missing uses the default.
   "tasks": { "meetingSuggestions": true, "meetingSuggestionBubbles": true, "inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true },
   "jobs": { "maxRunning": 3, "permissionTimeoutMinutes": 10, "turnTimeoutMinutes": 60, "retentionDays": 30 },
   "welcomeBack": { "enabled": true },
-  "window": { "autoHide": false, "appearance": "system" },
+  "window": { "autoHide": false, "keepOnTop": true, "appearance": "system" },
   "integrations": { "trackAgents": true, "shareMCPSignIns": false },
   "voice": { "enabled": false, "baseUrl": "http://localhost:8000/v1", "model": "mlx-community/parakeet-tdt-0.6b-v3", "holdToTalk": true, "provider": "server" },
-  "speech": { "speakReplies": "automatic", "model": "mlx-community/Kokoro-82M-bf16", "voice": "am_puck", "speed": 1.0 },
+  "speech": { "model": "mlx-community/Kokoro-82M-bf16", "voice": "am_puck", "speed": 1.0 },
   "voiceMode": { "silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true },
   "meetings": { "enabled": false, "lastApp": "", "summaryAgent": "claude", "summaryModel": null, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false, "ignoredMicApps": [], "recogniseSpeakers": false, "transcriptCharacters": 300000 },
   "telegram": { "enabled": false, "allowedUsers": [] },
@@ -82,6 +82,7 @@ Shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, di
 
 - **Appearance** (`window.appearance`) is `"system"`, `"light"` or `"dark"`. It applies to the pet, bubbles and windows. Settings → General.
 - **Window auto-hide** (`window.autoHide`, off by default) hides the ironpet window on every section when another app becomes active, and shows it again, on the same section and at the same place, when ironpet is activated (pet click, shortcut, menu bar item). A window you closed with <kbd>Esc</kbd> or the close button stays closed. It doesn't hide while an ironpet sheet, alert or open panel is up, a file drag is over the chat, a screen capture is running, or a voice note is being recorded or transcribed. The voice shortcut shows a hidden window as before. A running chat turn carries on while the window is hidden. Settings → General → "Hide the window when another app is in front" sets it, and a change applies at once.
+- **Keep on top** (`window.keepOnTop`, on by default) keeps the ironpet window above other apps' windows and on every Space. Off, it is a normal window: other apps can cover it, it stays on its own Space, and it shows in Mission Control and with <kbd>⌘</kbd><kbd>Tab</kbd>. The chat and voice shortcuts, the menu bar item, a notification and a click on the pet bring it to the front. The pet, its bubbles, the voice and dictation pills and the meeting panel keep floating. Settings → General → "Keep IronPet on top of other windows" sets it, and a change applies at once.
 
 ## Opening sessions
 
@@ -142,7 +143,7 @@ Pair and revoke devices in Settings → Devices. See [iPhone](/docs/iphone/), [S
 
 ## Voice, screen and meetings
 
-- **Voice** (`voice`) is covered in [Voice notes](/docs/voice/#voice-notes), **speech** (`speech`, including `speech.speakReplies` and `speech.speed`) in [Spoken replies](/docs/voice/#spoken-replies), and **spoken messages** (`voiceMode`, `hotkeys.voiceMode`) in [Talking to the chat](/docs/voice/#talking-to-the-chat). The API key is not in this file; it's stored in the Keychain. Older `speech.enabled` and `voiceMode.enabled` keys are ignored.
+- **Voice** (`voice`) is covered in [Voice notes](/docs/voice/#voice-notes), **speech** (`speech`, including `speech.voice` and `speech.speed`) in [Spoken replies](/docs/voice/#spoken-replies), and **spoken messages** (`voiceMode`, `hotkeys.voiceMode`) in [Talking to the chat](/docs/voice/#talking-to-the-chat). The API key is not in this file; it's stored in the Keychain. Older `speech.speakReplies`, `speech.enabled` and `voiceMode.enabled` keys are ignored.
 - **Screen capture** (`screenCapture`) and **desktop control** (`desktopControl`) are covered in [Screen help](/docs/screen/) and [Desktop control](/docs/desktop/). Both are off by default.
 - **Meetings** (`meetings`, `hotkeys.meeting`) are covered in [Meetings](/docs/meetings/#settings). `meetings.ignoredMicApps` (empty by default) lists apps whose microphone use is never a call; it also stops them holding back spoken replies, and works with meetings off.
 

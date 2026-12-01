@@ -30,39 +30,57 @@ protocol DictationFocusReader {
 enum DictationOutcome: Equatable {
     /// Accessibility put the text at the cursor.
     case inserted
-    /// The app refused Accessibility, so the text was pasted and the earlier clipboard came back.
+    /// The text was pasted, the app read it, and the earlier clipboard came back.
     case pasted
     /// The text was left on the clipboard because there was nowhere safe to put it.
     case copied(Reason)
 
     enum Reason: Equatable {
         case secureField
+        /// No text field has focus, or the app did not read the clipboard after a paste into it.
         case noField
         case noAccess
-        /// The paste keystroke could not be sent.
+        /// The paste keystroke could not be sent, or the app did not read the clipboard after it.
         case pasteBlocked
     }
 }
 
-/// Puts a transcript into the focused text field: Accessibility first, then a paste that gives the clipboard back.
-/// It never targets a secure field, and when no text field can take the text it leaves it on the clipboard.
+/// Puts a transcript at the cursor: Accessibility first, then a paste that gives the clipboard back. The paste does not
+/// need an Accessibility text field, because some apps (terminals, custom-drawn views) take a paste without one. It
+/// never targets a secure field. When the app does not read the clipboard after the paste, the text stays on the
+/// clipboard so nothing is lost.
 @MainActor
 struct DictationDelivery {
     var focus: DictationFocusReader
     var board: NSPasteboard
     /// Sends Cmd-V to the frontmost app. False when macOS did not allow it.
     var sendPaste: () -> Bool
-    /// Waits for the app to read the pasteboard before the old contents are put back.
-    var settle: () async -> Void = { try? await Task.sleep(for: .milliseconds(300)) }
+    /// One wait between checks for the app to read the pasteboard.
+    var settle: () async -> Void
+    /// How many times to check, so the default waits 500 ms at most before the old contents are put back.
+    var checks: Int
+    /// Makes dictations that finish close together paste one at a time, so each one restores the right clipboard.
+    private let queue = DeliveryQueue()
+
+    init(focus: DictationFocusReader, board: NSPasteboard, sendPaste: @escaping () -> Bool,
+         settle: @escaping () async -> Void = { try? await Task.sleep(for: .milliseconds(50)) }, checks: Int = 10) {
+        self.focus = focus
+        self.board = board
+        self.sendPaste = sendPaste
+        self.settle = settle
+        self.checks = checks
+    }
 
     func deliver(_ text: String) async -> DictationOutcome {
+        await queue.enter()
+        defer { queue.leave() }
         switch focus.current() {
         case .secure: return copy(text, because: .secureField)
-        case .none: return copy(text, because: .noField)
         case .noAccess: return copy(text, because: .noAccess)
+        case .none: return await paste(text, unread: .noField)
         case .field(let field):
             if field.insert(text) { return .inserted }
-            return await paste(text)
+            return await paste(text, unread: .pasteBlocked)
         }
     }
 
@@ -72,17 +90,61 @@ struct DictationDelivery {
         return .copied(reason)
     }
 
-    /// Replaces the clipboard with the text, pastes, and restores the earlier contents unless something else wrote to
-    /// the clipboard in the meantime.
-    private func paste(_ text: String) async -> DictationOutcome {
+    /// Offers the text on the clipboard without writing it, pastes, and waits for the app to read it. A read restores
+    /// the earlier contents unless something else wrote to the clipboard in the meantime. No read leaves the text on
+    /// the clipboard.
+    private func paste(_ text: String, unread: DictationOutcome.Reason) async -> DictationOutcome {
         let saved = PasteboardSnapshot(board)
+        let provider = LazyText(text)
         board.clearContents()
-        board.setString(text, forType: .string)
+        let item = NSPasteboardItem()
+        item.setDataProvider(provider, forTypes: [.string])
+        board.writeObjects([item])
         let ours = board.changeCount
-        guard sendPaste() else { return .copied(.pasteBlocked) }
-        await settle()
+        guard sendPaste() else { return copy(text, because: .pasteBlocked) }
+        for _ in 0..<checks {
+            if provider.wasRead { break }
+            await settle()
+        }
+        guard provider.wasRead else {
+            // Writing plain text replaces the lazy item, so the text no longer depends on `provider`.
+            if board.changeCount == ours { return copy(text, because: unread) }
+            return .copied(unread)
+        }
         if board.changeCount == ours { saved.restore(to: board) }
         return .pasted
+    }
+}
+
+/// Serves the transcript only when an app reads the clipboard, which is how a paste is known to have landed.
+private final class LazyText: NSObject, NSPasteboardItemDataProvider {
+    private let text: String
+    private(set) var wasRead = false
+
+    init(_ text: String) { self.text = text }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        wasRead = true
+        item.setString(text, forType: type)
+    }
+}
+
+/// Lets one delivery run at a time. Waiters resume in the order they arrived.
+@MainActor
+private final class DeliveryQueue {
+    private var busy = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func enter() async {
+        if busy {
+            await withCheckedContinuation { waiting.append($0) }
+        } else {
+            busy = true
+        }
+    }
+
+    func leave() {
+        if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }
     }
 }
 
