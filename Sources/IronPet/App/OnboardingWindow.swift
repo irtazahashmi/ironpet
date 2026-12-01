@@ -20,9 +20,10 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let onFinish: () -> Void
 
     /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag.
-    init(openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
+    init(openSettings: @escaping (String) -> Void, voiceKey: VoiceKey, previewVoice: @escaping (String) async throws -> Void, onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
-        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, openSettings: openSettings)
+        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, openSettings: openSettings,
+                                voiceKey: voiceKey, previewVoice: previewVoice)
         self.onFinish = onFinish
         super.init()
         model.onFinish = { [weak self] in self?.finish() }
@@ -71,15 +72,40 @@ final class OnboardingModel: ObservableObject {
     var onFinish: () -> Void = {}
     private let store: OnboardingStore
 
-    init(flow: OnboardingFlow, store: OnboardingStore, openSettings: @escaping (String) -> Void) {
+    // The Voice step. See OnboardingVoiceStep.swift for the actions.
+    let voiceModels: OnDeviceVoiceModels
+    let voiceKey: VoiceKey
+    let previewVoice: (String) async throws -> Void
+    var voiceCheck = VoiceAPICheck()
+    /// The card the user has highlighted and not confirmed yet.
+    @Published var voiceSelection: VoiceChoice?
+    @Published var apiURL = ""
+    @Published var apiKey = ""
+    @Published var apiChecking = false
+    @Published var apiError: String?
+    @Published var tryingVoice = false
+    @Published var tryError: String?
+    /// The voice settings from before the user chose on-device, put back by Not now.
+    var voiceBeforeChoice: Config.Voice?
+
+    init(flow: OnboardingFlow, store: OnboardingStore, openSettings: @escaping (String) -> Void,
+         voiceModels: OnDeviceVoiceModels? = nil, voiceKey: VoiceKey = .unsupported,
+         previewVoice: @escaping (String) async throws -> Void = { _ in }) {
         self.flow = flow
         self.store = store
         self.openSettings = openSettings
+        self.voiceModels = voiceModels ?? .shared
+        self.voiceKey = voiceKey
+        self.previewVoice = previewVoice
+        voiceSelection = Self.confirmedVoice(flow)
+        if voiceSelection == .api { apiURL = SettingsAPI.live.config.voice.baseUrl }
     }
 
     func next() { flow.next(); save() }
     func back() { flow.back(); save() }
     func skip() { flow.skip(); save() }
+    /// Records the current step's answer for the ready screen.
+    func answer(_ text: String) { flow.answer(text); save() }
 
     /// Not now and Start. The flow is saved as finished so it never opens again.
     func finish() {
@@ -93,7 +119,14 @@ final class OnboardingModel: ObservableObject {
 
 struct OnboardingView: View {
     @ObservedObject var model: OnboardingModel
+    /// Watched here so the ready screen follows a download that is still running.
+    @ObservedObject private var voiceModels: OnDeviceVoiceModels
     @ObservedObject private var settings = SettingsAPI.live
+
+    init(model: OnboardingModel) {
+        self.model = model
+        _voiceModels = ObservedObject(wrappedValue: model.voiceModels)
+    }
 
     private var step: OnboardingStep { model.flow.current }
     private var petName: String { settings.config.pet.name }
@@ -122,7 +155,8 @@ struct OnboardingView: View {
         switch step {
         case .welcome: welcome
         case .ready: ready
-        case .agent, .apps, .voice, .screen, .aboutYou, .pet: EmptyView()
+        case .voice: OnboardingVoiceStep(model: model, models: model.voiceModels)
+        case .agent, .apps, .screen, .aboutYou, .pet: EmptyView()
         }
     }
 
@@ -173,7 +207,7 @@ struct OnboardingView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(model.flow.summary.enumerated()), id: \.element.step) { offset, row in
                         if offset > 0 { Divider() }
-                        SummaryRowView(row: row) { page in model.openSettings(page) }
+                        SummaryRowView(row: row, detail: readyDetail(row), done: isDone(row)) { page in model.openSettings(page) }
                     }
                 }
                 .cardBackground()
@@ -197,6 +231,17 @@ struct OnboardingView: View {
         }
     }
 
+    /// The stored answer, with the live download state added to the Voice row.
+    private func readyDetail(_ row: OnboardingFlow.SummaryRow) -> String? {
+        guard row.step == .voice, let detail = row.detail else { return row.detail }
+        return OnboardingVoice.readyDetail(answer: detail, status: voiceModels.onboardingStatus)
+    }
+
+    /// A row gets its check once its choice is in place. On-device voice is not until both models are on disk.
+    private func isDone(_ row: OnboardingFlow.SummaryRow) -> Bool {
+        !(row.step == .voice && row.detail == OnboardingVoice.onDeviceAnswer && voiceModels.onboardingStatus != .ready)
+    }
+
     private var footer: some View {
         HStack {
             if step == .welcome {
@@ -214,6 +259,8 @@ struct OnboardingView: View {
                 Button("Start") { model.finish() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("onboarding.finish")
+            case .voice:
+                OnboardingVoiceFooter(model: model)
             default:
                 if model.flow.canSkip { Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
                 Button("Continue") { model.next() }
@@ -227,7 +274,7 @@ struct OnboardingView: View {
 }
 
 /// One message from the pet, on the left. Only the first of a run carries the avatar.
-private struct PetBubble<Content: View>: View {
+struct PetBubble<Content: View>: View {
     var avatar = true
     @ViewBuilder var content: Content
 
@@ -245,15 +292,17 @@ private struct PetBubble<Content: View>: View {
 
 private struct SummaryRowView: View {
     let row: OnboardingFlow.SummaryRow
+    let detail: String?
+    let done: Bool
     let openSettings: (String) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             Text(row.step.title).foregroundStyle(.secondary).frame(width: 110, alignment: .leading)
-            if let detail = row.detail {
+            if let detail {
                 Text(detail)
                 Spacer()
-                Image(systemName: "checkmark").foregroundStyle(.green)
+                Image(systemName: done ? "checkmark" : "arrow.down.circle").foregroundStyle(done ? Color.green : .secondary)
             } else {
                 Text("Skipped").foregroundStyle(.tertiary)
                 Spacer()
@@ -268,7 +317,7 @@ private struct SummaryRowView: View {
     }
 }
 
-private extension View {
+extension View {
     func cardBackground() -> some View {
         background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08)))

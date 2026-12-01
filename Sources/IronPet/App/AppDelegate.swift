@@ -1067,7 +1067,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboarding() {
-        let onboarding = OnboardingWindow(openSettings: { [weak self] tab in self?.showSettings(tab: tab) }) { [weak self] in
+        let onboarding = OnboardingWindow(openSettings: { [weak self] tab in self?.showSettings(tab: tab) }, voiceKey: voiceKey,
+                                          previewVoice: { [weak self] text in try await self?.api.voice.preview(text) }) { [weak self] in
             self?.onboardingWindow = nil
             self?.finishOnboarding()
         }
