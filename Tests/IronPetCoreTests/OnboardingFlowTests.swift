@@ -113,7 +113,7 @@ final class OnboardingFlowTests: XCTestCase {
 
     func testSavedStepThatNoLongerExistsFallsBackToTheFirst() {
         var progress = OnboardingProgress()
-        progress.step = .agent
+        progress.step = .apps
         let flow = OnboardingFlow(progress: progress)   // implemented steps only
         XCTAssertEqual(flow.current, .welcome)
     }
