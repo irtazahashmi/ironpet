@@ -597,6 +597,45 @@ enum PreviewRenderer {
             render(OnboardingView(model: pickPet), to: dir, "onboarding-pet-\(suffix)", scheme: scheme)
             render(OnboardingView(model: ready), to: dir, "onboarding-ready-\(suffix)", scheme: scheme)
         }
+        renderOnboardingVoice(to: dir, store: store)
+    }
+
+    /// The Voice step: choosing, downloading with one model done, the API card with an error, and the ready screen while the download runs.
+    private static func renderOnboardingVoice(to dir: URL, store: OnboardingStore) {
+        let suite = UserDefaults(suiteName: "ironpet.preview.voice")!
+        func voiceModels(_ states: [OnDeviceVoiceModels.Kind: OnDeviceVoiceModels.State]) -> OnDeviceVoiceModels {
+            let models = OnDeviceVoiceModels(defaults: suite, engine: nil, download: { _, _ in }, filesPresent: { _ in false },
+                                             deleteFiles: { _ in }, bytesOnDisk: { _ in 0 })
+            models.setStatesForPreview(states)
+            return models
+        }
+        func model(_ models: OnDeviceVoiceModels, answer: String? = nil, ready: Bool = false) -> OnboardingModel {
+            var flow = OnboardingFlow(steps: [.welcome, .voice, .ready])
+            flow.next()
+            if let answer { flow.answer(answer) }
+            if ready { flow.next() }
+            let pet = PetStepModel(creation: PetCreation(creator: PendingPetCreator()) { _ in "" }, entries: [])
+            return OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: pet, openSettings: { _ in }, voiceModels: models)
+        }
+        let choosing = model(voiceModels([:]))
+        choosing.voiceSelection = .onDevice
+        let apiError = model(voiceModels([:]))
+        apiError.voiceSelection = .api
+        apiError.apiURL = "https://api.openai.com/v1"
+        apiError.apiKey = "sk-wrong"
+        apiError.apiError = "The transcription server returned HTTP 401 (check the API key): Incorrect API key"
+        let halfway = voiceModels([.transcription: .downloading(fraction: 0.67), .speech: .ready])
+        let downloading = model(halfway, answer: OnboardingVoice.onDeviceAnswer)
+        let finished = voiceModels([.transcription: .ready, .speech: .ready])
+        let done = model(finished, answer: OnboardingVoice.onDeviceAnswer)
+        let readyWhileDownloading = model(halfway, answer: OnboardingVoice.onDeviceAnswer, ready: true)
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(OnboardingView(model: choosing), to: dir, "onboarding-voice-choose-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: apiError), to: dir, "onboarding-voice-api-error-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: downloading), to: dir, "onboarding-voice-downloading-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: done), to: dir, "onboarding-voice-ready-to-try-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: readyWhileDownloading), to: dir, "onboarding-ready-voice-downloading-\(suffix)", scheme: scheme)
+        }
     }
 
     /// The capsule above the input in each state with queued messages beside it, the popover with six kinds of work, and the sheet on the phone.

@@ -572,10 +572,7 @@ struct VoiceSettings: View {
         }
     }
 
-    static let testClip: Data = {
-        let samples = (0..<WAV.sampleRate).map { Int16(sin(Double($0) * 2 * .pi * 440 / Double(WAV.sampleRate)) * 3000) }
-        return WAV.encode(samples)
-    }()
+    static let testClip = VoiceAPICheck.testClip
 }
 
 /// The spoken replies section of the Voice page: the voice, speed and Preview. The speech model is under Server.

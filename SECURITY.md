@@ -69,7 +69,7 @@ On the iPhone, a tapped record id asks the paired Mac for that record over the s
 | Keychain item `ironpet.telegram` | Only if you save a bot token in Settings → Integrations | Remove in Settings → Integrations, or `security delete-generic-password -s ironpet.telegram` |
 | Keychain item `ironpet.builtin-agent` | Only if you save a provider key for the built-in agent in Settings → General | Remove in Settings → General → Built-in agent, or `security delete-generic-password -s ironpet.builtin-agent` |
 | `~/.ironpet/agents/builtin/` | Only if you download the built-in agent | Delete the folder |
-| Keychain item `ironpet.voice` | Only if you save an API key in Settings → Voice | Remove in Settings → Voice, or `security delete-generic-password -s ironpet.voice` |
+| Keychain item `ironpet.voice` | Only if you save an API key in Settings → Voice, or enter one in the onboarding Voice step and the API accepts it | Remove in Settings → Voice, or `security delete-generic-password -s ironpet.voice` |
 | Keychain item `ironpet.composio` | Only if you sign in to Composio or save a Composio API key in Settings → Connections | Sign out in Settings → Connections, or `security delete-generic-password -s ironpet.composio` |
 
 ## What ironpet reads
@@ -78,7 +78,7 @@ On the iPhone, a tapped record id asks the paired Mac for that record over the s
 - `~/.ironpet/sentry.json` and its Keychain token, only after you've configured Sentry.
 - Cursor's `storage.json` and iTerm2 via AppleScript, to find the project you're working in.
 - `~/.t3/userdata/environment-id`, only when you press Open on a session that ran in T3 Code, to build its `t3code://` link.
-- The microphone, only while you record a voice note or dictate into another app with voice notes on (off by default). macOS asks for permission the first time you record, not before.
+- The microphone, only while you record a voice note or dictate into another app with voice notes on (off by default). The onboarding Voice step turns voice notes on only when you pick On this Mac or Use an API there; Skip voice leaves them off. The step sends the API you name one second of a quiet tone to check it, and nothing you recorded. macOS asks for permission the first time you record, not before.
 - The microphone and one app's audio (or all system audio, through ScreenCaptureKit), only while a meeting transcript is recording, with meeting transcripts on (off by default). macOS asks for microphone and Screen & System Audio Recording access the first time you start one.
 - With the welcome back summary on (`welcomeBack.enabled`, on by default): the system idle time and screen-lock state every 2 s, wake-from-sleep notifications, and, once you have been idle past `reminders.idleResetMinutes` (or right after the Mac wakes), which apps are capturing microphone input (Core Audio's process list: bundle id and pid, no audio and no permission prompt). This decides whether you are away or on a call; nothing is stored or sent.
 - Wispr Flow's local database, to pick up dictation while the chat is open.

@@ -6,7 +6,7 @@ package enum OnboardingStep: String, CaseIterable, Codable {
     case welcome, agent, apps, voice, screen, aboutYou, pet, ready
 
     /// Slots that have a screen. A later step adds its case here and its view to `OnboardingWindow`; nothing else changes.
-    package static let implemented: [OnboardingStep] = [.welcome, .agent, .screen, .aboutYou, .pet, .ready]
+    package static let implemented: [OnboardingStep] = [.welcome, .agent, .voice, .screen, .aboutYou, .pet, .ready]
 
     package static var total: Int { allCases.count }
 

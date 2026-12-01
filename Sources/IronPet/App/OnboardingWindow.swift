@@ -24,10 +24,12 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     /// About you answers to memory and the nudge settings, and returns where each fact landed.
     init(agent: OnboardingAgentModel, creation: PetCreation, openSettings: @escaping (String) -> Void,
          saveAboutYou: @escaping (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64],
+         voiceKey: VoiceKey, previewVoice: @escaping (String) async throws -> Void,
          onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
         model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, agent: agent,
-                                pet: PetStepModel(creation: creation), openSettings: openSettings)
+                                pet: PetStepModel(creation: creation), openSettings: openSettings,
+                                voiceKey: voiceKey, previewVoice: previewVoice)
         model.saveAboutYou = saveAboutYou
         self.onFinish = onFinish
         super.init()
@@ -84,6 +86,22 @@ final class OnboardingModel: ObservableObject {
     let agent: OnboardingAgentModel
     private let store: OnboardingStore
 
+    // The Voice step. See OnboardingVoiceStep.swift for the actions.
+    let voiceModels: OnDeviceVoiceModels
+    let voiceKey: VoiceKey
+    let previewVoice: (String) async throws -> Void
+    var voiceCheck = VoiceAPICheck()
+    /// The card the user has highlighted and not confirmed yet.
+    @Published var voiceSelection: VoiceChoice?
+    @Published var apiURL = ""
+    @Published var apiKey = ""
+    @Published var apiChecking = false
+    @Published var apiError: String?
+    @Published var tryingVoice = false
+    @Published var tryError: String?
+    /// The voice settings from before the user chose on-device, put back by Not now.
+    var voiceBeforeChoice: Config.Voice?
+
     // The About you chat. It is not saved with the progress: a quit mid-way asks the questions again.
     @Published private(set) var aboutYou = AboutYou()
     @Published var draftPicks: [String] = []
@@ -94,7 +112,9 @@ final class OnboardingModel: ObservableObject {
     var saveAboutYou: (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64] = { _, _ in [:] }
 
     init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, pet: PetStepModel, screen: ScreenStepModel? = nil,
-         openSettings: @escaping (String) -> Void) {
+         openSettings: @escaping (String) -> Void,
+         voiceModels: OnDeviceVoiceModels? = nil, voiceKey: VoiceKey = .unsupported,
+         previewVoice: @escaping (String) async throws -> Void = { _ in }) {
         let screen = screen ?? ScreenStepModel()
         self.flow = flow
         self.store = store
@@ -102,6 +122,11 @@ final class OnboardingModel: ObservableObject {
         self.pet = pet
         self.screen = screen
         self.openSettings = openSettings
+        self.voiceModels = voiceModels ?? .shared
+        self.voiceKey = voiceKey
+        self.previewVoice = previewVoice
+        voiceSelection = Self.confirmedVoice(flow)
+        if voiceSelection == .api { apiURL = SettingsAPI.live.config.voice.baseUrl }
         screen.onDone = { [weak self] summary in
             guard let self, self.flow.current == .screen else { return }
             self.flow.answer(summary)
@@ -143,6 +168,9 @@ final class OnboardingModel: ObservableObject {
         case .idle, .creating: break
         }
     }
+
+    /// Records the current step's answer for the ready screen.
+    func answer(_ text: String) { flow.answer(text); save() }
 
     func next() { screen.cancel(); flow.next(); save() }
 
@@ -227,7 +255,14 @@ final class OnboardingModel: ObservableObject {
 
 struct OnboardingView: View {
     @ObservedObject var model: OnboardingModel
+    /// Watched here so the ready screen follows a download that is still running.
+    @ObservedObject private var voiceModels: OnDeviceVoiceModels
     @ObservedObject private var settings = SettingsAPI.live
+
+    init(model: OnboardingModel) {
+        self.model = model
+        _voiceModels = ObservedObject(wrappedValue: model.voiceModels)
+    }
 
     private var step: OnboardingStep { model.flow.current }
     private var petName: String { settings.config.pet.name }
@@ -264,8 +299,9 @@ struct OnboardingView: View {
         case .screen: ScreenStepView(model: model.screen)
         case .pet: petStep
         case .ready: ready
+        case .voice: OnboardingVoiceStep(model: model, models: model.voiceModels)
         case .aboutYou: AboutYouView(model: model)
-        case .apps, .voice: EmptyView()
+        case .apps: EmptyView()
         }
     }
 
@@ -323,7 +359,7 @@ struct OnboardingView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(model.flow.summary.enumerated()), id: \.element.step) { offset, row in
                         if offset > 0 { Divider() }
-                        SummaryRowView(row: row) { page in model.openSettings(page) }
+                        SummaryRowView(row: row, detail: readyDetail(row), done: isDone(row)) { page in model.openSettings(page) }
                     }
                 }
                 .cardBackground()
@@ -345,6 +381,17 @@ struct OnboardingView: View {
                 .accessibilityIdentifier("onboarding.shortcut")
             }
         }
+    }
+
+    /// The stored answer, with the live download state added to the Voice row.
+    private func readyDetail(_ row: OnboardingFlow.SummaryRow) -> String? {
+        guard row.step == .voice, let detail = row.detail else { return row.detail }
+        return OnboardingVoice.readyDetail(answer: detail, status: voiceModels.onboardingStatus)
+    }
+
+    /// A row gets its check once its choice is in place. On-device voice is not until both models are on disk.
+    private func isDone(_ row: OnboardingFlow.SummaryRow) -> Bool {
+        !(row.step == .voice && row.detail == OnboardingVoice.onDeviceAnswer && voiceModels.onboardingStatus != .ready)
     }
 
     @ViewBuilder private var aboutYouFooter: some View {
@@ -382,6 +429,8 @@ struct OnboardingView: View {
                 Button("Start") { model.finish() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("onboarding.finish")
+            case .voice:
+                OnboardingVoiceFooter(model: model)
             case .aboutYou:
                 aboutYouFooter
             case .screen:
@@ -432,15 +481,17 @@ struct PetBubble<Content: View>: View {
 
 private struct SummaryRowView: View {
     let row: OnboardingFlow.SummaryRow
+    let detail: String?
+    let done: Bool
     let openSettings: (String) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             Text(row.step.title).foregroundStyle(.secondary).frame(width: 110, alignment: .leading)
-            if let detail = row.detail {
+            if let detail {
                 Text(detail)
                 Spacer()
-                Image(systemName: "checkmark").foregroundStyle(.green)
+                Image(systemName: done ? "checkmark" : "arrow.down.circle").foregroundStyle(done ? Color.green : .secondary)
             } else {
                 Text("Skipped").foregroundStyle(.tertiary)
                 Spacer()
@@ -455,7 +506,7 @@ private struct SummaryRowView: View {
     }
 }
 
-private extension View {
+extension View {
     func cardBackground() -> some View {
         background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08)))
