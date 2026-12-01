@@ -1,0 +1,239 @@
+import FluidAudio
+import Foundation
+import IronPetCore
+
+/// The two models that let voice run on this Mac: one transcribes, one speaks. Each downloads on its own with its own progress, so the
+/// Settings pane and the onboarding Voice step can show both and wait for `isReady`. A download starts only when a caller asks, and the
+/// caller shows `estimatedBytes` first. FluidAudio keeps a `.partial` file per file and resumes it with a byte range, so a download
+/// that failed or was interrupted continues from what is on disk when `download` runs again.
+@MainActor
+final class OnDeviceVoiceModels: ObservableObject {
+    enum Kind: String, CaseIterable, Identifiable {
+        case transcription, speech
+        var id: String { rawValue }
+
+        var title: String { self == .transcription ? "Speech to text" : "Text to speech" }
+        var modelName: String { self == .transcription ? "Parakeet TDT 0.6B v3" : "Kokoro 82M" }
+    }
+
+    enum State: Equatable {
+        case notDownloaded
+        case downloading(fraction: Double)
+        case ready
+        case failed(String)
+    }
+
+    static let shared = OnDeviceVoiceModels()
+
+    /// What each download fetches, rounded. Shown before anything is downloaded; the size on disk replaces it afterwards.
+    static func estimatedBytes(_ kind: Kind) -> Int64 {
+        kind == .transcription ? 500_000_000 : 110_000_000
+    }
+
+    /// Whether this Mac can run the models. FluidAudio's Core ML models need Apple silicon.
+    static var isSupported: Bool {
+        #if arch(arm64)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// The Hugging Face commits the models are fetched from, so a change on the repository's `main` branch cannot alter what a
+    /// release of ironpet downloads. Raise them together with FluidAudio.
+    static let pinnedRevisions = [
+        "FluidInference/parakeet-tdt-0.6b-v3-coreml": "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe",
+        "FluidInference/kokoro-82m-coreml": "2a6fab11d9a58509115c37b56a82a1b3357893b9",
+    ]
+
+    /// Applies `pinnedRevisions` to FluidAudio's registry. Runs before any download or load.
+    nonisolated static func pinRevisions() {
+        ModelRegistry.revisionOverrides.merge(pinnedRevisions) { _, pinned in pinned }
+    }
+
+    static let unsupportedMessage = "On-device voice needs a Mac with Apple silicon. Use a speech server instead."
+
+    @Published private(set) var states: [Kind: State]
+    /// Downloads one model and reports progress from 0 to 1. Tests replace it.
+    var download: (Kind, @escaping @Sendable (Double) -> Void) async throws -> Void
+    /// Whether a model's files are on disk. Tests replace it.
+    var filesPresent: (Kind) -> Bool
+    /// Deletes a model's files. Tests replace it.
+    var deleteFiles: (Kind) throws -> Void
+    /// The bytes a model uses on disk. Tests replace it.
+    var bytesOnDisk: (Kind) -> Int64
+    private let defaults: UserDefaults
+    private let engine: FluidSpeechEngine?
+    private var tasks: [Kind: Task<Void, Never>] = [:]
+    private(set) var downloadCount = 0
+
+    init(defaults: UserDefaults = .standard,
+         engine: FluidSpeechEngine? = FluidSpeechEngine(),
+         download: @escaping (Kind, @escaping @Sendable (Double) -> Void) async throws -> Void = OnDeviceVoiceModels.fluidDownload,
+         filesPresent: @escaping (Kind) -> Bool = OnDeviceVoiceModels.defaultFilesPresent,
+         deleteFiles: @escaping (Kind) throws -> Void = OnDeviceVoiceModels.defaultDelete,
+         bytesOnDisk: @escaping (Kind) -> Int64 = OnDeviceVoiceModels.defaultBytes) {
+        Self.pinRevisions()
+        self.defaults = defaults
+        self.engine = engine
+        self.download = download
+        self.filesPresent = filesPresent
+        self.deleteFiles = deleteFiles
+        self.bytesOnDisk = bytesOnDisk
+        var initial: [Kind: State] = [:]
+        for kind in Kind.allCases {
+            initial[kind] = defaults.bool(forKey: Self.readyKey(kind)) && filesPresent(kind) ? .ready : .notDownloaded
+        }
+        states = initial
+        registerEngineIfReady()
+    }
+
+    private static func readyKey(_ kind: Kind) -> String { "onDeviceVoiceReady." + kind.rawValue }
+
+    func state(_ kind: Kind) -> State { states[kind] ?? .notDownloaded }
+
+    /// True when both models are downloaded. The onboarding Voice step waits for this.
+    var isReady: Bool { Kind.allCases.allSatisfy { state($0) == .ready } }
+
+    var isDownloading: Bool { Kind.allCases.contains { if case .downloading = state($0) { return true } else { return false } } }
+
+    /// The two downloads as one fraction from 0 to 1, weighted by size.
+    var overallFraction: Double {
+        let total = Kind.allCases.reduce(0.0) { $0 + Double(Self.estimatedBytes($1)) }
+        let done = Kind.allCases.reduce(0.0) { sum, kind in
+            switch state(kind) {
+            case .ready: return sum + Double(Self.estimatedBytes(kind))
+            case .downloading(let fraction): return sum + fraction * Double(Self.estimatedBytes(kind))
+            default: return sum
+            }
+        }
+        return total == 0 ? 0 : done / total
+    }
+
+    var totalBytesOnDisk: Int64 { Kind.allCases.reduce(0) { $0 + bytesOnDisk($1) } }
+
+    /// Starts the downloads of every model that is not ready or already downloading. Failed ones start again and resume.
+    func downloadAll() {
+        for kind in Kind.allCases { download(kind) }
+    }
+
+    func download(_ kind: Kind) {
+        guard Self.isSupported else {
+            states[kind] = .failed(Self.unsupportedMessage)
+            return
+        }
+        switch state(kind) {
+        case .ready, .downloading: return
+        case .notDownloaded, .failed: break
+        }
+        states[kind] = .downloading(fraction: 0)
+        tasks[kind] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                downloadCount += 1
+                try await download(kind) { fraction in
+                    Task { @MainActor [weak self] in
+                        if case .downloading = self?.state(kind) { self?.states[kind] = .downloading(fraction: min(1, max(0, fraction))) }
+                    }
+                }
+                try Task.checkCancellation()
+                defaults.set(true, forKey: Self.readyKey(kind))
+                states[kind] = .ready
+                registerEngineIfReady()
+            } catch is CancellationError {
+                states[kind] = .notDownloaded
+            } catch {
+                states[kind] = .failed(error.localizedDescription)
+            }
+            tasks[kind] = nil
+        }
+    }
+
+    /// Stops a running download. The partial files stay, so the next download resumes.
+    func cancel() {
+        for task in tasks.values { task.cancel() }
+    }
+
+    /// Deletes both models and frees their disk space. Voice then shows as not set up.
+    func removeAll() async {
+        cancel()
+        for task in tasks.values { await task.value }
+        OnDeviceSpeech.shared.engine = nil
+        await engine?.unload()
+        for kind in Kind.allCases {
+            defaults.set(false, forKey: Self.readyKey(kind))
+            do {
+                try deleteFiles(kind)
+                states[kind] = .notDownloaded
+            } catch {
+                states[kind] = .failed("Could not delete the files: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Waits for running downloads. For tests.
+    func waitForDownloads() async {
+        for task in tasks.values { await task.value }
+    }
+
+    /// Lets `Transcriber` and `Synthesizer` use the models once both are on disk.
+    private func registerEngineIfReady() {
+        if isReady, let engine { OnDeviceSpeech.shared.engine = engine }
+    }
+
+    // MARK: FluidAudio
+
+    private nonisolated static var transcriptionDirectory: URL { AsrModels.defaultCacheDirectory(for: .v3) }
+    /// FluidAudio keeps the Kokoro files under `~/.cache/fluidaudio/Models`, not next to the Parakeet files: the model folder, and the
+    /// grapheme-to-phoneme folder beside it.
+    private nonisolated static var speechDirectories: [URL] {
+        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/fluidaudio/Models", isDirectory: true)
+        return [root.appendingPathComponent("kokoro-82m-coreml", isDirectory: true), root.appendingPathComponent("kokoro", isDirectory: true)]
+    }
+
+    nonisolated static func fluidDownload(_ kind: Kind, progress: @escaping @Sendable (Double) -> Void) async throws {
+        switch kind {
+        case .transcription:
+            try await AsrModels.download(version: .v3) { progress($0.fractionCompleted) }
+        case .speech:
+            let manager = KokoroAneManager(defaultVoice: "af_heart")
+            progress(0)
+            // The manager has no progress callback, so report by the voice packs it fetches after the model itself.
+            try await manager.initialize(preloadVoices: Set(Synthesizer.onDeviceVoices))
+            await manager.cleanup()
+            progress(1)
+        }
+    }
+
+    nonisolated static func defaultFilesPresent(_ kind: Kind) -> Bool {
+        switch kind {
+        case .transcription: return AsrModels.modelsExist(at: transcriptionDirectory, version: .v3)
+        case .speech: return speechFilesPresent()
+        }
+    }
+
+    nonisolated static func speechFilesPresent() -> Bool {
+        speechDirectories.allSatisfy { directoryBytes($0) > 0 }
+    }
+
+    nonisolated static func defaultDelete(_ kind: Kind) throws {
+        let directories = kind == .transcription ? [transcriptionDirectory] : speechDirectories
+        for directory in directories where FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    nonisolated static func defaultBytes(_ kind: Kind) -> Int64 {
+        (kind == .transcription ? [transcriptionDirectory] : speechDirectories).reduce(0) { $0 + directoryBytes($1) }
+    }
+
+    nonisolated static func directoryBytes(_ url: URL) -> Int64 {
+        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in walker {
+            guard let values = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
+            total += Int64(values.totalFileAllocatedSize ?? 0)
+        }
+        return total
+    }
+}

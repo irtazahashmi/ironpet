@@ -49,6 +49,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard window != nil else { return }
         window = nil
+        model.screen.cancel()
         if model.flow.current == .welcome {
             model.finish()
         } else {
@@ -69,16 +70,24 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 final class OnboardingModel: ObservableObject {
     @Published private(set) var flow: OnboardingFlow
     let openSettings: (String) -> Void
+    let screen: ScreenStepModel
     var onFinish: () -> Void = {}
     let composio: ComposioAPI
     private let store: OnboardingStore
     private var forwarding: AnyCancellable?
 
-    init(flow: OnboardingFlow, store: OnboardingStore, composio: ComposioAPI, openSettings: @escaping (String) -> Void) {
+    init(flow: OnboardingFlow, store: OnboardingStore, composio: ComposioAPI, screen: ScreenStepModel? = nil, openSettings: @escaping (String) -> Void) {
+        let screen = screen ?? ScreenStepModel()
         self.flow = flow
         self.store = store
         self.composio = composio
+        self.screen = screen
         self.openSettings = openSettings
+        screen.onDone = { [weak self] summary in
+            guard let self, self.flow.current == .screen else { return }
+            self.flow.answer(summary)
+            self.next()
+        }
         // The footer's Continue follows the Composio sign-in, so a change there redraws this model's views.
         forwarding = composio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
@@ -86,11 +95,12 @@ final class OnboardingModel: ObservableObject {
     /// Records what the current step settled before moving on. The Apps step answers with the apps connected so far.
     func next() {
         if flow.current == .apps, let answer = OnboardingApps(state: composio.state, apps: composio.apps).answer { flow.answer(answer) }
+        screen.cancel()
         flow.next()
         save()
     }
-    func back() { flow.back(); save() }
-    func skip() { flow.skip(); save() }
+    func back() { screen.cancel(); flow.back(); save() }
+    func skip() { screen.cancel(); flow.skip(); save() }
 
     /// Not now and Start. The flow is saved as finished so it never opens again.
     func finish() {
@@ -118,7 +128,8 @@ struct OnboardingView: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24)
+                    // The screen step has a lot to show, so its pet is the small avatar beside each message.
+                    if step != .screen { PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24) }
                     content
                 }
                 .frame(maxWidth: 700)
@@ -137,8 +148,9 @@ struct OnboardingView: View {
         switch step {
         case .welcome: welcome
         case .apps: OnboardingAppsStep(model: model, composio: model.composio)
+        case .screen: ScreenStepView(model: model.screen)
         case .ready: ready
-        case .agent, .voice, .screen, .aboutYou, .pet: EmptyView()
+        case .agent, .voice, .aboutYou, .pet: EmptyView()
         }
     }
 
@@ -230,6 +242,9 @@ struct OnboardingView: View {
                 Button("Start") { model.finish() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("onboarding.finish")
+            case .screen:
+                Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip")
+                ScreenPrimaryButton(model: model.screen)
             default:
                 if model.flow.canSkip { Button(step == .apps ? "Skip apps" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
                 Button("Continue") { model.next() }
@@ -240,6 +255,19 @@ struct OnboardingView: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 64)
+    }
+}
+
+/// "Turn on" while screen memory is chosen, "Continue" otherwise. During the permission walk it is disabled until every
+/// permission is granted, and the step then moves on by itself.
+private struct ScreenPrimaryButton: View {
+    @ObservedObject var model: ScreenStepModel
+
+    var body: some View {
+        Button(model.choices.remember && !model.isWalking ? "Turn on" : "Continue") { model.confirm() }
+            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            .disabled(model.isWalking)
+            .accessibilityIdentifier("onboarding.next")
     }
 }
 

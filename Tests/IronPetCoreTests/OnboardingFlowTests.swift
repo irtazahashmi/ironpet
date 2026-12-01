@@ -134,14 +134,13 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testWindowShowsOnlyImplementedStepsButKeepsTheirNumbers() {
-        var flow = OnboardingFlow()
-        XCTAssertEqual(flow.steps, [.welcome, .apps, .ready])
-        flow.next()
+        var flow = OnboardingFlow(steps: [.welcome, .ready])
+        XCTAssertEqual(flow.steps, [.welcome, .ready])
         flow.next()
         XCTAssertEqual(flow.current, .ready)
         XCTAssertEqual(flow.current.indicator, "Ready · 8 of 8")
         XCTAssertTrue(flow.isLast)
-        XCTAssertEqual(flow.summary.map(\.step), [.apps])
+        XCTAssertTrue(flow.summary.isEmpty)
     }
 
     // MARK: Apps step
@@ -153,7 +152,7 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertNil(step.answer)
         XCTAssertEqual(OnboardingApps.tiles.map(\.name), ["Gmail", "Google Calendar", "Slack", "Notion", "Outlook", "GitHub"])
 
-        var flow = OnboardingFlow(steps: OnboardingStep.implemented)
+        var flow = OnboardingFlow(steps: [.welcome, .apps, .ready])
         flow.next()
         XCTAssertEqual(flow.current, .apps)
         XCTAssertTrue(flow.canSkip)
@@ -184,7 +183,7 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testSkippingAppsShowsSetUpInSettingsOnTheReadySummary() {
-        var flow = OnboardingFlow(steps: OnboardingStep.implemented)
+        var flow = OnboardingFlow(steps: [.welcome, .apps, .ready])
         flow.next()                      // apps
         flow.skip()
         let row = flow.summary.first { $0.step == .apps }
@@ -193,7 +192,7 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testConnectingAppsFillsTheReadySummary() {
-        var flow = OnboardingFlow(steps: OnboardingStep.implemented)
+        var flow = OnboardingFlow(steps: [.welcome, .apps, .ready])
         flow.next()
         flow.answer("Gmail, Google Calendar")
         flow.next()
