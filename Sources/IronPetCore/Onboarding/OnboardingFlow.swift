@@ -6,7 +6,7 @@ package enum OnboardingStep: String, CaseIterable, Codable {
     case welcome, agent, apps, voice, screen, aboutYou, pet, ready
 
     /// Slots that have a screen. A later step adds its case here and its view to `OnboardingWindow`; nothing else changes.
-    package static let implemented: [OnboardingStep] = [.welcome, .screen, .ready]
+    package static let implemented: [OnboardingStep] = [.welcome, .screen, .pet, .ready]
 
     package static var total: Int { allCases.count }
 
@@ -125,8 +125,13 @@ package struct OnboardingFlow: Equatable {
 
     /// Records the answer for the current step. Answering a step that was skipped earlier un-skips it.
     package mutating func answer(_ text: String) {
-        progress.answers[current] = text
-        progress.skipped.remove(current)
+        answer(text, for: current)
+    }
+
+    /// Records the answer for any step, for a result that arrives after the user has moved on (a pet that finished drawing).
+    package mutating func answer(_ text: String, for step: OnboardingStep) {
+        progress.answers[step] = text
+        progress.skipped.remove(step)
     }
 
     package func answer(for step: OnboardingStep) -> String? { progress.answers[step] }

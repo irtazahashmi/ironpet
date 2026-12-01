@@ -499,11 +499,32 @@ enum PreviewRenderer {
         return session
     }
 
-    /// The welcome and the ready screen, the latter with every slot filled and one skipped so the summary shows both row kinds.
+    /// A creator that never finishes, for the pet step while a drawing runs.
+    @MainActor private final class PendingPetCreator: PetCreator {
+        func create(description: String) async throws -> URL { try await Task.sleep(for: .seconds(3600)); throw CancellationError() }
+    }
+
+    /// The welcome, the pet step (idle, drawing, failed) and the ready screen, the latter with every slot filled and one skipped
+    /// so the summary shows both row kinds.
     private static func renderOnboarding(to dir: URL) {
         let store = OnboardingStore(file: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-onboarding.json"))
         var flow = OnboardingFlow(steps: OnboardingStep.allCases)
-        let welcome = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        let sheets = PetLibrary.entries(bundled: PetLibrary.bundledFolder, library: PetLibrary.folder, current: nil)
+        func petModel() -> PetStepModel {
+            let model = PetStepModel(creation: PetCreation(creator: PendingPetCreator()) { _ in "" }, entries: sheets)
+            model.reduceMotionOverride = true
+            return model
+        }
+        let welcome = OnboardingModel(flow: flow, store: store, pet: petModel(), openSettings: { _ in })
+        var petFlow = OnboardingFlow(steps: OnboardingStep.implemented)
+        while petFlow.current != .pet { petFlow.next() }
+        let pickPet = OnboardingModel(flow: petFlow, store: store, pet: petModel(), openSettings: { _ in })
+        let drawingPet = OnboardingModel(flow: petFlow, store: store, pet: petModel(), openSettings: { _ in })
+        drawingPet.pet.description = "a red fox with a scarf"
+        drawingPet.pet.creationChanged(.creating(description: "a red fox with a scarf"))
+        let failedPet = OnboardingModel(flow: petFlow, store: store, pet: petModel(), openSettings: { _ in })
+        failedPet.pet.description = "a red fox with a scarf"
+        failedPet.pet.creationChanged(.failed(description: "a red fox with a scarf", reason: "The agent stopped before it saved a sheet."))
         let answers = ["Claude Code · found on this Mac", "Gmail, Google Calendar", "On this Mac", "On · kept 30 days", nil, "Ghost"]
         for answer in answers {
             flow.next()
@@ -512,7 +533,7 @@ enum PreviewRenderer {
             if answer == nil { flow.back() }
         }
         flow.next()
-        let ready = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        let ready = OnboardingModel(flow: flow, store: store, pet: petModel(), openSettings: { _ in })
         // The screen step with nothing chosen, and mid-walk with Accessibility granted and Screen Recording pending.
         var screenFlow = OnboardingFlow(steps: OnboardingStep.implemented)
         screenFlow.next()
@@ -521,18 +542,21 @@ enum PreviewRenderer {
         deps.write = { _ in }
         deps.request = { _ in }
         deps.open = { _ in }
-        let screenChoose = OnboardingModel(flow: screenFlow, store: store, screen: ScreenStepModel(dependencies: deps), openSettings: { _ in })
+        let screenChoose = OnboardingModel(flow: screenFlow, store: store, pet: petModel(), screen: ScreenStepModel(dependencies: deps), openSettings: { _ in })
         deps.isGranted = { $0 == .accessibility }
         let walkModel = ScreenStepModel(dependencies: deps)
         walkModel.choices.remember = true
         walkModel.choices.readImages = true
         walkModel.confirm()
         walkModel.cancelPolling()
-        let screenWalk = OnboardingModel(flow: screenFlow, store: store, screen: walkModel, openSettings: { _ in })
+        let screenWalk = OnboardingModel(flow: screenFlow, store: store, pet: petModel(), screen: walkModel, openSettings: { _ in })
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             render(OnboardingView(model: screenChoose), to: dir, "onboarding-screen-\(suffix)", scheme: scheme)
             render(OnboardingView(model: screenWalk), to: dir, "onboarding-screen-permission-\(suffix)", scheme: scheme)
             render(OnboardingView(model: welcome), to: dir, "onboarding-welcome-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: drawingPet), to: dir, "onboarding-pet-drawing-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: failedPet), to: dir, "onboarding-pet-failed-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: pickPet), to: dir, "onboarding-pet-\(suffix)", scheme: scheme)
             render(OnboardingView(model: ready), to: dir, "onboarding-ready-\(suffix)", scheme: scheme)
         }
     }

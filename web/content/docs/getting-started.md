@@ -71,6 +71,10 @@ On first launch one onboarding window opens. Your pet greets you and walks throu
 
 Nothing outside `~/.ironpet` changes until you confirm a step, and you can change every choice later in Settings.
 
+### The pet step
+
+The pet step shows the six built-in pets and any sheet in `~/.ironpet/pets`, each playing its animation. Click one to make it your pet: it changes on the desktop and as the avatar in the rest of the window and in chat. **Create your own** takes a sentence such as "a red fox with a scarf". When you press **Continue**, your current agent draws the pet in the background and onboarding carries on without waiting. You keep the pet you picked (Ghost if you picked none). When the sheet is saved, a bubble tells you and the new pet takes over. If drawing fails, a bubble gives the reason and your current pet stays. The ready screen shows the new pet's name once it exists.
+
 ## Optional setup
 
 - **MCP servers.** Your pet's chat can use the MCP servers you have in Cursor (`~/.cursor/mcp.json`). To sign in to them once instead of in every project, turn on right-click → Integrations → **Share MCP sign-ins across folders**. See [Chat](/docs/chat/#mcp-servers).
