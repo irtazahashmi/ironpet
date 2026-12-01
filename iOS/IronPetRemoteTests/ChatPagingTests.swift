@@ -86,6 +86,7 @@ final class ChatPagingTests: XCTestCase {
 }
 
 /// The order the Mac received messages in is the order the phone shows, whichever event arrives first.
+@MainActor
 final class ChatOrderTests: XCTestCase {
     private func item(_ id: String, _ kind: String, _ seconds: TimeInterval) -> RemoteChatItem {
         RemoteChatItem(id: id, kind: kind, date: Date(timeIntervalSince1970: 1_000 + seconds), origin: kind == "user" ? "ios" : nil, text: id)
