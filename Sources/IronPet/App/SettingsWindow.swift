@@ -1030,9 +1030,11 @@ private struct AgentProgramsSection: View {
                 let value = store.config.chat.agentPrograms[agent.id] ?? ""
                 VStack(alignment: .leading, spacing: 2) {
                     LabeledContent(agent.name) {
-                        TextField(agent.command, text: Binding(
+                        TextField("", text: Binding(
                             get: { value },
-                            set: { text in store.update { $0.chat.agentPrograms[agent.id] = text } }))
+                            set: { text in store.update { $0.chat.agentPrograms[agent.id] = text } }),
+                            prompt: Text(agent.command))
+                            .labelsHidden()
                             .textFieldStyle(.roundedBorder).frame(maxWidth: 260).accessibilityLabel("\(agent.name) program")
                     }
                     if !value.trimmingCharacters(in: .whitespaces).isEmpty, agent.executable(programs: store.config.chat.agentPrograms) == nil {
