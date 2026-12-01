@@ -46,6 +46,12 @@ enum PetPrompt {
         "/\(skillName) \(description.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
 
+    /// The request for a background job: it has no chat to type a slash command into, so the skill is named in words.
+    static func job(description: String) -> String {
+        "Use the \(skillName) skill to draw this pet and save its sheet in ~/.ironpet/pets: "
+            + description.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Whether an agent on this Mac has the skill.
     static var isSkillInstalled: Bool {
         SkillManager.standard.entries().first { $0.skill.name == skillName }?.status.isInstalledAnywhere ?? false

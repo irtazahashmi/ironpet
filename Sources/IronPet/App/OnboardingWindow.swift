@@ -20,14 +20,19 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let onFinish: () -> Void
 
-    /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag.
-    init(composio: ComposioAPI, openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
+    /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag. `creation` draws
+    /// a pet in the background and belongs to the app, so it keeps going after this window closes.
+    init(composio: ComposioAPI, creation: PetCreation, openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
-        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, composio: composio, openSettings: openSettings)
+        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store,
+                                pet: PetStepModel(creation: creation), composio: composio, openSettings: openSettings)
         self.onFinish = onFinish
         super.init()
         model.onFinish = { [weak self] in self?.finish() }
     }
+
+    /// The app forwards every state change of the pet drawing, so the step and the ready summary follow it.
+    func petCreationChanged(_ state: PetCreation.State) { model.creationChanged(state) }
 
     func show() {
         let window = NSWindow(contentViewController: NSHostingController(rootView: OnboardingView(model: model)))
@@ -69,6 +74,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 @MainActor
 final class OnboardingModel: ObservableObject {
     @Published private(set) var flow: OnboardingFlow
+    let pet: PetStepModel
     let openSettings: (String) -> Void
     let screen: ScreenStepModel
     var onFinish: () -> Void = {}
@@ -76,10 +82,12 @@ final class OnboardingModel: ObservableObject {
     private let store: OnboardingStore
     private var forwarding: AnyCancellable?
 
-    init(flow: OnboardingFlow, store: OnboardingStore, composio: ComposioAPI, screen: ScreenStepModel? = nil, openSettings: @escaping (String) -> Void) {
+    init(flow: OnboardingFlow, store: OnboardingStore, pet: PetStepModel, composio: ComposioAPI, screen: ScreenStepModel? = nil,
+         openSettings: @escaping (String) -> Void) {
         let screen = screen ?? ScreenStepModel()
         self.flow = flow
         self.store = store
+        self.pet = pet
         self.composio = composio
         self.screen = screen
         self.openSettings = openSettings
@@ -90,6 +98,35 @@ final class OnboardingModel: ObservableObject {
         }
         // The footer's Continue follows the Composio sign-in, so a change there redraws this model's views.
         forwarding = composio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.
+    func advance() {
+        if flow.current == .pet { commitPet() }
+        next()
+    }
+
+    private func commitPet() {
+        let text = pet.trimmedDescription
+        switch pet.creation {
+        case .creating: return
+        case .ready(let described, _) where described == text: return
+        case .failed where !text.isEmpty: pet.petCreation.acknowledge()
+        default: break
+        }
+        guard !text.isEmpty else { flow.answer(pet.selectedName); return }
+        flow.answer("\(pet.selectedName) for now, drawing \"\(text)\"")
+        pet.petCreation.start(description: text)
+    }
+
+    /// A drawing finished or failed. The answer follows, also on the ready screen, because the user is usually past the step.
+    func creationChanged(_ state: PetCreation.State) {
+        pet.creationChanged(state)
+        switch state {
+        case .ready(_, let name): flow.answer("\(name), drawn from your description", for: .pet); save()
+        case .failed: flow.answer(pet.selectedName, for: .pet); save()
+        case .idle, .creating: break
+        }
     }
 
     /// Records what the current step settled before moving on. The Apps step answers with the apps connected so far.
@@ -128,8 +165,8 @@ struct OnboardingView: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    // The screen step has a lot to show, so its pet is the small avatar beside each message.
-                    if step != .screen { PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24) }
+                    // The screen and pet steps have a lot to show, so their pet is the small avatar beside each message.
+                    if step != .screen, step != .pet { PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24) }
                     content
                 }
                 .frame(maxWidth: 700)
@@ -149,8 +186,9 @@ struct OnboardingView: View {
         case .welcome: welcome
         case .apps: OnboardingAppsStep(model: model, composio: model.composio)
         case .screen: ScreenStepView(model: model.screen)
+        case .pet: petStep
         case .ready: ready
-        case .agent, .voice, .aboutYou, .pet: EmptyView()
+        case .agent, .voice, .aboutYou: EmptyView()
         }
     }
 
@@ -191,6 +229,13 @@ struct OnboardingView: View {
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("onboarding.start")
                 .padding(.leading, 40)
+        }
+    }
+
+    private var petStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PetBubble { Text("Last fun part. Pick your companion. I'll look like this on your desktop and in chat.") }
+            OnboardingPetStep(model: model.pet).padding(.leading, 40)
         }
     }
 
@@ -246,8 +291,8 @@ struct OnboardingView: View {
                 Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip")
                 ScreenPrimaryButton(model: model.screen)
             default:
-                if model.flow.canSkip { Button(step == .apps ? "Skip apps" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
-                Button("Continue") { model.next() }
+                if model.flow.canSkip { Button(step == .pet ? "Not now" : step == .apps ? "Skip apps" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
+                Button("Continue") { model.advance() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(!canContinue)
                     .accessibilityIdentifier("onboarding.next")

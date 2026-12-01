@@ -2,8 +2,8 @@ import XCTest
 @testable import IronPetCore
 
 final class ScreenStepTests: XCTestCase {
-    func testScreenIsAnImplementedStepBetweenWelcomeAndReady() {
-        XCTAssertEqual(OnboardingStep.implemented, [.welcome, .screen, .ready])
+    func testScreenIsAnImplementedStepAfterAppsAndBeforePet() {
+        XCTAssertEqual(OnboardingStep.implemented, [.welcome, .apps, .screen, .pet, .ready])
         XCTAssertTrue(OnboardingStep.screen.canSkip)
     }
 

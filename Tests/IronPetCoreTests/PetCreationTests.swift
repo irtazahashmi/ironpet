@@ -1,0 +1,157 @@
+import XCTest
+@testable import IronPetCore
+
+/// A creator the test finishes by hand, so "slow" is deterministic.
+@MainActor
+private final class SlowCreator: PetCreator {
+    private(set) var requests: [String] = []
+    private var waiting: CheckedContinuation<URL, Error>?
+
+    func create(description: String) async throws -> URL {
+        requests.append(description)
+        return try await withCheckedThrowingContinuation { waiting = $0 }
+    }
+
+    var isWaiting: Bool { waiting != nil }
+    func finish(with url: URL) { waiting?.resume(returning: url); waiting = nil }
+    func fail(_ error: Error) { waiting?.resume(throwing: error); waiting = nil }
+}
+
+private struct DrawingFailed: LocalizedError {
+    var errorDescription: String? { "The agent stopped before it saved a sheet." }
+}
+
+@MainActor
+final class PetCreationTests: XCTestCase {
+    private let sheet = URL(fileURLWithPath: "/tmp/red-fox.png")
+
+    private func settle() async {
+        for _ in 0..<5 { await Task.yield() }
+    }
+
+    // MARK: S2 a slow creation does not block, and the new pet takes over when it is ready
+
+    func testStartReturnsAtOnceAndTheCurrentPetStaysUntilTheSheetArrives() async {
+        let creator = SlowCreator()
+        var applied: [URL] = []
+        let creation = PetCreation(creator: creator) { applied.append($0); return "Red fox" }
+
+        creation.start(description: "  a red fox with a scarf ")
+        await settle()
+
+        XCTAssertEqual(creation.state, .creating(description: "a red fox with a scarf"))
+        XCTAssertEqual(creator.requests, ["a red fox with a scarf"])
+        XCTAssertTrue(applied.isEmpty, "the picked or default pet stays while the agent draws")
+    }
+
+    func testTheNewPetReplacesTheCurrentOneWhenTheSheetArrives() async {
+        let creator = SlowCreator()
+        var applied: [URL] = []
+        let creation = PetCreation(creator: creator) { applied.append($0); return "Red fox" }
+        var seen: [PetCreation.State] = []
+        creation.onChange = { seen.append($0) }
+
+        creation.start(description: "a red fox with a scarf")
+        await settle()
+        creator.finish(with: sheet)
+        await settle()
+
+        XCTAssertEqual(applied, [sheet])
+        XCTAssertEqual(creation.state, .ready(description: "a red fox with a scarf", name: "Red fox"))
+        XCTAssertEqual(seen, [.creating(description: "a red fox with a scarf"),
+                              .ready(description: "a red fox with a scarf", name: "Red fox")])
+    }
+
+    func testASecondRequestWhileOneIsRunningIsIgnored() async {
+        let creator = SlowCreator()
+        let creation = PetCreation(creator: creator) { _ in "x" }
+        creation.start(description: "a red fox")
+        await settle()
+        creation.start(description: "a blue whale")
+        await settle()
+        XCTAssertEqual(creator.requests, ["a red fox"])
+    }
+
+    func testABlankDescriptionStartsNothing() async {
+        let creator = SlowCreator()
+        let creation = PetCreation(creator: creator) { _ in "x" }
+        creation.start(description: "  \n ")
+        await settle()
+        XCTAssertEqual(creation.state, .idle)
+        XCTAssertTrue(creator.requests.isEmpty)
+    }
+
+    // MARK: S3 a failure tells the user why and keeps the current pet
+
+    func testAFailedCreationReportsTheReasonAndAppliesNothing() async {
+        let creator = SlowCreator()
+        var applied: [URL] = []
+        let creation = PetCreation(creator: creator) { applied.append($0); return "x" }
+
+        creation.start(description: "a red fox")
+        await settle()
+        creator.fail(DrawingFailed())
+        await settle()
+
+        XCTAssertEqual(creation.state, .failed(description: "a red fox", reason: "The agent stopped before it saved a sheet."))
+        XCTAssertTrue(applied.isEmpty)
+    }
+
+    func testASheetTheAppRefusesIsAFailureAndKeepsTheCurrentPet() async {
+        let creator = SlowCreator()
+        let creation = PetCreation(creator: creator) { _ in throw DrawingFailed() }
+        creation.start(description: "a red fox")
+        await settle()
+        creator.finish(with: sheet)
+        await settle()
+        XCTAssertEqual(creation.state, .failed(description: "a red fox", reason: "The agent stopped before it saved a sheet."))
+    }
+
+    func testAcknowledgingAFailureLetsTheUserTryAgain() async {
+        let creator = SlowCreator()
+        let creation = PetCreation(creator: creator) { _ in "x" }
+        creation.start(description: "a red fox")
+        await settle()
+        creator.fail(DrawingFailed())
+        await settle()
+        creation.acknowledge()
+        XCTAssertEqual(creation.state, .idle)
+
+        creation.start(description: "a red fox")
+        await settle()
+        XCTAssertEqual(creator.requests.count, 2)
+    }
+
+    // MARK: cancel
+
+    func testCancelStopsWaitingAndAppliesNothingEvenIfTheCreatorFinishesLater() async {
+        let creator = SlowCreator()
+        var applied: [URL] = []
+        let creation = PetCreation(creator: creator) { applied.append($0); return "x" }
+        creation.start(description: "a red fox")
+        await settle()
+        creation.cancel()
+        creator.finish(with: sheet)
+        await settle()
+        XCTAssertEqual(creation.state, .idle)
+        XCTAssertTrue(applied.isEmpty)
+    }
+}
+
+final class PetStepFlowTests: XCTestCase {
+    func testThePetStepIsImplementedBetweenWelcomeAndReady() {
+        XCTAssertTrue(OnboardingStep.implemented.contains(.pet))
+        XCTAssertEqual(OnboardingStep.implemented.last, .ready)
+        XCTAssertEqual(OnboardingStep.pet.indicator, "Pet · 7 of 8")
+    }
+
+    func testALateAnswerUpdatesTheSummaryAfterTheUserMovedOn() {
+        var flow = OnboardingFlow(steps: [.welcome, .pet, .ready])
+        flow.next()                                   // pet
+        flow.answer("Drawing “a red fox” (Mochi until it is ready)")
+        flow.next()                                   // ready
+        flow.answer("Red fox", for: .pet)
+        XCTAssertEqual(flow.current, .ready)
+        XCTAssertEqual(flow.summary.first?.detail, "Red fox")
+    }
+}
