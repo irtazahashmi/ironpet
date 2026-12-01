@@ -85,7 +85,7 @@ final class OnboardingVoiceTests: XCTestCase {
     // MARK: S4 skipping, and the ready screen
 
     func testSkippingVoiceShowsSetUpInSettingsOnTheReadySummary() {
-        var flow = OnboardingFlow()
+        var flow = OnboardingFlow(steps: [.welcome, .voice, .ready])
         flow.next()
         XCTAssertEqual(flow.current, .voice)
         flow.skip()
@@ -97,7 +97,7 @@ final class OnboardingVoiceTests: XCTestCase {
     }
 
     func testAnsweredVoiceShowsItsAnswerWithNoLink() {
-        var flow = OnboardingFlow()
+        var flow = OnboardingFlow(steps: [.welcome, .voice, .ready])
         flow.next()
         flow.answer(OnboardingVoice.onDeviceAnswer)
         flow.next()

@@ -141,6 +141,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The in-process API, built once the database is open.
     var api: IronPetAPI!
     private var onboardingWindow: OnboardingWindow?
+    /// Draws a pet for the onboarding pet step on the chosen agent. The app owns it, so it finishes after the window is gone.
+    private lazy var petCreation: PetCreation = {
+        let creation = PetCreation(creator: JobPetCreator(jobs: { [weak self] in self?.jobs })) { sheet in
+            guard let atlas = Atlas.load(sheet) else { throw PetLibrary.ImportError.notAnAtlas(sheet.lastPathComponent) }
+            let stem = sheet.deletingPathExtension().lastPathComponent
+            let entry = PetEntry(id: PetLibrary.standardized(sheet.path), name: PetLibrary.displayName(forStem: stem), url: sheet, atlas: atlas)
+            PetAPI.live.select(entry)
+            return entry.name
+        }
+        creation.onChange = { [weak self] state in self?.petCreationChanged(state) }
+        return creation
+    }()
     private lazy var telegram = TelegramBridge(
         client: TelegramAPI(token: { [telegramTokens] in telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
         storage: .init(
@@ -1067,13 +1079,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboarding() {
-        let onboarding = OnboardingWindow(openSettings: { [weak self] tab in self?.showSettings(tab: tab) }, voiceKey: voiceKey,
+        let onboarding = OnboardingWindow(creation: petCreation, openSettings: { [weak self] tab in self?.showSettings(tab: tab) }, voiceKey: voiceKey,
                                           previewVoice: { [weak self] text in try await self?.api.voice.preview(text) }) { [weak self] in
             self?.onboardingWindow = nil
             self?.finishOnboarding()
         }
         onboardingWindow = onboarding
         onboarding.show()
+    }
+
+    /// The drawing of an onboarding pet finished or failed. The user is told in a bubble even when the window is closed.
+    private func petCreationChanged(_ state: PetCreation.State) {
+        onboardingWindow?.petCreationChanged(state)
+        switch state {
+        case .ready(_, let name):
+            announcer.automation(AutomationNotice(id: "pet-created", symbol: "sparkles", tint: .good, title: "Your new pet is ready",
+                                                  body: "\(name) has taken over from the pet you had.", expires: 15))
+            petCreation.acknowledge()
+        case .failed(_, let reason):
+            announcer.automation(AutomationNotice(id: "pet-created", symbol: SharedSymbols.warning, tint: .warn, title: "Could not draw your pet",
+                                                  body: "\(reason) Your current pet stays.", expires: 30))
+        case .idle, .creating:
+            break
+        }
     }
 
     /// Not now and Start both land here. No step has changed anything yet, so this only writes config.json, which makes the

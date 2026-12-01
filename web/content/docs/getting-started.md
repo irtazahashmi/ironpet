@@ -67,9 +67,15 @@ On first launch one onboarding window opens. Your pet greets you and walks throu
 
 The Voice step offers two cards. **On this Mac** downloads two models, speech-to-text (about 500 MB) and text-to-speech (about 110 MB), and then needs no network. Picking it and pressing **Download and continue** starts both downloads and shows a progress row for each. **Try my voice** plays a sample once both are done. You can press **Continue** while they run: the download goes on in the background and the ready screen shows its state ("On this Mac · downloading 67%", then "ready"). **Not now** stops the download and skips the step. **Use an API** takes the base URL and key of any OpenAI-compatible speech API. ironpet sends it one second of a quiet tone to check both, shows the error in the card if the API refuses, and saves nothing until it accepts. The key goes in the Keychain. Audio then goes to that provider. **Skip voice** leaves voice off, and the ready screen shows **Set up in Settings** for it. Choosing either card turns on voice notes, as in Settings, Voice.
 
+**Screen.** The pet asks whether to remember what is on your screen and explains it: ironpet reads the text of the window you are using, keeps it redacted in a database on this Mac, deletes it after the retention period (30 days by default), and never reads password managers. You can turn on **Remember my screen**, turn on **Also read text from images** (needs Screen Recording, and the image is never saved), pick the retention period and add apps to exclude. The retention period and excluded apps are saved as you change them, so Settings → Screen shows the same values. Turning it on opens the Accessibility page in System Settings, waits until you switch IronPet on, shows a check, and then does the same for Screen Recording if you chose image reading. Screen memory is switched on only after those permissions are granted. Skip leaves it off and asks macOS for nothing.
+
 **Not now** on the welcome screen closes the window and starts ironpet with the defaults. If you quit halfway, ironpet resumes at the step you left. A Mac that already has a `~/.ironpet/config.json`, such as one copied from another Mac, never shows the window.
 
 Nothing outside `~/.ironpet` changes until you confirm a step, and you can change every choice later in Settings.
+
+### The pet step
+
+The pet step shows the six built-in pets and any sheet in `~/.ironpet/pets`, each playing its animation. Click one to make it your pet: it changes on the desktop and as the avatar in the rest of the window and in chat. **Create your own** takes a sentence such as "a red fox with a scarf". When you press **Continue**, your current agent draws the pet in the background and onboarding carries on without waiting. You keep the pet you picked (Ghost if you picked none). When the sheet is saved, a bubble tells you and the new pet takes over. If drawing fails, a bubble gives the reason and your current pet stays. The ready screen shows the new pet's name once it exists.
 
 ## Optional setup
 

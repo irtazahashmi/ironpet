@@ -113,7 +113,7 @@ final class OnboardingFlowTests: XCTestCase {
 
     func testSavedStepThatNoLongerExistsFallsBackToTheFirst() {
         var progress = OnboardingProgress()
-        progress.step = .screen
+        progress.step = .agent
         let flow = OnboardingFlow(progress: progress)   // implemented steps only
         XCTAssertEqual(flow.current, .welcome)
     }
@@ -134,14 +134,12 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testWindowShowsOnlyImplementedStepsButKeepsTheirNumbers() {
-        var flow = OnboardingFlow()
-        XCTAssertEqual(flow.steps, [.welcome, .voice, .ready])
-        flow.next()
-        XCTAssertEqual(flow.current, .voice)
+        var flow = OnboardingFlow(steps: [.welcome, .ready])
+        XCTAssertEqual(flow.steps, [.welcome, .ready])
         flow.next()
         XCTAssertEqual(flow.current, .ready)
         XCTAssertEqual(flow.current.indicator, "Ready · 8 of 8")
         XCTAssertTrue(flow.isLast)
-        XCTAssertEqual(flow.summary.map(\.step), [.voice])
+        XCTAssertTrue(flow.summary.isEmpty)
     }
 }

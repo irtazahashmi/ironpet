@@ -60,10 +60,11 @@ final class OnboardingVoiceStepTests: XCTestCase {
     }
 
     private func model(_ models: OnDeviceVoiceModels, preview: @escaping (String) async throws -> Void = { _ in }) -> OnboardingModel {
-        var flow = OnboardingFlow()
+        var flow = OnboardingFlow(steps: [.welcome, .voice, .ready])
         flow.next()
         let store = OnboardingStore(file: directory.appendingPathComponent("onboarding.json"))
-        return OnboardingModel(flow: flow, store: store, openSettings: { _ in }, voiceModels: models, previewVoice: preview)
+        let pet = PetStepModel(creation: PetCreation(creator: NeverCreator()) { _ in "" }, entries: [])
+        return OnboardingModel(flow: flow, store: store, pet: pet, openSettings: { _ in }, voiceModels: models, previewVoice: preview)
     }
 
     // MARK: S1
@@ -196,6 +197,11 @@ final class OnboardingVoiceStepTests: XCTestCase {
     private func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<100 where !condition() { try await Task.sleep(nanoseconds: 50_000_000) }
     }
+}
+
+/// The pet step is not under test, so its creator never runs.
+@MainActor private final class NeverCreator: PetCreator {
+    func create(description: String) async throws -> URL { throw CancellationError() }
 }
 
 /// An API that answers 401 to everything.

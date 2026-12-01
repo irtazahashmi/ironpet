@@ -833,10 +833,17 @@ def scenario_setup():
         record("Setup: indicator names the welcome step", label != "missing", f"indicator={label}")
 
         ax(win, "click", "AXButton", "onboarding.start", by_id=True)
-        ready = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.finish", by_id=True) == "ok", 5)
-        record("Setup: Let's set up reaches the ready screen", bool(ready))
+        wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.skip", by_id=True) == "ok", 5)
+        ax(win, "click", "AXButton", "onboarding.skip", by_id=True)   # the screen step
+        pets = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.pet.ghost", by_id=True) == "ok", 5)
+        record("Setup: Let's set up reaches the pet step with the pets to pick from", bool(pets))
 
-        ax(win, "click", "AXButton", "onboarding.back", by_id=True)
+        ax(win, "click", "AXButton", "onboarding.next", by_id=True)
+        ready = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.finish", by_id=True) == "ok", 5)
+        record("Setup: Continue on the pet step reaches the ready screen", bool(ready))
+
+        for _ in range(3):   # ready, pet, screen: back to the welcome
+            ax(win, "click", "AXButton", "onboarding.back", by_id=True)
         back = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.notNow", by_id=True) == "ok", 5)
         record("Setup: Back returns to the welcome", bool(back))
 
