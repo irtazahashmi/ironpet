@@ -84,3 +84,48 @@ final class ChatPagingTests: XCTestCase {
         model.stop()
     }
 }
+
+/// The order the Mac received messages in is the order the phone shows, whichever event arrives first.
+final class ChatOrderTests: XCTestCase {
+    private func item(_ id: String, _ kind: String, _ seconds: TimeInterval) -> RemoteChatItem {
+        RemoteChatItem(id: id, kind: kind, date: Date(timeIntervalSince1970: 1_000 + seconds), origin: kind == "user" ? "ios" : nil, text: id)
+    }
+
+    private func ordered(_ arrivals: [RemoteChatItem]) -> [String] {
+        var items: [RemoteChatItem] = []
+        for new in arrivals { items.insert(new, at: ChatModel.position(of: new, in: items)) }
+        return items.map(\.id)
+    }
+
+    func testAReplyThatArrivesBeforeItsQuestionShowsBelowIt() {
+        let question = item("q", "user", 10), reply = item("a", "assistant", 11)
+        XCTAssertEqual(ordered([reply, question]), ["q", "a"])
+        XCTAssertEqual(ordered([question, reply]), ["q", "a"])
+    }
+
+    func testAMessageDeliveredDuringAReplyShowsAfterThatReply() {
+        let first = item("q1", "user", 0), running = item("a1", "assistant", 1), queued = item("q2", "user", 5), answer = item("a2", "assistant", 6)
+        XCTAssertEqual(ordered([first, running, queued, answer]), ["q1", "a1", "q2", "a2"])
+        XCTAssertEqual(ordered([answer, queued, running, first]), ["q1", "a1", "q2", "a2"], "any arrival order gives the same list, as after a reopen")
+    }
+
+    private func numbered(_ id: String, _ kind: String, order: Int64?, _ seconds: TimeInterval = 10) -> RemoteChatItem {
+        RemoteChatItem(id: id, kind: kind, date: Date(timeIntervalSince1970: 1_000 + seconds), order: order, text: id)
+    }
+
+    func testTwoMessagesInTheSameSecondOrderByTheirOrder() {
+        let question = numbered("q", "user", order: 1), tool = numbered("t", "tool", order: 2), reply = numbered("a", "assistant", order: 3)
+        XCTAssertEqual(ordered([reply, tool, question]), ["q", "t", "a"])
+        XCTAssertEqual(ordered([tool, reply, question]), ["q", "t", "a"])
+    }
+
+    func testAnOlderMessageWithoutAnOrderFallsBackToItsDate() {
+        let old = numbered("old", "user", order: nil, 1), newer = numbered("new", "assistant", order: 5, 2)
+        XCTAssertEqual(ordered([newer, old]), ["old", "new"])
+    }
+
+    func testAMessageWithoutADateGoesAtTheEnd() {
+        let plain = RemoteChatItem(id: "x", kind: "notice", text: "x")
+        XCTAssertEqual(ordered([item("a", "assistant", 1), plain]), ["a", "x"])
+    }
+}
