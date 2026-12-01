@@ -5,7 +5,9 @@ import XCTest
 final class AboutYouTests: XCTestCase {
     private var store: EntityMemoryStore!
 
-    override func setUpWithError() throws {
+    // async, so it runs on the main actor with the class; a plain `setUpWithError` is nonisolated and cannot set `store`.
+    override func setUp() async throws {
+        try await super.setUp()
         TestMemory.isolate()
         store = EntityMemoryStore(database: try Database(path: nil, migrations: AppMigrations.all))
     }
