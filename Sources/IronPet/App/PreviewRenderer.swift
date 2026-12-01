@@ -492,7 +492,25 @@ enum PreviewRenderer {
         }
         flow.next()
         let ready = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        // The screen step with nothing chosen, and mid-walk with Accessibility granted and Screen Recording pending.
+        var screenFlow = OnboardingFlow(steps: OnboardingStep.implemented)
+        screenFlow.next()
+        var deps = ScreenStepModel.Dependencies()
+        deps.read = { Config.ScreenCapture() }
+        deps.write = { _ in }
+        deps.request = { _ in }
+        deps.open = { _ in }
+        let screenChoose = OnboardingModel(flow: screenFlow, store: store, screen: ScreenStepModel(dependencies: deps), openSettings: { _ in })
+        deps.isGranted = { $0 == .accessibility }
+        let walkModel = ScreenStepModel(dependencies: deps)
+        walkModel.choices.remember = true
+        walkModel.choices.readImages = true
+        walkModel.confirm()
+        walkModel.cancelPolling()
+        let screenWalk = OnboardingModel(flow: screenFlow, store: store, screen: walkModel, openSettings: { _ in })
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(OnboardingView(model: screenChoose), to: dir, "onboarding-screen-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: screenWalk), to: dir, "onboarding-screen-permission-\(suffix)", scheme: scheme)
             render(OnboardingView(model: welcome), to: dir, "onboarding-welcome-\(suffix)", scheme: scheme)
             render(OnboardingView(model: ready), to: dir, "onboarding-ready-\(suffix)", scheme: scheme)
         }
