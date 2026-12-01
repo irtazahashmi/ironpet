@@ -1,20 +1,19 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import IronPetCore
 
 /// What the Composio brief's scenarios S1, S3, S4, S5, S6 and S7 check without a Composio account. The network is a stub.
 @MainActor
 final class ComposioTests: XCTestCase {
-    private var secrets: InMemorySecretStore!
-    private var store: ComposioCredentialStore!
+    // Each test gets a fresh instance, so nothing needs resetting in setUp. Linux runs setUp off the main actor.
+    private let secrets = InMemorySecretStore()
+    private lazy var store = ComposioCredentialStore(store: secrets)
     private let log = RequestLog()
     private var requests: [URLRequest] { log.items }
     private var clock = Date(timeIntervalSince1970: 1_000_000)
-
-    override func setUp() {
-        secrets = InMemorySecretStore()
-        store = ComposioCredentialStore(store: secrets)
-        log.clear()
-    }
 
     /// Answers like Composio's authorization server.
     private func api(expiresIn: Int = 3600, refreshRotates: Bool = true) -> ComposioAPI {
