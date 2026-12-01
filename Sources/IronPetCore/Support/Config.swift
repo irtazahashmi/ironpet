@@ -16,6 +16,7 @@ package struct Config: Codable, Equatable {
         editors: [Editor] = [],
         hotkeys: Hotkeys = Hotkeys(),
         reminders: Reminders = Reminders(),
+        nudges: Nudges = Nudges(),
         integrations: Integrations = Integrations(),
         automations: Automations = Automations(),
         skills: Skills = Skills(),
@@ -40,6 +41,7 @@ package struct Config: Codable, Equatable {
         self.editors = editors
         self.hotkeys = hotkeys
         self.reminders = reminders
+        self.nudges = nudges
         self.integrations = integrations
         self.automations = automations
         self.skills = skills
@@ -310,6 +312,87 @@ package struct Config: Codable, Equatable {
         /// Being away from the keyboard this long resets every reminder.
         package var idleResetMinutes: Double = 5
         package var snoozeMinutes: Double = 10
+    }
+
+    /// How the pet speaks up on its own. Quiet mode holds back the optional bubbles (the welcome-back digest and new task
+    /// suggestions). Work hours, when on, hold back those and the reminders outside the window. Approvals, failures and automations
+    /// the user scheduled are never held back. The defaults keep the behaviour of earlier builds.
+    package struct Nudges: Codable, Equatable {
+        package init(mode: Mode = .proactive, workHours: WorkHours = WorkHours()) {
+            self.mode = mode
+            self.workHours = workHours
+        }
+
+        package enum Mode: String, Codable, CaseIterable, Equatable {
+            case quiet, proactive
+        }
+
+        /// The days and hours the user works. Outside them the pet does not nudge. Off by default: nudges go out at any time.
+        package struct WorkHours: Codable, Equatable {
+            package init(enabled: Bool = false, start: String = "09:00", end: String = "18:00",
+                         weekdays: [String] = ["mon", "tue", "wed", "thu", "fri"]) {
+                self.enabled = enabled
+                self.start = start
+                self.end = end
+                self.weekdays = weekdays
+            }
+
+            package var enabled = false
+            /// 24-hour `HH:mm` on the Mac's clock.
+            package var start = "09:00"
+            package var end = "18:00"
+            /// `mon` to `sun`.
+            package var weekdays = ["mon", "tue", "wed", "thu", "fri"]
+
+            package static let dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+
+            /// Minutes after midnight for an `HH:mm` string, nil when it is not one.
+            package static func minutes(_ text: String) -> Int? {
+                let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+                guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), (0..<24).contains(h), (0..<60).contains(m) else { return nil }
+                return h * 60 + m
+            }
+
+            package static func text(minutes: Int) -> String { String(format: "%02d:%02d", minutes / 60 % 24, minutes % 60) }
+
+            /// An unreadable time falls back to the default, weekdays are lower-cased, de-duplicated and limited to real days, and an
+            /// end that equals the start (an empty window) falls back to the default end.
+            package func sanitized() -> WorkHours {
+                var c = self
+                if Self.minutes(c.start) == nil { c.start = WorkHours().start }
+                if Self.minutes(c.end) == nil { c.end = WorkHours().end }
+                if c.start == c.end { c.end = WorkHours().end == c.start ? "17:00" : WorkHours().end }
+                var seen = Set<String>()
+                c.weekdays = c.weekdays.map { $0.lowercased() }.filter { Self.dayNames.contains($0) && seen.insert($0).inserted }
+                return c
+            }
+
+            /// Whether `date` is inside the window. A window whose end is before its start runs past midnight, and its weekday is the
+            /// day it starts on.
+            package func contains(_ date: Date, calendar: Calendar = .current) -> Bool {
+                guard let start = Self.minutes(start), let end = Self.minutes(end) else { return true }
+                let parts = calendar.dateComponents([.weekday, .hour, .minute], from: date)
+                let now = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+                let today = Self.dayNames[((parts.weekday ?? 1) - 1) % 7]
+                let yesterday = Self.dayNames[((parts.weekday ?? 1) + 5) % 7]
+                if start < end { return weekdays.contains(today) && now >= start && now < end }
+                return (weekdays.contains(today) && now >= start) || (weekdays.contains(yesterday) && now < end)
+            }
+        }
+
+        /// Quiet by default would change behaviour for existing users, so the default is the earlier behaviour.
+        package var mode = Mode.proactive
+        package var workHours = WorkHours()
+
+        /// Reminders hold back only outside the work hours: the user switched them on themselves.
+        package func allowsReminder(at date: Date, calendar: Calendar = .current) -> Bool {
+            !workHours.enabled || workHours.contains(date, calendar: calendar)
+        }
+
+        /// Optional bubbles need proactive mode as well as the work hours.
+        package func allowsAnnouncement(at date: Date, calendar: Calendar = .current) -> Bool {
+            mode == .proactive && allowsReminder(at: date, calendar: calendar)
+        }
     }
 
     package struct Automations: Codable, Equatable {
@@ -735,6 +818,7 @@ package struct Config: Codable, Equatable {
     package var editors: [Editor] = []
     package var hotkeys = Hotkeys()
     package var reminders = Reminders()
+    package var nudges = Nudges()
     package var integrations = Integrations()
     package var automations = Automations()
     package var skills = Skills()
@@ -811,6 +895,7 @@ package struct Config: Codable, Equatable {
         c.openIn = c.openIn.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.openIn.isEmpty { c.openIn = Config().openIn }
         c.editors = c.editors.filter { !$0.name.isEmpty && !$0.bundleId.isEmpty }
+        c.nudges.workHours = c.nudges.workHours.sanitized()
         c.reminders.idleResetMinutes = max(1, c.reminders.idleResetMinutes)
         c.reminders.snoozeMinutes = max(1, c.reminders.snoozeMinutes)
         c.automations.logRetentionDays = min(365, max(1, c.automations.logRetentionDays))

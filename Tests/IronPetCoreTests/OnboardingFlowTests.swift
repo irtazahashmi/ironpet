@@ -134,12 +134,15 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testWindowShowsOnlyImplementedStepsButKeepsTheirNumbers() {
-        var flow = OnboardingFlow(steps: [.welcome, .ready])
-        XCTAssertEqual(flow.steps, [.welcome, .ready])
+        var flow = OnboardingFlow(steps: [.welcome, .aboutYou, .ready])
+        XCTAssertEqual(flow.steps, [.welcome, .aboutYou, .ready])
+        flow.next()
+        XCTAssertEqual(flow.current, .aboutYou)
+        XCTAssertEqual(flow.current.indicator, "About you · 6 of 8")
         flow.next()
         XCTAssertEqual(flow.current, .ready)
         XCTAssertEqual(flow.current.indicator, "Ready · 8 of 8")
         XCTAssertTrue(flow.isLast)
-        XCTAssertTrue(flow.summary.isEmpty)
+        XCTAssertEqual(flow.summary.map(\.step), [.aboutYou])
     }
 }
