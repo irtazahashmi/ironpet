@@ -54,7 +54,6 @@ private struct StubFetcher: ReleaseFetcher {
     }
 }
 
-@MainActor
 final class BuiltinAgentTests: XCTestCase {
     private var dir: URL!
     private let spawner = POSIXProcessSpawner()
@@ -201,6 +200,7 @@ final class BuiltinAgentTests: XCTestCase {
 
     // MARK: S6: no network
 
+    @MainActor
     func testNoNetworkSaysWhyAndOffersARetry() async throws {
         FakeReleaseServer.failure = URLError(.notConnectedToInternet)
         let setup = BuiltinAgentSetup(fetcher: serverFetcher(), releaseAPI: URL(string: "https://example.test/releases/latest")!, asset: asset,
@@ -230,6 +230,7 @@ final class BuiltinAgentTests: XCTestCase {
         XCTAssertEqual(version, "v3")
     }
 
+    @MainActor
     func testChecksumFailureShowsOnTheSetupState() async throws {
         let good = try archive()
         var bad = good
@@ -249,6 +250,7 @@ final class BuiltinAgentTests: XCTestCase {
         XCTAssertFalse(BuiltinAgent.isInstalled)
     }
 
+    @MainActor
     func testSizeIsShownBeforeTheDownload() async throws {
         let setup = BuiltinAgentSetup(fetcher: serverFetcher(), releaseAPI: URL(string: "https://example.test/releases/latest")!, asset: asset,
                                       runtimeNeeded: { _ in true }, runtimeDirectory: dir.appendingPathComponent("runtime"))
@@ -263,6 +265,7 @@ final class BuiltinAgentTests: XCTestCase {
         XCTAssertEqual(BuiltinAgent.sizeDescription(10_000_000), "10 MB")
     }
 
+    @MainActor
     func testOfflineLookupLeavesAnInstalledAgentReady() async throws {
         let program = BuiltinAgent.executable
         try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
