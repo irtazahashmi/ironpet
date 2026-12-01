@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import IronPetCore
 import SwiftUI
 
@@ -20,9 +21,9 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let onFinish: () -> Void
 
     /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag.
-    init(openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
+    init(composio: ComposioAPI, openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
-        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, openSettings: openSettings)
+        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, composio: composio, openSettings: openSettings)
         self.onFinish = onFinish
         super.init()
         model.onFinish = { [weak self] in self?.finish() }
@@ -69,15 +70,25 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var flow: OnboardingFlow
     let openSettings: (String) -> Void
     var onFinish: () -> Void = {}
+    let composio: ComposioAPI
     private let store: OnboardingStore
+    private var forwarding: AnyCancellable?
 
-    init(flow: OnboardingFlow, store: OnboardingStore, openSettings: @escaping (String) -> Void) {
+    init(flow: OnboardingFlow, store: OnboardingStore, composio: ComposioAPI, openSettings: @escaping (String) -> Void) {
         self.flow = flow
         self.store = store
+        self.composio = composio
         self.openSettings = openSettings
+        // The footer's Continue follows the Composio sign-in, so a change there redraws this model's views.
+        forwarding = composio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
-    func next() { flow.next(); save() }
+    /// Records what the current step settled before moving on. The Apps step answers with the apps connected so far.
+    func next() {
+        if flow.current == .apps, let answer = OnboardingApps(state: composio.state, apps: composio.apps).answer { flow.answer(answer) }
+        flow.next()
+        save()
+    }
     func back() { flow.back(); save() }
     func skip() { flow.skip(); save() }
 
@@ -96,6 +107,10 @@ struct OnboardingView: View {
     @ObservedObject private var settings = SettingsAPI.live
 
     private var step: OnboardingStep { model.flow.current }
+    /// The Apps step needs the Composio sign-in before Continue. Skip is the way past it.
+    private var canContinue: Bool {
+        step != .apps || OnboardingApps(state: model.composio.state, apps: model.composio.apps).canContinue
+    }
     private var petName: String { settings.config.pet.name }
 
     var body: some View {
@@ -121,8 +136,9 @@ struct OnboardingView: View {
     @ViewBuilder private var content: some View {
         switch step {
         case .welcome: welcome
+        case .apps: OnboardingAppsStep(model: model, composio: model.composio)
         case .ready: ready
-        case .agent, .apps, .voice, .screen, .aboutYou, .pet: EmptyView()
+        case .agent, .voice, .screen, .aboutYou, .pet: EmptyView()
         }
     }
 
@@ -215,9 +231,10 @@ struct OnboardingView: View {
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("onboarding.finish")
             default:
-                if model.flow.canSkip { Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
+                if model.flow.canSkip { Button(step == .apps ? "Skip apps" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
                 Button("Continue") { model.next() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(!canContinue)
                     .accessibilityIdentifier("onboarding.next")
             }
         }
@@ -227,7 +244,7 @@ struct OnboardingView: View {
 }
 
 /// One message from the pet, on the left. Only the first of a run carries the avatar.
-private struct PetBubble<Content: View>: View {
+struct PetBubble<Content: View>: View {
     var avatar = true
     @ViewBuilder var content: Content
 
@@ -268,7 +285,7 @@ private struct SummaryRowView: View {
     }
 }
 
-private extension View {
+extension View {
     func cardBackground() -> some View {
         background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08)))

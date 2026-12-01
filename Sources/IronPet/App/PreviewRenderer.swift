@@ -502,8 +502,9 @@ enum PreviewRenderer {
     /// The welcome and the ready screen, the latter with every slot filled and one skipped so the summary shows both row kinds.
     private static func renderOnboarding(to dir: URL) {
         let store = OnboardingStore(file: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-onboarding.json"))
+        let signedOut = ComposioAPI(store: .unsupported, transport: { _ in (Data(), 404) })
         var flow = OnboardingFlow(steps: OnboardingStep.allCases)
-        let welcome = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        let welcome = OnboardingModel(flow: flow, store: store, composio: signedOut, openSettings: { _ in })
         let answers = ["Claude Code · found on this Mac", "Gmail, Google Calendar", "On this Mac", "On · kept 30 days", nil, "Ghost"]
         for answer in answers {
             flow.next()
@@ -512,10 +513,39 @@ enum PreviewRenderer {
             if answer == nil { flow.back() }
         }
         flow.next()
-        let ready = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        renderOnboardingApps(to: dir, store: store)
+        let ready = OnboardingModel(flow: flow, store: store, composio: signedOut, openSettings: { _ in })
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             render(OnboardingView(model: welcome), to: dir, "onboarding-welcome-\(suffix)", scheme: scheme)
             render(OnboardingView(model: ready), to: dir, "onboarding-ready-\(suffix)", scheme: scheme)
+        }
+    }
+
+    /// The Apps step signed out, and signed in with Gmail and Google Calendar connected.
+    private static func renderOnboardingApps(to dir: URL, store: OnboardingStore) {
+        let signedOut = ComposioAPI(store: .unsupported, transport: { _ in (Data(), 404) })
+        let secrets = ComposioCredentialStore(store: InMemorySecretStore())
+        secrets.save(ComposioCredential(kind: .apiKey, secret: "preview"))
+        let signedIn = ComposioAPI(store: secrets, transport: { request in
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+            let toolkits = ((body["params"] as? [String: Any])?["arguments"] as? [String: Any])?["toolkits"] as? [String] ?? []
+            var results: [String: Any] = [:]
+            for slug in toolkits {
+                results[slug] = ["gmail", "googlecalendar"].contains(slug) ? ["status": "ACTIVE"] : ["status": "INITIATED", "redirect_url": "https://connect.composio.dev/link/\(slug)"]
+            }
+            let text = String(decoding: (try? JSONSerialization.data(withJSONObject: ["data": ["results": results]])) ?? Data(), as: UTF8.self)
+            let result: [String: Any] = ["content": [["type": "text", "text": text]], "isError": false]
+            return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
+        })
+        Task { await signedIn.refreshApps() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        var flow = OnboardingFlow(steps: OnboardingStep.allCases)
+        flow.next(); flow.next()
+        for (name, composio) in [("signed-out", signedOut), ("signed-in", signedIn)] {
+            let model = OnboardingModel(flow: flow, store: store, composio: composio, openSettings: { _ in })
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                render(OnboardingView(model: model), to: dir, "onboarding-apps-\(name)-\(suffix)", scheme: scheme)
+            }
         }
     }
 

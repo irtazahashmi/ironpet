@@ -1064,7 +1064,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showOnboarding() {
-        let onboarding = OnboardingWindow(openSettings: { [weak self] tab in self?.showSettings(tab: tab) }) { [weak self] in
+        let onboarding = OnboardingWindow(composio: composio, openSettings: { [weak self] tab in self?.showSettings(tab: tab) }) { [weak self] in
             self?.onboardingWindow = nil
             self?.finishOnboarding()
         }

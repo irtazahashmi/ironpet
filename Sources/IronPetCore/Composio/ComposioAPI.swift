@@ -51,6 +51,8 @@ package final class ComposioAPI: ObservableObject {
     private var credential: ComposioCredential?
     private var renewal: Task<Bool, Never>?
     private var renewalTimer: Task<Void, Never>?
+    /// Counts sign-in attempts, so one the user cancelled finishes without touching the state of the next.
+    private var signInAttempt = 0
 
     package var isSignedIn: Bool { credential != nil }
     package var usesAPIKey: Bool { credential?.kind == .apiKey }
@@ -68,6 +70,8 @@ package final class ComposioAPI: ObservableObject {
         error = nil
         let previous = state
         state = .signingIn
+        signInAttempt += 1
+        let attempt = signInAttempt
         do {
             let oauth = ComposioOAuth(transport: transport)
             let endpoints = try await oauth.discover()
@@ -79,8 +83,10 @@ package final class ComposioAPI: ObservableObject {
             let url = oauth.authorizationURL(endpoints: endpoints, clientID: clientID, redirect: redirect,
                                              challenge: ComposioOAuth.challenge(for: verifier), state: stateValue)
             let callback = try await browser.authorize(url)
+            guard attempt == signInAttempt else { return }
             let code = try ComposioOAuth.code(from: callback, expectedState: stateValue)
             let tokens = try await oauth.exchange(code: code, verifier: verifier, clientID: clientID, redirect: redirect, endpoints: endpoints, now: now())
+            guard attempt == signInAttempt else { return }
             let saved = ComposioCredential(kind: .signIn, secret: tokens.access, refreshToken: tokens.refresh, expiresAt: tokens.expiresAt,
                                            clientID: clientID, tokenEndpoint: endpoints.token)
             guard store.save(saved) else { throw ComposioOAuth.Failure(message: "IronPet could not save the sign-in to the Keychain.") }
@@ -89,9 +95,19 @@ package final class ComposioAPI: ObservableObject {
             scheduleRenewal()
             await refreshApps()
         } catch {
+            guard attempt == signInAttempt else { return }
             self.error = error.localizedDescription
             state = previous == .signingIn ? .signedOut : previous
         }
+    }
+
+    /// Gives up a sign-in the user did not finish, for example after closing the browser tab. The state goes back to signed out
+    /// with no error, and the abandoned attempt ends without changing anything when its browser wait finally returns.
+    package func cancelSignIn() {
+        guard state == .signingIn else { return }
+        signInAttempt += 1
+        error = nil
+        state = .signedOut
     }
 
     /// Uses the user's own Composio API key instead of signing in.
