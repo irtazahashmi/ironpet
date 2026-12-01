@@ -739,6 +739,193 @@ package final class EntityMemoryStore: MemoryStore {
         }) ?? false
     }
 
+    /// Replaces one valid claim with edited text. The previous wording moves to the page's history and is logged in `memory_changes`,
+    /// while the edited claim keeps its pinned state and merged sources. Returns the existing claim unchanged when the text is identical.
+    package func editClaim(_ id: Int64, to raw: String, source: String = MemoryNote.userSource) -> Result<MemoryClaim, MemoryError> {
+        let text: String
+        switch MemoryNote.clean(raw) {
+        case .success(let cleaned): text = cleaned
+        case .failure(let rejection): return .failure(MemoryError(message: rejection.message))
+        }
+        let at = now()
+        let day = MemoryNote.day(at, calendar: calendar)
+        let key = MemoryNote.normalized(text)
+        let outcome: Result<(claim: MemoryClaim, replaced: MemoryClaim?, entity: MemoryEntity), MemoryError>
+        do {
+            outcome = try database.write { db in
+                guard let old = try Self.claims(db, where: "id = ? AND invalid_at IS NULL", [id]).first else {
+                    return .failure(MemoryError(message: "that fact is no longer on this page"))
+                }
+                guard let entity = try Self.entityRows(db).first(where: { $0.id == old.entity }) else {
+                    return .failure(MemoryError(message: "that page no longer exists"))
+                }
+                if text == old.text { return .success((old, nil, entity)) }
+                let valid = try Self.claims(db, where: "entity = ? AND invalid_at IS NULL", [old.entity])
+                if valid.contains(where: { $0.id != old.id && MemoryNote.normalized($0.text) == key }) {
+                    return .failure(MemoryError(message: "that fact is already on this page"))
+                }
+                let sources = Self.merged(old.sources, [source])
+                let ref = try Self.reference(.claim, db)
+                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                               [old.entity, text, day, Self.joined(sources), old.pinned ? 1 : 0, ref] + Provenance.current(db).columns)
+                let newID = try Self.lastID(db)
+                try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, old.id])
+                let claim = MemoryClaim(id: newID, ref: ref, entity: old.entity, text: text, date: day, sources: sources, invalidAt: nil, pinned: old.pinned)
+                return .success((claim, old, entity))
+            }
+        } catch {
+            return .failure(MemoryError(message: "could not save the edit: \(error.localizedDescription)"))
+        }
+        switch outcome {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let written):
+            if let old = written.replaced {
+                let section = written.entity.type == .person ? written.entity.name : nil
+                index.record(at: at, file: written.entity.id, section: section, action: .replaced, note: written.claim.note.line,
+                             previous: String(old.id), source: source, claim: written.claim.id)
+                index.indexClaim(written.claim.id, title: Self.title(written.entity), text: written.claim.text, at: at)
+                index.removeClaim(old.id)
+            }
+            return .success(written.claim)
+        }
+    }
+
+    /// Adds a new fact directly to an existing page (by id or `page_` ref). Refuses empty, too-long, secret, or duplicate facts.
+    package func addClaim(_ raw: String, to pageKey: String, source: String = MemoryNote.userSource) -> Result<MemoryClaim, MemoryError> {
+        let text: String
+        switch MemoryNote.clean(raw) {
+        case .success(let cleaned): text = cleaned
+        case .failure(let rejection): return .failure(MemoryError(message: rejection.message))
+        }
+        let at = now()
+        let day = MemoryNote.day(at, calendar: calendar)
+        let key = MemoryNote.normalized(text)
+        let outcome: Result<(claim: MemoryClaim, entity: MemoryEntity), MemoryError>
+        do {
+            outcome = try database.write { db in
+                guard let entity = try Self.entityRows(db).first(where: { $0.id == pageKey || $0.ref == pageKey }) else {
+                    return .failure(MemoryError(message: "that page no longer exists"))
+                }
+                let valid = try Self.claims(db, where: "entity = ? AND invalid_at IS NULL", [entity.id])
+                if valid.contains(where: { MemoryNote.normalized($0.text) == key }) {
+                    return .failure(MemoryError(message: "that fact is already on this page"))
+                }
+                let ref = try Self.reference(.claim, db)
+                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, 0, ?, ?, ?)",
+                               [entity.id, text, day, source, ref] + Provenance.current(db).columns)
+                let newID = try Self.lastID(db)
+                try db.execute("UPDATE memory_entities SET mentions = mentions + 1 WHERE id = ?", [entity.id])
+                let claim = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: text, date: day, sources: [source], invalidAt: nil, pinned: false)
+                return .success((claim, entity))
+            }
+        } catch {
+            return .failure(MemoryError(message: "could not add the fact: \(error.localizedDescription)"))
+        }
+        switch outcome {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let written):
+            let section = written.entity.type == .person ? written.entity.name : nil
+            index.record(at: at, file: written.entity.id, section: section, action: .added, note: written.claim.note.line,
+                         previous: nil, source: source, claim: written.claim.id)
+            index.indexClaim(written.claim.id, title: Self.title(written.entity), text: written.claim.text, at: at)
+            return .success(written.claim)
+        }
+    }
+
+    /// Renames a page (except `me`), keeps the previous name as an alias when it differs beyond case, replaces whole-word mentions of
+    /// the old name in this page's valid facts (keeping previous wordings in history), and retitles all valid claims in the search index.
+    package func renamePage(_ pageKey: String, to raw: String, source: String = MemoryNote.userSource) -> Result<MemoryEntity, MemoryError> {
+        guard let name = MemoryNote.personName(raw) else {
+            return .failure(MemoryError(message: "a page name is one line of at most 60 characters"))
+        }
+        guard CaptureRedactor.redact(name).report.isEmpty else {
+            return .failure(MemoryError(message: "the name looks like it holds a key, token or password, so it was not saved"))
+        }
+        let at = now()
+        let day = MemoryNote.day(at, calendar: calendar)
+        let newNorm = EntityMatcher.normalize(name)
+        let outcome: Result<(entity: MemoryEntity, rewritten: [(old: MemoryClaim, new: MemoryClaim)], validIDs: [Int64]), MemoryError>
+        do {
+            outcome = try database.write { db in
+                let all = try Self.entityRows(db)
+                guard let entity = all.first(where: { $0.id == pageKey || $0.ref == pageKey }) else {
+                    return .failure(MemoryError(message: "that page no longer exists"))
+                }
+                guard entity.type != .me else {
+                    return .failure(MemoryError(message: "the About me page cannot be renamed"))
+                }
+                if name == entity.name {
+                    return .success((entity, [], []))
+                }
+                if let clash = all.first(where: { $0.id != entity.id && $0.type == entity.type && EntityMatcher.normalize($0.name) == newNorm }) {
+                    return .failure(MemoryError(message: "another \(entity.type.label.lowercased()) page is already named \(clash.name)"))
+                }
+                var aliases = entity.aliases
+                if EntityMatcher.normalize(entity.name) != newNorm {
+                    aliases = Self.merged(aliases, [entity.name])
+                }
+                aliases.removeAll { EntityMatcher.normalize($0) == newNorm }
+                try db.execute("UPDATE memory_entities SET name = ?, aliases = ? WHERE id = ?",
+                               [name, Self.joined(aliases), entity.id])
+
+                let valid = try Self.claims(db, where: "entity = ? AND invalid_at IS NULL", [entity.id])
+                var rewritten: [(old: MemoryClaim, new: MemoryClaim)] = []
+                var validIDs: [Int64] = []
+                for claim in valid {
+                    let replaced = Self.replacingWholeWord(entity.name, with: name, in: claim.text)
+                    guard replaced != claim.text, case .success(let cleaned) = MemoryNote.clean(replaced) else {
+                        validIDs.append(claim.id)
+                        continue
+                    }
+                    let sources = Self.merged(claim.sources, [source])
+                    let ref = try Self.reference(.claim, db)
+                    try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                                   [entity.id, cleaned, day, Self.joined(sources), claim.pinned ? 1 : 0, ref] + Provenance.current(db).columns)
+                    let newID = try Self.lastID(db)
+                    try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, claim.id])
+                    let updated = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: cleaned, date: day, sources: sources, invalidAt: nil, pinned: claim.pinned)
+                    rewritten.append((claim, updated))
+                    validIDs.append(newID)
+                }
+                let updatedEntity = MemoryEntity(id: entity.id, ref: entity.ref, type: entity.type, name: name, aliases: aliases,
+                                                 identifiers: entity.identifiers, mentions: entity.mentions, sources: entity.sources)
+                return .success((updatedEntity, rewritten, validIDs))
+            }
+        } catch {
+            return .failure(MemoryError(message: "could not rename the page: \(error.localizedDescription)"))
+        }
+        switch outcome {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let written):
+            let section = written.entity.type == .person ? written.entity.name : nil
+            for pair in written.rewritten {
+                index.record(at: at, file: written.entity.id, section: section, action: .replaced, note: pair.new.note.line,
+                             previous: String(pair.old.id), source: source, claim: pair.new.id)
+                index.removeClaim(pair.old.id)
+            }
+            if !written.validIDs.isEmpty {
+                syncIndex(written.validIDs)
+            }
+            return .success(written.entity)
+        }
+    }
+
+    /// Replaces whole-word, case-insensitive occurrences of `oldName` with `newName` using Unicode letter/number/underscore boundaries
+    /// so hyphenated or accented names match cleanly without touching substrings of longer words.
+    private static func replacingWholeWord(_ oldName: String, with newName: String, in text: String) -> String {
+        guard !oldName.isEmpty else { return text }
+        let escaped = NSRegularExpression.escapedPattern(for: oldName)
+        guard let regex = try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}_])\(escaped)(?![\\p{L}\\p{N}_])", options: [.caseInsensitive]) else {
+            return text
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        let template = NSRegularExpression.escapedTemplate(for: newName)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+    }
+
     /// The change log, newest first.
     package func recentChanges(limit: Int = 20) -> [MemoryChange] { index.changes(limit: limit) }
 

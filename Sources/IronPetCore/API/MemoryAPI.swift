@@ -78,6 +78,21 @@ package final class MemoryAPI {
     @discardableResult
     package func forgetClaim(_ id: Int64) -> Bool { pages().forgetClaim(id, source: MemoryNote.userSource) }
 
+    /// Replaces one valid fact with edited text. Keeps the previous wording in the page's history and preserves its pinned state.
+    package func editClaim(_ id: Int64, to text: String) -> Result<MemoryClaim, MemoryError> {
+        pages().editClaim(id, to: text, source: MemoryNote.userSource)
+    }
+
+    /// Adds a new fact directly to a page (by id or `page_` ref).
+    package func addClaim(_ text: String, to page: String) -> Result<MemoryClaim, MemoryError> {
+        pages().addClaim(text, to: page, source: MemoryNote.userSource)
+    }
+
+    /// Renames a page, keeps its previous name as an alias, and replaces whole-word mentions in its facts.
+    package func renamePage(_ page: String, to name: String) -> Result<MemoryEntity, MemoryError> {
+        pages().renamePage(page, to: name, source: MemoryNote.userSource)
+    }
+
     /// Forgets every fact of a page and its links.
     @discardableResult
     package func forgetPage(_ page: String) -> Bool { pages().forgetPage(page, source: MemoryNote.userSource) }

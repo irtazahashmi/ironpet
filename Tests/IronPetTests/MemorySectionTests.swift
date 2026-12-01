@@ -130,4 +130,74 @@ final class MemorySectionTests: XCTestCase {
         XCTAssertNotNil(reason)
         XCTAssertEqual(store.entities().count, 4)
     }
+
+    func testEditingAFactReplacesItKeepsEarlierAndRejectsInvalidInput() throws {
+        let lighthouse = try id("Lighthouse")
+        model.open(lighthouse)
+        let original = try XCTUnwrap(model.detail?.facts.first)
+
+        XCTAssertNotNil(model.edit(original, to: "   "))
+        XCTAssertNil(model.edit(original, to: "CI size limit is 128 MB."))
+        XCTAssertTrue(model.detail?.facts.contains(where: { $0.text == "CI size limit is 128 MB." }) ?? false)
+        XCTAssertEqual(model.detail?.earlier.map(\.text), [original.text])
+    }
+
+    func testAddingAFactUpdatesDetailAndRejectsDuplicates() throws {
+        let lighthouse = try id("Lighthouse")
+        model.open(lighthouse)
+        let before = model.detail?.facts.count ?? 0
+
+        XCTAssertNil(model.addFact("Uses SQLite with FTS5.", to: lighthouse))
+        XCTAssertEqual(model.detail?.facts.count, before + 1)
+        XCTAssertTrue(model.detail?.facts.contains(where: { $0.text == "Uses SQLite with FTS5." }) ?? false)
+        XCTAssertNotNil(model.addFact("uses sqlite with fts5", to: lighthouse))
+        XCTAssertEqual(model.detail?.facts.count, before + 1)
+    }
+
+    func testEscapeDoesNotNavigateBackWhileEditing() throws {
+        model.open(try id("Lighthouse"))
+        model.isEditing = true
+        model.escape()
+        XCTAssertTrue(model.nav.isOpen, "Esc cancels inline editing instead of leaving the page")
+        model.isEditing = false
+        model.escape()
+        XCTAssertFalse(model.nav.isOpen)
+    }
+
+    func testRenamingAPageUpdatesTrailListLinksAndFacts() throws {
+        let maya = try id("Maya Chen")
+        let lighthouse = try id("Lighthouse")
+        _ = store.remember("Maya Chen reviews PRs.", scope: .people, person: "Maya Chen", source: "chat:a")
+        model.open(lighthouse)
+        model.open(maya)
+
+        XCTAssertNil(model.renamePage(maya, to: "Maya C. Chen"))
+        XCTAssertEqual(model.trail.map(\.title), ["Lighthouse", "Maya C. Chen"])
+        XCTAssertEqual(model.detail?.title, "Maya C. Chen")
+        XCTAssertEqual(model.detail?.entity.aliases, ["Maya Chen"])
+        XCTAssertTrue(model.detail?.facts.contains(where: { $0.text == "Maya C. Chen reviews PRs." }) ?? false)
+        // Going back to Lighthouse shows the updated name in its Links section.
+        model.back()
+        let linkedNames = model.detail?.linkGroups.flatMap(\.items).map(\.name) ?? []
+        XCTAssertTrue(linkedNames.contains("Maya C. Chen"))
+    }
+
+    func testMergeCandidatesListsSameTypePagesIncludingZeroFactMentionsAndExcludesMe() throws {
+        _ = store.remember("Playing GTA 6.", scope: .topic, entity: "GTA 6", source: "chat:a")
+        _ = store.noteMention(EntityMemoryStore.SeenEntity(name: "Grand Theft Auto VI", type: .topic, aliases: [], identifiers: []), source: "chat:b")
+        model.reload()
+
+        let gta = try XCTUnwrap(store.entities().first { $0.name == "GTA 6" })
+        let gtaVI = try XCTUnwrap(store.entities().first { $0.name == "Grand Theft Auto VI" })
+        let candidates = model.mergeCandidates(for: gta)
+        XCTAssertEqual(candidates.map(\.id), [gtaVI.id])
+
+        let me = try XCTUnwrap(store.entities().first { $0.type == .me })
+        XCTAssertTrue(model.mergeCandidates(for: me).isEmpty)
+
+        model.open(gta.id)
+        XCTAssertNil(model.merge([gtaVI.id], into: gta.id))
+        XCTAssertEqual(model.detail?.entity.aliases, ["Grand Theft Auto VI"])
+        XCTAssertNil(model.rows.first { $0.id == gtaVI.id })
+    }
 }
