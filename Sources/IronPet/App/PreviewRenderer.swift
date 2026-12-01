@@ -515,14 +515,14 @@ enum PreviewRenderer {
             model.reduceMotionOverride = true
             return model
         }
-        let welcome = OnboardingModel(flow: flow, store: store, pet: petModel(), openSettings: { _ in })
+        let welcome = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
         var petFlow = OnboardingFlow(steps: OnboardingStep.implemented)
         while petFlow.current != .pet { petFlow.next() }
-        let pickPet = OnboardingModel(flow: petFlow, store: store, pet: petModel(), openSettings: { _ in })
-        let drawingPet = OnboardingModel(flow: petFlow, store: store, pet: petModel(), openSettings: { _ in })
+        let pickPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        let drawingPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
         drawingPet.pet.description = "a red fox with a scarf"
         drawingPet.pet.creationChanged(.creating(description: "a red fox with a scarf"))
-        let failedPet = OnboardingModel(flow: petFlow, store: store, pet: petModel(), openSettings: { _ in })
+        let failedPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
         failedPet.pet.description = "a red fox with a scarf"
         failedPet.pet.creationChanged(.failed(description: "a red fox with a scarf", reason: "The agent stopped before it saved a sheet."))
         let answers = ["Claude Code · found on this Mac", "Gmail, Google Calendar", "On this Mac", "On · kept 30 days", nil, "Ghost"]
@@ -533,7 +533,27 @@ enum PreviewRenderer {
             if answer == nil { flow.back() }
         }
         flow.next()
-        let ready = OnboardingModel(flow: flow, store: store, pet: petModel(), openSettings: { _ in })
+        let ready = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        // The Agent step: agents found, none found, the built-in agent, the model pickers and a model list that could not be read.
+        let claude = AgentCatalog.agent(id: "claude")!
+        let models = [ChatModel(id: "opus", name: "Opus 4.5"), ChatModel(id: "sonnet", name: "Sonnet 4.5 (default)"), ChatModel(id: "haiku", name: "Haiku 4.5 (fast, cheaper)")]
+        let agentScreens: [(String, [ACPAgent], OnboardingAgentModel.Screen, OnboardingModelList, String?, String?)] = [
+            ("agent-found", [AgentCatalog.agent(id: "codex")!, claude], .pick, .loading, nil, nil),
+            ("agent-none", [], .pick, .loading, nil, nil),
+            ("agent-builtin", [], .builtin, .loading, nil, nil),
+            ("agent-models", [claude], .models, .loaded(models), "sonnet", "haiku"),
+            ("agent-models-unavailable", [claude], .models, .unavailable, nil, nil),
+        ]
+        var agentFlow = OnboardingFlow(steps: OnboardingStep.allCases)
+        agentFlow.next()
+        for (name, installed, screen, list, chat, summary) in agentScreens {
+            let agent = OnboardingAgentModel()
+            agent.loadPreview(installed: installed, screen: screen, models: list, chat: chat, summary: summary)
+            let model = OnboardingModel(flow: agentFlow, store: store, agent: agent, pet: petModel(), openSettings: { _ in })
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                render(OnboardingView(model: model), to: dir, "onboarding-\(name)-\(suffix)", scheme: scheme)
+            }
+        }
         // The screen step with nothing chosen, and mid-walk with Accessibility granted and Screen Recording pending.
         var screenFlow = OnboardingFlow(steps: OnboardingStep.implemented)
         screenFlow.next()
@@ -542,23 +562,23 @@ enum PreviewRenderer {
         deps.write = { _ in }
         deps.request = { _ in }
         deps.open = { _ in }
-        let screenChoose = OnboardingModel(flow: screenFlow, store: store, pet: petModel(), screen: ScreenStepModel(dependencies: deps), openSettings: { _ in })
+        let screenChoose = OnboardingModel(flow: screenFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), screen: ScreenStepModel(dependencies: deps), openSettings: { _ in })
         deps.isGranted = { $0 == .accessibility }
         let walkModel = ScreenStepModel(dependencies: deps)
         walkModel.choices.remember = true
         walkModel.choices.readImages = true
         walkModel.confirm()
         walkModel.cancelPolling()
-        let screenWalk = OnboardingModel(flow: screenFlow, store: store, pet: petModel(), screen: walkModel, openSettings: { _ in })
+        let screenWalk = OnboardingModel(flow: screenFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), screen: walkModel, openSettings: { _ in })
         // About you: three answers in and the multiple-choice question up, then the summary after all five.
         var aboutFlow = OnboardingFlow(steps: OnboardingStep.allCases)
         for _ in 0..<5 { aboutFlow.next() }
-        let asking = OnboardingModel(flow: aboutFlow, store: store, pet: petModel(), openSettings: { _ in })
+        let asking = OnboardingModel(flow: aboutFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
         asking.chooseChip("Meetings and email")
         asking.chooseChip(AboutYou.weekdays9to6)
         asking.chooseChip(AboutYou.quietly)
         for chip in ["Staying on top of email", "Remembering follow-ups", "Tracking tasks across tools"] { asking.chooseChip(chip) }
-        let summary = OnboardingModel(flow: aboutFlow, store: store, pet: petModel(), openSettings: { _ in })
+        let summary = OnboardingModel(flow: aboutFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
         summary.chooseChip("Meetings and email")
         summary.chooseChip(AboutYou.weekdays9to6)
         summary.chooseChip(AboutYou.quietly)

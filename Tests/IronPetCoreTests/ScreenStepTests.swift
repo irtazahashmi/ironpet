@@ -3,7 +3,7 @@ import XCTest
 
 final class ScreenStepTests: XCTestCase {
     func testScreenIsAnImplementedStepBetweenWelcomeAndAboutYou() {
-        XCTAssertEqual(OnboardingStep.implemented, [.welcome, .screen, .aboutYou, .pet, .ready])
+        XCTAssertEqual(OnboardingStep.implemented, [.welcome, .agent, .screen, .aboutYou, .pet, .ready])
         XCTAssertTrue(OnboardingStep.screen.canSkip)
     }
 
