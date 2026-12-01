@@ -30,6 +30,23 @@ package struct ACPAgent: Identifiable, Hashable {
     package let helper: Helper?
 
     package var viaHelper: Bool { helper != nil }
+
+    /// What the user typed for this agent under Settings, or nil when the field is empty (use `command`).
+    package static func configuredProgram(for id: String, programs: [String: String]) -> String? {
+        let value = (programs[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    /// The program this agent runs: the Settings value when set, else `command`. Read from the config file on every call, so a
+    /// change applies to the next session without a restart.
+    package func program(programs: [String: String] = Config.load().config.chat.agentPrograms) -> String {
+        Self.configuredProgram(for: id, programs: programs) ?? command
+    }
+
+    /// The executable for `program`, or nil. A configured value that is not executable gives nil; it never falls back to `command`.
+    package func executable(programs: [String: String] = Config.load().config.chat.agentPrograms, path: String = LoginShell.path) -> URL? {
+        LoginShell.find(program(programs: programs), path: path)
+    }
 }
 
 package enum AgentCatalog {
@@ -41,8 +58,8 @@ package enum AgentCatalog {
     }
 
     /// Agents whose executable exists. Native agents are not yet checked against `initialize`; see `ACPProbe`.
-    package static func present(path: String = LoginShell.path) -> [ACPAgent] {
-        all.filter { LoginShell.find($0.command, path: path) != nil }
+    package static func present(path: String = LoginShell.path, programs: [String: String] = Config.load().config.chat.agentPrograms) -> [ACPAgent] {
+        all.filter { $0.executable(programs: programs, path: path) != nil }
     }
 }
 
@@ -113,10 +130,15 @@ package enum LoginShell {
     }
 
     package static func find(_ name: String, path: String = LoginShell.path) -> URL? {
-        if name.hasPrefix("/") { return FileManager.default.isExecutableFile(atPath: name) ? URL(fileURLWithPath: name) : nil }
+        func isProgram(_ path: String) -> Bool {
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+                && FileManager.default.isExecutableFile(atPath: path)
+        }
+        if name.hasPrefix("/") { return isProgram(name) ? URL(fileURLWithPath: name) : nil }
         for dir in path.split(separator: ":") {
             let candidate = URL(fileURLWithPath: String(dir)).appendingPathComponent(name)
-            if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
+            if isProgram(candidate.path) { return candidate }
         }
         return nil
     }

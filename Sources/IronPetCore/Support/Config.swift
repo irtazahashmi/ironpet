@@ -609,6 +609,9 @@ package struct Config: Codable, Equatable {
 
         /// `"default"` (plain), a built-in id such as `"paws"`, or `"custom"` for the image in `customImage`.
         package var background = "default"
+        /// The program to run for an agent, by `AgentCatalog` id (`"claude": "/opt/bin/my-claude"`): a command name on the
+        /// login-shell PATH or an absolute path. A missing or empty entry means the agent's own command.
+        package var agentPrograms: [String: String] = [:]
         /// File name of the imported image in `~/.ironpet/backgrounds`.
         package var customImage: String?
         /// A paste over this many characters becomes a `pasted-text.txt` attachment.
@@ -806,6 +809,10 @@ package struct Config: Codable, Equatable {
             c.chat.customImage = name.isEmpty || name.hasPrefix(".") ? nil : name
         }
         if c.chat.background == ChatBackground.customID, c.chat.customImage == nil { c.chat.background = ChatBackground.defaultID }
+        c.chat.agentPrograms = c.chat.agentPrograms.compactMapValues { value in
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
         c.chat.pasteAttachmentChars = min(Chat.pasteCharsRange.upperBound, max(Chat.pasteCharsRange.lowerBound, c.chat.pasteAttachmentChars))
         c.chat.pasteAttachmentLines = min(Chat.pasteLinesRange.upperBound, max(Chat.pasteLinesRange.lowerBound, c.chat.pasteAttachmentLines))
         c.chat.sessionRolloverMB = min(Chat.rolloverMBRange.upperBound, max(Chat.rolloverMBRange.lowerBound, c.chat.sessionRolloverMB))

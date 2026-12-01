@@ -285,6 +285,7 @@ private struct GeneralSettings: View {
             }
             ChatBackgroundSection()
             PasteLimitsSection()
+            AgentProgramsSection(spawner: model.platform.processes)
             Section("Shortcuts") {
                 ShortcutRow(title: "Open chat", path: \.chat, model: model)
                 ShortcutRow(title: "Ask about front window", path: \.captureWindow, model: model)
@@ -1009,6 +1010,44 @@ private struct PasteLimitsSection: View {
             Text("Pasting more than either limit adds the text to the chat as a pasted-text.txt attachment. The pet still reads all of it. Characters: \(Config.Chat.pasteCharsRange.lowerBound) to \(Config.Chat.pasteCharsRange.upperBound). Lines: \(Config.Chat.pasteLinesRange.lowerBound) to \(Config.Chat.pasteLinesRange.upperBound).")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// One field per installed agent for the program ironpet runs. Empty means the agent's own command on the login-shell PATH.
+private struct AgentProgramsSection: View {
+    let spawner: ProcessSpawner
+    @ObservedObject private var store = SettingsAPI.live
+    @State private var installed: [ACPAgent] = []
+
+    private var agents: [ACPAgent] {
+        let configured = AgentCatalog.all.filter { ACPAgent.configuredProgram(for: $0.id, programs: store.config.chat.agentPrograms) != nil }
+        return AgentCatalog.all.filter { agent in installed.contains { $0.id == agent.id } || configured.contains { $0.id == agent.id } }
+    }
+
+    var body: some View {
+        Section {
+            ForEach(agents) { agent in
+                let value = store.config.chat.agentPrograms[agent.id] ?? ""
+                VStack(alignment: .leading, spacing: 2) {
+                    LabeledContent(agent.name) {
+                        TextField(agent.command, text: Binding(
+                            get: { value },
+                            set: { text in store.update { $0.chat.agentPrograms[agent.id] = text } }))
+                            .textFieldStyle(.roundedBorder).frame(maxWidth: 260).accessibilityLabel("\(agent.name) program")
+                    }
+                    if !value.trimmingCharacters(in: .whitespaces).isEmpty, agent.executable(programs: store.config.chat.agentPrograms) == nil {
+                        Text("\"\(value.trimmingCharacters(in: .whitespaces))\" is not an executable. Chats with \(agent.name) will fail until you fix or clear it.")
+                            .font(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+        } header: {
+            Text("Agent programs")
+        } footer: {
+            Text("The program ironpet runs for each agent. Leave a field empty to use the default, shown as the placeholder. Enter a command name on your login-shell PATH or an absolute path. New chats use the change; running chats keep their program.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .task { installed = await ACPProbe.installed(spawner: spawner) }
     }
 }
 

@@ -21,6 +21,9 @@
             "runTimeoutSeconds" : 900
           },
           "chat" : {
+            "agentPrograms" : {
+
+            },
             "background" : "default",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,
@@ -193,6 +196,9 @@
             "runTimeoutSeconds" : 900
           },
           "chat" : {
+            "agentPrograms" : {
+
+            },
             "background" : "default",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,
@@ -362,6 +368,9 @@
             "runTimeoutSeconds" : 900
           },
           "chat" : {
+            "agentPrograms" : {
+
+            },
             "background" : "default",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,

@@ -155,6 +155,7 @@ package struct ACPTurn {
 /// Why an agent could not be started.
 package enum ACPLaunchError: LocalizedError {
     case cliMissing(String)
+    case programInvalid(String)
     case adapterMissing(String)
     case runtimeMissing
     case timedOut(String)
@@ -162,6 +163,7 @@ package enum ACPLaunchError: LocalizedError {
     package var errorDescription: String? {
         switch self {
         case .cliMissing(let command): return "\(command) was not found. Install it, then try again."
+        case .programInvalid(let value): return "\"\(value)\" is not an executable. Fix the program in Settings, or clear it to use the default."
         case .adapterMissing(let adapter): return "The \(adapter) adapter is missing from this build of ironpet."
         case .runtimeMissing: return "ironpet needs Node 22 or a downloaded Bun to run this agent."
         case .timedOut(let what): return "The agent did not answer \(what) in time."
@@ -275,6 +277,9 @@ package final class ACPBackend {
 
     /// Starts the agent's process and the probes. `AppDelegate`'s owners pass the Mac one; the default starts nothing.
     package let spawner: ProcessSpawner
+
+    /// The per-agent programs from Settings, read each time a process starts so a change applies to the next session.
+    package var programs: @Sendable () -> [String: String] = { Config.load().config.chat.agentPrograms }
 
     package init(agent: ACPAgent, spawner: ProcessSpawner = UnsupportedProcessSpawner()) {
         self.agent = agent
@@ -520,8 +525,9 @@ package final class ACPBackend {
         sessionReady = false
         timedOut = false
         let agent = agent, spawner = spawner
+        let programs = programs()
         // `launch` runs `node --version`, which must not block the main actor.
-        let launch = try await Task.detached { try Self.launch(for: agent, spawner: spawner) }.value
+        let launch = try await Task.detached { try Self.launch(for: agent, spawner: spawner, programs: programs) }.value
         let transport = ACPProcessTransport(executable: launch.executable, arguments: launch.arguments, environment: launch.environment,
                                             directory: workspace, spawner: spawner)
         let client = ACPClient(transport: transport)
@@ -537,7 +543,7 @@ package final class ACPBackend {
         ChatLog.note("agent process \(agent.id) started")
         self.client = client
         self.transport = transport
-        logCLIVersion()
+        logCLIVersion(programs: programs)
         do {
             let result = try await guarded(client, seconds: 60) {
                 try await client.request("initialize", ["protocolVersion": 1, "clientCapabilities": Self.clientCapabilities(for: agent),
@@ -578,11 +584,15 @@ package final class ACPBackend {
         package let environment: [String: String]
     }
 
-    nonisolated package static func launch(for agent: ACPAgent, spawner: ProcessSpawner) throws -> Launch {
+    nonisolated package static func launch(for agent: ACPAgent, spawner: ProcessSpawner,
+                                          programs: [String: String] = Config.load().config.chat.agentPrograms) throws -> Launch {
         var env = LoginShell.environment()
         // Cursor and Claude Code run ironpet's status hooks for chats started here too. The hook script skips this run.
         env["IRONPET_ACP_RUN"] = "1"
-        guard let cli = LoginShell.find(agent.command) else { throw ACPLaunchError.cliMissing(agent.command) }
+        guard let cli = agent.executable(programs: programs) else {
+            if let value = ACPAgent.configuredProgram(for: agent.id, programs: programs) { throw ACPLaunchError.programInvalid(value) }
+            throw ACPLaunchError.cliMissing(agent.command)
+        }
         guard let helper = agent.helper else {
             return Launch(executable: cli, arguments: agent.args, environment: env)
         }
@@ -592,12 +602,13 @@ package final class ACPBackend {
         return Launch(executable: runtime.executable, arguments: [adapter.path] + agent.args, environment: env)
     }
 
+    /// Keyed by the resolved path, so a changed program is logged again.
     private static var loggedVersions = Set<String>()
 
     /// Adapters pin one SDK version while the user's CLI can be older or newer, so the version belongs in the log.
-    private func logCLIVersion() {
-        guard agent.viaHelper, Self.loggedVersions.insert(agent.command).inserted, let cli = LoginShell.find(agent.command) else { return }
-        let name = agent.command
+    private func logCLIVersion(programs: [String: String]) {
+        guard agent.viaHelper, let cli = agent.executable(programs: programs), Self.loggedVersions.insert(cli.path).inserted else { return }
+        let name = agent.program(programs: programs)
         let spawner = spawner
         Task.detached {
             guard let process = try? spawner.spawn(ProcessSpec(executable: cli.path, arguments: ["--version"], error: .null)) else { return }
@@ -961,7 +972,7 @@ package enum ACPProbe {
 
     @MainActor
     package static func answersInitialize(_ agent: ACPAgent, spawner: ProcessSpawner) async -> Bool {
-        guard let exe = LoginShell.find(agent.command) else { return false }
+        guard let exe = agent.executable() else { return false }
         let stamp = (try? FileManager.default.attributesOfItem(atPath: exe.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let key = "\(exe.path):\(stamp)"
         if let known = answered[key] { return known }
