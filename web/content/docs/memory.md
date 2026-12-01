@@ -72,8 +72,12 @@ A person, organization, project, tool or topic your pet sees in a chat, a meetin
 
 A page shows its facts (pinned first), the facts it replaced under **Earlier**, and its links grouped by type. On a page you can:
 
+- **Rename** a page (except **About me**) using the pencil icon in the page header. The previous name stays as an alias so future mentions still land on the page, whole-word mentions in its facts are updated (with previous wordings kept under **Earlier**), and links from other pages show the new name.
+- **Merge** another page of the same type into the current page using the merge icon in the page header (even when the automatic duplicate banner didn't catch it, such as `GTA 6` and `Grand Theft Auto VI`).
+- **Add** a new fact with **Add fact** in the Facts header.
+- **Edit** a fact inline by hovering it and clicking the pencil icon (or right-clicking it). The previous wording moves under **Earlier** and keeps the fact's pin state and sources.
 - **Pin** a fact, so it can't be replaced. A replacement is added beside it instead.
-- **Forget** a fact, or every fact on the page.
+- **Forget** a fact (using the hover trash icon or right-click menu), or every fact on the page.
 - Click a source chip under a fact to open the meeting or screen capture it came from.
 - Click a link to open the linked page. The title row keeps the trail, and <kbd>Esc</kbd> or <kbd>⌘[</kbd> goes back.
 - Copy the page's id with the copy button under the date, to paste in a chat or a note.

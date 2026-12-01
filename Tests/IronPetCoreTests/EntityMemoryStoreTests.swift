@@ -317,6 +317,118 @@ final class EntityMemoryStoreTests: XCTestCase {
         _ = try store.replace([NearDuplicateTests.bloated], with: NearDuplicateTests.restatements[0], scope: .tool, entity: "Orca", source: "chat:two").get()
         XCTAssertEqual(store.claims(of: "tool:orca").map(\.text), [NearDuplicateTests.restatements[0]])
     }
+
+    // MARK: Editing and adding facts
+
+    func testEditClaimReplacesTextKeepsHistoryPreservesPinAndUpdatesIndex() async throws {
+        _ = try store.remember("Preprocessing moves from 5.4 nano to 5.6 Luna.", scope: .project, project: workspace, source: "meeting:m1").get()
+        let entityID = "project:github.com/you/demo"
+        let original = try XCTUnwrap(store.claims(of: entityID).first)
+        _ = store.setPinned(original.id, true)
+        clock = clock.addingTimeInterval(86_400)
+
+        let edited = try store.editClaim(original.id, to: "Preprocessing moves from 5.4 nano to 5.6 Luna as a drop-in.").get()
+
+        XCTAssertNotEqual(edited.id, original.id)
+        XCTAssertNotEqual(edited.ref, original.ref)
+        XCTAssertEqual(edited.text, "Preprocessing moves from 5.4 nano to 5.6 Luna as a drop-in.")
+        XCTAssertTrue(edited.pinned, "editing a pinned fact keeps it pinned")
+        XCTAssertEqual(edited.sources, ["meeting:m1", MemoryNote.userSource])
+        XCTAssertEqual(store.claims(of: entityID).map(\.text), [edited.text])
+        XCTAssertEqual(store.history(of: entityID).map(\.text), [original.text])
+        let change = try XCTUnwrap(store.recentChanges().first)
+        XCTAssertEqual(change.action, .replaced)
+        XCTAssertEqual(change.source, MemoryNote.userSource)
+        XCTAssertEqual(change.previous, String(original.id))
+        XCTAssertFalse(store.index.search("drop-in").isEmpty)
+    }
+
+    func testEditClaimAllowsTypoFixesWithoutNearDuplicateSuppression() async throws {
+        _ = try me("Prefers pnpm over npm for all projects.")
+        let original = try XCTUnwrap(store.claims(of: "me").first)
+        let edited = try store.editClaim(original.id, to: "Prefers pnpm over npm for every project.").get()
+        XCTAssertEqual(edited.text, "Prefers pnpm over npm for every project.")
+        XCTAssertEqual(store.claims(of: "me").map(\.text), [edited.text])
+        XCTAssertEqual(store.history(of: "me").map(\.text), [original.text])
+    }
+
+    func testEditClaimNoOpWhenUnchanged() async throws {
+        _ = try me("Uses Swift.")
+        let original = try XCTUnwrap(store.claims(of: "me").first)
+        let same = try store.editClaim(original.id, to: "  Uses Swift.  ").get()
+        XCTAssertEqual(same.id, original.id)
+        XCTAssertTrue(store.history(of: "me").isEmpty)
+        XCTAssertEqual(store.recentChanges().count, 1)
+    }
+
+    func testEditClaimRejectsInvalidInputDuplicatesAndMissingClaim() async throws {
+        _ = try me("Uses Swift.")
+        _ = try me("Uses macOS.")
+        let first = try XCTUnwrap(store.claims(of: "me").first { $0.text == "Uses Swift." })
+
+        XCTAssertFalse(store.editClaim(first.id, to: "   ").isSuccess)
+        XCTAssertFalse(store.editClaim(first.id, to: "AWS key AKIAIOSFODNN7EXAMPLE").isSuccess)
+        XCTAssertFalse(store.editClaim(first.id, to: "uses macos").isSuccess)
+        XCTAssertFalse(store.editClaim(999_999, to: "Valid text").isSuccess)
+        XCTAssertEqual(store.claims(of: "me").count, 2)
+    }
+
+    func testAddClaimAddsFactLogsChangeIndexesAndRejectsInvalidOrDuplicate() async throws {
+        _ = try store.remember("Tests run with swift test.", scope: .project, project: workspace, source: "chat:a").get()
+        let entityID = "project:github.com/you/demo"
+
+        let added = try store.addClaim("Uses Swift 5 language mode.", to: entityID).get()
+        XCTAssertEqual(added.text, "Uses Swift 5 language mode.")
+        XCTAssertEqual(added.sources, [MemoryNote.userSource])
+        XCTAssertFalse(added.pinned)
+        XCTAssertEqual(store.claims(of: entityID).count, 2)
+        XCTAssertEqual(store.recentChanges().first?.action, .added)
+        XCTAssertFalse(store.index.search("language mode").isEmpty)
+
+        XCTAssertFalse(store.addClaim("uses swift 5 language mode", to: entityID).isSuccess)
+        XCTAssertFalse(store.addClaim("   ", to: entityID).isSuccess)
+        XCTAssertFalse(store.addClaim("AWS key AKIAIOSFODNN7EXAMPLE", to: entityID).isSuccess)
+        XCTAssertFalse(store.addClaim("Valid fact", to: "nonexistent-page").isSuccess)
+    }
+
+    func testRenamePageKeepsOldNameAsAliasRewritesWholeWordMentionsAndRetitlesIndex() async throws {
+        _ = try store.remember("amirilovic regularly opens PRs on ironpet.", scope: .people, person: "amirilovic", source: "chat:a").get()
+        _ = try store.remember("Works on macOS packaging (not amirilovic2).", scope: .people, person: "amirilovic", source: "chat:b").get()
+        let person = try XCTUnwrap(store.entities().first { $0.name == "amirilovic" })
+        let first = try XCTUnwrap(store.claims(of: person.id).first { $0.text.contains("regularly") })
+        _ = store.setPinned(first.id, true)
+        clock = clock.addingTimeInterval(86_400)
+
+        let renamed = try store.renamePage(person.id, to: "Amir Ilovic").get()
+
+        XCTAssertEqual(renamed.name, "Amir Ilovic")
+        XCTAssertEqual(renamed.aliases, ["amirilovic"])
+        let facts = store.claims(of: person.id)
+        XCTAssertEqual(facts.count, 2)
+        let rewritten = try XCTUnwrap(facts.first { $0.text.contains("regularly") })
+        XCTAssertEqual(rewritten.text, "Amir Ilovic regularly opens PRs on ironpet.")
+        XCTAssertTrue(rewritten.pinned, "rewritten pinned fact stays pinned")
+        XCTAssertEqual(rewritten.sources, ["chat:a", MemoryNote.userSource])
+        XCTAssertTrue(facts.contains(where: { $0.text == "Works on macOS packaging (not amirilovic2)." }), "partial word is untouched")
+        XCTAssertEqual(store.history(of: person.id).map(\.text), ["amirilovic regularly opens PRs on ironpet."])
+        // Future mentions of the old name resolve to the renamed page via its alias.
+        let resolved = try store.page("amirilovic").get()
+        XCTAssertEqual(resolved.entity.id, person.id)
+        XCTAssertEqual(resolved.entity.name, "Amir Ilovic")
+        XCTAssertFalse(store.index.search("Amir Ilovic").isEmpty)
+    }
+
+    func testRenamePageRejectsMeCollisionsAndInvalidNames() async throws {
+        _ = try store.remember("Owns auth.", scope: .people, person: "Ana", source: "chat:a").get()
+        _ = try store.remember("Owns billing.", scope: .people, person: "Ben", source: "chat:a").get()
+        let ana = try XCTUnwrap(store.entities().first { $0.name == "Ana" })
+
+        XCTAssertFalse(store.renamePage("me", to: "Someone").isSuccess)
+        XCTAssertFalse(store.renamePage(ana.id, to: "Ben").isSuccess)
+        XCTAssertFalse(store.renamePage(ana.id, to: "   ").isSuccess)
+        XCTAssertFalse(store.renamePage(ana.id, to: "AWS key AKIAIOSFODNN7EXAMPLE").isSuccess)
+        XCTAssertFalse(store.renamePage("missing", to: "New Name").isSuccess)
+    }
 }
 
 private extension Result {

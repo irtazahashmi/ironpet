@@ -25,6 +25,8 @@ final class MemorySectionModel: ObservableObject {
     @Published private(set) var searchFocus = 0
     /// Chats, meetings and notes that match the search, once the user asked for them.
     @Published private(set) var textHits: [MemoryIndex.Hit]?
+    /// True while the user has an inline fact editor open, so Esc cancels editing instead of navigating back.
+    @Published var isEditing = false
 
     static let debounce: Duration = .milliseconds(250)
     /// The window's model. Tests and `--render-previews` set up its state; the section reads the live memory.
@@ -73,6 +75,7 @@ final class MemorySectionModel: ObservableObject {
     }
 
     func requestSearchFocus() {
+        isEditing = false
         nav.reset()
         detail = nil
         searchFocus += 1
@@ -96,27 +99,32 @@ final class MemorySectionModel: ObservableObject {
     // MARK: Navigation
 
     func open(_ id: String) {
+        isEditing = false
         nav.push(id)
         detail = provider()?.detail(id)
     }
 
     func back() {
+        isEditing = false
         nav.back()
         detail = nav.current.flatMap { provider()?.detail($0) }
     }
 
     func pop(to index: Int) {
+        isEditing = false
         nav.pop(to: index)
         detail = nav.current.flatMap { provider()?.detail($0) }
     }
 
     func showList() {
+        isEditing = false
         nav.reset()
         detail = nil
     }
 
-    /// Esc: back one page on a detail page; on the list it clears the search, and does nothing when there is none.
+    /// Esc: does nothing while editing inline (the editor handles Esc); otherwise back one page on a detail page, or clears the search on the list.
     func escape() {
+        if isEditing { return }
         if nav.isOpen { back() } else if !query.isEmpty || !applied.isEmpty { clearSearch() }
     }
 
@@ -132,11 +140,57 @@ final class MemorySectionModel: ObservableObject {
         reload()
     }
 
+    /// Replaces one fact's text and reloads. Returns the failure reason when validation or storage fails.
+    @discardableResult
+    func edit(_ claim: MemoryClaim, to text: String) -> String? {
+        guard let api = provider() else { return "Memory is not available." }
+        switch api.editClaim(claim.id, to: text) {
+        case .failure(let failure):
+            return failure.message
+        case .success:
+            reload()
+            return nil
+        }
+    }
+
+    /// Adds a new fact to a page and reloads. Returns the failure reason when validation or storage fails.
+    @discardableResult
+    func addFact(_ text: String, to page: String) -> String? {
+        guard let api = provider() else { return "Memory is not available." }
+        switch api.addClaim(text, to: page) {
+        case .failure(let failure):
+            return failure.message
+        case .success:
+            reload()
+            return nil
+        }
+    }
+
+    /// Renames a page, keeps its previous name as an alias, and reloads. Returns the failure reason on error.
+    @discardableResult
+    func renamePage(_ id: String, to name: String) -> String? {
+        guard let api = provider() else { return "Memory is not available." }
+        switch api.renamePage(id, to: name) {
+        case .failure(let failure):
+            return failure.message
+        case .success:
+            reload()
+            return nil
+        }
+    }
+
     func forgetPage(_ id: String) {
         provider()?.forgetPage(id)
         // The page stays in the store, empty, so the trail drops it by hand.
         nav.prune { $0 != id }
         reload()
+    }
+
+    /// Other pages of the same type that can be merged into `entity` (never `.me`).
+    func mergeCandidates(for entity: MemoryEntity) -> [MemoryRow] {
+        guard entity.type != .me else { return [] }
+        return rows.filter { $0.type == entity.type && $0.id != entity.id }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     /// Merges the pages into the one on top of the trail, then shows the merged page. Returns the reason when it fails; the pages stay as
@@ -245,7 +299,7 @@ struct MemorySection: View {
         ZStack {
             Button("Search") { model.requestSearchFocus() }.keyboardShortcut("f", modifiers: .command)
             Button("Back") { model.back() }.keyboardShortcut("[", modifiers: .command).disabled(!model.nav.isOpen)
-            if model.nav.isOpen || !model.query.isEmpty {
+            if !model.isEditing, model.nav.isOpen || !model.query.isEmpty {
                 Button("Escape") { model.escape() }.keyboardShortcut(.cancelAction)
             }
         }
@@ -546,8 +600,19 @@ private struct MemoryDetailView: View {
     @State private var bannerDismissed = false
     @State private var confirmForget = false
     @State private var confirmMerge = false
+    @State private var showMergePicker = false
     @State private var mergeFailure: String?
     @State private var copied = false
+    @State private var addingFact = false
+    @State private var newFactDraft = ""
+    @State private var newFactError: String?
+    @State private var editingClaimID: Int64?
+    @State private var pendingForgetClaim: MemoryClaim?
+    @State private var renamingPage = false
+    @State private var renameDraft = ""
+    @State private var renameError: String?
+    @FocusState private var addFactFocused: Bool
+    @FocusState private var renameFocused: Bool
 
     static let collapsedFacts = 5
 
@@ -564,10 +629,27 @@ private struct MemoryDetailView: View {
             .padding(.vertical, 14)
             .listColumn()
         }
+        .onChange(of: addingFact) { _, _ in model.isEditing = addingFact || editingClaimID != nil || renamingPage }
+        .onChange(of: editingClaimID) { _, _ in model.isEditing = addingFact || editingClaimID != nil || renamingPage }
+        .onChange(of: renamingPage) { _, _ in model.isEditing = addingFact || editingClaimID != nil || renamingPage }
+        .onDisappear { model.isEditing = false }
         .confirmationDialog("Forget \(detail.title)?", isPresented: $confirmForget) {
             Button("Forget page", role: .destructive) { model.forgetPage(detail.entity.id) }
         } message: {
             Text("Forgets every fact on the page and its links. This cannot be undone.")
+        }
+        .confirmationDialog("Forget this fact?", isPresented: Binding(get: { pendingForgetClaim != nil }, set: { if !$0 { pendingForgetClaim = nil } })) {
+            Button("Forget fact", role: .destructive) {
+                if let claim = pendingForgetClaim {
+                    if editingClaimID == claim.id { editingClaimID = nil }
+                    model.forget(claim)
+                }
+                pendingForgetClaim = nil
+            }
+        } message: {
+            if let claim = pendingForgetClaim {
+                Text("\"\(claim.text)\" moves to the change log.")
+            }
         }
         .confirmationDialog("Merge into \(detail.title)?", isPresented: $confirmMerge) {
             Button("Merge pages", role: .destructive) { mergeFailure = model.merge(detail.possibleDuplicates.map(\.page), into: detail.entity.id) }
@@ -579,6 +661,14 @@ private struct MemoryDetailView: View {
         } message: {
             Text(mergeFailure ?? "")
         }
+        .sheet(isPresented: $showMergePicker) {
+            MemoryMergeSheet(target: detail, candidates: model.mergeCandidates(for: detail.entity),
+                             onMerge: { selected in
+                                 showMergePicker = false
+                                 mergeFailure = model.merge(selected, into: detail.entity.id)
+                             },
+                             onCancel: { showMergePicker = false })
+        }
     }
 
     private func date(_ text: String) -> String {
@@ -589,10 +679,28 @@ private struct MemoryDetailView: View {
 
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(detail.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .lineLimit(1)
                 MemoryBadge(text: detail.entity.type.label)
                 Spacer()
                 HStack(spacing: 2) {
+                    if detail.entity.type != .me {
+                        iconButton("pencil", help: "Rename this page", label: "Rename page") {
+                            addingFact = false
+                            editingClaimID = nil
+                            renameDraft = detail.entity.name
+                            renameError = nil
+                            renamingPage = true
+                            renameFocused = true
+                        }
+                        if !model.mergeCandidates(for: detail.entity).isEmpty {
+                            iconButton("arrow.triangle.merge", help: "Merge another \(detail.entity.type.label.lowercased()) page into this one", label: "Merge pages") {
+                                showMergePicker = true
+                            }
+                        }
+                    }
                     iconButton("doc.on.doc", help: copied ? "Copied" : "Copy the page id", label: "Copy page id") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(detail.entity.ref, forType: .string)
@@ -602,8 +710,46 @@ private struct MemoryDetailView: View {
                     iconButton("trash", help: "Forget this page", label: "Forget page") { confirmForget = true }
                 }
             }
+            if renamingPage {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        TextField("Page name", text: $renameDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .focused($renameFocused)
+                            .onSubmit(saveRename)
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor.opacity(0.6), lineWidth: 1))
+                        Button("Cancel") {
+                            renamingPage = false
+                            renameError = nil
+                        }
+                        .controlSize(.small)
+                        .keyboardShortcut(.cancelAction)
+                        Button("Rename", action: saveRename)
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .keyboardShortcut(.return, modifiers: .command)
+                    }
+                    if let renameError {
+                        Text(renameError).font(.caption).foregroundStyle(.red)
+                    } else {
+                        Text("Keeps \"\(detail.entity.name)\" as an alias and updates mentions in this page's facts.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
             if !detail.entity.aliases.isEmpty {
-                (Text("Also known as ").foregroundStyle(.secondary) + Text(detail.entity.aliases.joined(separator: ", "))).font(.system(size: 13))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(detail.entity.aliases.count == 1 ? "Alias:" : "Aliases:")
+                        .foregroundStyle(.secondary)
+                    Text(detail.entity.aliases.joined(separator: ", "))
+                        .textSelection(.enabled)
+                }
+                .font(.system(size: 13))
             }
             if !detail.entity.identifiers.isEmpty {
                 HStack(spacing: 6) {
@@ -630,6 +776,15 @@ private struct MemoryDetailView: View {
         if let updated = detail.updated { parts.append("updated \(MemoryDay.label(updated).lowercased())") }
         if let first = detail.firstSeen { parts.append("first seen \(first.formatted(.dateTime.day().month(.abbreviated).year()))") }
         return parts.joined(separator: " · ") + " ·"
+    }
+
+    private func saveRename() {
+        if let error = model.renamePage(detail.entity.id, to: renameDraft) {
+            renameError = error
+        } else {
+            renamingPage = false
+            renameError = nil
+        }
     }
 
     private func iconButton(_ symbol: String, help: String, label: String, action: @escaping () -> Void) -> some View {
@@ -687,15 +842,68 @@ private struct MemoryDetailView: View {
     private var factsSection: some View {
         let shown = showAllFacts ? detail.facts : Array(detail.facts.prefix(Self.collapsedFacts))
         return VStack(alignment: .leading, spacing: 6) {
-            sectionTitle("Facts", count: detail.facts.count)
+            HStack(spacing: 6) {
+                Text("FACTS").font(.system(size: 11.5, weight: .semibold)).tracking(0.5)
+                Text("\(detail.facts.count)").font(.system(size: 11.5)).foregroundStyle(.tertiary)
+                Spacer()
+                Button {
+                    renamingPage = false
+                    editingClaimID = nil
+                    newFactDraft = ""
+                    newFactError = nil
+                    addingFact = true
+                    addFactFocused = true
+                } label: {
+                    Label("Add fact", systemImage: "plus")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+                .disabled(addingFact)
+                .help("Add a new fact to this page")
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .background(.regularMaterial, in: Capsule())
             VStack(alignment: .leading, spacing: 0) {
-                if detail.facts.isEmpty {
+                if addingFact {
+                    FactInlineEditor(placeholder: "Add a fact…", draft: $newFactDraft, error: newFactError, focused: $addFactFocused,
+                                     onSave: {
+                                         if let error = model.addFact(newFactDraft, to: detail.entity.id) {
+                                             newFactError = error
+                                         } else {
+                                             addingFact = false
+                                             newFactDraft = ""
+                                             newFactError = nil
+                                         }
+                                     },
+                                     onCancel: {
+                                         addingFact = false
+                                         newFactDraft = ""
+                                         newFactError = nil
+                                     })
+                    if !detail.facts.isEmpty { Divider() }
+                }
+                if detail.facts.isEmpty && !addingFact {
                     Text("Nothing on this page yet.").font(.callout).foregroundStyle(.secondary).padding(14)
                 }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, claim in
                     if index > 0 { Divider() }
-                    FactRow(claim: claim, dateText: date(claim.date), onOpenSource: onOpenSource,
-                            onPin: { model.pin(claim) }, onForget: { model.forget(claim) })
+                    FactRow(claim: claim, dateText: date(claim.date), editing: editingClaimID == claim.id,
+                            onOpenSource: onOpenSource,
+                            onStartEdit: {
+                                renamingPage = false
+                                addingFact = false
+                                editingClaimID = claim.id
+                            },
+                            onSaveEdit: { text in
+                                let error = model.edit(claim, to: text)
+                                if error == nil { editingClaimID = nil }
+                                return error
+                            },
+                            onCancelEdit: { editingClaimID = nil },
+                            onPin: { model.pin(claim) },
+                            onForget: { pendingForgetClaim = claim })
                 }
                 if detail.facts.count > Self.collapsedFacts {
                     Divider()
@@ -792,37 +1000,113 @@ private struct MemoryDetailView: View {
     }
 }
 
-/// One fact: its text, the day and the sources, a pin and a forget button.
+/// One fact: its text, the day and the sources, hover edit/forget actions, a pin button, and an inline editor.
 private struct FactRow: View {
     let claim: MemoryClaim
     let dateText: String
+    let editing: Bool
     let onOpenSource: (MemorySource) -> Void
+    let onStartEdit: () -> Void
+    let onSaveEdit: (String) -> String?
+    let onCancelEdit: () -> Void
     let onPin: () -> Void
     let onForget: () -> Void
 
+    @State private var hovering = false
+    @State private var draft = ""
+    @State private var editError: String?
+    @FocusState private var fieldFocused: Bool
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(claim.text).font(.system(size: 13.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 6) {
-                    Text((claim.pinned ? "Pinned · " : "") + dateText).font(.caption).foregroundStyle(.secondary)
-                    ForEach(MemorySource.chips(claim.sources), id: \.kind) { SourceChip(source: $0, action: onOpenSource) }
+        if editing {
+            FactInlineEditor(placeholder: "Fact", draft: $draft, error: editError, focused: $fieldFocused,
+                             onSave: { editError = onSaveEdit(draft) },
+                             onCancel: onCancelEdit)
+                .background(claim.pinned ? Color.accentColor.opacity(0.10) : Color.clear)
+                .onAppear {
+                    draft = claim.text
+                    editError = nil
+                    fieldFocused = true
+                }
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(claim.text).font(.system(size: 13.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 6) {
+                        Text((claim.pinned ? "Pinned · " : "") + dateText).font(.caption).foregroundStyle(.secondary)
+                        ForEach(MemorySource.chips(claim.sources), id: \.kind) { SourceChip(source: $0, action: onOpenSource) }
+                    }
+                }
+                HStack(spacing: 2) {
+                    if hovering {
+                        Button(action: onStartEdit) { Image(systemName: "pencil").frame(width: 24, height: 22).contentShape(Rectangle()) }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Edit fact")
+                            .accessibilityLabel("Edit fact")
+                        Button(action: onForget) { Image(systemName: "trash").frame(width: 24, height: 22).contentShape(Rectangle()) }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Forget fact")
+                            .accessibilityLabel("Forget fact")
+                    }
+                    Button(action: onPin) { Image(systemName: claim.pinned ? "pin.fill" : "pin").frame(width: 24, height: 22).contentShape(Rectangle()) }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(claim.pinned ? Color.accentColor : .secondary)
+                        .help(claim.pinned ? "Unpin: a newer fact may replace it" : "Pin: a newer fact is added beside it instead of replacing it")
+                        .accessibilityLabel(claim.pinned ? "Unpin fact" : "Pin fact")
                 }
             }
-            Button(action: onPin) { Image(systemName: claim.pinned ? "pin.fill" : "pin").frame(width: 24, height: 22).contentShape(Rectangle()) }
-                .buttonStyle(.borderless)
-                .foregroundStyle(claim.pinned ? Color.accentColor : .secondary)
-                .help(claim.pinned ? "Unpin: a newer fact may replace it" : "Pin: a newer fact is added beside it instead of replacing it")
-                .accessibilityLabel(claim.pinned ? "Unpin fact" : "Pin fact")
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(claim.pinned ? Color.accentColor.opacity(0.10) : Color.clear)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .contextMenu {
+                Button("Edit fact", action: onStartEdit)
+                Button(claim.pinned ? "Unpin" : "Pin", action: onPin)
+                Button("Forget fact", role: .destructive, action: onForget)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: "Edit fact", onStartEdit)
+            .accessibilityAction(named: "Forget fact", onForget)
+        }
+    }
+}
+
+private struct FactInlineEditor: View {
+    let placeholder: String
+    @Binding var draft: String
+    let error: String?
+    var focused: FocusState<Bool>.Binding
+    let onSave: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField(placeholder, text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5))
+                .lineLimit(1...6)
+                .focused(focused)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor.opacity(0.6), lineWidth: 1))
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel", action: onCancel)
+                    .controlSize(.small)
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: onSave)
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .keyboardShortcut(.return, modifiers: .command)
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(claim.pinned ? Color.accentColor.opacity(0.10) : Color.clear)
-        .contextMenu {
-            Button(claim.pinned ? "Unpin" : "Pin", action: onPin)
-            Button("Forget fact", role: .destructive, action: onForget)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityAction(named: "Forget fact", onForget)
     }
 }
 
@@ -840,6 +1124,80 @@ private struct SourceChip: View {
         .buttonStyle(.plain)
         .disabled(source.kind == .user || source.kind == .other)
         .help(source.kind == .user || source.kind == .other ? source.label : "Open \(source.label.lowercased())")
+    }
+}
+
+// MARK: - Merge picker
+
+private struct MemoryMergeSheet: View {
+    let target: MemoryDetail
+    let candidates: [MemoryRow]
+    let onMerge: ([String]) -> Void
+    let onCancel: () -> Void
+
+    @State private var query = ""
+    @State private var selected: Set<String> = []
+
+    private var filtered: [MemoryRow] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return candidates }
+        return candidates.filter { row in
+            ([row.name] + row.aliases + row.identifiers).contains { MemoryBrowser.contains($0, needle) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Merge into \(target.title)").font(.headline)
+                Spacer()
+                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
+            }
+            TextField("Filter \(target.entity.type.label.lowercased()) pages…", text: $query)
+                .textFieldStyle(.roundedBorder)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if filtered.isEmpty {
+                        Text("No matching pages.").font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
+                    }
+                    ForEach(filtered) { row in
+                        let picked = selected.contains(row.id)
+                        Button {
+                            if picked { selected.remove(row.id) } else { selected.insert(row.id) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(picked ? Color.accentColor : .secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                    Text(row.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Text("\(row.factCount) fact\(row.factCount == 1 ? "" : "s")")
+                                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(picked ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05)))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Text("Moves facts and links onto \(target.title), keeps their names as aliases, and deletes the merged pages. This cannot be undone.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Merge \(selected.count == 1 ? "1 page" : "\(selected.count) pages")") {
+                    onMerge(candidates.map(\.id).filter { selected.contains($0) })
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(selected.isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 440, height: 380)
     }
 }
 
