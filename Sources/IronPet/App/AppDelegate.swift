@@ -933,6 +933,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             setHooks(removed: HookInstaller.Agent.allCases.filter { installer.isInstalled($0) })
         }
         pet.setAgentsTracked(new.integrations.trackAgents)
+        if new.window.keepOnTop != old.window.keepOnTop { pet.syncWindowLevel() }
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled { registerHotKeys() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }

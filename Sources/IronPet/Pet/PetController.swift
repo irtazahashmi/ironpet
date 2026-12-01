@@ -339,6 +339,9 @@ final class PetController: NSObject {
         refreshMood()
     }
 
+    /// Applies `window.keepOnTop` to the window if it exists. The window picks the setting up when it is built.
+    func syncWindowLevel() { builtWindow?.syncKeepOnTop() }
+
     /// A bubble was clicked: show the Notifications page with this entry open.
     func openNotification(_ id: String) {
         windowModel.focusNotification = id
@@ -411,6 +414,8 @@ final class PetController: NSObject {
         }
         window.onClose = { [weak self] in self?.onWindowClosed?() }
         window.autoHideEnabled = { SettingsAPI.live.config.window.autoHide }
+        window.keepOnTopEnabled = { SettingsAPI.live.config.window.keepOnTop }
+        window.syncKeepOnTop()
         window.isCapturing = { [weak self] in self?.isCapturing ?? false }
         windowModel.$section
             .receive(on: RunLoop.main)
