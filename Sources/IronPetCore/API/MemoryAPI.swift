@@ -103,6 +103,12 @@ package final class MemoryAPI {
         pages().mergePages(others, into: keep)
     }
 
+    /// Saves the onboarding answers as facts on the "About me" page and returns where each landed. See `AboutYou.save`.
+    @discardableResult
+    package func saveAboutYou(_ answers: AboutYou, previous: [AboutYouQuestion: Int64] = [:]) -> [AboutYouQuestion: Int64] {
+        answers.save(into: pages(), previous: previous)
+    }
+
     // MARK: Cleanup
 
     /// Runs the cleanup and returns what it proposes. Nothing changes until `applyCleanup`.
