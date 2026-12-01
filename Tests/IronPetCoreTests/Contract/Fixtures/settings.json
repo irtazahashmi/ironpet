@@ -25,6 +25,7 @@
 
             },
             "background" : "default",
+            "builtinProvider" : "anthropic",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,
             "sessionRetentionDays" : 14,
@@ -200,6 +201,7 @@
 
             },
             "background" : "default",
+            "builtinProvider" : "anthropic",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,
             "sessionRetentionDays" : 14,
@@ -372,6 +374,7 @@
 
             },
             "background" : "default",
+            "builtinProvider" : "anthropic",
             "pasteAttachmentChars" : 4000,
             "pasteAttachmentLines" : 60,
             "sessionRetentionDays" : 14,

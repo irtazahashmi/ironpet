@@ -209,6 +209,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier.start()
         // Resolving the login-shell PATH runs the user's shell, so do it before the first chat needs it.
         LoginShell.prepare(spawner: platform.processes)
+        BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets)
+        BuiltinAgentSetup.shared.spawner = platform.processes
+        // Keeps the downloaded built-in agent current: one release check a day, before any chat has started it.
+        Task { await BuiltinAgentSetup.shared.updateIfDue() }
         store.onAttention = { [weak self] session in
             if let event = ActivityEvent.session(session) { self?.activity?.record(event) }
             // A job waits for input only on an approval, which has its own bubble.

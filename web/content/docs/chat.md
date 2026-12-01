@@ -13,6 +13,18 @@ Chat works with Cursor, Claude Code, Codex, Gemini CLI, OpenCode and any other a
 
 If an agent says you need to sign in, ironpet shows a button. For an agent that signs in over ACP it starts the sign-in there, and for a terminal sign-in it opens Terminal with the command the agent gave.
 
+## The built-in agent
+
+A Mac with no coding agent can still use chat. Pick **Built-in agent** in the agent list, or open Settings → General → Built-in agent. ironpet downloads Pi, an open source coding agent (github.com/badlogic/pi-mono), and runs it for you. You install nothing yourself and need no terminal, Node or Homebrew.
+
+- **Download.** The first time you use it, ironpet shows the size (about 90 MB, or about 50 MB when your Mac already has Node 20 or newer) and asks before it downloads. It fetches the release for your Mac's chip, checks it against the SHA-256 the release publishes, and unpacks it into `~/.ironpet/agents/builtin`. If the checksum does not match, ironpet refuses the file, deletes it and offers **Try again**. If the Mac is offline, the card says so and offers **Try again**, or you can pick another agent from the list.
+- **Updates.** ironpet looks for a newer Pi release once a day when it starts and installs it in the background. A download that fails its checksum leaves the working build in place.
+- **Model provider and key.** Choose Anthropic, OpenAI or OpenRouter and paste an API key in Settings → General → Built-in agent. The key is stored in the Keychain (item `ironpet.builtin-agent`), never in a file, and goes to Pi as an environment variable when a chat starts.
+- **Tools.** It gets the same ironpet tools as other agents: memory, tasks, automations, the screen and connected apps.
+- **Apart from your own Pi.** Its settings, sessions and program live under `~/.ironpet/agents/builtin`. It never reads or changes `~/.pi`, and a Pi you installed never sees the built-in agent's files.
+
+Signing in with a subscription instead of an API key is not supported, and the built-in agent does not run on the iPhone.
+
 ## Picking an agent, a model and a project
 
 The chat has an agent picker and a model picker. The models come from the agent. ironpet detects the project folder you're working in. When you open the chat from an app that isn't about code, such as a browser or Slack, your pet asks which project the question is about, or you can pick **No project** for a general question. Work that isn't about code runs in `~/.ironpet/scratch`.

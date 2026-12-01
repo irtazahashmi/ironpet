@@ -91,6 +91,7 @@ enum PreviewRenderer {
             AgentMode(id: "default", name: "Default"), AgentMode(id: "acceptEdits", name: "Accept Edits"), AgentMode(id: "plan", name: "Plan Mode"),
             AgentMode(id: "auto", name: "Auto"), AgentMode(id: "bypassPermissions", name: "Bypass Permissions")])
         render(ChatView(session: Self.chatModel(settings), settingsOnly: true).panel(), to: dir, "chat-settings")
+        renderBuiltinAgent(to: dir)
 
         let sessions = SessionStore()
         sessions.loadPreview(sampleSessions)
@@ -435,6 +436,27 @@ enum PreviewRenderer {
         board.clearContents()
         board.setString(text, forType: .string)
         return board
+    }
+
+    /// The built-in agent's download card: the size before it starts, the progress, a checksum failure and no network.
+    private static func renderBuiltinAgent(to dir: URL) {
+        let release = BuiltinAgentRelease(tag: "v1.7.0", assetName: "pi-darwin-arm64.tar.gz", assetURL: URL(string: "https://example.test/pi")!,
+                                          assetSize: 48_159_938, checksumsURL: URL(string: "https://example.test/sums")!)
+        let offer = BuiltinAgentSetup.Offer(release: release, needsRuntime: true, totalBytes: BuiltinAgent.downloadSize(of: release, needsRuntime: true))
+        let session = ChatSession(restore: false)
+        session.loadPreview(.done)
+        let model = Self.chatModel(session)
+        let states: [(String, BuiltinAgentSetup.State, BuiltinAgentSetup.Offer?)] = [
+            ("offer", .notInstalled, offer),
+            ("progress", .installing(.init(phase: "Downloading the built-in agent", fraction: 0.42, detail: "38 MB of 88 MB")), offer),
+            ("checksum", .failed(BuiltinAgentError.checksumMismatch.localizedDescription), offer),
+            ("offline", .failed(BuiltinAgentError.offline("The Internet connection appears to be offline.").localizedDescription), offer),
+        ]
+        for (name, state, offer) in states {
+            let setup = BuiltinAgentSetup()
+            setup.loadPreview(state, offer: offer)
+            render(BuiltinAgentCard(session: model, setup: setup).padding(16).frame(width: 520).panel(), to: dir, "builtin-agent-\(name)")
+        }
     }
 
     private static func render(_ view: some View, to dir: URL, _ name: String, scheme: ColorScheme = .dark) {
