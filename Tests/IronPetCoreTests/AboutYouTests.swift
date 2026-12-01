@@ -5,7 +5,7 @@ import XCTest
 final class AboutYouTests: XCTestCase {
     private var store: EntityMemoryStore!
 
-    // async, so it runs on the main actor with the class; a plain `setUpWithError` is nonisolated and cannot set `store`.
+    // The setUp and every test are async: on Linux a sync method of a @MainActor XCTestCase cannot be cast to a plain test function and the runner aborts at discovery.
     override func setUp() async throws {
         try await super.setUp()
         TestMemory.isolate()
@@ -29,7 +29,7 @@ final class AboutYouTests: XCTestCase {
 
     // MARK: S1 the summary reflects the answers and they reach memory
 
-    func testAfterFiveAnswersTheChatShowsASummaryOfThreeOrFourLines() {
+    func testAfterFiveAnswersTheChatShowsASummaryOfThreeOrFourLines() async {
         let chat = answered()
         XCTAssertEqual(chat.phase, .summary)
         XCTAssertTrue((3...4).contains(chat.summary.count), "\(chat.summary)")
@@ -40,7 +40,7 @@ final class AboutYouTests: XCTestCase {
         XCTAssertTrue(chat.summary.last?.contains("weekdays 9 to 6") == true)
     }
 
-    func testTheQuestionsComeInTheDesignOrder() {
+    func testTheQuestionsComeInTheDesignOrder() async {
         var chat = AboutYou()
         var asked: [AboutYouQuestion] = []
         while let q = chat.question {
@@ -50,7 +50,7 @@ final class AboutYouTests: XCTestCase {
         XCTAssertEqual(asked, [.days, .hours, .nudging, .offload, .forgetting])
     }
 
-    func testSavingWritesOneFactPerAnswerToTheAboutMePage() {
+    func testSavingWritesOneFactPerAnswerToTheAboutMePage() async {
         let saved = answered().save(into: store)
         XCTAssertEqual(saved.count, 5)
         XCTAssertEqual(Set(memoryFacts), [
@@ -62,14 +62,14 @@ final class AboutYouTests: XCTestCase {
         ])
     }
 
-    func testSavingTwiceDoesNotDuplicateFacts() {
+    func testSavingTwiceDoesNotDuplicateFacts() async {
         let chat = answered()
         chat.save(into: store)
         XCTAssertEqual(chat.save(into: store).count, 5)
         XCTAssertEqual(memoryFacts.count, 5)
     }
 
-    func testMemoryAPISavesTheAnswers() {
+    func testMemoryAPISavesTheAnswers() async {
         let api = MemoryAPI(services: { nil }, pages: { self.store })
         XCTAssertEqual(api.saveAboutYou(answered()).count, 5)
         XCTAssertEqual(api.claims(of: "me").count, 5)
@@ -77,7 +77,7 @@ final class AboutYouTests: XCTestCase {
 
     // MARK: S2 change one answer
 
-    func testChangeSomethingAsksOneQuestionAgainAndTheSummaryUpdates() {
+    func testChangeSomethingAsksOneQuestionAgainAndTheSummaryUpdates() async {
         var chat = answered()
         let before = chat.summary
         chat.change(.offload)
@@ -91,7 +91,7 @@ final class AboutYouTests: XCTestCase {
         XCTAssertEqual(chat.answers[.days]?.text, "Meetings and email, with focused work in between", "the other answers stay")
     }
 
-    func testCancellingAChangeKeepsTheOldAnswer() {
+    func testCancellingAChangeKeepsTheOldAnswer() async {
         var chat = answered()
         chat.change(.nudging)
         chat.cancelChange()
@@ -99,7 +99,7 @@ final class AboutYouTests: XCTestCase {
         XCTAssertEqual(chat.answers[.nudging]?.picks, [AboutYou.quietly])
     }
 
-    func testChangedAnswerIsWhatMemoryReceives() {
+    func testChangedAnswerIsWhatMemoryReceives() async {
         var chat = answered()
         chat.change(.forgetting)
         chat.answer(picks: ["Deadlines"])
@@ -108,7 +108,7 @@ final class AboutYouTests: XCTestCase {
         XCTAssertFalse(memoryFacts.contains { $0.contains("Replying to people") })
     }
 
-    func testChangingAnAnswerAfterSavingEditsTheFactInsteadOfAddingOne() {
+    func testChangingAnAnswerAfterSavingEditsTheFactInsteadOfAddingOne() async {
         var chat = answered()
         let first = chat.save(into: store)
         chat.change(.forgetting)
@@ -123,13 +123,13 @@ final class AboutYouTests: XCTestCase {
 
     // MARK: S3 settings from the answers
 
-    func testQuietAndWeekdaysNineToSixSetTheNudgeSettings() {
+    func testQuietAndWeekdaysNineToSixSetTheNudgeSettings() async {
         let nudges = answered().nudges(over: Config.Nudges())
         XCTAssertEqual(nudges.mode, .quiet)
         XCTAssertEqual(nudges.workHours, Config.Nudges.WorkHours(enabled: true, start: "09:00", end: "18:00", weekdays: ["mon", "tue", "wed", "thu", "fri"]))
     }
 
-    func testNoNudgeOutsideTheWorkHours() {
+    func testNoNudgeOutsideTheWorkHours() async {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
@@ -150,14 +150,14 @@ final class AboutYouTests: XCTestCase {
         XCTAssertFalse(nudges.allowsAnnouncement(at: at(16, 20), calendar: calendar))
     }
 
-    func testTheDefaultsNudgeAtAnyTime() {
+    func testTheDefaultsNudgeAtAnyTime() async {
         let nudges = Config.Nudges()
         XCTAssertEqual(nudges.mode, .proactive)
         XCTAssertTrue(nudges.allowsReminder(at: Date(timeIntervalSince1970: 0)))
         XCTAssertTrue(nudges.allowsAnnouncement(at: Date(timeIntervalSince1970: 0)))
     }
 
-    func testAWindowPastMidnightBelongsToTheDayItStarts() {
+    func testAWindowPastMidnightBelongsToTheDayItStarts() async {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let hours = Config.Nudges.WorkHours(enabled: true, start: "22:00", end: "02:00", weekdays: ["mon"])
@@ -168,7 +168,7 @@ final class AboutYouTests: XCTestCase {
         XCTAssertFalse(hours.contains(at(17, 23), calendar: calendar))
     }
 
-    func testFreeTextHoursAreParsed() {
+    func testFreeTextHoursAreParsed() async {
         XCTAssertEqual(AboutYou.parseHours("Weekdays, 9 to 6, with a long lunch"),
                        Config.Nudges.WorkHours(enabled: true, start: "09:00", end: "18:00"))
         XCTAssertEqual(AboutYou.parseHours("weekends 10am-4pm")?.weekdays, ["sat", "sun"])
@@ -177,19 +177,19 @@ final class AboutYouTests: XCTestCase {
         XCTAssertNil(AboutYou.parseHours("whenever I feel like it"))
     }
 
-    func testFreeTextHoursWithNoTimeLeaveTheSettingsAlone() {
+    func testFreeTextHoursWithNoTimeLeaveTheSettingsAlone() async {
         let current = Config.Nudges(mode: .proactive, workHours: .init(enabled: true, start: "07:00", end: "15:00"))
         let nudges = answered(hours: [], hoursOther: "late, mostly", nudging: []).nudges(over: current)
         XCTAssertEqual(nudges, current)
     }
 
-    func testAnyTimeTurnsTheWorkHoursOff() {
+    func testAnyTimeTurnsTheWorkHoursOff() async {
         let current = Config.Nudges(mode: .quiet, workHours: .init(enabled: true))
         XCTAssertFalse(answered(hours: [AboutYou.anyTime], nudging: [AboutYou.proactively]).nudges(over: current).workHours.enabled)
         XCTAssertEqual(answered(hours: [AboutYou.anyTime], nudging: [AboutYou.proactively]).nudges(over: current).mode, .proactive)
     }
 
-    func testNudgesSurviveTheConfigFileAndAreClamped() throws {
+    func testNudgesSurviveTheConfigFileAndAreClamped() async throws {
         var config = Config()
         config.nudges = answered().nudges(over: config.nudges)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-nudges-\(UUID().uuidString).json")
@@ -206,7 +206,7 @@ final class AboutYouTests: XCTestCase {
 
     // MARK: S4 skipping saves nothing
 
-    func testASkippedStepLeavesMemoryAndSettingsAlone() {
+    func testASkippedStepLeavesMemoryAndSettingsAlone() async {
         let before = memoryFacts
         var flow = OnboardingFlow(steps: [.welcome, .aboutYou, .ready])
         flow.next()
@@ -219,7 +219,7 @@ final class AboutYouTests: XCTestCase {
         XCTAssertEqual(row?.settingsPage, "memory", "the ready screen offers Set up in Settings")
     }
 
-    func testAnEmptyAnswerIsIgnored() {
+    func testAnEmptyAnswerIsIgnored() async {
         var chat = AboutYou()
         chat.answer(picks: [], other: "   ")
         XCTAssertEqual(chat.phase, .asking(.days))
@@ -228,7 +228,7 @@ final class AboutYouTests: XCTestCase {
 
     // MARK: S5 free text in the user's words
 
-    func testFreeTextIsStoredVerbatim() {
+    func testFreeTextIsStoredVerbatim() async {
         let words = "Juggling Q4 planning, a baby, and way too many Slack threads"
         var chat = AboutYou()
         chat.answer(other: words)
@@ -237,7 +237,7 @@ final class AboutYouTests: XCTestCase {
         XCTAssertEqual(memoryFacts, ["Spends most days on: \(words)"])
     }
 
-    func testFreeTextSitsNextToPickedChips() {
+    func testFreeTextSitsNextToPickedChips() async {
         var chat = answered(offload: ["Writing and replies"])
         chat.change(.offload)
         chat.answer(picks: ["Writing and replies"], other: "Expense reports")
