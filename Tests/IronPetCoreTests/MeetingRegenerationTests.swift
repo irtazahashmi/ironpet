@@ -221,6 +221,23 @@ final class MeetingRegenerationTests: XCTestCase {
         XCTAssertEqual(read("summary.prev.md"), oldSummary)
     }
 
+    /// The onboarding Agent step saves the summary agent and model; the summary reads exactly those.
+    func testTheSummaryUsesTheAgentAndModelTheOnboardingStepSaved() async throws {
+        var config = Config()
+        let choice = OnboardingAgentChoice(agent: try XCTUnwrap(AgentCatalog.agent(id: "codex")), chatModel: "gpt-chat", summaryModel: "gpt-mini")
+        try await choice.save(setChatAgent: { _ in }, setChatModel: { _ in }, updateConfig: { $0(&config) })
+        regenerator.meetingConfig = { config.meetings }
+        var seen: Config.Meetings?
+        regenerator.summarize = { [unowned self] _, meetings, _, _ in
+            seen = meetings
+            return newSummary
+        }
+        let ok = await regenerator.regenerate(try record(), mode: .summaryOnly)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(seen?.summaryAgent, "codex")
+        XCTAssertEqual(seen?.summaryModel, "gpt-mini")
+    }
+
     func testSummaryOnlyWithoutATranscriptSaysSo() async throws {
         try FileManager.default.removeItem(at: file("transcript.md"))
         let result2 = await regenerator.regenerate(try record(), mode: .summaryOnly)

@@ -73,6 +73,12 @@ The **About you** step is a short chat with five questions: what fills most of y
 
 **Not now** on the welcome screen closes the window and starts ironpet with the defaults. If you quit halfway, ironpet resumes at the step you left. A Mac that already has a `~/.ironpet/config.json`, such as one copied from another Mac, never shows the window.
 
+### Agent step
+
+Before the Agent step shows, ironpet looks for Claude Code, Codex, Gemini CLI, Cursor and the other ACP agents on this Mac. The ones it finds come first, with the first one selected, and the pet names the one it will use. The built-in agent follows them, marked "Only if you have nothing else". Agents that are not installed are greyed out. With none found, the built-in agent is the only active choice and starts selected. Choosing it downloads it, then asks for a model provider and an API key.
+
+The next screen has two model pickers filled from the chosen agent's own model list: one for chat, and one for meeting summaries. "Use the agent's default for both" leaves both on the agent's default. If ironpet cannot read the list, both pickers offer only Default and the list fills in after your first chat. The choices are saved as the chat agent and model, and as `meetings.summaryAgent` and `meetings.summaryModel`, the same settings Settings shows.
+
 Nothing outside `~/.ironpet` changes until you confirm a step, and you can change every choice later in Settings.
 
 ### The pet step
