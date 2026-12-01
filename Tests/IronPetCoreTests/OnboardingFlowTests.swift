@@ -114,7 +114,8 @@ final class OnboardingFlowTests: XCTestCase {
     func testSavedStepThatNoLongerExistsFallsBackToTheFirst() {
         var progress = OnboardingProgress()
         progress.step = .apps
-        let flow = OnboardingFlow(progress: progress)   // implemented steps only
+        // A build that has no Apps screen. Every slot has a screen now, so the list is explicit.
+        let flow = OnboardingFlow(progress: progress, steps: [.welcome, .ready])
         XCTAssertEqual(flow.current, .welcome)
     }
 
