@@ -19,14 +19,19 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let onFinish: () -> Void
 
-    /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag.
-    init(agent: OnboardingAgentModel, openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
+    /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag. `creation` draws
+    /// a pet in the background and belongs to the app, so it keeps going after this window closes.
+    init(agent: OnboardingAgentModel, creation: PetCreation, openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
-        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, agent: agent, openSettings: openSettings)
+        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, agent: agent,
+                                pet: PetStepModel(creation: creation), openSettings: openSettings)
         self.onFinish = onFinish
         super.init()
         model.onFinish = { [weak self] in self?.finish() }
     }
+
+    /// The app forwards every state change of the pet drawing, so the step and the ready summary follow it.
+    func petCreationChanged(_ state: PetCreation.State) { model.creationChanged(state) }
 
     func show() {
         let window = NSWindow(contentViewController: NSHostingController(rootView: OnboardingView(model: model)))
@@ -68,23 +73,61 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 @MainActor
 final class OnboardingModel: ObservableObject {
     @Published private(set) var flow: OnboardingFlow
+    let pet: PetStepModel
     let openSettings: (String) -> Void
     let screen: ScreenStepModel
     var onFinish: () -> Void = {}
     let agent: OnboardingAgentModel
     private let store: OnboardingStore
 
-    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, screen: ScreenStepModel? = nil, openSettings: @escaping (String) -> Void) {
+    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, pet: PetStepModel, screen: ScreenStepModel? = nil,
+         openSettings: @escaping (String) -> Void) {
         let screen = screen ?? ScreenStepModel()
         self.flow = flow
         self.store = store
         self.agent = agent
+        self.pet = pet
         self.screen = screen
         self.openSettings = openSettings
         screen.onDone = { [weak self] summary in
             guard let self, self.flow.current == .screen else { return }
             self.flow.answer(summary)
             self.next()
+        }
+    }
+
+    /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.
+    func advance() {
+        if flow.current == .pet { commitPet() }
+        // The Agent step has three screens, so it moves on only after the last one saves.
+        guard flow.current == .agent else { return next() }
+        Task { [weak self] in
+            guard let self, let line = await agent.advance() else { return }
+            flow.answer(line)
+            next()
+        }
+    }
+
+    private func commitPet() {
+        let text = pet.trimmedDescription
+        switch pet.creation {
+        case .creating: return
+        case .ready(let described, _) where described == text: return
+        case .failed where !text.isEmpty: pet.petCreation.acknowledge()
+        default: break
+        }
+        guard !text.isEmpty else { flow.answer(pet.selectedName); return }
+        flow.answer("\(pet.selectedName) for now, drawing \"\(text)\"")
+        pet.petCreation.start(description: text)
+    }
+
+    /// A drawing finished or failed. The answer follows, also on the ready screen, because the user is usually past the step.
+    func creationChanged(_ state: PetCreation.State) {
+        pet.creationChanged(state)
+        switch state {
+        case .ready(_, let name): flow.answer("\(name), drawn from your description", for: .pet); save()
+        case .failed: flow.answer(pet.selectedName, for: .pet); save()
+        case .idle, .creating: break
         }
     }
 
@@ -96,16 +139,6 @@ final class OnboardingModel: ObservableObject {
         if flow.current == .agent, agent.back() { return }
         flow.back()
         save()
-    }
-
-    /// Continue. The Agent step has three screens, so it moves on only after the last one saves.
-    func advance() {
-        guard flow.current == .agent else { return next() }
-        Task { [weak self] in
-            guard let self, let line = await agent.advance() else { return }
-            flow.answer(line)
-            next()
-        }
     }
 
     func skip() { screen.cancel(); flow.skip(); save() }
@@ -132,7 +165,7 @@ struct OnboardingView: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    // The agent and screen steps have a lot to show, so the pet is the small avatar beside each message.
+                    // The agent, screen and pet steps have a lot to show, so their pet is the small avatar beside each message.
                     if step == .welcome || step == .ready { PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24) }
                     content
                 }
@@ -153,8 +186,9 @@ struct OnboardingView: View {
         case .welcome: welcome
         case .agent: OnboardingAgentStep(model: model.agent, openSettings: model.openSettings)
         case .screen: ScreenStepView(model: model.screen)
+        case .pet: petStep
         case .ready: ready
-        case .apps, .voice, .aboutYou, .pet: EmptyView()
+        case .apps, .voice, .aboutYou: EmptyView()
         }
     }
 
@@ -195,6 +229,13 @@ struct OnboardingView: View {
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("onboarding.start")
                 .padding(.leading, 40)
+        }
+    }
+
+    private var petStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PetBubble { Text("Last fun part. Pick your companion. I'll look like this on your desktop and in chat.") }
+            OnboardingPetStep(model: model.pet).padding(.leading, 40)
         }
     }
 
@@ -250,7 +291,7 @@ struct OnboardingView: View {
                 Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip")
                 ScreenPrimaryButton(model: model.screen)
             default:
-                if model.flow.canSkip { Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
+                if model.flow.canSkip { Button(step == .pet ? "Not now" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
                 Button("Continue") { model.advance() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(step == .agent && model.agent.isDetecting)

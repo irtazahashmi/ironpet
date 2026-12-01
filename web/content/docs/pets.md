@@ -46,6 +46,8 @@ The `ironpet-pets` skill ([`skills/ironpet-pets/SKILL.md`](https://github.com/ir
 
 If no agent on your Mac has the skill, the click installs it first, the same way Settings → Skills does, and the skill then updates there like `ironpet-automations`. An agent session that was already running may need a restart to see a newly installed skill. If the agent is still running, or the chat has no folder yet, the request waits in the input box.
 
+The onboarding window offers the same thing in its pet step. It starts the `ironpet-pets` skill as a background job on your current agent instead of sending it to the chat, and it applies the first new sheet in `~/.ironpet/pets` when the job is done. See [Getting started](/docs/getting-started/#the-pet-step).
+
 ## Making a sheet by hand
 
 From a clone of the repository, `tools/make_pet.swift` draws any of the bundled pets. Write the sheet into `~/.ironpet/pets/` and it joins the gallery:
