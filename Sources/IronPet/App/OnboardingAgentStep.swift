@@ -115,7 +115,7 @@ struct OnboardingAgentStep: View {
 
     @ViewBuilder private var pick: some View {
         if let list = model.list {
-            OnboardingPetBubble { Text(list.petLine) }
+            PetBubble { Text(list.petLine) }
             if list.hasDetected {
                 sectionLabel("On this Mac")
                 ForEach(list.detected) { agent in
@@ -144,7 +144,7 @@ struct OnboardingAgentStep: View {
             .padding(.top, 4)
             .padding(.leading, 40)
         } else {
-            OnboardingPetBubble { Text("Let me look for an AI agent on this Mac.") }
+            PetBubble { Text("Let me look for an AI agent on this Mac.") }
             ProgressView().controlSize(.small).padding(.leading, 40)
         }
     }
@@ -215,7 +215,7 @@ struct OnboardingAgentStep: View {
     @ViewBuilder private var models: some View {
         if let choice = model.choice {
             let agent = choice.agent
-            OnboardingPetBubble { Text(modelsLine(agent)) }
+            PetBubble { Text(modelsLine(agent)) }
             VStack(spacing: 0) {
                 modelRow(agent, title: "Chat", detail: "The model for our conversations. Faster models reply sooner; stronger ones handle bigger tasks.",
                          selection: Binding(get: { model.choice?.chatModel }, set: { model.choice?.chatModel = $0 }), identifier: "onboarding.model.chat")
@@ -288,12 +288,12 @@ private struct OnboardingBuiltinAgent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            OnboardingPetBubble { Text("Built-in it is. I'm fetching it now, you can keep going while it downloads.") }
+            PetBubble { Text("Built-in it is. I'm fetching it now, you can keep going while it downloads.") }
             BuiltinAgentStatus(setup: setup, idleText: "Waiting to start.")
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
                 .padding(.leading, 40)
-            OnboardingPetBubble { Text("Which AI model should I use? You bring the key, and you pay the provider for what I use.") }
+            PetBubble { Text("Which AI model should I use? You bring the key, and you pay the provider for what I use.") }
             Picker("Provider", selection: Binding(get: { provider }, set: { value in
                 settings.update { $0.chat.builtinProvider = value.rawValue }
                 loadKeyState()

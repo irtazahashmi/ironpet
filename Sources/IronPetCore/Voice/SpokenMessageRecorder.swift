@@ -30,8 +30,8 @@ package final class SpokenMessageRecorder: ObservableObject {
     package lazy var transcribe: (Data) async throws -> String = { [weak self] wav in
         let voice = ConfigStore.shared.config.voice
         let prompt = await MainActor.run { VoiceVocabulary.shared.prompt() }
-        let text = try await Transcriber(baseURL: voice.baseUrl, model: voice.model, apiKey: self?.voiceKey.load(), timeout: 30,
-                                         usageFeature: .voiceTranscription, prompt: prompt).transcribe(wav: wav)
+        let text = try await Transcriber.configured(voice, apiKey: self?.voiceKey.load(), timeout: 30,
+                                                    usageFeature: .voiceTranscription, prompt: prompt).transcribe(wav: wav)
         return text.isEmpty ? text : await VoiceVocabulary.shared.correct(text)
     }
     /// The transcribed message, to send to the chat.

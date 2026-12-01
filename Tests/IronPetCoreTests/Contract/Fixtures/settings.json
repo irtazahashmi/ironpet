@@ -71,8 +71,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -155,7 +155,8 @@
             "baseUrl" : "http://localhost:8000/v1",
             "enabled" : false,
             "holdToTalk" : true,
-            "model" : "mlx-community/parakeet-tdt-0.6b-v3"
+            "model" : "mlx-community/parakeet-tdt-0.6b-v3",
+            "provider" : "server"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
@@ -247,8 +248,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -331,7 +332,8 @@
             "baseUrl" : "http://localhost:8000/v1",
             "enabled" : false,
             "holdToTalk" : true,
-            "model" : "mlx-community/parakeet-tdt-0.6b-v3"
+            "model" : "mlx-community/parakeet-tdt-0.6b-v3",
+            "provider" : "server"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
@@ -420,8 +422,8 @@
             ],
             "lastApp" : "",
             "offerToRecordCalls" : true,
-            "suggestRoomRecordings" : false,
             "recogniseSpeakers" : false,
+            "suggestRoomRecordings" : false,
             "summaryAgent" : "claude",
             "transcriptCharacters" : 300000
           },
@@ -504,7 +506,8 @@
             "baseUrl" : "http://localhost:8000/v1",
             "enabled" : false,
             "holdToTalk" : true,
-            "model" : "mlx-community/parakeet-tdt-0.6b-v3"
+            "model" : "mlx-community/parakeet-tdt-0.6b-v3",
+            "provider" : "server"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
