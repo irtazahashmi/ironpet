@@ -66,7 +66,7 @@ An automation running in its own session can use these tools too, but its claims
 
 The Memory section sits in the ironpet window after Automations, with the brain icon. It's also on the phone, under More, and the Mac and the phone use the same list, search and page code.
 
-It lists every page that has a fact or a recorded mention, newest update first, with chips for People, Projects, Organizations, Topics and Tools, and a search over names, aliases, identifiers and fact text (case and accents ignored).
+It lists every page that has a fact or a recorded mention, in alphabetical order by name (case and accents ignored), with chips for People, Projects, Organizations, Topics and Tools, and a search over names, aliases, identifiers and fact text (case and accents ignored).
 
 A person, organization, project, tool or topic your pet sees in a chat, a meeting summary or on screen gets a page at its first mention, even before any fact is filed on it. Such a page shows "Mentioned in N places, no notes yet" and lists the sources. A person appears in the list from their second mention.
 

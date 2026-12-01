@@ -60,6 +60,7 @@ final class RemoteMemoryTests: XCTestCase {
         XCTAssertEqual(all.status, 200)
         let pages = try XCTUnwrap(all.json["pages"] as? [[String: Any]])
         XCTAssertEqual(Set(pages.compactMap { $0["name"] as? String }), ["About me", "Lighthouse", "Maya Chen"])
+        XCTAssertEqual(pages.compactMap { $0["name"] as? String }, ["About me", "Lighthouse", "Maya Chen"], "alphabetical, as on the Mac")
         XCTAssertEqual(all.json["count_label"] as? String, "3 pages")
         XCTAssertEqual(pages.first { $0["name"] as? String == "Lighthouse" }?["fact_count"] as? Int, 2)
         XCTAssertEqual((pages.first?["id"] as? String)?.hasPrefix("page_"), true)
