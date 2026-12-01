@@ -19,14 +19,19 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let onFinish: () -> Void
 
-    /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag.
-    init(openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
+    /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag. `creation` draws
+    /// a pet in the background and belongs to the app, so it keeps going after this window closes.
+    init(creation: PetCreation, openSettings: @escaping (String) -> Void, onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
-        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, openSettings: openSettings)
+        model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store,
+                                pet: PetStepModel(creation: creation), openSettings: openSettings)
         self.onFinish = onFinish
         super.init()
         model.onFinish = { [weak self] in self?.finish() }
     }
+
+    /// The app forwards every state change of the pet drawing, so the step and the ready summary follow it.
+    func petCreationChanged(_ state: PetCreation.State) { model.creationChanged(state) }
 
     func show() {
         let window = NSWindow(contentViewController: NSHostingController(rootView: OnboardingView(model: model)))
@@ -67,14 +72,45 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 @MainActor
 final class OnboardingModel: ObservableObject {
     @Published private(set) var flow: OnboardingFlow
+    let pet: PetStepModel
     let openSettings: (String) -> Void
     var onFinish: () -> Void = {}
     private let store: OnboardingStore
 
-    init(flow: OnboardingFlow, store: OnboardingStore, openSettings: @escaping (String) -> Void) {
+    init(flow: OnboardingFlow, store: OnboardingStore, pet: PetStepModel, openSettings: @escaping (String) -> Void) {
         self.flow = flow
         self.store = store
+        self.pet = pet
         self.openSettings = openSettings
+    }
+
+    /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.
+    func advance() {
+        if flow.current == .pet { commitPet() }
+        next()
+    }
+
+    private func commitPet() {
+        let text = pet.trimmedDescription
+        switch pet.creation {
+        case .creating: return
+        case .ready(let described, _) where described == text: return
+        case .failed where !text.isEmpty: pet.petCreation.acknowledge()
+        default: break
+        }
+        guard !text.isEmpty else { flow.answer(pet.selectedName); return }
+        flow.answer("\(pet.selectedName) for now, drawing \"\(text)\"")
+        pet.petCreation.start(description: text)
+    }
+
+    /// A drawing finished or failed. The answer follows, also on the ready screen, because the user is usually past the step.
+    func creationChanged(_ state: PetCreation.State) {
+        pet.creationChanged(state)
+        switch state {
+        case .ready(_, let name): flow.answer("\(name), drawn from your description", for: .pet); save()
+        case .failed: flow.answer(pet.selectedName, for: .pet); save()
+        case .idle, .creating: break
+        }
     }
 
     func next() { flow.next(); save() }
@@ -103,7 +139,8 @@ struct OnboardingView: View {
             header
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24)
+                    // The pet step shows its own avatar in the message, and the grid needs the room.
+                    if step != .pet { PetAvatar(size: 120).frame(maxWidth: .infinity).padding(.bottom, 24) }
                     content
                 }
                 .frame(maxWidth: 700)
@@ -121,8 +158,9 @@ struct OnboardingView: View {
     @ViewBuilder private var content: some View {
         switch step {
         case .welcome: welcome
+        case .pet: petStep
         case .ready: ready
-        case .agent, .apps, .voice, .screen, .aboutYou, .pet: EmptyView()
+        case .agent, .apps, .voice, .screen, .aboutYou: EmptyView()
         }
     }
 
@@ -163,6 +201,13 @@ struct OnboardingView: View {
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("onboarding.start")
                 .padding(.leading, 40)
+        }
+    }
+
+    private var petStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PetBubble { Text("Last fun part. Pick your companion. I'll look like this on your desktop and in chat.") }
+            OnboardingPetStep(model: model.pet).padding(.leading, 40)
         }
     }
 
@@ -215,8 +260,8 @@ struct OnboardingView: View {
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("onboarding.finish")
             default:
-                if model.flow.canSkip { Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
-                Button("Continue") { model.next() }
+                if model.flow.canSkip { Button(step == .pet ? "Not now" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
+                Button("Continue") { model.advance() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("onboarding.next")
             }

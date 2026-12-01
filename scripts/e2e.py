@@ -833,9 +833,14 @@ def scenario_setup():
         record("Setup: indicator names the welcome step", label != "missing", f"indicator={label}")
 
         ax(win, "click", "AXButton", "onboarding.start", by_id=True)
-        ready = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.finish", by_id=True) == "ok", 5)
-        record("Setup: Let's set up reaches the ready screen", bool(ready))
+        pets = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.pet.ghost", by_id=True) == "ok", 5)
+        record("Setup: Let's set up reaches the pet step with the pets to pick from", bool(pets))
 
+        ax(win, "click", "AXButton", "onboarding.next", by_id=True)
+        ready = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.finish", by_id=True) == "ok", 5)
+        record("Setup: Continue on the pet step reaches the ready screen", bool(ready))
+
+        ax(win, "click", "AXButton", "onboarding.back", by_id=True)
         ax(win, "click", "AXButton", "onboarding.back", by_id=True)
         back = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.notNow", by_id=True) == "ok", 5)
         record("Setup: Back returns to the welcome", bool(back))
