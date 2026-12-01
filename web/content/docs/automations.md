@@ -7,11 +7,11 @@ order: 11
 
 Every reminder, watcher and scheduled job in ironpet is an automation. The easiest way to make one is to ask: ironpet window → Automations → **New automation…** opens a box that asks what kind of automation you want. What you write goes to your agent in the current chat, which creates it with the automation tools, runs it once and tells you what it made.
 
-ironpet adds no automations on its own, so a fresh install has an empty list. The welcome window adds the three break reminders and the GitHub alerts only if you tick them.
+ironpet adds no automations on its own, so a fresh install has an empty list. The three break reminders and the GitHub alerts exist only if you add them.
 
 ## Break reminders
 
-Three reminders are offered in the welcome window:
+Three reminders are available:
 
 - **Drink water** every 45 minutes.
 - **Stretch** every 60 minutes.

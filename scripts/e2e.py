@@ -713,16 +713,17 @@ def scenario_sentry_mcp():
 # These scenarios edit config.json and the hook files for real; the user's copies are restored afterwards.
 
 CONFIG = f"{ROOT}/config.json"
+ONBOARDING = f"{ROOT}/onboarding.json"
 HOOK_FILES = {"cursor": f"{HOME}/.cursor/hooks.json", "claude": f"{HOME}/.claude/settings.json"}
 DEFAULTS_DOMAIN = "dev.ironpet.app"
 
 
 class PreservedUserState:
-    """Snapshots config.json, both hook files and the setup flag; puts them back on exit."""
+    """Snapshots config.json, onboarding.json, both hook files and the setup flag; puts them back on exit."""
 
     def __enter__(self):
         self.files = {}
-        for path in [CONFIG, *HOOK_FILES.values()]:
+        for path in [CONFIG, ONBOARDING, *HOOK_FILES.values()]:
             self.files[path] = open(path, "rb").read() if os.path.exists(path) else None
         flag = subprocess.run(["defaults", "read", DEFAULTS_DOMAIN, "setupCompleted"], capture_output=True, text=True)
         self.setup_completed = flag.stdout.strip() if flag.returncode == 0 else None
@@ -814,38 +815,39 @@ def scenario_setup():
     with PreservedUserState():
         subprocess.run(["pkill", "-f", "IronPet.app/Contents/MacOS/IronPet"])
         time.sleep(1.5)
-        os.remove(CONFIG) if os.path.exists(CONFIG) else None
+        for path in (CONFIG, ONBOARDING):
+            os.remove(path) if os.path.exists(path) else None
         subprocess.run(["defaults", "delete", DEFAULTS_DOMAIN, "setupCompleted"], capture_output=True)
         before = {agent: open(path).read() if os.path.exists(path) else None for agent, path in HOOK_FILES.items()}
         relaunch(test_mode=True)
 
-        shown = wait_for(lambda: window_open("Welcome to ironpet"), 10)
+        win = "Welcome to ironpet"
+        shown = wait_for(lambda: window_open(win), 10)
         unchanged = all((open(p).read() if os.path.exists(p) else None) == before[a] for a, p in HOOK_FILES.items())
-        record("Setup: welcome window on first launch, nothing written yet", bool(shown) and not os.path.exists(CONFIG) and unchanged,
+        record("Setup: onboarding window on first launch, nothing written yet", bool(shown) and not os.path.exists(CONFIG) and unchanged,
                f"window={bool(shown)} config_exists={os.path.exists(CONFIG)} hook_files_unchanged={unchanged}")
         if not shown:
             return
 
-        ax("Welcome to ironpet", "focus", "AXTextField", "Name")
-        keystroke("a", "command")
-        keystroke("Testy")
-        if ax("Welcome to ironpet", "value", "AXCheckBox", "Cursor", prefix=True) != "1":
-            ax("Welcome to ironpet", "click", "AXCheckBox", "Cursor", prefix=True)
-        if ax("Welcome to ironpet", "value", "AXCheckBox", "Claude Code", prefix=True) == "1":
-            ax("Welcome to ironpet", "click", "AXCheckBox", "Claude Code", prefix=True)
-        ax("Welcome to ironpet", "click", "AXButton", "setup.start", by_id=True)
+        label = ax(win, "value", "AXStaticText", "Welcome · 1 of 8")
+        record("Setup: indicator names the welcome step", label != "missing", f"indicator={label}")
 
+        ax(win, "click", "AXButton", "onboarding.start", by_id=True)
+        ready = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.finish", by_id=True) == "ok", 5)
+        record("Setup: Let's set up reaches the ready screen", bool(ready))
+
+        ax(win, "click", "AXButton", "onboarding.back", by_id=True)
+        back = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.notNow", by_id=True) == "ok", 5)
+        record("Setup: Back returns to the welcome", bool(back))
+
+        ax(win, "click", "AXButton", "onboarding.notNow", by_id=True)
         config = wait_for(lambda: read_config() or None, 5) or {}
-        integrations = config.get("integrations", {})
-        ok = (config.get("pet", {}).get("name") == "Testy" and integrations.get("cursorHooks") is True
-              and integrations.get("claudeHooks") is False and hooks_installed("cursor") and not hooks_installed("claude")
-              and not window_open("Welcome to ironpet"))
-        record("Setup: Start applies choices (name, Cursor hooks on, Claude hooks off)", ok,
-               f"name={config.get('pet', {}).get('name')} integrations={integrations} "
-               f"cursor_hooks={hooks_installed('cursor')} claude_hooks={hooks_installed('claude')}")
+        closed = not window_open(win)
+        record("Setup: Not now closes the window and writes the default config", bool(config) and closed and not any(hooks_installed(a) != (before[a] is not None and "/.ironpet/bin/ironpet-hook" in before[a]) for a in HOOK_FILES),
+               f"config_keys={len(config)} closed={closed}")
 
         relaunch(test_mode=True)
-        record("Setup: not shown again on the next launch", not wait_for(lambda: window_open("Welcome to ironpet"), 4))
+        record("Setup: not shown again on the next launch", not wait_for(lambda: window_open(win), 4))
 
 
 WINDOW = "ironpet"

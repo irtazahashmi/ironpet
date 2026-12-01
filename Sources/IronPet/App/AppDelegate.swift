@@ -133,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let events = APIEventBus()
     /// The in-process API, built once the database is open.
     var api: IronPetAPI!
-    private var setupWindow: SetupWindow?
+    private var onboardingWindow: OnboardingWindow?
     private lazy var telegram = TelegramBridge(
         client: TelegramAPI(token: { [telegramTokens] in telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
         storage: .init(
@@ -332,8 +332,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             showError("ironpet could not start the agent watcher", error)
         }
-        if SetupWindow.isNeeded {
-            showSetup()
+        if OnboardingWindow.isNeeded {
+            showOnboarding()
         } else {
             // Refresh the chosen hooks so they match this version of the app.
             setHooks(installed: hookAgents(in: config.config), quietly: true)
@@ -868,7 +868,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let manager = SkillManager.standard
         if config.config.skills.autoUpdate { manager.updateInstalled() }
         NotificationCenter.default.post(name: .skillsChanged, object: nil)
-        guard setupWindow == nil else { return }
+        guard onboardingWindow == nil else { return }
         let pending = SkillPrompt.pending(manager.entries(), dismissed: SkillPrompt.dismissed())
         guard !pending.isEmpty else { return }
         // The switch in Settings → Skills also covers skills that are not installed yet, for the agents found on this Mac.
@@ -1048,48 +1048,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do { try installer.uninstall(agents) } catch { showError("Could not remove agent hooks", error) }
     }
 
-    private func showSetup() {
-        let setup = SetupWindow { [weak self] choices in
-            self?.setupWindow = nil
-            self?.finishSetup(choices)
+    private func showOnboarding() {
+        let onboarding = OnboardingWindow(openSettings: { [weak self] tab in self?.showSettings(tab: tab) }) { [weak self] in
+            self?.onboardingWindow = nil
+            self?.finishOnboarding()
         }
-        setupWindow = setup
-        setup.show()
+        onboardingWindow = onboarding
+        onboarding.show()
     }
 
-    /// Applies the welcome window's choices. "Not now" still writes config.json so the defaults are visible.
-    private func finishSetup(_ choices: SetupWindow.Choices?) {
-        guard let choices else {
-            if !FileManager.default.fileExists(atPath: Config.file.path) { try? config.config.save() }
-            return
-        }
-        config.update {
-            $0.pet.name = choices.name
-            $0.integrations.trackAgents = choices.trackAgents
-            for agent in HookInstaller.Agent.allCases { $0.integrations.setWatches(choices.trackAgents && choices.agents.contains(agent), agent) }
-            $0.integrations.githubAlerts = choices.githubAlerts
-        }
-        // The welcome choices add the reminders and the GitHub watcher the user ticked. ironpet adds no automation on its own.
-        var added: [Automation] = []
-        if choices.reminders {
-            let items = ["water": config.config.reminders.water, "stretch": config.config.reminders.stretch, "eyes": config.config.reminders.eyes]
-            added += AutomationMigration.reminderAutomations(minutes: items.mapValues { Double($0.minutes) })
-                .filter { new in !automations.store.automations.contains { $0.id == new.id } }
-        } else {
-            for reminder in AutomationMigration.reminders {
-                try? automations.store.update(reminder.id) { $0.enabled = false }
-            }
-        }
-        if automations.store.automations.contains(where: { $0.id == AutomationMigration.githubID }) {
-            try? automations.store.update(AutomationMigration.githubID) { $0.enabled = choices.githubAlerts }
-        } else if choices.githubAlerts {
-            added.append(AutomationDefaults.github(enabled: true))
-        }
-        if !added.isEmpty { try? automations.store.replace(automations.store.automations + added) }
+    /// Not now and Start both land here. No step has changed anything yet, so this only writes config.json, which makes the
+    /// defaults visible and keeps the window from opening again.
+    private func finishOnboarding() {
         if !FileManager.default.fileExists(atPath: Config.file.path) { try? config.config.save() }
-        // Hooks left by an older version that the user unticked.
-        setHooks(removed: HookInstaller.Agent.allCases.filter { !(choices.trackAgents && choices.agents.contains($0)) && installer.isInstalled($0) })
-        if choices.launchAtLogin != LoginItem.isEnabled { LoginItem.set(choices.launchAtLogin) }
         Task { await chat.refreshAgents() }
     }
 

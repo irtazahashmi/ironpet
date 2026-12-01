@@ -11,9 +11,8 @@ Each alert has two buttons: **Open** goes to the PR, run or issue, and **Ask** (
 
 ## GitHub alerts
 
-GitHub alerts need the `gh` CLI, signed in. Turn them on in one of two ways:
+GitHub alerts need the `gh` CLI, signed in. Turn them on by asking your agent:
 
-- Tick GitHub alerts in the welcome window on first launch.
 - Ask your agent for them: ironpet window → Automations → **New automation…**
 
 A GitHub alert can poll every host `gh` is logged in to for:
