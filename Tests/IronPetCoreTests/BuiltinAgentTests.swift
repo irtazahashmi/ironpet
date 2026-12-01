@@ -10,6 +10,7 @@ import FoundationNetworking
 import XCTest
 @testable import IronPetCore
 
+#if canImport(Darwin)
 /// Serves canned answers for `URLSession`, so the real fetcher runs against a fake release server.
 private final class FakeReleaseServer: URLProtocol {
     nonisolated(unsafe) static var routes: [String: Data] = [:] // Set before a test starts its requests, read on the loading thread.
@@ -32,6 +33,7 @@ private final class FakeReleaseServer: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
+#endif
 
 /// Answers from memory and counts what it served.
 private struct StubFetcher: ReleaseFetcher {
@@ -66,8 +68,10 @@ final class BuiltinAgentTests: XCTestCase {
 
     override func tearDown() {
         BuiltinAgent.directoryOverride = nil
+        #if canImport(Darwin)
         FakeReleaseServer.routes = [:]
         FakeReleaseServer.failure = nil
+        #endif
         try? FileManager.default.removeItem(at: dir)
     }
 
@@ -157,6 +161,7 @@ final class BuiltinAgentTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: BuiltinAgent.directory.appendingPathComponent("pi.previous").path))
     }
 
+    #if canImport(Darwin)
     // MARK: Release lookup through the real URLSession fetcher
 
     private func serverFetcher() -> URLSessionFetcher {
@@ -265,6 +270,7 @@ final class BuiltinAgentTests: XCTestCase {
         XCTAssertEqual(BuiltinAgent.sizeDescription(10_000_000), "10 MB")
     }
 
+    #if canImport(Darwin)
     @MainActor
     func testOfflineLookupLeavesAnInstalledAgentReady() async throws {
         let program = BuiltinAgent.executable
@@ -278,6 +284,8 @@ final class BuiltinAgentTests: XCTestCase {
         XCTAssertTrue(setup.isReady)
         XCTAssertNil(setup.offer)
     }
+    #endif
+    #endif
 
     // MARK: S3 and S5: key and separation
 
