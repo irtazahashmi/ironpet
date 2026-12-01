@@ -570,10 +570,28 @@ enum PreviewRenderer {
         walkModel.confirm()
         walkModel.cancelPolling()
         let screenWalk = OnboardingModel(flow: screenFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), screen: walkModel, openSettings: { _ in })
+        // About you: three answers in and the multiple-choice question up, then the summary after all five.
+        var aboutFlow = OnboardingFlow(steps: OnboardingStep.allCases)
+        for _ in 0..<5 { aboutFlow.next() }
+        let asking = OnboardingModel(flow: aboutFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        asking.chooseChip("Meetings and email")
+        asking.chooseChip(AboutYou.weekdays9to6)
+        asking.chooseChip(AboutYou.quietly)
+        for chip in ["Staying on top of email", "Remembering follow-ups", "Tracking tasks across tools"] { asking.chooseChip(chip) }
+        let summary = OnboardingModel(flow: aboutFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        summary.chooseChip("Meetings and email")
+        summary.chooseChip(AboutYou.weekdays9to6)
+        summary.chooseChip(AboutYou.quietly)
+        for chip in ["Staying on top of email", "Remembering follow-ups", "Tracking tasks across tools"] { summary.chooseChip(chip) }
+        summary.submitDraft()
+        summary.draftOther = "Replying to people after meetings, and small promises I make in chat"
+        summary.submitDraft()
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             render(OnboardingView(model: screenChoose), to: dir, "onboarding-screen-\(suffix)", scheme: scheme)
             render(OnboardingView(model: screenWalk), to: dir, "onboarding-screen-permission-\(suffix)", scheme: scheme)
             render(OnboardingView(model: welcome), to: dir, "onboarding-welcome-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: asking), to: dir, "onboarding-about-you-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: summary), to: dir, "onboarding-about-you-summary-\(suffix)", scheme: scheme)
             render(OnboardingView(model: drawingPet), to: dir, "onboarding-pet-drawing-\(suffix)", scheme: scheme)
             render(OnboardingView(model: failedPet), to: dir, "onboarding-pet-failed-\(suffix)", scheme: scheme)
             render(OnboardingView(model: pickPet), to: dir, "onboarding-pet-\(suffix)", scheme: scheme)
