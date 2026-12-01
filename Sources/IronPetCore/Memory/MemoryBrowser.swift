@@ -104,7 +104,7 @@ package enum MemoryBrowser {
         text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 
-    /// The rows of every page that has a fact or a recorded mention, newest update first. A page with neither stays out.
+    /// The rows of every page that has a fact or a recorded mention, alphabetical by name, ignoring case and accents. A page with neither stays out.
     package static func rows(entities: [MemoryEntity], claims: [String: [MemoryClaim]]) -> [MemoryRow] {
         entities.compactMap { entity -> MemoryRow? in
             let facts = claims[entity.id] ?? []
@@ -117,17 +117,13 @@ package enum MemoryBrowser {
                              aliases: entity.aliases, identifiers: entity.identifiers, facts: facts.map(\.text), matchedInFact: false)
         }
         .sorted { a, b in
-            switch (a.updated, b.updated) {
-            case let (x?, y?) where x != y: return x > y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-            }
+            let order = a.name.compare(b.name, options: [.caseInsensitive, .diacriticInsensitive], range: nil, locale: .current)
+            return order == .orderedSame ? a.id < b.id : order == .orderedAscending
         }
     }
 
     /// The list for a filter and a search. Pages whose name, aliases or identifiers match come first, then pages that only mention
-    /// the text in a fact, each group keeping the newest-first order.
+    /// the text in a fact, each group keeping the alphabetical order.
     package static func list(_ rows: [MemoryRow], filter: MemoryFilter, query: String) -> MemoryList {
         let inFilter = rows.filter { filter.includes($0.type) }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)

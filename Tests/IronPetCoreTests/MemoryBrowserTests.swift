@@ -56,16 +56,30 @@ final class MemoryBrowserTests: XCTestCase {
 
     // MARK: S1 list
 
-    func testTheListHoldsEveryPageWithAFactNewestUpdateFirst() async throws {
+    func testTheListHoldsEveryPageWithAFactInAlphabeticalOrder() async throws {
         try seed()
         _ = store.entities() // a stub with no fact
         let rows = store.browseRows()
         XCTAssertEqual(Set(rows.map(\.name)), ["About me", "Lighthouse", "Maya Chen", "Zoë Álvarez", "Maya Cheng"])
-        // Newest update first: the pages written on day 3 lead, About me (day 0) is last.
-        XCTAssertEqual(rows.last?.name, "About me")
-        XCTAssertEqual(try XCTUnwrap(rows.first { $0.name == "Lighthouse" }).factCount, 2)
+        XCTAssertEqual(rows.map(\.name), ["About me", "Lighthouse", "Maya Chen", "Maya Cheng", "Zoë Álvarez"])
+        let lighthouseRow = try XCTUnwrap(rows.first { $0.name == "Lighthouse" })
+        XCTAssertNotNil(lighthouseRow.updated)
+        XCTAssertEqual(lighthouseRow.factCount, 2)
         XCTAssertEqual(try XCTUnwrap(rows.first { $0.name == "About me" }).type, .me)
         XCTAssertTrue(rows.allSatisfy { $0.ref.hasPrefix("page_") })
+    }
+
+    func testTheOrderIgnoresCaseAndAccentsAndTiesFallBackToTheId() {
+        func entity(_ id: String, _ name: String) -> MemoryEntity {
+            MemoryEntity(id: id, ref: "page_\(id)", type: .person, name: name, aliases: [], identifiers: [], mentions: 5, sources: ["chat:a"])
+        }
+        let names = ["Zoran", "Cemprom", "Čačak", "André Silva", "andré Silva"]
+        let entities = names.enumerated().map { entity("e\($0.offset)", $0.element) }
+        let rows = MemoryBrowser.rows(entities: entities, claims: [:])
+        XCTAssertEqual(rows.map(\.name), ["André Silva", "andré Silva", "Čačak", "Cemprom", "Zoran"])
+        XCTAssertEqual(rows.map(\.id), ["e3", "e4", "e2", "e1", "e0"])
+        let found = MemoryBrowser.list(rows, filter: .all, query: "a")
+        XCTAssertEqual(found.rows.map(\.id), ["e3", "e4", "e2", "e0"], "name matches stay alphabetical")
     }
 
     func testThePinnedFactIsTheSummaryElseTheNewest() async throws {
@@ -110,6 +124,14 @@ final class MemoryBrowserTests: XCTestCase {
         let maya = try XCTUnwrap(mixed.rows.first { $0.name == "Maya Chen" })
         XCTAssertTrue(maya.matchedInFact)
         XCTAssertEqual(maya.summary, "Owns the Lighthouse repository.")
+    }
+
+    func testSearchResultsAreAlphabeticalWithinTheNameAndFactGroups() async throws {
+        try seed()
+        let result = MemoryBrowser.list(store.browseRows(), filter: .all, query: "lighthouse")
+        XCTAssertEqual(result.rows.map(\.name), ["Lighthouse", "Maya Chen"])
+        let maya = MemoryBrowser.list(store.browseRows(), filter: .people, query: "maya")
+        XCTAssertEqual(maya.rows.map(\.name), ["Maya Chen", "Maya Cheng"])
     }
 
     func testNoMatchGivesNoRowsAndCountsOtherChips() async throws {
