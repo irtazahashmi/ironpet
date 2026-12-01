@@ -16,6 +16,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Every client connected to the core: this app as the local client, and each paired phone with its event socket open.
     private let clients = ClientRegistry()
     private lazy var voiceKey = VoiceKey(store: platform.secrets)
+    /// The Composio sign-in. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
+    lazy var composio = ComposioAPI(
+        store: ComposioCredentialStore(store: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets),
+        transport: { request in
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        })
     /// The bot token's store. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
     private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets)
     let store = SessionStore()
@@ -416,6 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         api.voice.transcoder = platform.audio
         // The settings model needs the API (through the Telegram bridge), so it is wired here and not in `wirePlatform`.
         settingsModel.platform = platform
+        settingsModel.composio = composio
         pet.chatModel = chatModel
         pet.meetingsAPI = api.meetings
         pet.events = events
@@ -919,7 +927,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var env: [JSON] = []
         if Paths.isIsolated { env.append(["name": "IRONPET_ROOT", "value": Paths.root.path]) }
         let entry: JSON = ["name": "ironpet", "command": executable, "args": ["mcp"], "env": env]
-        ACPBackend.defaultMCPServers = { [entry] }
+        // Composio's server follows ironpet's, so every chat agent, job and automation session gets the same tools. `ACPBackend` is
+        // main-actor, and so is every caller of this closure.
+        ACPBackend.defaultMCPServers = { [entry] + MainActor.assumeIsolated { self.composio.mcpServers } }
+        ACPBackend.prepareMCPServers = { [composio] in await composio.renewIfNeeded() }
+        composio.scheduleRenewal()
     }
 
     /// Applies settings that need more than being read at the point of use.

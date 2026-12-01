@@ -42,7 +42,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 ## Outside `~/.ironpet`
 
 - **Agent configs**, only for the agents you chose to watch, with the originals backed up as `*.ironpet-backup`. See [Agents](/docs/agents/#how-watching-works).
-- **Keychain items** for tokens and keys you save: `ironpet.sentry`, `ironpet.telegram`, `ironpet.voice`, and `ironpet.voiceprints` for speaker recognition.
+- **Keychain items** for tokens and keys you save: `ironpet.sentry`, `ironpet.telegram`, `ironpet.voice`, `ironpet.composio` and `ironpet.voiceprints` for speaker recognition.
 - **Voiceprints**, when speaker recognition is on, encrypted in `~/Library/Application Support/IronPet/voices.enc`.
 - **The login item**, if you left Launch at login on.
 - **App preferences** (`dev.ironpet.app`), which hold the chat that was open when the app quit, your unsent draft, and the mode you picked for each agent.
