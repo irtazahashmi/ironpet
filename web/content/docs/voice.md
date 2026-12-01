@@ -5,15 +5,34 @@ section: Features
 order: 7
 ---
 
-You can talk to your pet instead of typing, and it can answer out loud. Wispr Flow works with no setup. Voice notes, dictation in other apps and talking to the chat are off until you turn on voice notes, and they use a transcription server you choose, set up in **Settings → Voice**. Replies are read aloud only after a message you said, so no reply text goes to a speech server until you talk to the chat or press a reply's speaker button.
+You can talk to your pet instead of typing, and it can answer out loud. Wispr Flow works with no setup. Voice notes, dictation in other apps and talking to the chat are off until you turn on voice notes. They run on models that ironpet downloads to your Mac, or on a transcription server you choose. Both are set up in **Settings → Voice**. Replies are read aloud only after a message you said, so no reply text goes to a speech server until you talk to the chat or press a reply's speaker button.
 
 ## Wispr Flow
 
 Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is open. The dictation is sent automatically.
 
+## On-device voice
+
+**Settings → Voice → Speech models** has a switch between **This Mac** and **A speech server**. On **This Mac**, voice notes, dictation, spoken messages, meeting transcripts and spoken replies run on two models that ironpet downloads once. After the download, voice needs no server and no network.
+
+| Model | Used for | Download |
+| --- | --- | --- |
+| Parakeet TDT 0.6B v3 | Speech to text. The same model as the default mlx-audio server | About 500 MB |
+| Kokoro 82M | Text to speech, with 28 American and British English voices | About 110 MB |
+
+Nothing downloads until you press **Download**, and the button shows the size. Each model has its own progress, and the pane shows the size each one uses on disk. If a download fails or is interrupted, press **Retry download**: files already fetched are kept and continue where they stopped. **Remove** deletes both models and frees the space, and voice shows as not set up until you download them again.
+
+On-device voice needs a Mac with Apple silicon. On an Intel Mac, Settings says so and the speech server stays the only choice. The on-device models read WAV audio, so voice from Telegram, which arrives as Opus, is converted first when macOS can decode it. The word list's spelling fixes still apply, but its `prompt` hint is only sent to servers.
+
+Choosing **A speech server** keeps everything below as it was. Existing configs stay on the server (`voice.provider` is `server`) until you switch.
+
+| Setting | `config.json` key | Notes |
+| --- | --- | --- |
+| Voice runs on | `voice.provider` | `server` (default) or `onDevice`. With `onDevice`, the base URL, models and API key are ignored |
+
 ## Voice notes
 
-Voice notes are off by default. ironpet ships and downloads no speech model. It records the microphone as a 16 kHz mono WAV and posts it to any server that speaks the OpenAI transcription API (`POST {baseUrl}/audio/transcriptions`, with `file`, `model` and `response_format=json`). With the feature off, the microphone is never opened, no permission is requested and nothing is sent.
+Voice notes are off by default. With **A speech server** chosen, ironpet ships no speech model, and downloads the on-device ones only when you press Download. It records the microphone as a 16 kHz mono WAV and posts it to any server that speaks the OpenAI transcription API (`POST {baseUrl}/audio/transcriptions`, with `file`, `model` and `response_format=json`). With the feature off, the microphone is never opened, no permission is requested and nothing is sent.
 
 Turn on **Voice notes** under **Settings → Voice → Talk to …** (your pet's name), then fill in the **Server** section below it:
 

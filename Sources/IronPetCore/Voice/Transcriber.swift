@@ -59,8 +59,10 @@ package struct Transcriber {
         timeout: TimeInterval = 120,
         usageFeature: UsageFeature? = nil,
         usageStore: UsageStore? = nil,
-        prompt: String? = nil
+        prompt: String? = nil,
+        onDevice: OnDeviceSpeech? = nil
     ) {
+        self.onDevice = onDevice
         self.baseURL = baseURL
         self.model = model
         self.apiKey = apiKey
@@ -84,6 +86,18 @@ package struct Transcriber {
     /// Sent as the `prompt` field when non-empty, so Whisper-style servers lean toward these spellings. Servers that do not
     /// know the field ignore it. Nil sends nothing, as before.
     package var prompt: String?
+    /// When set, audio is transcribed by the models on this Mac and nothing is sent anywhere. Nil uses the server.
+    package var onDevice: OnDeviceSpeech?
+
+    /// The transcriber for `voice`: on-device when the user chose it, the server at `voice.baseUrl` otherwise.
+    package static func configured(
+        _ voice: Config.Voice, apiKey: String?, timeout: TimeInterval = 120,
+        usageFeature: UsageFeature? = nil, prompt: String? = nil
+    ) -> Transcriber {
+        Transcriber(baseURL: voice.baseUrl, model: voice.model, apiKey: apiKey, timeout: timeout,
+                    usageFeature: usageFeature, prompt: prompt,
+                    onDevice: voice.provider == .onDevice ? OnDeviceSpeech.shared : nil)
+    }
 
     /// A voice note. Asks for timed segments and drops the ones the audio does not support (see `SegmentFilter`), so
     /// silence does not come back as "Thank you.". Falls back to plain `json` the same way `transcribeSegments` does.
@@ -96,6 +110,9 @@ package struct Transcriber {
     /// The silence filter needs the samples, which only a 16-bit PCM WAV gives. Other formats are sent as plain
     /// `json` and transcribed unfiltered.
     package func transcribe(audio: Data, filename: String, mime: String) async throws -> String {
+        if onDevice != nil, WAV.samples(of: audio).isEmpty {
+            throw OnDeviceSpeechError.unsupported("On-device voice reads WAV audio only. Convert \(filename) to WAV first.")
+        }
         if !WAV.samples(of: audio).isEmpty {
             return Self.joined(try await segments(of: audio, filename: filename, mime: mime))
         }
@@ -105,7 +122,16 @@ package struct Transcriber {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Runs the on-device model and applies the same silence checks as the server path.
+    private func localSegments(of wav: Data, onDevice: OnDeviceSpeech) async throws -> [TimedSegment] {
+        let engine = try onDevice.requireEngine()
+        let samples = WAV.floatSamples(of: wav)
+        guard !samples.isEmpty else { return [] }
+        return SegmentFilter.filter(try await engine.transcribe(samples: samples), wav: wav)
+    }
+
     private func segments(of wav: Data, filename: String, mime: String) async throws -> [TimedSegment] {
+        if let onDevice { return try await localSegments(of: wav, onDevice: onDevice) }
         let data = try await sendPreferringSegments(wav: wav, filename: filename, mime: mime)
         var kept = SegmentFilter.filter(try Self.parseSegments(data), wav: wav)
         // A text-only answer is one untimed segment that the filter cannot check, so check the whole clip.
@@ -134,6 +160,7 @@ package struct Transcriber {
     /// `gpt-4o-*-transcribe` models answer 400) gets one retry with plain `json`. A server that answers with only
     /// `text` (mlx-audio does for Parakeet) yields one segment at the start of the chunk.
     package func transcribeSegments(wav: Data) async throws -> [TimedSegment] {
+        if let onDevice { return try await localSegments(of: wav, onDevice: onDevice) }
         let data = try await sendPreferringSegments(wav: wav, filename: "meeting.wav", mime: "audio/wav")
         return SegmentFilter.filter(try Self.parseSegments(data), wav: wav)
     }

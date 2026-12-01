@@ -41,8 +41,10 @@ package struct Synthesizer {
         speed: Double = 1.0,
         apiKey: String? = nil,
         session: URLSession = .shared,
-        timeout: TimeInterval = 60
+        timeout: TimeInterval = 60,
+        onDevice: OnDeviceSpeech? = nil
     ) {
+        self.onDevice = onDevice
         self.baseURL = baseURL
         self.model = model
         self.voice = voice
@@ -61,8 +63,24 @@ package struct Synthesizer {
     package var session: URLSession = .shared
     /// The first request after a server start loads the model, which takes a while.
     package var timeout: TimeInterval = 60
+    /// When set, the models on this Mac speak and nothing is sent anywhere. Nil uses the server.
+    package var onDevice: OnDeviceSpeech?
+
+    /// The voices the on-device model offers: the American and British English packs that are downloaded with it.
+    package static let onDeviceVoices = [
+        "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river",
+        "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx",
+        "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable",
+        "bm_george", "bm_lewis",
+    ]
 
     package func speak(_ text: String) async throws -> Data {
+        if let onDevice {
+            let voice = Self.onDeviceVoices.contains(voice) ? voice : "af_heart"
+            let audio = try await onDevice.requireEngine().synthesize(text, voice: voice, speed: speed)
+            guard audio.count > 44 else { throw SpeechError.noAudio }
+            return audio
+        }
         var request = try makeRequest(path: "/audio/speech")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -78,6 +96,7 @@ package struct Synthesizer {
     /// The model's voice names from mlx-audio's `GET /audio/voices?model=`. Empty when the server has no such
     /// endpoint (OpenAI), so the caller falls back to a text field.
     package func voices() async -> [String] {
+        if onDevice != nil { return Self.onDeviceVoices }
         guard var request = try? makeRequest(path: "/audio/voices"), let url = request.url,
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [] }
         components.queryItems = [URLQueryItem(name: "model", value: model)]
