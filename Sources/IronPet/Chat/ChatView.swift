@@ -365,7 +365,7 @@ struct ChatView: View {
                     }
                     ForEach(session.approvals) { approval in approvalCard(approval).id(approval.id).trackVisible(approval.id, in: visibleRows) { checkBlank(proxy) } }
                     ForEach(session.forms) { pending in ElicitationCard(session: session, pending: pending).id(pending.id).trackVisible(pending.id, in: visibleRows) { checkBlank(proxy) } }
-                    if let agent = session.runtimeOffer { runtimeCard(agent).id("runtime").trackVisible("runtime", in: visibleRows) { checkBlank(proxy) } }
+                    if let agent = session.runtimeOffer { (session.agent.id == BuiltinAgent.id ? AnyView(BuiltinAgentCard(session: session)) : AnyView(runtimeCard(agent))).id("runtime").trackVisible("runtime", in: visibleRows) { checkBlank(proxy) } }
                     if !session.signInOptions.isEmpty { signInCard.id("signin").trackVisible("signin", in: visibleRows) { checkBlank(proxy) } }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -1584,7 +1584,7 @@ private struct RowMenu: View {
     }
 }
 
-/// Reads a reply aloud, whether or not spoken replies are on. Stays visible while its reply is being read, so it can be stopped.
+/// Reads a reply aloud, in or out of voice mode. Stays visible while its reply is being read, so it can be stopped.
 private struct SpeakButton: View {
     struct State {
         var speaking: Bool

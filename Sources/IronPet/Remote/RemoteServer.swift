@@ -936,7 +936,7 @@ final class RemoteServer {
     /// means a phone that sent `since` hears `resumed` after the replayed events, or `resync` when the Mac cannot replay.
     nonisolated static let socketCapabilities = ["chat.send", "events.resume"]
 
-    /// The frame when `text` is a `chat.send` frame: `{"kind":"chat.send","client_id","text","reply"?}`.
+    /// The frame when `text` is a `chat.send` frame: `{"kind":"chat.send","client_id","text","reply"?,"spoken"?}`.
     private nonisolated static func chatSendFrame(_ text: String) -> [String: Any]? {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], object["kind"] as? String == "chat.send" else { return nil }
         return object
@@ -948,6 +948,7 @@ final class RemoteServer {
         HopLog.mark("mac.recv")
         var body: [String: Any] = ["text": frame["text"] as? String ?? ""]
         if let reply = frame["reply"] { body["reply"] = reply }
+        if frame["spoken"] as? Bool == true { body["spoken"] = true }
         do {
             let ack = try await MainActor.run { RemoteChat(api: api, device: device, uploads: uploads) }.send(clientID: clientID, body, ledger: sends)
             var object: [String: Any] = ["kind": "chat.ack", "client_id": ack.clientID, "outcome": ack.outcome, "seq": ack.seq]

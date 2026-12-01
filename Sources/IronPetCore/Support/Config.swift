@@ -123,8 +123,10 @@ package struct Config: Codable, Equatable {
             enabled: Bool = false,
             baseUrl: String = "http://localhost:8000/v1",
             model: String = "mlx-community/parakeet-tdt-0.6b-v3",
-            holdToTalk: Bool = true
+            holdToTalk: Bool = true,
+            provider: VoiceProvider = .server
         ) {
+            self.provider = provider
             self.enabled = enabled
             self.baseUrl = baseUrl
             self.model = model
@@ -138,33 +140,20 @@ package struct Config: Codable, Equatable {
         package var model = "mlx-community/parakeet-tdt-0.6b-v3"
         /// On: hold the shortcut to record and release to transcribe. Off: press once to start and again to stop.
         package var holdToTalk = true
-    }
-
-    /// When the chat reads a reply's summary aloud. Config files from before this setting hold `speech.enabled` and
-    /// `voiceMode.enabled`; those keys are ignored and every such file gets `automatic`, which speaks only after a spoken message.
-    package enum SpeakReplies: String, Codable, CaseIterable, Equatable {
-        case automatic, always, never
-
-        /// Whether a reply is spoken, given whether the message it answers was said aloud.
-        package func speaks(afterSpokenMessage spoken: Bool) -> Bool {
-            switch self {
-            case .automatic: return spoken
-            case .always: return true
-            case .never: return false
-            }
-        }
+        /// `server` uses the base URL, model and key above. `onDevice` runs downloaded models on this Mac and ignores them.
+        /// Stays `server` for every existing config file, so a configured server keeps working unchanged.
+        package var provider = VoiceProvider.server
     }
 
     /// Spoken replies: Ghost reads chat replies aloud with a voice from an OpenAI-compatible speech server. Uses the
-    /// server in `voice` (base URL, Keychain key).
+    /// server in `voice` (base URL, Keychain key). Replies are read on their own only in voice mode; a reply's speaker
+    /// button reads it at any time. Config files from before voice mode owned this hold `speakReplies`; the key is ignored.
     package struct Speech: Codable, Equatable {
         package init(
-            speakReplies: SpeakReplies = .automatic,
             model: String = Speech.defaultModel,
             voice: String = Speech.defaultVoice,
             speed: Double = Speech.defaultSpeed
         ) {
-            self.speakReplies = speakReplies
             self.model = model
             self.voice = voice
             self.speed = speed
@@ -172,24 +161,18 @@ package struct Config: Codable, Equatable {
 
         package init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            // A value this version does not know, such as one from a newer build, falls back instead of voiding the file.
-            speakReplies = (try? c.decodeIfPresent(SpeakReplies.self, forKey: .speakReplies)) ?? .automatic
             model = try c.decodeIfPresent(String.self, forKey: .model) ?? Speech.defaultModel
             voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? Speech.defaultVoice
             speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? Speech.defaultSpeed
         }
 
-        /// When a reply's spoken summary is read aloud. Automatic speaks only the reply to a message the user said; text
-        /// reaches the voice server only then, or when the user presses a reply's speaker button.
-        package var speakReplies = SpeakReplies.automatic
         package var model = Speech.defaultModel
         /// One of the model's voices, such as Kokoro's `am_puck` or OpenAI's `nova`.
         package var voice = Speech.defaultVoice
         /// Playback speed sent with each request; 1 is the model's normal pace.
         package var speed = Speech.defaultSpeed
 
-        /// Whether a speech model is set, which is all the speaker button needs. `speakReplies` only governs reading
-        /// replies aloud automatically.
+        /// Whether a speech model is set. That is all reading a reply aloud needs, from the speaker button or in voice mode.
         package var canSpeak: Bool { !model.trimmingCharacters(in: .whitespaces).isEmpty }
 
         package static let defaultModel = "mlx-community/Kokoro-82M-bf16"
@@ -695,6 +678,8 @@ package struct Config: Codable, Equatable {
         /// The program to run for an agent, by `AgentCatalog` id (`"claude": "/opt/bin/my-claude"`): a command name on the
         /// login-shell PATH or an absolute path. A missing or empty entry means the agent's own command.
         package var agentPrograms: [String: String] = [:]
+        /// The model provider the built-in agent uses: `anthropic`, `openai` or `openrouter`. Its API key is in the Keychain.
+        package var builtinProvider = BuiltinAgentProvider.defaultProvider.rawValue
         /// File name of the imported image in `~/.ironpet/backgrounds`.
         package var customImage: String?
         /// A paste over this many characters becomes a `pasted-text.txt` attachment.
@@ -897,6 +882,7 @@ package struct Config: Codable, Equatable {
             c.chat.customImage = name.isEmpty || name.hasPrefix(".") ? nil : name
         }
         if c.chat.background == ChatBackground.customID, c.chat.customImage == nil { c.chat.background = ChatBackground.defaultID }
+        c.chat.builtinProvider = BuiltinAgentProvider.resolve(c.chat.builtinProvider).rawValue
         c.chat.agentPrograms = c.chat.agentPrograms.compactMapValues { value in
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed

@@ -119,10 +119,12 @@ final class DictationTests: XCTestCase {
 
     func testClipboardIsLeftAloneWhenSomethingElseWroteToItDuringThePaste() async {
         let outcome = await DictationDelivery(focus: FakeFocus(focus: .field(FakeField(accepts: false))), board: board,
-                                              sendPaste: { true }, settle: {
+                                              sendPaste: {
+            _ = self.board.string(forType: .string)
             self.board.clearContents()
             self.board.setString("user copied this", forType: .string)
-        }).deliver("dictated")
+            return true
+        }, settle: {}).deliver("dictated")
         XCTAssertEqual(outcome, .pasted)
         XCTAssertEqual(board.string(forType: .string), "user copied this")
     }
@@ -131,6 +133,70 @@ final class DictationTests: XCTestCase {
         let outcome = await delivery(.field(FakeField(accepts: false)), paste: { false }).deliver("dictated")
         XCTAssertEqual(outcome, .copied(.pasteBlocked))
         XCTAssertEqual(board.string(forType: .string), "dictated")
+    }
+
+    // MARK: Paste without an Accessibility field
+
+    private let custom = NSPasteboard.PasteboardType("dev.ironpet.test")
+
+    /// A paste keystroke that the focused app answers by reading the clipboard, as a terminal does.
+    private func readingPaste(into received: @escaping (String?) -> Void = { _ in }) -> () -> Bool {
+        { received(self.board.string(forType: .string)); return true }
+    }
+
+    func testAppWithoutAnAccessibilityFieldGetsThePasteAndTheClipboardComesBack() async {
+        let item = NSPasteboardItem()
+        item.setString("before", forType: .string)
+        item.setData(Data([1, 2, 3]), forType: custom)
+        board.clearContents()
+        board.writeObjects([item])
+        var received: String?
+        let outcome = await delivery(.none, paste: readingPaste { received = $0 }).deliver("hello world")
+        XCTAssertEqual(outcome, .pasted)
+        XCTAssertEqual(received, "hello world")
+        XCTAssertNil(DictationController.notice(for: outcome))
+        XCTAssertEqual(board.string(forType: .string), "before")
+        XCTAssertEqual(board.data(forType: custom), Data([1, 2, 3]))
+    }
+
+    func testUnreadPasteLeavesTheTranscriptOnTheClipboard() async {
+        let outcome = await delivery(.none).deliver("hello world")
+        XCTAssertEqual(outcome, .copied(.noField))
+        XCTAssertEqual(board.string(forType: .string), "hello world")
+        XCTAssertNotNil(DictationController.notice(for: outcome))
+    }
+
+    func testUnreadPasteIntoAFieldThatRefusedAccessibilityLeavesTheText() async {
+        let outcome = await delivery(.field(FakeField(accepts: false))).deliver("hello world")
+        XCTAssertEqual(outcome, .copied(.pasteBlocked))
+        XCTAssertEqual(board.string(forType: .string), "hello world")
+    }
+
+    func testClipboardKeepsEveryItemAndTypeAfterAPaste() async {
+        let first = NSPasteboardItem()
+        first.setString("one", forType: .string)
+        first.setData(Data([9]), forType: custom)
+        let second = NSPasteboardItem()
+        second.setString("two", forType: .string)
+        board.clearContents()
+        board.writeObjects([first, second])
+        _ = await delivery(.none, paste: readingPaste()).deliver("dictated")
+        let items = board.pasteboardItems ?? []
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items.first?.string(forType: .string), "one")
+        XCTAssertEqual(items.first?.data(forType: custom), Data([9]))
+        XCTAssertEqual(items.last?.string(forType: .string), "two")
+    }
+
+    func testTwoDictationsInARowEachLandOnceAndTheClipboardEndsAsItWas() async {
+        var received: [String] = []
+        let delivery = delivery(.none, paste: readingPaste { received.append($0 ?? "") })
+        async let first = delivery.deliver("one")
+        async let second = delivery.deliver("two")
+        let outcomes = await [first, second]
+        XCTAssertEqual(outcomes, [.pasted, .pasted])
+        XCTAssertEqual(received, ["one", "two"])
+        XCTAssertEqual(board.string(forType: .string), "before")
     }
 
     // MARK: S4
@@ -145,6 +211,7 @@ final class DictationTests: XCTestCase {
     }
 
     func testNoFocusedFieldCopiesWithANotice() async {
+        // The paste is sent but nothing reads the clipboard, so the text stays there.
         let outcome = await delivery(.none).deliver("loose words")
         XCTAssertEqual(outcome, .copied(.noField))
         XCTAssertEqual(board.string(forType: .string), "loose words")

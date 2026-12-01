@@ -16,6 +16,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Every client connected to the core: this app as the local client, and each paired phone with its event socket open.
     private let clients = ClientRegistry()
     private lazy var voiceKey = VoiceKey(store: platform.secrets)
+    /// The Composio sign-in. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
+    lazy var composio = ComposioAPI(
+        store: ComposioCredentialStore(store: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets),
+        transport: { request in
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        })
     /// The bot token's store. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
     private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets)
     let store = SessionStore()
@@ -111,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return suggester
     }()
     private var roomTimer: Timer?
-    /// Watches for calls while spoken replies are on, so a reply is not read aloud over one.
+    /// Watches for calls while voice notes are on, so a reply is not read aloud over one.
     private lazy var micIgnore = MicIgnoreModel(
         entries: { ConfigStore.shared.config.meetings.ignoredMicApps },
         save: { list in ConfigStore.shared.update { $0.meetings.ignoredMicApps = list } })
@@ -194,6 +201,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         announcer.bubbles.events = events
         meeting.events = events
         wirePlatform()
+        // Creating the models object registers the on-device engine when both models are on disk. Without this, voice
+        // would report "not set up" after a restart until Settings, Voice was opened.
+        _ = OnDeviceVoiceModels.shared
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }
         announcer.openChat = { [weak self] in self?.showChat() }
@@ -209,6 +219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier.start()
         // Resolving the login-shell PATH runs the user's shell, so do it before the first chat needs it.
         LoginShell.prepare(spawner: platform.processes)
+        BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets)
+        BuiltinAgentSetup.shared.spawner = platform.processes
+        // Keeps the downloaded built-in agent current: one release check a day, before any chat has started it.
+        Task { await BuiltinAgentSetup.shared.updateIfDue() }
         store.onAttention = { [weak self] session in
             if let event = ActivityEvent.session(session) { self?.activity?.record(event) }
             // A job waits for input only on an approval, which has its own bubble.
@@ -420,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         api.voice.transcoder = platform.audio
         // The settings model needs the API (through the Telegram bridge), so it is wired here and not in `wirePlatform`.
         settingsModel.platform = platform
+        settingsModel.composio = composio
         pet.chatModel = chatModel
         pet.meetingsAPI = api.meetings
         pet.events = events
@@ -569,7 +584,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.openJob(id)
             }
         }
-        chat.speakRepliesSetting = { ConfigStore.shared.config.speech.speakReplies }
         chat.jobFollowUp = { [weak service] thread, text in
             guard let service, let job = service.job(thread: thread), job.state.isActive else { return false }
             return (try? service.followUp(job.id, message: text)) != nil
@@ -923,7 +937,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var env: [JSON] = []
         if Paths.isIsolated { env.append(["name": "IRONPET_ROOT", "value": Paths.root.path]) }
         let entry: JSON = ["name": "ironpet", "command": executable, "args": ["mcp"], "env": env]
-        ACPBackend.defaultMCPServers = { [entry] }
+        // Composio's server follows ironpet's, so every chat agent, job and automation session gets the same tools. `ACPBackend` is
+        // main-actor, and so is every caller of this closure.
+        ACPBackend.defaultMCPServers = { [entry] + MainActor.assumeIsolated { self.composio.mcpServers } }
+        ACPBackend.prepareMCPServers = { [composio] in await composio.renewIfNeeded() }
+        composio.scheduleRenewal()
     }
 
     /// Applies settings that need more than being read at the point of use.
@@ -941,7 +959,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled { registerHotKeys() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }
-        if old.speech.speakReplies != .never, new.speech.speakReplies == .never { chat.speech.stop() }
         if !new.meetings.enabled { meeting.dismiss() }
         startCallMonitor()
         syncRoomSuggestions()
@@ -1590,11 +1607,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Call detection
 
-    /// The first poll answers empty, so polling starts when spoken replies are turned on rather than when a reply ends.
+    /// The first poll answers empty, so polling starts when voice notes are turned on rather than when a reply ends.
     /// While the meeting call monitor runs, it answers instead and this watch stays off.
     private func syncSpeechQuiet() {
-        // Automatic speaks only after a spoken message, which needs voice notes. Without them, polling would run for everyone by default.
-        let speaks = config.config.speech.speakReplies == .always || (config.config.speech.speakReplies == .automatic && config.config.voice.enabled)
+        // Replies are read on their own only after a spoken message, which needs voice notes. Without them, polling would run for everyone by default.
+        let speaks = config.config.voice.enabled
         if speaks, callMonitor?.isRunning != true { _ = speechMic.calls() } else { speechMic.stop() }
     }
 

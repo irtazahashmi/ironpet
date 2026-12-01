@@ -28,8 +28,6 @@ final class ActiveAgentRoutingTests: XCTestCase {
         bunny = ChatHarness(session: ChatSession(restore: false, speech: speech, agentID: bunnyID))
         for (harness, id) in [(one!, AgentOwner.defaultID), (bunny!, bunnyID)] {
             harness.session.workspace = FileManager.default.temporaryDirectory
-            // Always, so the typed transcripts here are read; the routing is what these tests are about.
-            harness.session.speakRepliesSetting = { .always }
             harness.model.sendAfterDictation = true
             harness.session.turnRunner = { [unowned self] turn, onEvent in
                 turns[id, default: []].append(turn)
@@ -89,8 +87,8 @@ final class ActiveAgentRoutingTests: XCTestCase {
 
     func testOnlyTheActiveAgentsReplyIsSpokenAndSelectingAnotherMovesIt() async throws {
         try hub.select(active: bunnyID)
-        one.model.receiveTranscript("status?")
-        bunny.model.receiveTranscript("status?")
+        await one.model.sendSpokenNow("status?")
+        await bunny.model.sendSpokenNow("status?")
         await finish(AgentOwner.defaultID, "Agent one is done.")
         await finish(bunnyID, "Bunny is done.")
         XCTAssertEqual(speech.spoken.map(\.text), ["Bunny is done."], "agent 1's reply shows as text and is not spoken")
@@ -98,8 +96,8 @@ final class ActiveAgentRoutingTests: XCTestCase {
 
         try hub.select(active: AgentOwner.defaultID)
         deliver = [:]
-        one.model.receiveTranscript("again?")
-        bunny.model.receiveTranscript("again?")
+        await one.model.sendSpokenNow("again?")
+        await bunny.model.sendSpokenNow("again?")
         await finish(AgentOwner.defaultID, "One again.")
         await finish(bunnyID, "Bunny again.")
         XCTAssertEqual(speech.spoken.map(\.text), ["Bunny is done.", "One again."])
@@ -108,7 +106,7 @@ final class ActiveAgentRoutingTests: XCTestCase {
     func testWithOnlyAgentOneItsReplyIsSpokenAsOnMain() async {
         let solo = AgentChats(defaultChat: one.api, registry: nil)
         one.session.speaksReplies = { solo.speaksReplies(AgentOwner.defaultID) }
-        one.model.receiveTranscript("status?")
+        await one.model.sendSpokenNow("status?")
         await finish(AgentOwner.defaultID, "All good.")
         XCTAssertEqual(speech.spoken.map(\.text), ["All good."])
     }

@@ -14,7 +14,7 @@ Website, docs and downloads: [ironpet.ai](https://ironpet.ai).
 
 - **Watches your agents.** Cursor, Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi report to Ghost through hooks. He shows the most urgent state with a count badge, sums up what each agent did, and a click jumps to its terminal tab or editor. [Agents](https://ironpet.ai/docs/agents/)
 - **Chat.** <kbd>⌥⌘G</kbd> or a click on Ghost opens a chat with any coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), in your current project. Edits and commands wait for **Allow / Deny**. [Chat](https://ironpet.ai/docs/chat/)
-- **Voice.** Dictate into the chat or any app, hear replies read aloud, or press <kbd>⌃⇧V</kbd> and talk to the chat, all with a transcription server you choose. [Voice](https://ironpet.ai/docs/voice/)
+- **Voice.** Dictate into the chat or any app, hear replies read aloud, or press <kbd>⌃⇧V</kbd> and talk to the chat, all on models that run on your Mac or on a transcription server you choose. [Voice](https://ironpet.ai/docs/voice/)
 - **Screen help.** Ask about the front window or a region you drag, and, if you turn it on, let agents search what was on your screen or operate other apps. [Screen help](https://ironpet.ai/docs/screen/), [Desktop control](https://ironpet.ai/docs/desktop/)
 - **Remembers.** Ghost learns about you, your projects and the people you work with, as pages you can read and edit, and every new chat starts with them. [Memory](https://ironpet.ai/docs/memory/)
 - **Automations.** Break reminders, scheduled jobs, PR, CI and Sentry alerts, watchers and background jobs, which your agent can create for you. [Automations](https://ironpet.ai/docs/automations/), [Alerts](https://ironpet.ai/docs/alerts/)

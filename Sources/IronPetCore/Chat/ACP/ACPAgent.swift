@@ -2,12 +2,13 @@ import Foundation
 
 /// One agent from the ACP registry that ironpet can start.
 package struct ACPAgent: Identifiable, Hashable {
-    package init(id: String, name: String, command: String, args: [String], helper: Helper?) {
+    package init(id: String, name: String, command: String, args: [String], helper: Helper?, builtin: Bool = false) {
         self.id = id
         self.name = name
         self.command = command
         self.args = args
         self.helper = helper
+        self.builtin = builtin
     }
 
     /// Claude Code, Codex and Pi have no ACP mode of their own. A bundled adapter speaks ACP and drives the user's CLI,
@@ -28,6 +29,8 @@ package struct ACPAgent: Identifiable, Hashable {
     package let command: String
     package let args: [String]
     package let helper: Helper?
+    /// The agent ironpet downloads and runs itself (`BuiltinAgent`). It has its own program and settings, so `agentPrograms` does not apply.
+    package let builtin: Bool
 
     package var viaHelper: Bool { helper != nil }
 
@@ -40,17 +43,20 @@ package struct ACPAgent: Identifiable, Hashable {
     /// The program this agent runs: the Settings value when set, else `command`. Read from the config file on every call, so a
     /// change applies to the next session without a restart.
     package func program(programs: [String: String] = Config.load().config.chat.agentPrograms) -> String {
-        Self.configuredProgram(for: id, programs: programs) ?? command
+        if builtin { return BuiltinAgent.executable.path }
+        return Self.configuredProgram(for: id, programs: programs) ?? command
     }
 
     /// The executable for `program`, or nil. A configured value that is not executable gives nil; it never falls back to `command`.
     package func executable(programs: [String: String] = Config.load().config.chat.agentPrograms, path: String = LoginShell.path) -> URL? {
-        LoginShell.find(program(programs: programs), path: path)
+        if builtin { return BuiltinAgent.isInstalled ? BuiltinAgent.executable : nil }
+        return LoginShell.find(program(programs: programs), path: path)
     }
 }
 
 package enum AgentCatalog {
-    package static let all: [ACPAgent] = snapshot
+    /// The registry snapshot, then the built-in agent last, so a Mac with another agent installed prefers that one by default.
+    package static let all: [ACPAgent] = snapshot + [BuiltinAgent.agent]
 
     package static func agent(id: String?) -> ACPAgent? {
         guard let id else { return nil }

@@ -12,10 +12,10 @@ public enum VoiceClientMessage: Equatable, Sendable {
     case cancel(id: String)
     /// Stops the reply audio that is being made or queued.
     case ttsStop
-    /// Reads one reply of the open chat aloud, whether or not spoken replies are on. `item` is the chat message id, and the Mac
+    /// Reads one reply of the open chat aloud, in or out of voice mode. `item` is the chat message id, and the Mac
     /// answers with `tts.chunk` and `tts.end` whose `reply` is that same id. An older Mac ignores it.
     case ttsSpeak(item: String)
-    /// Turns spoken replies on or off for this socket. They are off until the phone turns them on.
+    /// Says whether the phone is in voice mode. Only then does the Mac read the reply to a message the phone sends. The phone sends it before each recording.
     case ttsEnable(Bool)
 
     public var json: String {

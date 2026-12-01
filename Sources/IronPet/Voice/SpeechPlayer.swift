@@ -19,7 +19,7 @@ final class SpeechPlayer: ObservableObject {
     /// A failed request, shown in the chat. Not called for a stop.
     var onFailure: ((String) -> Void)?
 
-    var isEnabled: () -> Bool = { ConfigStore.shared.config.speech.speakReplies != .never }
+    var isEnabled: () -> Bool = { ConfigStore.shared.config.speech.canSpeak }
     /// The voice server's key. `AppDelegate` sets the Mac one.
     var voiceKey = VoiceKey.unsupported
     lazy var synthesize: (String) async throws -> Data = { [weak self] in try await SpeechPlayer.synthesizer(voiceKey: self?.voiceKey ?? .unsupported).speak($0) }
@@ -42,7 +42,7 @@ final class SpeechPlayer: ObservableObject {
     var isSpeaking: Bool { speakingID != nil }
 
     /// Reads a reply's prose. Does nothing when the reply has no prose. Callers that read on their own check
-    /// `isEnabled`; a press on the speaker button reads even with spoken replies off.
+    /// `isEnabled`; a press on the speaker button reads without the check.
     func speak(_ markdown: String, id: UUID) {
         stop()
         let chunks = SpeechProducer(synthesize: synthesize).chunks(of: markdown)

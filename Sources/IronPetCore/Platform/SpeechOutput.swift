@@ -57,6 +57,7 @@ extension Synthesizer {
     package static func saved(voiceKey: VoiceKey, model: String? = nil, voice: String? = nil) -> Synthesizer {
         let config = ConfigStore.shared.config
         return Synthesizer(baseURL: config.voice.baseUrl, model: model ?? config.speech.model,
-                           voice: voice ?? config.speech.voice, speed: config.speech.speed, apiKey: voiceKey.load())
+                           voice: voice ?? config.speech.voice, speed: config.speech.speed, apiKey: voiceKey.load(),
+                           onDevice: config.voice.provider == .onDevice ? OnDeviceSpeech.shared : nil)
     }
 }

@@ -5,7 +5,7 @@ section: Features
 order: 13
 ---
 
-Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the transcription server from **Settings → Voice** (`voice.baseUrl`, `voice.model` and the key in the Keychain), so ironpet still ships no speech model; see [Voice notes](/docs/voice/#voice-notes).
+Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes).
 
 Turn them on under **Settings → Meetings**. The switch turns on only after the voice server passes the same test as **Test connection**.
 
@@ -80,7 +80,7 @@ After the summary of a room recording or an imported file, the summary agent als
 
 - The meeting's date is the file's creation date, or the time of the import when the file has none.
 - A file over 4 hours or 1 GB, or in another format, is refused with a message that names the limit. No meeting is created.
-- The audio goes to the transcription server from Settings → Voice, so tell the people on the recording. Video files are not imported.
+- With a transcription server chosen, the audio goes to it. With **This Mac**, it stays on the Mac. Either way, tell the people on the recording. Video files are not imported.
 - When the audio was saved but the transcript or summary failed, the meeting stays in the list. **Regenerate** tries again.
 - One import or regeneration runs at a time. Several dropped files are imported one after another.
 - From the iPhone, **Upload** in the Meetings screen or the share sheet sends a file to this Mac, which imports it the same way and refuses it with the same messages. See [the iPhone page](/docs/iphone/#what-the-phone-shows).

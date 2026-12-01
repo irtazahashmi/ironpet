@@ -91,6 +91,7 @@ enum PreviewRenderer {
             AgentMode(id: "default", name: "Default"), AgentMode(id: "acceptEdits", name: "Accept Edits"), AgentMode(id: "plan", name: "Plan Mode"),
             AgentMode(id: "auto", name: "Auto"), AgentMode(id: "bypassPermissions", name: "Bypass Permissions")])
         render(ChatView(session: Self.chatModel(settings), settingsOnly: true).panel(), to: dir, "chat-settings")
+        renderBuiltinAgent(to: dir)
 
         let sessions = SessionStore()
         sessions.loadPreview(sampleSessions)
@@ -303,10 +304,9 @@ enum PreviewRenderer {
         PromptStore.defaultText = shippedDefault
         PromptStore.directory = savedFolder
         try? FileManager.default.removeItem(at: promptFolder)
-        // Settings → Voice with Speak replies on Automatic, and a reply being read aloud with its Stop button showing.
+        // Settings → Voice with voice notes on: the speech section has no Speak replies picker.
         var speechOn = patterned
         speechOn.voice.enabled = true
-        speechOn.speech.speakReplies = .automatic
         ConfigStore.shared.usePreview(speechOn)
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(VoiceSettings(model: settingsModel).frame(width: 560, height: 1500).panel(), to: dir, "settings-voice" + suffix, scheme: scheme)
@@ -438,6 +438,27 @@ enum PreviewRenderer {
         return board
     }
 
+    /// The built-in agent's download card: the size before it starts, the progress, a checksum failure and no network.
+    private static func renderBuiltinAgent(to dir: URL) {
+        let release = BuiltinAgentRelease(tag: "v1.7.0", assetName: "pi-darwin-arm64.tar.gz", assetURL: URL(string: "https://example.test/pi")!,
+                                          assetSize: 48_159_938, checksumsURL: URL(string: "https://example.test/sums")!)
+        let offer = BuiltinAgentSetup.Offer(release: release, needsRuntime: true, totalBytes: BuiltinAgent.downloadSize(of: release, needsRuntime: true))
+        let session = ChatSession(restore: false)
+        session.loadPreview(.done)
+        let model = Self.chatModel(session)
+        let states: [(String, BuiltinAgentSetup.State, BuiltinAgentSetup.Offer?)] = [
+            ("offer", .notInstalled, offer),
+            ("progress", .installing(.init(phase: "Downloading the built-in agent", fraction: 0.42, detail: "38 MB of 88 MB")), offer),
+            ("checksum", .failed(BuiltinAgentError.checksumMismatch.localizedDescription), offer),
+            ("offline", .failed(BuiltinAgentError.offline("The Internet connection appears to be offline.").localizedDescription), offer),
+        ]
+        for (name, state, offer) in states {
+            let setup = BuiltinAgentSetup()
+            setup.loadPreview(state, offer: offer)
+            render(BuiltinAgentCard(session: model, setup: setup).padding(16).frame(width: 520).panel(), to: dir, "builtin-agent-\(name)")
+        }
+    }
+
     private static func render(_ view: some View, to dir: URL, _ name: String, scheme: ColorScheme = .dark) {
         guard let rep = snapshot(view, scheme: scheme) else { return }
         let file = dir.appendingPathComponent("\(name).png")
@@ -492,6 +513,22 @@ enum PreviewRenderer {
         }
         flow.next()
         let ready = OnboardingModel(flow: flow, store: store, openSettings: { _ in })
+        // The screen step with nothing chosen, and mid-walk with Accessibility granted and Screen Recording pending.
+        var screenFlow = OnboardingFlow(steps: OnboardingStep.implemented)
+        screenFlow.next()
+        var deps = ScreenStepModel.Dependencies()
+        deps.read = { Config.ScreenCapture() }
+        deps.write = { _ in }
+        deps.request = { _ in }
+        deps.open = { _ in }
+        let screenChoose = OnboardingModel(flow: screenFlow, store: store, screen: ScreenStepModel(dependencies: deps), openSettings: { _ in })
+        deps.isGranted = { $0 == .accessibility }
+        let walkModel = ScreenStepModel(dependencies: deps)
+        walkModel.choices.remember = true
+        walkModel.choices.readImages = true
+        walkModel.confirm()
+        walkModel.cancelPolling()
+        let screenWalk = OnboardingModel(flow: screenFlow, store: store, screen: walkModel, openSettings: { _ in })
         // About you: three answers in and the multiple-choice question up, then the summary after all five.
         var aboutFlow = OnboardingFlow(steps: OnboardingStep.allCases)
         for _ in 0..<5 { aboutFlow.next() }
@@ -509,6 +546,8 @@ enum PreviewRenderer {
         summary.draftOther = "Replying to people after meetings, and small promises I make in chat"
         summary.submitDraft()
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(OnboardingView(model: screenChoose), to: dir, "onboarding-screen-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: screenWalk), to: dir, "onboarding-screen-permission-\(suffix)", scheme: scheme)
             render(OnboardingView(model: welcome), to: dir, "onboarding-welcome-\(suffix)", scheme: scheme)
             render(OnboardingView(model: asking), to: dir, "onboarding-about-you-\(suffix)", scheme: scheme)
             render(OnboardingView(model: summary), to: dir, "onboarding-about-you-summary-\(suffix)", scheme: scheme)

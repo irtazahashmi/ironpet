@@ -100,7 +100,7 @@ package enum TelegramVoice {
     package static func configuredTranscribe(voiceKey: VoiceKey, transcoder: AudioTranscoder = UnsupportedAudioTranscoder()) -> @Sendable (Data, String) async throws -> String {
         { audio, name in
             let voice = await MainActor.run { ConfigStore.shared.config.voice }
-            let transcriber = Transcriber(baseURL: voice.baseUrl, model: voice.model, apiKey: voiceKey.load(), usageFeature: .voiceTranscription)
+            let transcriber = Transcriber.configured(voice, apiKey: voiceKey.load(), usageFeature: .voiceTranscription)
             return try await transcribe(audio, name: name, with: transcriber, transcoder: transcoder)
         }
     }
