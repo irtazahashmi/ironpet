@@ -18,13 +18,42 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
         return Self.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
     }
 
+    /// Characters per piece. The model takes 510 phonemes in one pass (`KokoroAneConstants.maxPhonemeLength`). Ordinary English makes
+    /// fewer than three phonemes per character, so a third of that is the usual fit. Digits can make more, which is safe: FluidAudio
+    /// splits a longer phoneme string itself. Pieces this size keep each pass short and a failure local to one piece.
+    nonisolated static let maxPieceCharacters = KokoroAneConstants.maxPhonemeLength / 3
+
+    /// Called when the speech model cannot run, so Settings shows it as failed with Retry.
+    private var onModelFailed: (@Sendable (String) -> Void)?
+
+    func setModelFailedHandler(_ handler: (@Sendable (String) -> Void)?) { onModelFailed = handler }
+
     func synthesize(_ text: String, voice: String, speed: Double) async throws -> Data {
-        let manager = try await loadedKokoro()
         do {
-            return try await manager.synthesize(text: text, voice: voice, speed: Float(speed))
+            let manager = try await loadedKokoro()
+            let result = try await OnDeviceSynthesis.speak(
+                text, limit: Self.maxPieceCharacters,
+                synthesize: { try await manager.synthesize(text: $0, voice: voice, speed: Float(speed)) },
+                healthCheck: { _ = try await manager.synthesize(text: "Hello there.", voice: voice, speed: Float(speed)) })
+            for failure in result.failures {
+                NSLog("ironpet: on-device speech skipped a piece of %d characters: %@", failure.length, failure.reason)
+            }
+            return result.audio
+        } catch let error as OnDeviceSpeechError {
+            if case .modelFailed = error { await modelFailed(error) }
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw OnDeviceSpeechError.failed(error.localizedDescription)
         }
+    }
+
+    /// Forgets the loaded model, so the next speech or a Retry loads it again, and tells the owner of the download state.
+    private func modelFailed(_ error: OnDeviceSpeechError) async {
+        if let kokoro { await kokoro.cleanup() }
+        kokoro = nil
+        onModelFailed?(error.errorDescription ?? "The speech model cannot run.")
     }
 
     /// Drops the loaded models so Remove can delete their files.
@@ -53,13 +82,15 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     private func loadedKokoro() async throws -> KokoroAneManager {
         if let kokoro { return kokoro }
         guard OnDeviceVoiceModels.speechFilesPresent() else { throw OnDeviceSpeechError.notSetUp }
+        guard OnDeviceVoiceModels.speechFilesIntact() else { throw OnDeviceSpeechError.modelFailed("The model files are incomplete.") }
         do {
             let manager = KokoroAneManager(defaultVoice: "af_heart")
             try await manager.initialize()
             kokoro = manager
             return manager
         } catch {
-            throw OnDeviceSpeechError.failed(error.localizedDescription)
+            // The files are on disk but the model does not load: truncated or damaged.
+            throw OnDeviceSpeechError.modelFailed(error.localizedDescription)
         }
     }
 
