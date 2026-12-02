@@ -56,6 +56,9 @@ package final class SpokenMessageRecorder: ObservableObject {
     private var endRequested = false
     /// The reply is done but still being read aloud: listening resumes when the reading ends.
     private var pendingResume = false
+    /// A message was sent and the chat has not yet said its turn is over. Listening goes on meanwhile, so what the user says next
+    /// reaches the chat while the turn runs and is queued there like typed text.
+    private var turnPending = false
     private var userSpeaking = false
     private let idleLevels = LevelBuffer()
 
@@ -140,13 +143,34 @@ package final class SpokenMessageRecorder: ObservableObject {
     /// The reply to the last message is done, written and read. Listens again, or ends the conversation when the turn failed.
     /// While the reply is read aloud it waits for `speechEnded()`, so the microphone does not hear the pet.
     package func turnEnded(failed: Bool) {
-        guard state == .waiting else { return }
-        if failed { return finish() }
-        if isSpeaking() { pendingResume = true } else { resume() }
+        turnPending = false
+        switch state {
+        case .waiting:
+            if failed { return finish() }
+            if isSpeaking() { pendingResume = true } else { resume() }
+        case .listening:
+            // Already listening for the next message, or hearing one: only a failure ends voice mode.
+            if failed { finish() }
+            else if let reason = quietReason() {
+                onFailure("Stopped listening: \(reason) started.")
+                finish()
+            }
+        case .idle, .transcribing:
+            break
+        }
     }
 
-    /// The pet stopped reading aloud.
+    /// The pet started or stopped reading aloud. Listening resumes once it is quiet. A microphone that is open while the pet
+    /// starts to read, with nothing heard yet, closes so the pet does not hear itself.
     package func speechEnded() {
+        if state == .listening, isSpeaking(), !userSpeaking, utterances.isEmpty {
+            mic?.stop()
+            mic = nil
+            endPause?.cancel()
+            pendingResume = true
+            state = .waiting
+            return
+        }
         guard state == .waiting, pendingResume, !isSpeaking() else { return }
         resume()
     }
@@ -193,6 +217,7 @@ package final class SpokenMessageRecorder: ObservableObject {
         utterances = []
         sendOnUtterance = false
         pendingResume = false
+        turnPending = false
         state = .idle
         onEnded()
     }
@@ -252,7 +277,10 @@ package final class SpokenMessageRecorder: ObservableObject {
             }
             heard = text
             state = .waiting
+            turnPending = true
             onMessage(text)
+            // The turn may run for a while. Listening goes on unless the pet is reading, so the next sentence is queued.
+            if state == .waiting, turnPending, !isSpeaking() { resume() }
         }
     }
 

@@ -253,6 +253,58 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertEqual(spoken, ["Second answer."])
     }
 
+    // MARK: Speech while a turn runs is queued like typed text
+
+    private func queuedTexts() -> [String] { session.queue.map(\.text) }
+
+    func testASpokenMessageDuringARunningTurnIsQueuedAndDoesNotCancelIt() async {
+        await type("first")
+        await say("and this")
+        XCTAssertEqual(queuedTexts(), ["and this"])
+        XCTAssertTrue(session.isRunning, "the running turn goes on")
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertTrue(session.queue.first?.spoken == true)
+    }
+
+    func testASpokenMessageTakesTheSameQueueAsATypedOne() async {
+        await type("first")
+        await type("typed")
+        await say("spoken")
+        XCTAssertEqual(queuedTexts(), ["typed", "spoken"], "one queue, in the order sent")
+        await answer(0, "One.")
+        await answer(1, "Two.")
+        XCTAssertEqual(turns.count, 3)
+        XCTAssertTrue(turns[2].prompt.contains("spoken"))
+    }
+
+    func testTwoSpokenMessagesInOneTurnAreDeliveredInTheOrderSpoken() async {
+        await type("first")
+        await say("one")
+        await say("two")
+        XCTAssertEqual(queuedTexts(), ["one", "two"])
+        await answer(0, "A.")
+        XCTAssertTrue(turns[1].prompt.contains("one"))
+        await answer(1, "B.")
+        XCTAssertTrue(turns[2].prompt.contains("two"))
+    }
+
+    func testSpeechThatInterruptsReadingAloudStopsItAndIsStillQueued() async {
+        session.player.synthesize = { _ in try await Task.sleep(nanoseconds: 10_000_000_000); return Data() }
+        await say("status?")
+        deliver[0](.assistant("Summary line.\n\nMore."))
+        await settle()
+        XCTAssertTrue(session.speech.isSpeaking)
+        await say("one more thing")
+        XCTAssertFalse(session.speech.isSpeaking, "reading stops")
+        XCTAssertEqual(queuedTexts(), ["one more thing"])
+    }
+
+    func testASpokenMessageWithNoRunningTurnIsSentAtOnce() async {
+        await say("hello")
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertTrue(session.queue.isEmpty)
+    }
+
     func testSpeakerButtonReadsAnyReplyInFull() async throws {
         await type("status?")
         await answer(0, "All green.\n\nEverything passed.")
