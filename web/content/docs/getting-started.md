@@ -109,7 +109,7 @@ macOS asks for these permissions as you use the features, not all at once:
 | Automation → iTerm2 | Jumping to the right iTerm tab, reading its folder |
 | Screen Recording | Screenshots, and telling Cursor windows apart when several are open |
 | Accessibility | Screen capture and desktop control (both off by default). Also used, when already allowed, to attach the frontmost app's text selection when you open chat |
-| Microphone | Voice notes, spoken messages and meeting transcripts (each off by default) |
+| Microphone | Voice notes, spoken messages, the wake word and meeting transcripts (each off by default) |
 | Input Monitoring | Only when you choose Fn as the dictation shortcut. ironpet listens for Fn and never blocks it |
 | Screen & System Audio Recording | The other party's audio in a meeting transcript (off by default) |
 
