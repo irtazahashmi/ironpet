@@ -19,11 +19,20 @@ struct ChatView: View {
     @State private var showSettings = false
     @State private var showFiles = false
     @State private var showPhotos = false
+    @State private var showCamera = false
+    @State private var showCameraDenied = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var focused = false
     @State private var find = ChatFindState()
     @State private var preview: FilePreviewTarget?
     @State private var record: RecordLink?
+
+    /// Opens the camera, asking for access the first time. When access is refused, the alert says how to allow it.
+    private func takePhoto() {
+        Task {
+            if await CameraAccess.current.canOpen() { showCamera = true } else { showCameraDenied = true }
+        }
+    }
 
     /// Changes when the query or the transcript does, so the matches are found again.
     private var findKey: String {
@@ -58,7 +67,7 @@ struct ChatView: View {
                             }
                             if let voice { VoiceNotice(voice: voice) }
                             BackgroundCapsuleRow(model: model)
-                            Composer(model: model, showFiles: $showFiles, showPhotos: $showPhotos, focused: $focused)
+                            Composer(model: model, showFiles: $showFiles, showPhotos: $showPhotos, takePhoto: takePhoto, focused: $focused)
                         }
                     }
             }
@@ -114,6 +123,19 @@ struct ChatView: View {
                     let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
                     model.attach(data: data, fileName: url.lastPathComponent, contentType: type)
                 }
+            }
+            .fullScreenCover(isPresented: $showCamera) {
+                CameraPicker(onCapture: { image in
+                    showCamera = false
+                    Task { await model.attachCapturedPhoto(image) }
+                }, onCancel: { showCamera = false })
+                .ignoresSafeArea()
+            }
+            .alert("Camera access is off", isPresented: $showCameraDenied) {
+                Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("To take a photo, open Settings, tap IronPet and turn on Camera.")
             }
             .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: ChatModel.maxPendingImages, matching: .images)
             .onChange(of: photos) { _, picked in
@@ -811,6 +833,7 @@ private struct Composer: View {
     @Environment(VoiceModel.self) private var voice: VoiceModel?
     @Binding var showFiles: Bool
     @Binding var showPhotos: Bool
+    let takePhoto: () -> Void
     @Binding var focused: Bool
 
     /// Gap between the send capsule and the field's top, bottom and trailing edges.
@@ -836,6 +859,10 @@ private struct Composer: View {
                     Button { showPhotos = true } label: { Label("Photo", systemImage: SharedSymbols.photo) }
                         .accessibilityIdentifier("attach-photo")
                     Button { showFiles = true } label: { Label("File", systemImage: SharedSymbols.file) }
+                    if CameraAccess.current.isAvailable() {
+                        Button(action: takePhoto) { Label("Take Photo", systemImage: SharedSymbols.camera) }
+                            .accessibilityIdentifier("attach-take-photo")
+                    }
                 } label: { Image(systemName: SharedSymbols.attach).glassCircle() }
                     .accessibilityLabel("Attach").accessibilityIdentifier("attach-button")
                 field
