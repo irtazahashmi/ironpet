@@ -133,24 +133,6 @@ export function StoryVignettes() {
     <div className="story-stack">
       {/* Scene 1: Before the call — Ghost opens Maya Chen's Memory page */}
       <article className="story-row">
-        <div className="story-copy">
-          <span className="story-step">10:50 AM · Before your call</span>
-          <h3>Walk into every call prepared.</h3>
-          <p className="story-lede">
-            Before a call, ask Ghost who you&apos;re meeting. It pulls together everything it learned about them and
-            their projects from past chats, meetings and screen reviews—so you walk in prepared without digging through
-            tabs.
-          </p>
-          <p className="story-note">
-            Every page is plain, editable, and stored locally on your Mac. Nothing is uploaded to an ironpet server.
-          </p>
-          <div className="feature-links">
-            <Link className="text-link" href="/docs/memory/">
-              How Memory works
-            </Link>
-          </div>
-        </div>
-
         <StoryPanel tone="warm" screenClass="pet-brief-screen">
           <div className="pet-chat">
             <div className="pet-msg" data-at="0">
@@ -197,32 +179,28 @@ export function StoryVignettes() {
             </ul>
           </article>
         </StoryPanel>
-      </article>
 
-      {/* Scene 2: After the call — Meeting summary -> Inbox items + reminder approval */}
-      <article className="story-row is-flipped">
         <div className="story-copy">
-          <span className="story-step">11:32 AM · Right after the call</span>
-          <h3>Never drop what you promised.</h3>
+          <span className="story-step">10:50 AM · Before your call</span>
+          <h3>Walk into every call prepared.</h3>
           <p className="story-lede">
-            Record a Zoom, Teams, Slack or in-the-room call on your Mac or iPhone. Ghost transcribes it with local
-            speaker recognition, writes <code>summary.md</code>, drops your own action items straight into Inbox, and
-            asks before scheduling reminders.
+            Before a call, ask Ghost who you&apos;re meeting. It pulls together everything it learned about them and
+            their projects from past chats, meetings and screen reviews—so you walk in prepared without digging through
+            tabs.
           </p>
           <p className="story-note">
-            Meeting recording and speaker recognition stay off until you turn them on, and nothing records or runs
-            without you.
+            Every page is plain, editable, and stored locally on your Mac. Nothing is uploaded to an ironpet server.
           </p>
           <div className="feature-links">
-            <Link className="text-link" href="/docs/meetings/">
-              Meetings
-            </Link>
-            <Link className="text-link" href="/docs/inbox/">
-              Inbox
+            <Link className="text-link" href="/docs/memory/">
+              How Memory works
             </Link>
           </div>
         </div>
+      </article>
 
+      {/* Scene 2: After the call — Meeting summary -> Inbox items + reminder approval */}
+      <article className="story-row">
         <StoryPanel tone="blush" screenClass="pet-reply-screen">
           <div className="pet-chat">
             <div className="pet-msg">
@@ -279,32 +257,32 @@ export function StoryVignettes() {
             </div>
           </div>
         </StoryPanel>
+
+        <div className="story-copy">
+          <span className="story-step">11:32 AM · Right after the call</span>
+          <h3>Never drop what you promised.</h3>
+          <p className="story-lede">
+            Record a Zoom, Teams, Slack or in-the-room call on your Mac or iPhone. Ghost transcribes it with local
+            speaker recognition, writes <code>summary.md</code>, drops your own action items straight into Inbox, and
+            asks before scheduling reminders.
+          </p>
+          <p className="story-note">
+            Meeting recording and speaker recognition stay off until you turn them on, and nothing records or runs
+            without you.
+          </p>
+          <div className="feature-links">
+            <Link className="text-link" href="/docs/meetings/">
+              Meetings
+            </Link>
+            <Link className="text-link" href="/docs/inbox/">
+              Inbox
+            </Link>
+          </div>
+        </div>
       </article>
 
       {/* Scene 3: While you focus — Local automation watcher + Ghost bubble */}
       <article className="story-row">
-        <div className="story-copy">
-          <span className="story-step">2:15 PM · While you focus</span>
-          <h3>Handles the checks and breaks you forget.</h3>
-          <p className="story-lede">
-            Describe a watcher, scheduled brief or break reminder once in plain English, and Ghost adds it to your local
-            automations. It checks URLs, commands, mail or GitHub quietly in the background and speaks up only when
-            something changes.
-          </p>
-          <p className="story-note">
-            Morning briefs and Welcome back run from data already on your Mac with zero extra AI calls. Break reminders
-            count only active keyboard time.
-          </p>
-          <div className="feature-links">
-            <Link className="text-link" href="/docs/automations/">
-              Automations
-            </Link>
-            <Link className="text-link" href="/docs/dashboards/">
-              Dashboards
-            </Link>
-          </div>
-        </div>
-
         <StoryPanel tone="ice" screenClass="pet-watch-screen">
           <div
             className="pet-mac-note"
@@ -354,6 +332,28 @@ export function StoryVignettes() {
             </div>
           </article>
         </StoryPanel>
+
+        <div className="story-copy">
+          <span className="story-step">2:15 PM · While you focus</span>
+          <h3>Handles the checks and breaks you forget.</h3>
+          <p className="story-lede">
+            Describe a watcher, scheduled brief or break reminder once in plain English, and Ghost adds it to your local
+            automations. It checks URLs, commands, mail or GitHub quietly in the background and speaks up only when
+            something changes.
+          </p>
+          <p className="story-note">
+            Morning briefs and Welcome back run from data already on your Mac with zero extra AI calls. Break reminders
+            count only active keyboard time.
+          </p>
+          <div className="feature-links">
+            <Link className="text-link" href="/docs/automations/">
+              Automations
+            </Link>
+            <Link className="text-link" href="/docs/dashboards/">
+              Dashboards
+            </Link>
+          </div>
+        </div>
       </article>
     </div>
   );

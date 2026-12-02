@@ -103,11 +103,7 @@ export default async function Home() {
         <div className="hero-glow" aria-hidden="true" />
         <div className="hero-copy hero-copy-wide">
           <div className="hero-title-row">
-            <h1>
-              Ironpet:
-              <br />
-              your personal superhero.
-            </h1>
+            <h1>Your personal superhero</h1>
             <div id="hero-pet-anchor" className="hero-pet-anchor" aria-hidden="true" />
           </div>
           <p className="lede">
@@ -175,19 +171,14 @@ export default async function Home() {
 
       {/* 4. Dedicated Memory section */}
       <section className="section memory-section" aria-labelledby="memory-title">
-        <div className="split-head">
-          <div>
-            <h2 id="memory-title" className="section-title">
-              Remembers what matters. Hides nothing.
-            </h2>
-            <p className="section-sub">
-              A great superhero knows your world. As you chat and finish meetings, ironpet builds clear pages for every
-              person, project and preference, all editable on your Mac.
-            </p>
-          </div>
-          <Link className="text-link" href="/docs/memory/">
-            Explore Memory
-          </Link>
+        <div className="section-intro">
+          <h2 id="memory-title" className="section-title">
+            Remembers what matters. Hides nothing.
+          </h2>
+          <p className="section-sub">
+            A great superhero knows your world. As you chat and finish meetings, ironpet builds clear pages for every
+            person, project and preference, all editable on your Mac.
+          </p>
         </div>
 
         <ol className="memory-grid">
@@ -199,6 +190,12 @@ export default async function Home() {
             </li>
           ))}
         </ol>
+
+        <div className="trust-links">
+          <Link className="text-link" href="/docs/memory/">
+            Explore Memory
+          </Link>
+        </div>
       </section>
 
       {/* 5. Everyday jobs showcase */}
