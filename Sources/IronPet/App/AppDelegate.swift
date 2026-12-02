@@ -310,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         startCallMonitor()
         syncRoomSuggestions()
+        syncWakeWord()
         let quiet = Presence(
             meetingActive: { [weak self] in self?.meeting.isRecording ?? false },
             detectedCalls: { [weak self] in self?.callMonitor.flatMap { $0.isRunning ? $0.detector.activeApps : nil } },
@@ -640,7 +641,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.pet.refreshMood()
             self?.chatModel?.spokenActive = controller?.recorder.isActive ?? false
         }
+        let wake = WakeWordController.shared
+        wake.attach(to: controller, quietReason: { [weak controller] in controller?.quietReason() })
+        wake.onBackToWaiting = { [weak self] in
+            let name = ConfigStore.shared.config.pet.name
+            self?.announcer.automation(AutomationNotice(id: "voice-wake-word", symbol: "ear.fill", tint: .info,
+                                                        title: "Waiting", body: "Say \"Hey \(name)\" to talk again.", expires: 5))
+        }
         return controller
+    }
+
+    /// Opens or closes the microphone that waits for "Hey <pet name>" to follow `voiceMode.wakeWord`.
+    private func syncWakeWord() {
+        _ = spokenMessages
+        WakeWordController.shared.apply(config.config)
     }
 
     /// What the `jobs_*`, `status_*`, `memory_*` and `projects_resolve` tools read.
@@ -975,6 +989,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startCallMonitor()
         syncRoomSuggestions()
         syncSpeechQuiet()
+        syncWakeWord()
         if new.pet.sprite != old.pet.sprite {
             pet.reloadAtlas()
             dockIcon.update(sprite: new.pet.sprite)
@@ -1160,6 +1175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        WakeWordController.shared.listener.setEnabled(false)
         spokenMessages.recorder.cancel()
         meeting.prepareForQuit()
         agentPets?.stop()

@@ -20,10 +20,17 @@ final class ConversationMic: ConversationListening {
     private var observer: NSObjectProtocol?
     private var levelTimer: Timer?
     private var running = false
+    /// Voice processing removes echo of the pet's own voice, which a conversation needs. Waiting for the wake phrase plays nothing, and
+    /// the processing would hold the Mac's audio route open all day, so that microphone runs without it.
+    private let voiceProcessing: Bool
+
+    init(voiceProcessing: Bool = true) {
+        self.voiceProcessing = voiceProcessing
+    }
 
     func start() throws {
         guard !running else { return }
-        try catchingObjCException {
+        if voiceProcessing { try catchingObjCException {
             let input = engine.inputNode
             try input.setVoiceProcessingEnabled(true)
             // Voice processing ducks other apps' audio by default, which would make music drop whenever the mic opens.
@@ -36,7 +43,7 @@ final class ConversationMic: ConversationListening {
             }
             engine.connect(playerNode, to: voiceMixer, format: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
             engine.connect(voiceMixer, to: engine.outputNode, format: engine.outputNode.outputFormat(forBus: 0))
-        }
+        } }
         try installTapAndStart()
         running = true
         levels.reset()
@@ -115,7 +122,7 @@ final class ConversationMic: ConversationListening {
         levelTimer = nil
         try? catchingObjCException { engine.inputNode.removeTap(onBus: 0) }
         try? catchingObjCException { engine.stop() }
-        try? catchingObjCException { try engine.inputNode.setVoiceProcessingEnabled(false) }
+        if voiceProcessing { try? catchingObjCException { try engine.inputNode.setVoiceProcessingEnabled(false) } }
         cutting.reset()
     }
 

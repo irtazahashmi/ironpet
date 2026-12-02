@@ -176,7 +176,8 @@
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
             "silenceSeconds" : 20,
-            "speakJobUpdates" : true
+            "speakJobUpdates" : true,
+            "wakeWord" : false
           },
           "welcomeBack" : {
             "enabled" : true
@@ -368,7 +369,8 @@
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
             "silenceSeconds" : 20,
-            "speakJobUpdates" : true
+            "speakJobUpdates" : true,
+            "wakeWord" : false
           },
           "welcomeBack" : {
             "enabled" : true
@@ -557,7 +559,8 @@
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
             "silenceSeconds" : 20,
-            "speakJobUpdates" : true
+            "speakJobUpdates" : true,
+            "wakeWord" : false
           },
           "welcomeBack" : {
             "enabled" : true

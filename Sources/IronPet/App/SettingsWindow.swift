@@ -668,12 +668,24 @@ private struct SpokenReplySettings: View {
 private struct SpokenMessageSettings: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var store = SettingsAPI.live
+    @ObservedObject private var wake = WakeWordController.shared.listener
 
     private var settings: Config.VoiceMode { store.config.voiceMode }
 
     var body: some View {
         Section {
             ShortcutRow(title: "Spoken message shortcut", path: \.voiceMode, model: model)
+            Toggle("Start by saying \"Hey \(store.config.pet.name)\"", isOn: Binding(get: { settings.wakeWord },
+                                                                                  set: { on in store.update { $0.voiceMode.wakeWord = on } }))
+                .disabled(!store.config.voice.enabled)
+            if settings.wakeWord, let line = wake.status.summary(petName: store.config.pet.name) {
+                HStack {
+                    Text(line).font(.caption).foregroundStyle(wake.status.isUnavailable ? .orange : .secondary)
+                    if wake.status.isUnavailable {
+                        Button("Try again") { WakeWordController.shared.listener.retry() }
+                    }
+                }
+            }
             Stepper(value: Binding(get: { settings.endPauseSeconds }, set: { value in store.update { $0.voiceMode.endPauseSeconds = value } }),
                     in: Config.VoiceMode.endPauseRange, step: 0.5) {
                 Text("Send the message after \(settings.endPauseSeconds, specifier: "%.1f") s of silence")
@@ -683,7 +695,7 @@ private struct SpokenMessageSettings: View {
         } header: {
             Text("Talk to the chat")
         } footer: {
-            Text("Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
+            Text("Hey \(store.config.pet.name) starts the same conversation without the shortcut. The microphone stays open while it waits, so the macOS microphone indicator is on. The phrase is found on this Mac with the on-device speech model, which needs to be downloaded under Speech models, and nothing is saved or sent anywhere before it. It ends after \(settings.silenceSeconds) s with nothing said, plays a short sound and listens for the phrase again. It pauses during calls, meeting recordings and a locked screen, and needs voice notes on. Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

@@ -306,6 +306,7 @@ final class ConfigTests: XCTestCase {
         try write(#"{"voiceMode":{"endPauseSeconds":99}}"#)
         XCTAssertEqual(Config.load(from: file).config.voiceMode.endPauseSeconds, Config.VoiceMode.endPauseRange.upperBound)
         XCTAssertTrue(defaults.voiceMode.speakJobUpdates)
+        XCTAssertFalse(defaults.voiceMode.wakeWord)
         try write(#"{"voiceMode":{"silenceSeconds":1}}"#)
         XCTAssertEqual(Config.load(from: file).config.voiceMode.silenceSeconds, Config.VoiceMode.silenceRange.lowerBound)
         try write(#"{"voiceMode":{"silenceSeconds":900,"speakJobUpdates":false}}"#)
