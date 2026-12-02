@@ -260,7 +260,12 @@ final class VoiceModel {
         let audio: AsyncStream<Data>
         do { audio = try await source.start() } catch {
             Self.logger.error("the microphone did not start: \(error.localizedDescription, privacy: .public)")
-            if case MicError.denied = error { startFailure = .microphoneDenied } else { startFailure = .microphoneUnavailable(error.localizedDescription) }
+            switch error {
+            case MicError.denied: startFailure = .microphoneDenied
+            case MicError.busy: startFailure = .microphoneBusy
+            case MicError.unavailable(let reason): startFailure = .microphoneUnavailable(reason)
+            default: startFailure = .microphoneUnavailable(error.localizedDescription)
+            }
             errorMessage = error.localizedDescription
             return
         }
