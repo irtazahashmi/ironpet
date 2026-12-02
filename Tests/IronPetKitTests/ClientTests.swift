@@ -69,6 +69,13 @@ final class ClientTests: XCTestCase {
         do { _ = try await paired().suggestions(); XCTFail("expected 401") } catch { XCTAssertEqual(error as? ClientError, .unauthorized) }
     }
 
+    func testProtocolClassesAnswerInsteadOfTheNetwork() async throws {
+        let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "https://answered.invalid")!), token: "t", protocolClasses: [CannedProtocol.self])
+        let items = try await client.suggestions()
+        XCTAssertEqual(items.map(\.id), ["canned"])
+        XCTAssertEqual(CannedProtocol.seen.last, "GET /v1/suggestions")
+    }
+
     func testDoneAndRemove() async throws {
         let client = paired()
         try await client.acceptSuggestion(id: "s-1")
@@ -133,4 +140,23 @@ final class ClientTests: XCTestCase {
         let percent = client.request("POST", APIPath.rejectSuggestion("50%-done"))
         XCTAssertTrue(percent.url!.absoluteString.hasSuffix("/v1/suggestions/50%25-done/reject"), percent.url!.absoluteString)
     }
+}
+
+/// Answers every request with one inbox item, and records what it was asked.
+private final class CannedProtocol: URLProtocol {
+    nonisolated(unsafe) static var seen: [String] = [] // Written by one request at a time in the one test that uses it.
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.seen.append("\(request.httpMethod ?? "GET") \(request.url?.path ?? "")")
+        let body = Data(#"{"suggestions":[{"id":"canned","title":"From the stub","created":"2026-01-01T00:00:00Z","origin":"meeting","notes":""}]}"#.utf8)
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
