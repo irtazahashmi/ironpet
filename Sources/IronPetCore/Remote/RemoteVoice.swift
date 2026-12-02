@@ -29,6 +29,18 @@ package struct VoiceStreamBuffer {
         return .stored
     }
 
+    /// Frame `seq` as samples, padded to 100 ms the way `assemble` pads a frame in the middle, or nil when it has not arrived.
+    package func padded(_ seq: UInt32) -> [Int16]? {
+        guard let pcm = frames[seq] else { return nil }
+        var samples = pcm.withUnsafeBytes { raw in
+            (0..<(raw.count / 2)).map { Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) }
+        }
+        if pcm.count < VoiceWire.frameBytes { samples.append(contentsOf: repeatElement(0, count: VoiceWire.frameSamples - samples.count)) }
+        return samples
+    }
+
+    package func has(_ seq: UInt32) -> Bool { frames[seq] != nil }
+
     /// The samples from frame 0 to the highest frame seen, and the `seq` of each frame that never arrived.
     package func assemble() -> (samples: [Int16], missing: [UInt32]) {
         guard let last = frames.keys.max() else { return ([], []) }
@@ -70,10 +82,24 @@ package final class RemoteVoice {
         case binary(Data)
     }
 
-    private struct Stream {
+    @MainActor private struct Stream {
         var id: String
         var mode: VoiceMode
         var buffer = VoiceStreamBuffer()
+        /// The pieces transcribed while the phone is still talking.
+        var clip: StreamedClip
+        var cutter = PieceCutter()
+        /// Frames from 0 up to here have gone to `cutter`. A frame goes in once the next one has arrived, so it is known not to be
+        /// the last one, which is the only frame that may be short.
+        var fed: UInt32 = 0
+
+        /// Gives `cutter` every frame that is next in order, and the clip every piece it cuts.
+        mutating func feedReady() {
+            while buffer.has(fed + 1), let frame = buffer.padded(fed) {
+                if let piece = cutter.feed(frame) { clip.add(piece) }
+                fed += 1
+            }
+        }
     }
 
     private let api: IronPetAPI
@@ -123,6 +149,7 @@ package final class RemoteVoice {
         unsubscribe = nil
         unsubscribeSummary?()
         unsubscribeSummary = nil
+        stream?.clip.cancel()
         stream = nil
         stopSpeech()
         for task in transcriptions.values { task.cancel() }
@@ -140,14 +167,18 @@ package final class RemoteVoice {
                 return fail(id, "Voice needs 16 kHz mono 16-bit PCM.")
             }
             // A new stream replaces one that never ended.
-            stream = Stream(id: id, mode: mode)
+            stream?.clip.cancel()
+            stream = Stream(id: id, mode: mode, clip: makeClip())
         case .end(let id):
             guard let finished = stream, id.isEmpty || id == finished.id else { return }
             hop("mac.voice.receive")
             stream = nil
             transcribe(finished)
         case .cancel(let id):
-            if let current = stream, id.isEmpty || id == current.id { stream = nil }
+            if let current = stream, id.isEmpty || id == current.id {
+                current.clip.cancel()
+                stream = nil
+            }
         case .ttsStop:
             stopSpeech()
         case .ttsSpeak(let item):
@@ -162,10 +193,12 @@ package final class RemoteVoice {
         guard let frame = VoiceWire.parseAudioFrame(binary), var current = stream else { return }
         switch current.buffer.add(seq: frame.seq, pcm: frame.pcm) {
         case .stored, .duplicate:
+            current.feedReady()
             stream = current
         case .malformed:
             log("voice stream \(current.id): dropped a malformed frame \(frame.seq)")
         case .tooLong:
+            current.clip.cancel()
             stream = nil
             fail(current.id, "A voice message can be five minutes long at most.")
         }
@@ -177,6 +210,13 @@ package final class RemoteVoice {
 
     // MARK: Speech to text
 
+    private func makeClip() -> StreamedClip {
+        StreamedClip { [weak self] wav in
+            guard let self else { throw CancellationError() }
+            return try await api.voice.transcribe(TranscribeRequest(audio: wav, fileName: "voice-note.wav"))
+        }
+    }
+
     private func transcribe(_ finished: Stream) {
         let (samples, missing) = finished.buffer.assemble()
         if !missing.isEmpty {
@@ -186,14 +226,18 @@ package final class RemoteVoice {
             send(.text(VoiceServerMessage.transcript(id: finished.id, text: "").json))
             return
         }
-        let wav = WAV.encode(samples)
+        // What the pieces have not taken yet is the last stretch: only that is left to transcribe now.
+        var cutter = finished.cutter
+        cutter.append(Array(samples.dropFirst(Int(finished.fed) * VoiceWire.frameSamples)))
+        if let tail = cutter.flush() { finished.clip.add(tail) }
+        let clip = finished.clip
         let key = UUID()
         transcriptions[key] = Task { [weak self] in
             guard let self else { return }
             defer { transcriptions[key] = nil }
             do {
                 hop("mac.voice.transcribe.start")
-                let text = try await api.voice.transcribe(TranscribeRequest(audio: wav, fileName: "voice-note.wav")).trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = try await clip.text().trimmingCharacters(in: .whitespacesAndNewlines)
                 hop("mac.voice.transcribe.done")
                 guard !Task.isCancelled else { return }
                 send(.text(VoiceServerMessage.transcript(id: finished.id, text: text).json))

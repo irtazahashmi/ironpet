@@ -72,6 +72,30 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(controller.voice.phase, .idle)
     }
 
+    // S6
+    func testDictationSendsPiecesWhileTalkingAndInsertsWithinASecondOfStopping() async throws {
+        SlowTranscriptionStub.reset()
+        let clip = try writeStreamingTestClip()
+        defer { try? FileManager.default.removeItem(at: clip) }
+        let field = FakeField()
+        let controller = DictationController(delivery: delivery(.field(field)))
+        controller.voice.isEnabled = { true }
+        controller.voice.correct = { $0 }
+        controller.voice.makeTranscriber = {
+            Transcriber(baseURL: "http://stub.test/v1", model: "m", apiKey: nil, session: SlowTranscriptionStub.session())
+        }
+        defer { controller.cancel() }
+        controller.shortcutPressed(.file(clip))
+        try await waitFor { controller.voice.phase == .recording }
+        try await Task.sleep(for: .seconds(8))
+        XCTAssertGreaterThanOrEqual(SlowTranscriptionStub.arrivalTimes.count, 1, "a piece went out before the key was pressed again")
+        let stopped = Date()
+        controller.shortcutPressed(.file(clip))
+        try await waitFor { !field.inserted.isEmpty }
+        XCTAssertLessThan(Date().timeIntervalSince(stopped), 1, "stop to inserted text")
+        XCTAssertEqual(field.inserted, ["part1 part2"])
+    }
+
     // MARK: S2
 
     func testCancelInsertsNothingAndSendsNoAudio() async throws {

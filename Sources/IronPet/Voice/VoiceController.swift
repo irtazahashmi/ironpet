@@ -49,6 +49,10 @@ final class VoiceController: ObservableObject {
     var isEnabled: () -> Bool = { ConfigStore.shared.config.voice.enabled }
 
     private var source: AudioSource?
+    /// The recording's pieces, transcribed while the user is still talking.
+    private var clip: StreamedClip?
+    private var cutting: PieceCutting?
+    private var recordingTranscriber: Transcriber?
     private var levelTimer: Timer?
     private var capTask: Task<Void, Never>?
     private var transcription: Task<Void, Never>?
@@ -104,11 +108,19 @@ final class VoiceController: ObservableObject {
             source.onFailure = { [weak self] message in
                 Task { @MainActor in self?.recordingFailed(message) }
             }
+            let cutting = PieceCutting()
+            source.onSamples = { cutting.feed($0) { [weak self] in DispatchQueue.main.async { self?.addPieces() } } }
+            self.cutting = cutting
             try source.start { levels.record($0) }
         } catch {
+            cutting = nil
             return onFailure?("Could not start recording: \(error.localizedDescription)", false) ?? ()
         }
         self.source = source
+        clip = StreamedClip { [weak self] wav in
+            guard let transcriber = await self?.clipTranscriber() else { throw CancellationError() }
+            return try await transcriber.transcribe(wav: wav)
+        }
         retryAudio = nil
         startedAt = Date()
         phase = .recording
@@ -133,12 +145,38 @@ final class VoiceController: ObservableObject {
         let duration = Date().timeIntervalSince(startedAt ?? Date())
         endRecording()
         let wav = source.finish()
+        addPieces()
+        if let tail = cutting?.flush() { clip?.add(tail) }
         guard duration >= Self.minDuration else {
+            dropClip()
             self.source = nil
             phase = .idle
             return
         }
-        transcribe(wav)
+        transcribe(wav, clip: clip)
+    }
+
+    /// Hands the clip the pieces the cutter has finished since the last call, so their requests start while the user talks.
+    private func addPieces() {
+        guard let clip, let cutting else { return }
+        let pieces = cutting.pieces
+        guard pieces.count > clip.pieceCount else { return }
+        for piece in pieces[clip.pieceCount...] { clip.add(piece) }
+    }
+
+    /// One transcriber for the whole recording, made when the first piece or the end of the recording needs it.
+    private func clipTranscriber() -> Transcriber {
+        if let recordingTranscriber { return recordingTranscriber }
+        let made = makeTranscriber()
+        recordingTranscriber = made
+        return made
+    }
+
+    private func dropClip() {
+        recordingTranscriber = nil
+        clip?.cancel()
+        clip = nil
+        cutting = nil
     }
 
     /// Discards the recording, or abandons a transcription in flight. Nothing is sent.
@@ -147,12 +185,14 @@ final class VoiceController: ObservableObject {
         switch phase {
         case .recording:
             endRecording()
+            dropClip()
             source?.cancel()
             source = nil
             phase = .idle
         case .transcribing:
             transcription?.cancel()
             transcription = nil
+            dropClip()
             retryAudio = nil
             phase = .idle
         case .idle:
@@ -164,6 +204,7 @@ final class VoiceController: ObservableObject {
     private func recordingFailed(_ message: String) {
         guard phase == .recording else { return }
         endRecording()
+        dropClip()
         source?.cancel()
         source = nil
         phase = .idle
@@ -186,14 +227,15 @@ final class VoiceController: ObservableObject {
         capTask = nil
     }
 
-    private func transcribe(_ wav: Data) {
+    private func transcribe(_ wav: Data, clip: StreamedClip? = nil) {
         source = nil
         retryAudio = wav
         phase = .transcribing
-        let transcriber = makeTranscriber()
+        let transcriber = clip == nil ? makeTranscriber() : clipTranscriber()
         transcription = Task { [weak self] in
             do {
-                let raw = try await transcriber.transcribe(wav: wav)
+                let raw: String
+                if let clip { raw = try await clip.text() } else { raw = try await transcriber.transcribe(wav: wav) }
                 let text = raw.isEmpty ? raw : await self?.correct(raw) ?? raw
                 self?.finished(text)
             } catch is CancellationError {
@@ -206,6 +248,7 @@ final class VoiceController: ObservableObject {
 
     private func finished(_ text: String) {
         guard phase == .transcribing else { return }
+        dropClip()
         phase = .idle
         retryAudio = nil
         if text.isEmpty {
@@ -217,6 +260,7 @@ final class VoiceController: ObservableObject {
 
     private func failed(_ error: Error) {
         guard phase == .transcribing else { return }
+        dropClip()
         phase = .idle
         onFailure?(error.localizedDescription, true)
     }
@@ -228,4 +272,27 @@ final class VoiceController: ObservableObject {
         default: return false
         }
     }
+}
+
+/// Cuts a recording into pieces on its own queue, as the microphone delivers samples.
+final class PieceCutting: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "ironpet.voice-pieces")
+    private var cutter = PieceCutter()
+    private var finished: [Data] = []
+
+    /// The pieces cut so far, in order.
+    var pieces: [Data] { queue.sync { finished } }
+
+    /// Adds samples. `onPiece` runs on the queue when one was cut.
+    func feed(_ samples: [Int16], onPiece: @escaping @Sendable () -> Void) {
+        queue.async {
+            if let piece = self.cutter.feed(samples) {
+                self.finished.append(piece)
+                onPiece()
+            }
+        }
+    }
+
+    /// The audio after the last piece, once every sample fed before this call has been cut.
+    func flush() -> Data? { queue.sync { cutter.flush() } }
 }

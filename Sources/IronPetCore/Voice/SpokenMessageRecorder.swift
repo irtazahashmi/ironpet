@@ -45,8 +45,11 @@ package final class SpokenMessageRecorder: ObservableObject {
     package private(set) var mic: ConversationListening?
     private var work: Task<Void, Never>?
     private var endPause: Task<Void, Never>?
-    /// The utterances of the message so far, in order.
-    private var utterances: [Data] = []
+    /// The utterances of the message so far, in order. Each one is transcribed as its pieces arrive, so the end pause
+    /// starts with most of the message already done.
+    private var utterances: [StreamedClip] = []
+    /// The utterance still being spoken: it is the last of `utterances`.
+    private var openClip: StreamedClip?
     /// A second press cut the utterance in progress: the message is sent as soon as it arrives.
     private var sendOnUtterance = false
     private var quietWatch: Task<Void, Never>?
@@ -131,7 +134,7 @@ package final class SpokenMessageRecorder: ObservableObject {
 
     private func beginListening() {
         userSpeaking = false
-        utterances = []
+        dropClips()
         sendOnUtterance = false
         pendingResume = false
         state = .listening
@@ -190,7 +193,7 @@ package final class SpokenMessageRecorder: ObservableObject {
         mic?.stop()
         mic = nil
         userSpeaking = false
-        utterances = []
+        dropClips()
         sendOnUtterance = false
         pendingResume = false
         state = .idle
@@ -203,12 +206,22 @@ package final class SpokenMessageRecorder: ObservableObject {
         case .speechStarted:
             userSpeaking = true
             endPause?.cancel()
+            _ = currentClip()
+        case .piece(let wav):
+            currentClip().add(wav)
         case .utterance(let wav):
             userSpeaking = false
-            utterances.append(wav)
+            // After a piece cut at the very end the rest can be empty: nothing to send to the server.
+            if wav != WAV.encode([]) { currentClip().add(wav) }
+            openClip = nil
             if sendOnUtterance { send() } else { armEndPause() }
         case .discarded:
             userSpeaking = false
+            if let clip = openClip {
+                clip.cancel()
+                utterances.removeAll { $0 === clip }
+                openClip = nil
+            }
             let sendNow = sendOnUtterance
             sendOnUtterance = false
             if !utterances.isEmpty { if sendNow { send() } else { armEndPause() } }
@@ -218,10 +231,29 @@ package final class SpokenMessageRecorder: ObservableObject {
         }
     }
 
+    /// The clip the next piece belongs to, started when the user starts talking.
+    private func currentClip() -> StreamedClip {
+        if let openClip { return openClip }
+        let clip = StreamedClip { [weak self] wav in
+            guard let self else { throw CancellationError() }
+            return try await self.transcribe(wav)
+        }
+        utterances.append(clip)
+        openClip = clip
+        return clip
+    }
+
+    private func dropClips() {
+        for clip in utterances { clip.cancel() }
+        utterances = []
+        openClip = nil
+    }
+
     private func send() {
         endPause?.cancel()
         let clips = utterances
         utterances = []
+        openClip = nil
         sendOnUtterance = false
         // The microphone closes now: the message is complete, and nothing more is heard while it is transcribed.
         mic?.stop()
@@ -232,13 +264,15 @@ package final class SpokenMessageRecorder: ObservableObject {
             guard let self else { return }
             var parts: [String] = []
             do {
-                for wav in clips {
-                    let part = try await transcribe(wav).trimmingCharacters(in: .whitespacesAndNewlines)
+                for clip in clips {
+                    let part = try await clip.text().trimmingCharacters(in: .whitespacesAndNewlines)
                     if !part.isEmpty { parts.append(part) }
                 }
             } catch is CancellationError {
+                clips.forEach { $0.cancel() }
                 return
             } catch {
+                clips.forEach { $0.cancel() }
                 guard current == generation else { return }
                 onFailure("Could not transcribe what you said: \(error.localizedDescription)")
                 return finish()

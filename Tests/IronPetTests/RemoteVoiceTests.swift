@@ -214,8 +214,79 @@ final class RemoteVoiceTests: XCTestCase {
         XCTAssertEqual(errors.count, 1, "one voice.error, not one per extra frame")
         guard case .error(let id, _)? = errors.first else { return XCTFail() }
         XCTAssertEqual(id, "v1")
-        XCTAssertFalse(called)
+        // Pieces were already sent while the frames came in, before the stream passed the cap. Their text is thrown away.
+        _ = called
         XCTAssertNil(transcript())
+    }
+
+    // MARK: Streaming
+
+    /// 15 s of speech with a pause after about 4.5 s and 9.3 s, as 100 ms frames.
+    private func fifteenSeconds() -> [Int16] {
+        func tone(_ seconds: Double) -> [Int16] { (0..<Int(seconds * 16_000)).map { Int16(8_000 * sin(Double($0) * 0.3)) } }
+        func quiet(_ seconds: Double) -> [Int16] { [Int16](repeating: 4, count: Int(seconds * 16_000)) }
+        return tone(4.5) + quiet(0.3) + tone(4.5) + quiet(0.3) + tone(5.4)
+    }
+
+    private func feed(_ audio: [Int16], seqs: [UInt32]? = nil) {
+        let frames = stride(from: 0, to: audio.count, by: VoiceWire.frameSamples).map { Array(audio[$0..<min($0 + VoiceWire.frameSamples, audio.count)]) }
+        for (index, frame) in frames.enumerated() {
+            voice.receive(binary: VoiceWire.audioFrame(seq: seqs?[index] ?? UInt32(index), pcm: pcm(frame[...])))
+        }
+    }
+
+    func testFifteenSecondsOfFramesAreTranscribedBeforeTheEndAndTheTranscriptFollowsQuickly() async throws {
+        let audio = fifteenSeconds()
+        var sizes: [Int] = []
+        api.voice.transcribeAudio = { wav, _, _ in
+            sizes.append(WAV.samples(of: wav).count)
+            let number = sizes.count
+            try await Task.sleep(for: .milliseconds(300))
+            return "part\(number)"
+        }
+        start()
+        feed(audio)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertGreaterThanOrEqual(sizes.count, 2, "pieces were sent while the phone was still talking")
+        let began = ContinuousClock.now
+        end()
+        await wait("the transcript") { transcript() != nil }
+        let took = ContinuousClock.now - began
+        XCTAssertLessThan(took, .seconds(1), "voice.end to voice.transcript took \(took)")
+        XCTAssertEqual(sizes.reduce(0, +), audio.count, "no sample is lost or sent twice")
+        XCTAssertEqual(transcript()?.text, (1...sizes.count).map { "part\($0)" }.joined(separator: " "))
+    }
+
+    func testFramesOutOfOrderGiveTheSameAudioAsInOrder() async throws {
+        let audio = fifteenSeconds()
+        var sizes: [Int] = []
+        api.voice.transcribeAudio = { wav, _, _ in sizes.append(WAV.samples(of: wav).count); return "x" }
+        start()
+        let count = (audio.count + VoiceWire.frameSamples - 1) / VoiceWire.frameSamples
+        var order = (0..<count).map { UInt32($0) }
+        order.swapAt(10, 11)
+        order.swapAt(60, 62)
+        feed(audio, seqs: order)
+        end()
+        await wait("the transcript") { transcript() != nil }
+        XCTAssertEqual(sizes.reduce(0, +), audio.count)
+    }
+
+    func testAServerThatRejectsPiecesGetsTheWholeClip() async throws {
+        struct Rejected: Error {}
+        let audio = fifteenSeconds()
+        var sizes: [Int] = []
+        api.voice.transcribeAudio = { wav, _, _ in
+            let count = WAV.samples(of: wav).count
+            sizes.append(count)
+            if count < audio.count { throw Rejected() }
+            return "whole"
+        }
+        start()
+        feed(audio)
+        end()
+        await wait("the transcript") { transcript() != nil }
+        XCTAssertEqual(transcript()?.text, "whole")
     }
 
     func testTheBufferTakesThreeThousandFramesAndRefusesTheNext() {

@@ -117,6 +117,9 @@ package struct UtteranceCutter {
 
     package enum Cut: Equatable {
         case started
+        /// The first part of an utterance that is still going, cut at a quiet moment so it can be transcribed now.
+        case piece(Data)
+        /// The end of the utterance: all of it, or what is left after the pieces already handed out.
         case finished(Data)
         case discarded
     }
@@ -126,43 +129,42 @@ package struct UtteranceCutter {
 
     package var activity = VoiceActivity()
     private var lead: [Int16] = []
-    private var utterance: [Int16] = []
+    private var utterance = PieceCutter()
 
     package var isSpeaking: Bool { activity.isSpeaking }
 
     package mutating func feed(_ samples: [Int16], level: Float) -> Cut? {
         let duration = Double(samples.count) / Double(WAV.sampleRate)
         let event = activity.feed(level: level, duration: duration)
-        if activity.isSpeaking || event != nil && event != .started {
-            utterance += samples
-        } else {
-            lead += samples
-            let keep = Int(Self.leadIn * Double(WAV.sampleRate))
-            if lead.count > keep { lead.removeFirst(lead.count - keep) }
-        }
         switch event {
         case .started:
-            utterance = lead + utterance
+            utterance.append(lead + samples)
             lead = []
             return .started
         case .ended:
-            defer { utterance = [] }
-            return .finished(WAV.encode(utterance))
+            utterance.append(samples)
+            return .finished(utterance.flush() ?? WAV.encode([]))
         case .discarded:
-            utterance = []
+            utterance.reset()
             return .discarded
         case nil:
-            return nil
+            guard activity.isSpeaking else {
+                lead += samples
+                let keep = Int(Self.leadIn * Double(WAV.sampleRate))
+                if lead.count > keep { lead.removeFirst(lead.count - keep) }
+                return nil
+            }
+            return utterance.feed(samples).map(Cut.piece)
         }
     }
 
-    /// Ends the utterance in progress now and returns it, or nil when nobody was speaking.
+    /// Ends the utterance in progress now and returns what is left of it, or nil when nobody was speaking.
     package mutating func flush() -> Data? {
-        guard activity.isSpeaking, !utterance.isEmpty else {
+        guard activity.isSpeaking else {
             reset()
             return nil
         }
-        let wav = WAV.encode(utterance)
+        let wav = utterance.flush()
         reset()
         return wav
     }
@@ -171,6 +173,6 @@ package struct UtteranceCutter {
     package mutating func reset() {
         activity.reset()
         lead = []
-        utterance = []
+        utterance.reset()
     }
 }

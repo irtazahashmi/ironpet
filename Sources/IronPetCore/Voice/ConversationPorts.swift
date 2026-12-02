@@ -4,7 +4,10 @@ import IronPetKit
 /// What the microphone reports while a spoken message is recorded.
 package enum ConversationMicEvent: Equatable {
     case speechStarted
-    /// One utterance as a 16 kHz mono WAV.
+    /// The first part of the utterance in progress, as a 16 kHz mono WAV, cut at a quiet moment while the user keeps talking.
+    /// The `utterance` that ends it carries the rest.
+    case piece(Data)
+    /// One utterance as a 16 kHz mono WAV, or what is left of it after the pieces.
     case utterance(Data)
     /// Something too short to be speech ended.
     case discarded
