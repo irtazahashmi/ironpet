@@ -139,6 +139,8 @@ public struct RemoteFilePreview: Equatable, Sendable {
 
     public var name: String { (path as NSString).lastPathComponent }
     public var isImage: Bool { contentType.hasPrefix("image/") }
+    public var isPDF: Bool { contentType.hasPrefix("application/pdf") }
+    public var isMarkdown: Bool { ["md", "markdown", "mdown"].contains((name as NSString).pathExtension.lowercased()) }
     /// The text of a text file. A body with a NUL byte is binary, and so is anything that is not UTF-8.
-    public var text: String? { isImage || data.contains(0) ? nil : String(data: data, encoding: .utf8) }
+    public var text: String? { isImage || isPDF || data.contains(0) ? nil : String(data: data, encoding: .utf8) }
 }

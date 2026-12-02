@@ -47,7 +47,7 @@ struct ChatView: View {
                 // The composer floats over the transcript, so the background shows through the glass.
                 Transcript(model: model, find: find, avatar: avatar, showsAgentNames: agents?.showsAgents ?? false)
                     .fullPageLoadError(model)
-                    .environment(\.openFilePath, { preview = FilePreviewTarget(path: $0) })
+                    .environment(\.openFilePath, { preview = FilePreviewTarget(path: $0, thread: model.snapshot?.threadID, agentId: model.agentId) })
                     .environment(\.openRecord, { record = RecordLink(id: $0) })
                     .glassBottomBar {
                         VStack(spacing: 6) {
