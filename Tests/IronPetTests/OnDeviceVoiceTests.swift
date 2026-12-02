@@ -55,6 +55,35 @@ final class OnDeviceVoiceModelsTests: XCTestCase {
 
     private struct Boom: LocalizedError { var errorDescription: String? { "network down" } }
 
+    func testSpeechFilesThatAreEmptyOrFarTooSmallAreNotIntact() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-kokoro-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("model.bin")
+        try Data().write(to: file)
+        XCTAssertFalse(OnDeviceVoiceModels.speechFilesIntact(in: [directory]), "an empty file")
+        try Data(count: 1_000).write(to: file)
+        XCTAssertFalse(OnDeviceVoiceModels.speechFilesIntact(in: [directory]), "far below the model size")
+        try Data(count: Int(OnDeviceVoiceModels.estimatedBytes(.speech) / 2)).write(to: file)
+        XCTAssertTrue(OnDeviceVoiceModels.speechFilesIntact(in: [directory]))
+    }
+
+    func testSpeechModelThatCannotRunIsShownAsFailedAndItsFilesAreRemoved() async {
+        let files = Box()
+        let models = models(files: files)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertTrue(models.isReady)
+        models.markSpeechFailed("postAlbert failed")
+        XCTAssertEqual(models.state(.speech), .failed("postAlbert failed"))
+        XCTAssertEqual(models.state(.transcription), .ready)
+        XCTAssertFalse(files.present.contains(.speech))
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.speech), .ready, "Retry downloads it again")
+    }
+
     func testRecordedReadyWithoutFilesStartsAsNotDownloaded() {
         let defaults = defaults()
         defaults.set(true, forKey: "onDeviceVoiceReady.speech")
