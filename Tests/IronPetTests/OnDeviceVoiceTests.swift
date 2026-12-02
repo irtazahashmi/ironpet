@@ -222,3 +222,25 @@ final class OnDeviceRoutingTests: XCTestCase {
         XCTAssertEqual(FluidSpeechEngine.segments(text: "plain", timings: [], duration: 2).first?.end, 2)
     }
 }
+
+final class VoiceSettingsByChoiceTests: XCTestCase {
+    func testModelsShowOnlyForThisMac() {
+        XCTAssertTrue(OnDeviceVoiceSection.showsModels(provider: .onDevice))
+        XCTAssertFalse(OnDeviceVoiceSection.showsModels(provider: .server))
+    }
+
+    func testServerSectionShowsOnlyForSpeechServer() {
+        XCTAssertTrue(OnDeviceVoiceSection.showsServer(provider: .server))
+        XCTAssertFalse(OnDeviceVoiceSection.showsServer(provider: .onDevice))
+    }
+
+    /// Switching the picker changes `provider` and nothing else, so the base URL and a running download stay.
+    func testSwitchingProviderKeepsServerFields() {
+        var config = Config()
+        config.voice.baseUrl = "http://localhost:8000/v1"
+        config.voice.provider = .onDevice
+        config.voice.provider = .server
+        config.voice.provider = .onDevice
+        XCTAssertEqual(config.voice.baseUrl, "http://localhost:8000/v1")
+    }
+}

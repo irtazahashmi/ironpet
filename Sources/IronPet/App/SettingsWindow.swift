@@ -487,7 +487,7 @@ struct VoiceSettings: View {
             SpokenMessageSettings(model: model)
             WordListSection()
             OnDeviceVoiceSection()
-            if store.config.voice.provider == .server {
+            if OnDeviceVoiceSection.showsServer(provider: store.config.voice.provider) {
             Section {
                 TextField("Base URL", text: $baseUrl)
                     .onSubmit(saveServer)
