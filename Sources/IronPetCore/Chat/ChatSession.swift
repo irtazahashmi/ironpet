@@ -501,6 +501,12 @@ package final class ChatSession {
     /// The agent session the thread runs on. Differs from `threadID` after a rollover; nil before the first turn and
     /// between a rollover and the first turn of the new session.
     package private(set) var agentSessionID: String?
+    /// Writes the thread in the background, a moment after the last change.
+    package var threadSaver = ThreadSaver()
+    /// The saved file of the open thread without its items, kept so a save does not read it again.
+    private var earlierCache: (id: String, thread: ChatThread?)?
+    /// The open thread without its items, as the last save left it.
+    private var liveSummary: ChatThread?
     /// Sessions the thread left at a rollover, oldest first.
     private var previousSessions: [String] = []
     /// What the next new session's first turn carries after a rollover. Cleared once the new session exists.
@@ -626,7 +632,8 @@ package final class ChatSession {
     /// Writes the open thread to disk, e.g. when the app quits mid-run.
     package func persistForRelaunch() {
         guard persists else { return }
-        saveThread()
+        saveThread(immediately: true)
+        threadSaver.flush()
     }
 
     package var mood: PetMood? {
@@ -898,7 +905,9 @@ package final class ChatSession {
         if let threadID, threadID != thread.id { onThreadLeft?(threadID) }
         stop()
         shutdownAgent()
-        apply(thread, reason: "opened from history")
+        // The history list holds titles only for the open thread. Its latest state may still be waiting to be written.
+        threadSaver.flush()
+        apply(thread.items.isEmpty ? ThreadStore.load(thread.id) ?? thread : thread, reason: "opened from history")
     }
 
     private func apply(_ thread: ChatThread, reason: String) {
@@ -906,6 +915,9 @@ package final class ChatSession {
         if let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
         items = thread.items
         threadID = thread.id
+        var kind = thread
+        kind.items = []
+        earlierCache = (thread.id, kind)
         agentSessionID = thread.activeSession
         previousSessions = thread.previousSessions ?? []
         pendingHandoff = thread.handoff
@@ -917,7 +929,9 @@ package final class ChatSession {
         if url != Self.scratchWorkspace { recents = [url] + recents.filter { $0 != url }.prefix(7) }
     }
 
-    private func saveThread() {
+    /// Writes the thread in the background. The snapshot is cheap to take: it shares the items array, and the encode and
+    /// the file write run on `threadSaver`'s queue. `immediately` skips the wait, for the end of a turn.
+    private func saveThread(immediately: Bool = false) {
         guard let threadID, let workspace else { return }
         let firstPrompt = items.lazy.compactMap { item -> String? in
             if case .user(let text) = item.kind { return text } else { return nil }
@@ -926,13 +940,14 @@ package final class ChatSession {
         var thread = ChatThread(id: threadID, title: title, workspace: workspace.path, updatedAt: Date(), items: items, agent: agent.id,
                                 agentId: ownerAgentID)
         // Continuing an automation's thread keeps it marked as one, and keeps its run count.
-        if let earlier = ThreadStore.load(threadID), earlier.automation != nil {
+        let earlier = earlierThread(threadID)
+        if let earlier, earlier.automation != nil {
             thread.title = earlier.title
             thread.automation = earlier.automation
             thread.automationName = earlier.automationName
             thread.runs = earlier.runs
         }
-        if let earlier = ThreadStore.load(threadID), earlier.job != nil || earlier.voice == true {
+        if let earlier, earlier.job != nil || earlier.voice == true {
             thread.title = earlier.title
             thread.job = earlier.job
             thread.voice = earlier.voice
@@ -940,16 +955,42 @@ package final class ChatSession {
         thread.session = agentSessionID == threadID ? nil : agentSessionID
         thread.previousSessions = previousSessions.isEmpty ? nil : previousSessions
         thread.handoff = pendingHandoff
-        ThreadStore.save(thread)
-        history = ThreadStore.recent(agent: ownerAgentID)
+        if immediately { threadSaver.scheduleNow(thread) } else { threadSaver.schedule(thread) }
+        var summary = thread
+        summary.items = []
+        liveSummary = summary
+        history = ThreadStore.recent(merging: summary, into: history)
+    }
+
+    /// The thread's file as it was when the chat took the thread up, without items. Read once per thread, so a save during
+    /// a turn does not decode the file. Values another writer changes later arrive through `apply` and `threadSaved`.
+    private func earlierThread(_ id: String) -> ChatThread? {
+        if let cached = earlierCache, cached.id == id { return cached.thread }
+        var thread = ThreadStore.load(id)
+        thread?.items = []
+        earlierCache = (id, thread)
+        return thread
     }
 
     /// Reloads the thread list after something else saved a thread, such as an automation run.
-    package func refreshHistory() { history = ThreadStore.recent(agent: ownerAgentID) }
+    package func refreshHistory() {
+        let saved = ThreadStore.recent(agent: ownerAgentID)
+        // The open thread may not be on disk yet, or only in an older state.
+        if let live = liveSummary, saved.first(where: { $0.id == live.id }).map({ $0.updatedAt < live.updatedAt }) ?? true {
+            history = ThreadStore.recent(merging: live, into: saved)
+        } else {
+            history = saved
+        }
+    }
 
     /// A background job saved `thread`. When it is the one on screen and no turn of the chat's own is running, the
     /// transcript shows the job's new steps.
     package func threadSaved(_ thread: ChatThread) {
+        if thread.id == threadID {
+            var kind = thread
+            kind.items = []
+            earlierCache = (thread.id, kind)
+        }
         refreshHistory()
         guard thread.id == threadID, !isRunning else { return }
         let sent = Set(thread.items.compactMap { item -> String? in
@@ -1704,7 +1745,7 @@ package final class ChatSession {
             if let error { items.append(Item(kind: .error(error))) }
             state = error == nil ? .done : .failed
             let hidden = error == nil && hideQuietTurn()
-            saveThread()
+            saveThread(immediately: true)
             if let threadID { onTurnEnded?(threadID) }
             // Before the queue moves on: the next message replaces the origin this turn belongs to.
             finishTurn(error: error, noChange: hidden)
@@ -1886,7 +1927,7 @@ package final class ChatSession {
         guard rollover == nil, let threadID, let workspace, let session = agentSessionID, !items.isEmpty,
               let bytes = sessionSize(agent.id, workspace.path, session), bytes > rolloverLimit() else { return }
         // Threads that belong to a job, an automation or voice mode have their own limits.
-        if let saved = ThreadStore.load(threadID), saved.automation != nil || saved.job != nil || saved.voice == true { return }
+        if let saved = earlierThread(threadID), saved.automation != nil || saved.job != nil || saved.voice == true { return }
         guard !isRunning, approvals.isEmpty, forms.isEmpty, queue.isEmpty else {
             rolloverWaiting = true
             return

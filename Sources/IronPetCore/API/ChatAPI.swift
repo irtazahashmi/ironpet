@@ -802,6 +802,8 @@ package final class ChatAPI {
 
     /// Opens a saved thread in the chat, stopping the running turn.
     package func openThread(_ id: String) async throws {
+        // The open thread's latest state may still be waiting for its background write.
+        if id == session.threadID { session.threadSaver.flush() }
         guard let thread = ThreadStore.load(id), thread.ownerAgentID == session.ownerAgentID else {
             throw APIError.notFound("no thread with id \"\(id)\"")
         }
