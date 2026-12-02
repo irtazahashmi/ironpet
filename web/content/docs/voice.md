@@ -70,7 +70,7 @@ The chat input has one voice button, which shows either the microphone (voice no
 
 While recording, a waveform with the elapsed time replaces the whole input, with only Stop and Cancel left. <kbd>Enter</kbd> stops and transcribes and <kbd>Esc</kbd> cancels. While transcribing, the input shows a spinner and Cancel. ironpet starts transcribing while you still talk: once a pause follows at least 4 seconds of audio it sends that part to the server and carries on, so only the last stretch is left when you stop. This applies to voice notes, dictation, voice mode and the phone. If the server rejects a part, ironpet sends the whole recording in one request instead. A note is cut off after 5 minutes. If the server is unreachable or answers with an error, the chat shows the error with a **Retry** button that sends the same recording again.
 
-The transcript goes into the chat input for you to edit, or is sent right away when **Send voice notes automatically** is on in the chat's settings menu (on by default). Pasted, typed and Wispr Flow text is never sent automatically.
+The transcript goes into the chat input for you to edit, or is sent right away when **Send voice notes automatically** is on in the chat's settings menu (on by default). Pasted, typed and Wispr Flow text is never sent automatically. A message sent from a voice note runs on the chat's [voice model](/docs/chat/#a-separate-model-for-voice) when you set one.
 
 ## Dictation in other apps
 

@@ -245,7 +245,7 @@ package final class RemoteVoice {
                 guard finished.mode == .send, !text.isEmpty else { return }
                 let origin = ChatOrigin.ios(device: device)
                 // A spoken message asks for a reply that starts with a summary line, and only that line is read to the phone.
-                let outcome = try await api.chat.send(SendChatRequest(text: text, origin: origin, spoken: voiceMode)).outcome
+                let outcome = try await api.chat.send(SendChatRequest(text: text, origin: origin, spoken: voiceMode, voiceInput: true)).outcome
                 hop("mac.voice.item")
                 if outcome == .needsFolder {
                     fail(finished.id, "Choose a folder for this chat on the Mac.")

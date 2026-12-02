@@ -24,6 +24,23 @@ final class AgentRegistryTests: XCTestCase {
         try await super.tearDown()
     }
 
+    // MARK: The voice model
+
+    func testTheVoiceModelDefaultsToSameAsChatPersistsAndClearsWithTheCli() throws {
+        let registry = AgentRegistry(database: try Database(path: nil, migrations: AppMigrations.all))
+        let id = AgentID.default.rawValue
+        XCTAssertNil(try XCTUnwrap(registry.get(id)).voiceModel, "the default is Same as chat")
+        try registry.update(id, AgentRecordPatch(voiceModel: .some("haiku")))
+        XCTAssertEqual(registry.get(id)?.voiceModel, "haiku")
+        try registry.update(id, AgentRecordPatch(model: .some("opus")))
+        XCTAssertEqual(registry.get(id)?.voiceModel, "haiku", "the chat model changes alone")
+        try registry.update(id, AgentRecordPatch(agentCli: "claude"))
+        XCTAssertNil(registry.get(id)?.voiceModel, "a model id belongs to one CLI, so a CLI switch goes back to Same as chat")
+        try registry.update(id, AgentRecordPatch(voiceModel: .some("haiku")))
+        try registry.update(id, AgentRecordPatch(voiceModel: .some(nil)))
+        XCTAssertNil(registry.get(id)?.voiceModel)
+    }
+
     // MARK: S4, a fresh database
 
     func testAFreshDatabaseHasAgentOneWithTheDefaults() async throws {

@@ -90,7 +90,23 @@ enum PreviewRenderer {
         settings.receiveModes(current: "bypassPermissions", modes: [
             AgentMode(id: "default", name: "Default"), AgentMode(id: "acceptEdits", name: "Accept Edits"), AgentMode(id: "plan", name: "Plan Mode"),
             AgentMode(id: "auto", name: "Auto"), AgentMode(id: "bypassPermissions", name: "Bypass Permissions")])
+        settings.receiveModels([ChatModel(id: "opus", name: "Opus"), ChatModel(id: "sonnet", name: "Sonnet"), ChatModel(id: "haiku", name: "Haiku")])
+        settings.model = "opus"
+        settings.voiceModel = "haiku"
         render(ChatView(session: Self.chatModel(settings), settingsOnly: true).panel(), to: dir, "chat-settings")
+        // An agent that lists no models cannot switch between turns, so its voice model row is disabled with a reason.
+        let noModels = ChatSession(restore: false)
+        noModels.loadPreview(.done)
+        noModels.receiveModels([])
+        render(ChatView(session: Self.chatModel(noModels), settingsOnly: true).panel(), to: dir, "chat-settings-no-voice-model")
+        // A spoken message answered by the voice model says which model it was.
+        let voiced = ChatSession(restore: false)
+        voiced.loadPreview(.done)
+        voiced.receiveModels([ChatModel(id: "opus", name: "Opus"), ChatModel(id: "haiku", name: "Haiku")])
+        if let index = voiced.items.lastIndex(where: { if case .user = $0.kind { return true } else { return false } }) {
+            voiced.items[index].answeredBy = "Haiku"
+        }
+        render(ChatView(session: Self.chatModel(voiced)).frame(width: 520, height: 640).panel(), to: dir, "chat-voice-model")
         renderBuiltinAgent(to: dir)
 
         let sessions = SessionStore()

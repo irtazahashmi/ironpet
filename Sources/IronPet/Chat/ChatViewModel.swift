@@ -18,8 +18,11 @@ final class ChatViewModel: ObservableObject {
 
     /// Where text over `DraftPolicy.limit` is saved. Tests point it at a temporary folder.
     var draftDirectory = MacFileIntake.directory
+    /// The draft holds a voice note or dictation, so its message runs on the voice model when it is sent.
+    private var draftHasVoice = false
     @Published var input = "" {
         didSet {
+            if input.isEmpty { draftHasVoice = false }
             // The popup needs the commands only once the user types a slash.
             if input.hasPrefix("/"), !oldValue.hasPrefix("/") { read { await $0.refreshCommands() } }
             if DraftPolicy.exceedsLimit(input) {
@@ -280,6 +283,18 @@ final class ChatViewModel: ObservableObject {
         guard let model else { return "Default" }
         return options.models.first { $0.id == model }?.name ?? model
     }
+    /// The model spoken messages run on. Nil is "Same as chat".
+    var voiceModel: String? {
+        get { options.voiceModel }
+        set { options.voiceModel = newValue; Task { await api.setVoiceModel(newValue) } }
+    }
+    var voiceModelName: String {
+        guard let voiceModel else { return "Same as chat" }
+        return options.models.first { $0.id == voiceModel }?.name ?? voiceModel
+    }
+    /// An agent changes model between turns only when it advertised a model list in its session. Without one, the voice model cannot apply.
+    var canPickVoiceModel: Bool { !options.models.isEmpty }
+    static let voiceModelUnavailableReason = "This agent does not let ironpet change its model."
     var modes: [ChatNamedInfo] { options.modes }
     var mode: String? {
         get { options.mode }
@@ -339,6 +354,7 @@ final class ChatViewModel: ObservableObject {
     /// Text delivered by the Wispr Flow bridge. It is inserted but not sent. Skipped if Wispr managed to type it into the field itself.
     func receiveDictation(_ text: String) {
         guard !input.trimmingCharacters(in: .whitespaces).hasSuffix(text) else { return }
+        defer { draftHasVoice = true }
         input = input.isEmpty ? text : input + " " + text
     }
 
@@ -347,6 +363,7 @@ final class ChatViewModel: ObservableObject {
     func receiveTranscript(_ text: String) {
         let existing = input.trimmingCharacters(in: .whitespacesAndNewlines)
         input = existing.isEmpty ? text : existing + " " + text
+        draftHasVoice = true
         if sendAfterDictation { send() }
     }
 
@@ -413,12 +430,15 @@ final class ChatViewModel: ObservableObject {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
         let (files, reply, selection) = (attachments, replyingTo, attachedSelection)
+        let viaVoice = draftHasVoice
         input = ""
         attachments = []
         replyingTo = nil
         attachedSelection = nil
-        let result = try? await api.send(SendChatRequest(text: text, origin: nil, files: files, reply: reply, selection: selection))
+        let result = try? await api.send(SendChatRequest(text: text, origin: nil, files: files, reply: reply, selection: selection,
+                                                         voiceInput: viaVoice ? true : nil))
         if result?.outcome == .needsFolder || result == nil {
+            draftHasVoice = viaVoice
             restore(ChatRestoredDraft(text: text, files: files, reply: reply, selection: selection))
             await refreshOptions()
         }

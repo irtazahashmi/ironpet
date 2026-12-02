@@ -59,7 +59,8 @@ package struct ChatUpload: Codable, Equatable {
 /// A message for the open chat.
 package struct SendChatRequest: Codable, Equatable {
     package init(text: String, origin: ChatOrigin? = nil, files: [URL] = [], uploads: [ChatUpload] = [], reply: ChatReply? = nil,
-                 selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil) {
+                 selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil, voiceInput: Bool? = nil) {
+        self.voiceInput = voiceInput
         self.agentId = agentId
         self.spoken = spoken
         self.text = text
@@ -86,6 +87,8 @@ package struct SendChatRequest: Codable, Equatable {
     /// The user said the message aloud. Its reply starts with a summary that is read aloud: on the Mac for the voice shortcut, and for
     /// a remote origin by the sender, which hears the line through `ChatAPI.onSummaryTurn`.
     package var spoken: Bool?
+    /// The text came from a voice note or dictation. Its reply is not read aloud, but the turn runs on the voice model.
+    package var voiceInput: Bool?
 }
 
 package enum ChatSendOutcome: String, Codable {
@@ -383,6 +386,7 @@ package struct ChatOptions: Codable, Equatable {
         agent: ChatNamedInfo,
         agents: [ChatNamedInfo],
         model: String? = nil,
+        voiceModel: String? = nil,
         models: [ChatNamedInfo],
         folder: String? = nil,
         folderLabel: String,
@@ -397,6 +401,7 @@ package struct ChatOptions: Codable, Equatable {
         self.agent = agent
         self.agents = agents
         self.model = model
+        self.voiceModel = voiceModel
         self.models = models
         self.folder = folder
         self.folderLabel = folderLabel
@@ -412,6 +417,8 @@ package struct ChatOptions: Codable, Equatable {
     package var agent: ChatNamedInfo
     package var agents: [ChatNamedInfo]
     package var model: String?
+    /// The model a spoken message runs on. Nil is "Same as chat".
+    package var voiceModel: String?
     package var models: [ChatNamedInfo]
     package var folder: String?
     package var folderLabel: String
@@ -710,7 +717,7 @@ package final class ChatAPI {
     package var registry: AgentRegistry?
 
     private var currentOptions: ChatOptions {
-        ChatOptions(agent: Self.info(session.agent), agents: session.agents.map(Self.info), model: session.model,
+        ChatOptions(agent: Self.info(session.agent), agents: session.agents.map(Self.info), model: session.model, voiceModel: session.voiceModel,
                     models: session.models.map { ChatNamedInfo(id: $0.id, name: $0.name) }, folder: session.workspace?.path,
                     folderLabel: session.workspaceLabel, recentFolders: session.recents.map(\.path), needsFolder: session.needsWorkspace,
                     modes: session.agentModes.map { ChatNamedInfo(id: $0.id, name: $0.name, detail: $0.detail ?? "") }, mode: session.agentMode, runtimeOffer: session.runtimeOffer, installingRuntime: session.installingRuntime,
@@ -728,10 +735,11 @@ package final class ChatAPI {
         }
         guard let origin = request.origin else {
             return ChatSendResult(outcome: Self.outcome(session.submitLocal(text, files: files, reply: request.reply,
-                                                                            selection: request.selection, spoken: request.spoken == true)))
+                                                                            selection: request.selection, spoken: request.spoken == true,
+                                                                            voiceInput: request.voiceInput == true)))
         }
         let before = session.queue.count
-        session.submit(text, from: origin, files: files, reply: request.reply, readAloud: request.spoken == true)
+        session.submit(text, from: origin, files: files, reply: request.reply, readAloud: request.spoken == true, voiceInput: request.voiceInput == true)
         return ChatSendResult(outcome: session.queue.count > before ? .queued : .sent)
     }
 
@@ -818,6 +826,8 @@ package final class ChatAPI {
 
     /// Nil uses the agent's default model.
     package func setModel(_ id: String?) async { session.model = id }
+    /// The model spoken messages run on. Nil is "Same as chat".
+    package func setVoiceModel(_ id: String?) async { session.voiceModel = id }
 
     package func setMode(_ id: String) async { session.setMode(id) }
 

@@ -51,6 +51,9 @@ package final class ChatSession {
         package var reply: Reply?
         /// Text selected in another app that went with this user message. Older saved threads lack it.
         package var selection: FrontSelection?
+        /// The name of the model that answered the turn this message started, set only when it was not the chat model, which is the
+        /// case for a spoken message on the voice model.
+        package var answeredBy: String?
         /// Context for the agent that the chat never draws. Set only by IronPet code.
         package var meta: [ItemMeta]?
         /// True once `meta` has gone to the agent in a turn.
@@ -108,8 +111,10 @@ package final class ChatSession {
             automation: String? = nil,
             notice: Bool = false,
             spoken: Bool = false,
-            readAloudBySender: Bool = false
+            readAloudBySender: Bool = false,
+            voiceInput: Bool = false
         ) {
+            self.voiceInput = voiceInput
             self.text = text
             self.attachments = attachments
             self.origin = origin
@@ -136,6 +141,10 @@ package final class ChatSession {
         /// The client that sent it reads the reply aloud, so the reply starts with a summary the client reads and the turn waits for
         /// its turn instead of steering a running one. The Mac itself says nothing.
         package var readAloudBySender = false
+        /// The text came from a voice note or dictation sent to the chat. Its reply is not read aloud, but the turn runs on the voice model.
+        package var voiceInput = false
+        /// Whether the turn runs on the voice model: the user said it, here or on a phone.
+        package var isSpokenTurn: Bool { spoken || readAloudBySender || voiceInput }
         /// A turn that only delivers pending system notices. It has no text and never reaches the draft.
         package var notice = false
         /// Whether a running turn can take it. Automations and notices wait for the turn to end.
@@ -296,6 +305,9 @@ package final class ChatSession {
         if let acp { Task { await acp.setMode(id) } } else { agentMode = id }
     }
 
+    /// Sets the model list without caching it, for previews and tests.
+    package func receiveModels(_ list: [ChatModel]) { models = list }
+
     package func receiveModes(current: String?, modes: [AgentMode]) {
         agentModes = modes
         agentMode = current
@@ -392,6 +404,20 @@ package final class ChatSession {
             publish(.chatState, id: "options")
         }
     }
+    /// The model a spoken message runs on. Nil is "Same as chat". Stored per agent, next to `model`.
+    package var voiceModel: String? {
+        willSet { changes.send() }
+        didSet {
+            if let registry { _ = try? registry.update(ownerAgentID, AgentRecordPatch(voiceModel: .some(voiceModel))) }
+            else { UserDefaults.standard.set(voiceModel, forKey: "chatVoiceModel.\(agent.id)") }
+            publish(.chatState, id: "options")
+        }
+    }
+    /// The model a turn runs on. A queued message keeps whether it was spoken, and this resolves the setting when its turn starts, so a
+    /// queued message follows its own kind (spoken or typed) and not the kind of the turn before it.
+    package func turnModel(spoken: Bool) -> String? {
+        spoken ? (voiceModel ?? model) : model
+    }
     /// This chat's agent record. Once set, the chat's CLI and model are read from it and written to it, not kept in `UserDefaults`.
     private var registry: AgentRegistry?
     /// What the user calls this chat's agent. Agent 1 is the pet, named in Settings. Another agent has its own name.
@@ -418,6 +444,7 @@ package final class ChatSession {
             if !agents.contains(stored) { agents.append(stored) }
         }
         if model != record.model { model = record.model }
+        if voiceModel != record.voiceModel { voiceModel = record.voiceModel }
     }
     /// Set when an adapter has no runtime: the chat offers a one-time Bun download.
     package private(set) var runtimeOffer: String? {
@@ -560,6 +587,7 @@ package final class ChatSession {
             .filter { FileManager.default.fileExists(atPath: $0.path) && $0 != Self.scratchWorkspace }
         workspace = recents.first
         model = UserDefaults.standard.string(forKey: "chatModel.\(agent.id)")
+        voiceModel = UserDefaults.standard.string(forKey: "chatVoiceModel.\(agent.id)")
         models = Self.cachedModels(for: agent)
         commands = SlashCommand.cached(for: agent.id)
         agents = [agent]
@@ -654,9 +682,11 @@ package final class ChatSession {
             // The record brings back the model last picked for this CLI.
             let record = try? registry.update(ownerAgentID, AgentRecordPatch(agentCli: next.id))
             model = record?.model
+            voiceModel = record?.voiceModel
         } else {
             UserDefaults.standard.set(next.id, forKey: ChatAgentPreference.key)
             model = UserDefaults.standard.string(forKey: "chatModel.\(next.id)")
+            voiceModel = UserDefaults.standard.string(forKey: "chatVoiceModel.\(next.id)")
         }
         models = Self.cachedModels(for: next)
         commands = SlashCommand.cached(for: next.id)
@@ -955,7 +985,8 @@ package final class ChatSession {
 
     /// A message typed on this Mac. A running turn queues it, a running background job in this thread takes it, and with no
     /// folder chosen it is refused so the picker can show. The caller keeps the draft until the answer says it was taken.
-    package func submitLocal(_ text: String, files: [URL], reply: Reply?, selection: FrontSelection? = nil, spoken: Bool = false) -> LocalSend {
+    package func submitLocal(_ text: String, files: [URL], reply: Reply?, selection: FrontSelection? = nil, spoken: Bool = false,
+                              voiceInput: Bool = false) -> LocalSend {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty else { return .ignored }
         speech.stop()
@@ -969,18 +1000,18 @@ package final class ChatSession {
             return .toJob
         }
         if isRunning {
-            queue.append(QueuedMessage(text: prompt, attachments: files, reply: reply, selection: selection, spoken: spoken))
+            queue.append(QueuedMessage(text: prompt, attachments: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput))
             steerNext()
             return .queued
         }
-        return start(prompt: prompt, shots: files, reply: reply, selection: selection, spoken: spoken) ? .sent : .needsFolder
+        return start(prompt: prompt, shots: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput) ? .sent : .needsFolder
     }
 
     /// Starts a turn. Returns false, without sending, when no folder is chosen or the hooks are missing.
     @discardableResult
     private func start(prompt: String, shots: [URL], from client: ChatOrigin? = nil, reply: Reply? = nil,
                        selection: FrontSelection? = nil, automation: String? = nil, silent: Bool = false, spoken: Bool = false,
-                       readAloudBySender: Bool = false) -> Bool {
+                       readAloudBySender: Bool = false, voiceInput: Bool = false) -> Bool {
         var prompt = prompt
         let pendingMeta = items.flatMap { $0.meta != nil && $0.metaSent != true ? $0.meta! : [] }
         // A notice turn with nothing left to deliver (a message went first and took it) has nothing to do.
@@ -1001,9 +1032,13 @@ package final class ChatSession {
         if prompt.isEmpty, !silent { prompt = client == nil ? "Help me with what's on my screen." : "Help me with the attached file." }
         let origin = client?.client ?? (automation != nil ? Self.automationOrigin : spoken ? Self.voiceOrigin : nil)
         splitReply = nil
+        let spokenTurn = !silent && automation == nil && (spoken || readAloudBySender || voiceInput)
+        let modelForTurn = turnModel(spoken: spokenTurn)
         if !silent {
             items += shots.map { Item(kind: .screenshot($0.path), origin: origin) }
-            items.append(Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection))
+            var user = Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection)
+            user.answeredBy = answeringModelName(modelForTurn)
+            items.append(user)
         }
         // The first turn of every new agent session carries the memory notes, including the one after a rollover. Building them reads the
         // memory store and the config from disk. A client's message waits for its ack on this actor, so for a client the build moves
@@ -1030,10 +1065,16 @@ package final class ChatSession {
         let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: reply, selection: selection))
         var text = silent ? MetaTag.triggerLead : SpokenSummary.prompt(sent, on: turnSpeaksSummary || turnReadAloudBySender)
         if !pendingMeta.isEmpty { text += "\n\n" + MetaTag.block(pendingMeta) }
-        run(ACPTurn(prompt: text, preamble: preamble, workspace: workspace, resume: agentSessionID, model: model,
+        run(ACPTurn(prompt: text, preamble: preamble, workspace: workspace, resume: agentSessionID, model: modelForTurn,
                     images: shots.filter(FolderFileIntake.isImageFile), files: shots.filter { !FolderFileIntake.isImageFile($0) }),
             laterPreamble: client == nil ? nil : buildPreamble)
         return true
+    }
+
+    /// The model's name for the transcript when it is not the chat model, so a turn on the voice model says which one answered.
+    private func answeringModelName(_ id: String?) -> String? {
+        guard id != model, let id else { return nil }
+        return models.first { $0.id == id }?.name ?? id
     }
 
     /// The agent's standing instructions after the memory notes. Empty instructions change nothing, so agent 1 sends what it always did.
@@ -1148,11 +1189,16 @@ package final class ChatSession {
         isRunning && canSteer && !steerFailed && (!approvals.isEmpty || !forms.isEmpty) && queue.contains { $0.steerable }
     }
 
+    /// A steered message joins the running turn, which cannot change model mid-turn. One that wants another model waits for the turn's end.
+    private func steersOnRunningModel(_ message: QueuedMessage) -> Bool {
+        turnModel(spoken: message.isSpokenTurn) == lastTurn?.model
+    }
+
     /// Hands the oldest steerable queued message to the running turn, then the next, in order. Does nothing for an agent that
     /// did not advertise steering, or while an approval or form is open. The row becomes a normal sent message once the agent has it.
     private func steerNext() {
         guard !steering, isRunning, canSteer, !steerFailed, approvals.isEmpty, forms.isEmpty,
-              let message = queue.first(where: \.steerable) else { return }
+              let message = queue.first(where: { $0.steerable && steersOnRunningModel($0) }) else { return }
         steering = true
         let generation = stops
         queue.removeAll { $0.id == message.id }
@@ -1173,7 +1219,7 @@ package final class ChatSession {
         let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: message.reply, selection: message.selection))
         return ACPTurn(prompt: SpokenSummary.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken)),
                        preamble: nil, workspace: workspace ?? Self.scratchWorkspace,
-                       resume: agentSessionID, model: model,
+                       resume: agentSessionID, model: turnModel(spoken: message.isSpokenTurn),
                        images: message.attachments.filter(FolderFileIntake.isImageFile), files: message.attachments.filter { !FolderFileIntake.isImageFile($0) })
     }
 
@@ -1185,7 +1231,9 @@ package final class ChatSession {
             if isRunning, case .assistant = items.last?.kind { splitReply = items.last?.id }
             items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin) }
             let prompt = Self.displayText(message)
-            items.append(Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection))
+            var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection)
+            user.answeredBy = answeringModelName(turnModel(spoken: message.isSpokenTurn))
+            items.append(user)
             if let sender = message.origin, stops != generation {
                 // Stop came while the message was on its way. Nothing is left to report the turn's end to this sender.
                 onTurn?(sender, .failed("Stopped on the Mac."))
@@ -1213,7 +1261,7 @@ package final class ChatSession {
         guard let next = queue.first else { return }
         if start(prompt: next.text, shots: next.attachments, from: next.origin, reply: next.reply, selection: next.selection,
                  automation: next.automation, silent: next.notice, spoken: next.spoken,
-                 readAloudBySender: next.readAloudBySender) {
+                 readAloudBySender: next.readAloudBySender, voiceInput: next.voiceInput) {
             queue.removeFirst()
         } else {
             restoreQueue()
@@ -1226,16 +1274,17 @@ package final class ChatSession {
     /// `onTurn` tells the sender how the turn goes.
     /// With `readAloud`, the sender reads the reply aloud: the turn asks the agent for a summary line first and `onSummaryTurn` hands
     /// that line to the sender.
-    package func submit(_ text: String, from origin: ChatOrigin, files: [URL] = [], reply: Reply? = nil, readAloud: Bool = false) {
+    package func submit(_ text: String, from origin: ChatOrigin, files: [URL] = [], reply: Reply? = nil, readAloud: Bool = false,
+                        voiceInput: Bool = false) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty else { return }
         guard !isRunning else {
-            queue.append(QueuedMessage(text: prompt, attachments: files, origin: origin, reply: reply, readAloudBySender: readAloud))
+            queue.append(QueuedMessage(text: prompt, attachments: files, origin: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput))
             onTurn?(origin, .queued)
             steerNext()
             return
         }
-        start(prompt: prompt, shots: files, from: origin, reply: reply, readAloudBySender: readAloud)
+        start(prompt: prompt, shots: files, from: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput)
     }
 
     /// A prompt from an automation. It goes into the chat that is open now, in the current thread and folder, and
@@ -1626,6 +1675,7 @@ package final class ChatSession {
             models = list
             UserDefaults.standard.set(list.map { [$0.id, $0.name] }, forKey: "cachedModels.\(agent.id)")
             if let model, !list.isEmpty, !list.contains(where: { $0.id == model }) { self.model = nil }
+            if let voiceModel, !list.isEmpty, !list.contains(where: { $0.id == voiceModel }) { self.voiceModel = nil }
         case .commands(let list):
             receiveCommands(list)
         case .toolUpdated, .subagentTool, .asyncTask:
