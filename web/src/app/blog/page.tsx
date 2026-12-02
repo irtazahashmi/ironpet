@@ -4,7 +4,7 @@ import { formatDate, getPosts } from "@/lib/content";
 
 export const metadata: Metadata = {
   title: "Blog",
-  description: "News and notes from building ironpet, a personal assistant that lives on your device.",
+  description: "News and notes from building ironpet, a pet that lives on your device.",
 };
 
 export default function BlogIndex() {

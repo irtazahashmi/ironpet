@@ -4,7 +4,7 @@ import { getFaq } from "@/lib/content";
 
 export const metadata: Metadata = {
   title: "FAQ",
-  description: "Answers to common questions about ironpet: personal assistant, agents, privacy, pets and more.",
+  description: "Answers to common questions about ironpet: your personal superhero, agents, privacy, pets and more.",
 };
 
 export default function FaqPage() {

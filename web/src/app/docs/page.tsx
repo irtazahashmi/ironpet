@@ -4,7 +4,7 @@ import { docSections, getDocs } from "@/lib/content";
 
 export const metadata: Metadata = {
   title: "Docs",
-  description: "How to install ironpet in two minutes and use everything your personal assistant can do.",
+  description: "How to install ironpet in two minutes and use everything your pet can do.",
 };
 
 const quickStarts = [

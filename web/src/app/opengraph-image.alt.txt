@@ -1,1 +1,1 @@
-ironpet: a personal assistant that lives on your device and looks after the rest
+ironpet: a pet that lives on your device and looks after the rest
