@@ -2095,6 +2095,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(makeTextBigger(_:)): return TextSizeMenu.canIncrease()
         case #selector(makeTextSmaller(_:)): return TextSizeMenu.canDecrease()
         case #selector(resetTextSize(_:)): return TextSizeMenu.canReset()
+        case #selector(startMeeting), #selector(startRoomMeeting): return !meeting.isBusy
+        case #selector(checkForUpdates(_:)): return updates.canCheck
         default: return true
         }
     }

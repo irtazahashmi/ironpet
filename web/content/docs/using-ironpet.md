@@ -17,7 +17,7 @@ Almost everything in ironpet is one click or one shortcut away. Click your pet (
 | Approve an action | Click **Allow** or press <kbd>⌘↩</kbd> on the bubble card |
 | Move your pet | Drag it anywhere on your screen — it stays right where you leave it |
 | Open Settings | <kbd>⌘,</kbd>, the Settings row in the sidebar, right-click your pet → **Settings…**, or the Dock icon |
-| Change text size | **View** menu (<kbd>⌘+</kbd> / <kbd>⌘=</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd>) or **Settings → General → App → Text size** |
+| Change text size | **View** menu (<kbd>⌘+</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd>; <kbd>⌘=</kbd> in the ironpet window) or **Settings → General → App → Text size** |
 | Get a morning brief or evening recap | Open **Automations** (or ask your pet in chat) to schedule a `brief` or `recap` — built from data already on your Mac |
 | Pair an iPhone | **Settings → Devices**: turn on the remote API and scan the QR code in the iPhone app. See [iPhone](/docs/iphone/) |
 | Make your pet do tricks | Right-click your pet → **Actions** (wave, dance, zoomies, nap…) |

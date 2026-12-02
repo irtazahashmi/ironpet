@@ -25,6 +25,7 @@ struct TranscriptsView: View {
     @State private var suggestions = MeetingSuggestions()
     @State private var titleDraft = ""
     @State private var speakerDrafts: [String: String] = [:]
+    @Environment(\.textScale) private var textScale
 
     enum Page: String, CaseIterable { case summary = "Summary", transcript = "Transcript" }
 
@@ -192,13 +193,14 @@ struct TranscriptsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     TextField("Title", text: $titleDraft).textFieldStyle(.roundedBorder)
+                        .scaledFont(13)
                         .accessibilityLabel("Meeting title")
                     Button(meeting.title == nil ? "Use" : "Save") { acceptTitle(meeting) }
                         .disabled(titleDraft.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 ForEach(suggestions.speakers.keys.sorted(), id: \.self) { label in
                     HStack {
-                        Text(label).scaledFont(.callout).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+                        Text(label).scaledFont(.callout).foregroundStyle(.secondary).frame(width: 80 * max(1, textScale), alignment: .leading)
                         TextField("Name", text: Binding(get: { speakerDrafts[label] ?? suggestions.speakers[label] ?? "" },
                                                         set: { speakerDrafts[label] = $0 }))
                             .textFieldStyle(.roundedBorder)

@@ -242,12 +242,14 @@ extension ListRow where Leading == EmptyView, Extra == EmptyView {
 struct ListRowIcon: View {
     let symbol: String
     var color: Color = .secondary
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
+        let slot = 18 * max(1, textScale)
         Image(systemName: symbol)
             .scaledFont(13)
             .foregroundStyle(color)
-            .frame(width: 18, height: 18)
+            .frame(width: slot, height: slot)
             .padding(.top, 1)
             .accessibilityHidden(true)
     }

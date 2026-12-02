@@ -22,7 +22,7 @@ struct VoiceBar: View {
             if transcribing {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Transcribing…").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("Transcribing…").scaledFont(12).foregroundStyle(.secondary)
                 }
                 .transition(.opacity)
             } else {
@@ -82,7 +82,7 @@ private struct ElapsedTime: View {
                 Text(Self.format(seconds)).foregroundStyle(.primary)
                 Text("/ \(Self.format(Int(VoiceController.maxDuration)))").foregroundStyle(.tertiary)
             }
-            .font(.system(size: 12, design: .monospaced))
+            .scaledFont(12, design: .monospaced)
             .monospacedDigit()
             .help("A voice note is cut off at \(Int(VoiceController.maxDuration) / 60) minutes")
         }
