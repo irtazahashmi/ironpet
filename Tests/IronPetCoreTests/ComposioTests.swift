@@ -325,6 +325,73 @@ final class ComposioTests: XCTestCase {
         XCTAssertEqual(composio.error, "Monthly tool call limit reached")
     }
 
+    // MARK: Disconnect
+
+    /// Answers the REST calls like Composio: Gmail has one active account `ca_1`. `deleteStatus` is what DELETE answers.
+    private func restServer(deleteStatus: Int = 200, fail: Bool = false) -> ComposioAPI {
+        store.save(ComposioCredential(kind: .apiKey, secret: "ck"))
+        let log = log
+        let deleted = RequestLog()
+        return ComposioAPI(store: store, transport: { request in
+            log.add(request)
+            if fail { throw URLError(.notConnectedToInternet) }
+            func json(_ object: [String: Any], _ status: Int = 200) -> (Data, Int) { ((try? JSONSerialization.data(withJSONObject: object)) ?? Data(), status) }
+            if request.url?.host == "backend.composio.dev" {
+                if request.httpMethod == "DELETE" { if deleteStatus < 300 { deleted.add(request) }; return json(["success": true], deleteStatus) }
+                let gone = !deleted.items.isEmpty
+                return json(["items": gone ? [] : [["id": "ca_1", "status": "ACTIVE", "toolkit": ["slug": "gmail"]]]])
+            }
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+            guard body["method"] as? String == "tools/call" else { return json(["jsonrpc": "2.0", "id": 1, "result": [String: Any]()]) }
+            let toolkits = ((body["params"] as? [String: Any])?["arguments"] as? [String: Any])?["toolkits"] as? [String] ?? []
+            var results: [String: Any] = [:]
+            for slug in toolkits {
+                results[slug] = slug == "gmail" && deleted.items.isEmpty ? ["status": "ACTIVE"] : ["status": "INITIATED", "redirect_url": "https://connect.composio.dev/link/lk_\(slug)"]
+            }
+            let text = String(decoding: (try? JSONSerialization.data(withJSONObject: ["data": ["results": results]])) ?? Data(), as: UTF8.self)
+            return json(["jsonrpc": "2.0", "id": 2, "result": ["content": [["type": "text", "text": text]], "isError": false]])
+        })
+    }
+
+    func testDisconnectDeletesTheConnectedAccountWithTheAPIKeyAndRefreshesTheList() async throws {
+        let composio = restServer()
+        await composio.refreshApps()
+        XCTAssertEqual(composio.apps.first { $0.slug == "gmail" }?.connected, true)
+        try await composio.disconnect("gmail")
+        let rest = requests.filter { $0.url?.host == "backend.composio.dev" }
+        let delete = try XCTUnwrap(rest.first { $0.httpMethod == "DELETE" })
+        XCTAssertEqual(delete.url?.path, "/api/v3/connected_accounts/ca_1")
+        XCTAssertEqual(delete.value(forHTTPHeaderField: "x-api-key"), "ck")
+        XCTAssertEqual(rest.first?.httpMethod, "GET")
+        XCTAssertEqual(rest.first?.url?.path, "/api/v3/connected_accounts")
+        XCTAssertEqual(composio.apps.first { $0.slug == "gmail" }?.connected, false, "the row shows Connect again")
+    }
+
+    func testSignedInUsersCannotDisconnectInTheAppAndNothingIsSent() async {
+        store.save(ComposioCredential(kind: .signIn, secret: "token", refreshToken: "r", expiresAt: clock.addingTimeInterval(3600)))
+        let composio = ComposioAPI(store: store, transport: { [log] request in log.add(request); return (Data(), 200) })
+        XCTAssertFalse(composio.canDisconnectInApp, "Settings opens platform.composio.dev for this credential")
+        do { try await composio.disconnect("gmail"); XCTFail("should throw") } catch {}
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testAFailedDeleteKeepsTheAppConnectedAndShowsAnError() async throws {
+        let composio = restServer(deleteStatus: 500)
+        await composio.refreshApps()
+        do { try await composio.disconnect("gmail"); XCTFail("should throw") } catch {
+            XCTAssertFalse(error.localizedDescription.contains("ck"), "the key is not in the message")
+            XCTAssertTrue(error.localizedDescription.contains("500"))
+        }
+        XCTAssertEqual(composio.apps.first { $0.slug == "gmail" }?.connected, true)
+    }
+
+    func testANetworkErrorWhileDisconnectingThrowsInsteadOfCrashing() async {
+        let composio = restServer(fail: true)
+        do { try await composio.disconnect("gmail"); XCTFail("should throw") } catch {
+            XCTAssertTrue(error.localizedDescription.hasPrefix("Could not reach Composio"))
+        }
+    }
+
     // MARK: Apps step of the onboarding
 
     /// A browser whose sign-in page never comes back until the test lets it, the way a closed tab behaves.
