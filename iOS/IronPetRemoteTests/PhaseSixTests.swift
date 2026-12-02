@@ -394,6 +394,26 @@ final class PhaseSixTests: XCTestCase {
         XCTAssertEqual(log.entries, ["engine.play 10"])
     }
 
+    // S11: the user starts a recording while a streamed reply plays. The rest of that turn's pieces, and its end, play nothing.
+    func testAMicTapMidReplyDropsTheLaterPiecesOfThatTurn() async {
+        let log = Log()
+        let channel = FakeChannel(log: log)
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { channel }, makeMic: { SilentMic() })
+        model.handle(.text(VoiceServerMessage.ttsChunk(reply: "r1", index: 0, last: false).json))
+        model.handle(.binary(VoiceWire.ttsFrame(index: 0, wav: Data([0, 0, 0]))))
+        XCTAssertEqual(log.entries, ["engine.play 3"])
+        await model.micTapped()
+        log.entries = []
+        for index in 1...2 {
+            model.handle(.text(VoiceServerMessage.ttsChunk(reply: "r1", index: index, last: false).json))
+            model.handle(.binary(VoiceWire.ttsFrame(index: UInt32(index), wav: Data([1]))))
+        }
+        model.handle(.text(VoiceServerMessage.ttsEnd(reply: "r1").json))
+        XCTAssertEqual(log.entries, [], "no later piece of the cut turn plays")
+        XCTAssertFalse(model.speaking)
+        XCTAssertEqual(model.state, .recording)
+    }
+
     func testClipsPlayInOrderAndTheNextStartsWhenOneEnds() {
         let log = Log()
         let engine = FakeEngine(log: log)
