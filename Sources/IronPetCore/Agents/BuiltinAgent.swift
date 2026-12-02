@@ -64,6 +64,24 @@ package struct BuiltinAgentKeys: Sendable {
     package func delete(_ provider: BuiltinAgentProvider) {
         try? store.delete(service: Self.service, account: provider.rawValue)
     }
+
+    /// A key for display: its recognisable prefix (such as `sk-ant-`), bullets, then its last 4 characters. A key under 8
+    /// characters shows only bullets, so a short key is never given away. The rest of the key never leaves this function.
+    package static func masked(_ key: String) -> String {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bullets = String(repeating: "\u{2022}", count: 8)
+        guard key.count >= 8 else { return bullets }
+        var prefix = ""
+        for part in key.split(separator: "-", omittingEmptySubsequences: false).dropLast() {
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isLetter }), prefix.count + part.count + 1 <= 8 else { break }
+            prefix += part + "-"
+        }
+        if key.count < prefix.count + 8 { prefix = "" }
+        return prefix + bullets + key.suffix(4)
+    }
+
+    /// The saved key for `provider` in display form, or nil when none is saved.
+    package func maskedKey(_ provider: BuiltinAgentProvider) -> String? { load(provider).map(Self.masked) }
 }
 
 /// Why the built-in agent could not be downloaded or started. Every case says what happened and what the user can do.

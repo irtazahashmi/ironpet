@@ -73,9 +73,6 @@ struct BuiltinAgentStatus: View {
 struct BuiltinAgentSection: View {
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject var setup = BuiltinAgentSetup.shared
-    @State private var key = ""
-    @State private var stored = false
-    @State private var keyError = false
 
     private var provider: BuiltinAgentProvider { BuiltinAgentProvider.resolve(store.config.chat.builtinProvider) }
 
@@ -93,21 +90,11 @@ struct BuiltinAgentSection: View {
             }
             Picker("Model provider", selection: Binding(
                 get: { provider },
-                set: { value in store.update { $0.chat.builtinProvider = value.rawValue }; loadKeyState() })) {
+                set: { value in store.update { $0.chat.builtinProvider = value.rawValue } })) {
                 ForEach(BuiltinAgentProvider.allCases) { Text($0.displayName).tag($0) }
             }
             LabeledContent("\(provider.displayName) API key") {
-                HStack {
-                    SecureField("", text: $key, prompt: Text(stored ? "Saved in the Keychain" : "Paste a key"))
-                        .labelsHidden().textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-                        .accessibilityLabel("\(provider.displayName) API key")
-                        .onSubmit(save)
-                    Button("Save", action: save).disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
-                    if stored { Button("Remove", role: .destructive, action: remove) }
-                }
-            }
-            if keyError {
-                Text("The Keychain refused the key.").font(.caption).foregroundStyle(.red)
+                BuiltinKeyField(provider: provider).frame(maxWidth: 360)
             }
         } header: {
             Text("Built-in agent")
@@ -115,31 +102,12 @@ struct BuiltinAgentSection: View {
             Text("For a Mac with no coding agent. ironpet downloads Pi and runs it with its own settings and sessions, apart from any Pi you installed. The key lives in the Keychain, never in a file, and goes to Pi as an environment variable when a chat starts. Needs the download and a key for the chosen provider.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .task { setup.refresh(); await setup.loadOffer(); loadKeyState() }
+        .task { setup.refresh(); await setup.loadOffer() }
     }
 
     private var buttonTitle: String {
         if setup.isReady { return "Downloaded" }
         if case .failed = setup.state { return "Try again" }
         return setup.isInstalling ? "Downloading…" : "Download"
-    }
-
-    private func loadKeyState() {
-        key = ""
-        keyError = false
-        stored = BuiltinAgent.keys.isSet(provider)
-    }
-
-    private func save() {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        keyError = !BuiltinAgent.keys.save(trimmed, for: provider)
-        key = ""
-        stored = BuiltinAgent.keys.isSet(provider)
-    }
-
-    private func remove() {
-        BuiltinAgent.keys.delete(provider)
-        loadKeyState()
     }
 }

@@ -280,9 +280,6 @@ struct OnboardingAgentStep: View {
 private struct OnboardingBuiltinAgent: View {
     @ObservedObject var settings: SettingsAPI
     @ObservedObject private var setup = BuiltinAgentSetup.shared
-    @State private var key = ""
-    @State private var stored = false
-    @State private var keyError = false
 
     private var provider: BuiltinAgentProvider { BuiltinAgentProvider.resolve(settings.config.chat.builtinProvider) }
 
@@ -296,19 +293,13 @@ private struct OnboardingBuiltinAgent: View {
             PetBubble { Text("Which AI model should I use? You bring the key, and you pay the provider for what I use.") }
             Picker("Provider", selection: Binding(get: { provider }, set: { value in
                 settings.update { $0.chat.builtinProvider = value.rawValue }
-                loadKeyState()
             })) {
                 ForEach(BuiltinAgentProvider.allCases) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360).padding(.leading, 40)
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(provider.displayName) API key").font(.system(size: 12)).foregroundStyle(.secondary)
-                SecureField("", text: $key, prompt: Text(stored ? "Saved in the Keychain" : "Paste a key"))
-                    .labelsHidden().textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("\(provider.displayName) API key")
-                    .onSubmit(save)
-                    .onChange(of: key) { _, _ in save() }
-                if keyError { Text("The Keychain refused the key.").font(.caption).foregroundStyle(.red) }
+                BuiltinKeyField(provider: provider)
                 Label("I keep the key in your macOS Keychain, not in a file. Only the model provider ever sees it.", systemImage: "lock")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
@@ -319,24 +310,8 @@ private struct OnboardingBuiltinAgent: View {
         .task {
             setup.refresh()
             await setup.loadOffer()
-            loadKeyState()
             if !setup.isReady, !setup.isInstalling { _ = await setup.install() }
         }
-    }
-
-    private func loadKeyState() {
-        key = ""
-        keyError = false
-        stored = BuiltinAgent.keys.isSet(provider)
-    }
-
-    /// Saves a pasted key as soon as it is there, so Continue never loses it.
-    private func save() {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        keyError = !BuiltinAgent.keys.save(trimmed, for: provider)
-        key = ""
-        stored = BuiltinAgent.keys.isSet(provider)
     }
 }
 
