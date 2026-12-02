@@ -80,6 +80,15 @@ final class EngineMicSource: MicSource {
         return .unavailable("\(error.localizedDescription) (code \(error.code))")
     }
 
+    /// iOS refuses to activate a session that interrupts other audio from the background (`cannotInterruptOthers`, OSStatus 560557684,
+    /// "!int"), which is how an Action button intent starts. `mixWithOthers` makes the session mixable, so activation succeeds.
+    static let sessionOptions: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+
+    /// A background launch can hand out an input with a 0 Hz format while the session is not ready. Installing a tap on it traps.
+    static func requireUsable(_ format: AVAudioFormat) throws {
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.unavailable("the microphone reports no input format") }
+    }
+
     private let engine = AVAudioEngine()
     private let voiceProcessing: Bool
     /// The route for a reply that plays. `AVAudioPlayer` leaves the mode alone when the category already allows recording, so the
@@ -94,7 +103,7 @@ final class EngineMicSource: MicSource {
         guard await AVAudioApplication.requestRecordPermission() else { throw MicError.denied }
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: voiceProcessing ? .voiceChat : .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setCategory(.playAndRecord, mode: voiceProcessing ? .voiceChat : .default, options: Self.sessionOptions)
             try session.setActive(true)
         } catch {
             let nsError = error as NSError
@@ -108,18 +117,21 @@ final class EngineMicSource: MicSource {
                 NSLog("ironpet: voice processing is not available on this microphone: \(error.localizedDescription)")
             }
         }
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.unavailable("no input") }
+        // Voice processing changes the input format. A tap with a format that differs from the node's raises an Objective-C
+        // exception, which Swift cannot catch and which kills the app. So the tap takes the node's own format (nil), and the
+        // converter reads the format of each buffer.
+        try Self.requireUsable(input.outputFormat(forBus: 0))
         let converter = PCMConverter()
         let (stream, continuation) = AsyncStream<Data>.makeStream()
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in
             if let pcm = converter.convert(buffer) { continuation.yield(pcm) }
         }
         continuation.onTermination = { [weak self] _ in self?.teardown() }
         do {
             try engine.start()
         } catch {
-            teardown()
+            // `running` is still false here, so `teardown()` would do nothing and leave the tap installed.
+            input.removeTap(onBus: 0)
             throw MicError.unavailable(error.localizedDescription)
         }
         running = true
