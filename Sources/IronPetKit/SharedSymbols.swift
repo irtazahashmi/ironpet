@@ -30,6 +30,7 @@ public enum SharedSymbols {
     public static let stop = "stop.fill"
     public static let removeAttachment = "xmark.circle.fill"
     public static let photo = "photo"
+    public static let camera = "camera"
     public static let file = "doc"
     public static let copy = "doc.on.doc"
     public static let reply = "arrowshape.turn.up.left"
