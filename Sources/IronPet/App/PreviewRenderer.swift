@@ -255,6 +255,30 @@ enum PreviewRenderer {
                                          meetings: meetings, settings: settingsModel, brief: brief, actions: .none)
             renderWindow(model: model, session: markdownChat, content: view, to: dir, "real-chat-markdown-\(suffix)", scheme: scheme)
         }
+        // Text size presets in the ironpet window: Chat (markdown) and Inbox at Small, Large and Extra Large.
+        for size in [Config.Window.TextSize.small, .large, .extraLarge] {
+            var sized = patterned
+            sized.window.textSize = size.rawValue
+            ConfigStore.shared.usePreview(sized)
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                let chatModel = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
+                chatModel.sidebarCollapsed = true
+                chatModel.section = .chat
+                let chatView = IronPetWindowView(model: chatModel, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(markdownChat),
+                                                 meetings: meetings, settings: settingsModel, brief: brief, actions: .none)
+                renderWindow(model: chatModel, session: markdownChat, content: chatView, to: dir, "real-chat-markdown-text-\(size.rawValue)-\(suffix)", scheme: scheme)
+                if size == .extraLarge {
+                    let inboxModel = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
+                    inboxModel.sidebarCollapsed = false
+                    inboxModel.todayShown = true
+                    inboxModel.section = .inbox
+                    let inboxView = IronPetWindowView(model: inboxModel, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(chat),
+                                                      meetings: meetings, settings: settingsModel, brief: brief, actions: .none)
+                    renderWindow(model: inboxModel, session: chat, content: inboxView, to: dir, "real-inbox-text-\(size.rawValue)-\(suffix)", scheme: scheme)
+                }
+            }
+        }
+        ConfigStore.shared.usePreview(patterned)
         // Settings → Screen: the controls only, with a hint that points at the Screen section.
         var screenOn = patterned
         screenOn.screenCapture.enabled = true

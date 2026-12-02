@@ -53,9 +53,9 @@ struct InboxView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text(IronPetSection.inbox.title).font(.system(size: 15, weight: .semibold))
+            Text(IronPetSection.inbox.title).scaledFont(15, weight: .semibold)
             if !tasks.suggestions.isEmpty {
-                Text("\(tasks.suggestions.count) open").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("\(tasks.suggestions.count) open").scaledFont(13).foregroundStyle(.secondary)
             }
         }
         .lineLimit(1)
@@ -79,7 +79,7 @@ struct InboxView: View {
             ListDetailPage(section: "Inbox", onBack: { nav.close() }) {
                 InboxResolvedHeader(record: record, onOpenChat: onOpenChat)
                 CardSection(title: "Evidence") {
-                    Text(record.reason).font(.system(size: 13)).textSelection(.enabled).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(record.reason).scaledFont(13).textSelection(.enabled).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 InboxSourcesSection(rows: record.sourceRows, onOpenURL: open(_:), onOpenChat: onOpenChat, onOpenMeeting: onOpenMeeting)
             }
@@ -134,7 +134,7 @@ struct InboxView: View {
             }
             if shownResolved.count > visible.count {
                 Button("Show \(shownResolved.count - visible.count) more") { resolvedAll = true }
-                    .buttonStyle(.link).font(.system(size: 12.5)).padding(.horizontal, 2)
+                    .buttonStyle(.link).scaledFont(12.5).padding(.horizontal, 2)
             }
         }
     }
@@ -177,12 +177,12 @@ private struct InboxGroupHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 10.5)).accessibilityHidden(true)
+            Image(systemName: symbol).scaledFont(10.5).accessibilityHidden(true)
             Text(title.uppercased()).tracking(0.6)
             Text("\(count)").foregroundStyle(.tertiary)
             Spacer(minLength: 0)
         }
-        .font(.system(size: 11.5, weight: .semibold))
+        .scaledFont(11.5, weight: .semibold)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 4)
         .padding(.top, 6)
@@ -204,20 +204,20 @@ private struct InboxRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: onDone) {
-                Image(systemName: "circle").font(.system(size: 16)).foregroundStyle(.secondary)
+                Image(systemName: "circle").scaledFont(16).foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
             .help("Mark this item done and take it off the list")
             .accessibilityLabel("Done")
-            Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Text(item.title).scaledFont(13, weight: .medium).lineLimit(1)
             if let others = item.otherSourcesLabel {
-                Text(others).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+                Text(others).scaledFont(12).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
             }
             Spacer(minLength: 8)
             if let due = item.due {
-                Text("Due \(due)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text("Due \(due)").scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text(TaskTime.relative(item.created)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(TaskTime.relative(item.created)).scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
             Group {
                 if let url = item.openURL {
                     Button { onOpenURL(url) } label: {
@@ -265,11 +265,11 @@ private struct InboxResolvedRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.green).frame(width: 16)
+            Image(systemName: "checkmark").scaledFont(12, weight: .bold).foregroundStyle(.green).frame(width: 16)
                 .accessibilityHidden(true)
-            Text(record.title).font(.system(size: 13, weight: .medium)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(record.reason).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(InboxTime.resolved(record.resolved)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(record.title).scaledFont(13, weight: .medium).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(record.reason).scaledFont(13).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(InboxTime.resolved(record.resolved)).scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 30)
@@ -296,10 +296,10 @@ private struct InboxItemHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(item.title).font(.system(size: 24, weight: .bold)).textSelection(.enabled)
+            Text(item.title).scaledFont(24, weight: .bold).textSelection(.enabled)
             InboxOriginText(line: item.originLine, time: InboxTime.arrived(item.created), onOpenChat: onOpenChat)
             if let due = item.due, !due.isEmpty {
-                Label("Due \(due)", systemImage: "calendar").font(.system(size: 12)).foregroundStyle(.secondary)
+                Label("Due \(due)", systemImage: "calendar").scaledFont(12).foregroundStyle(.secondary)
             }
             HStack(spacing: 6) {
                 Button("Done", action: onDone).help("Mark this item done and take it off the list")
@@ -331,9 +331,9 @@ private struct InboxResolvedHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(record.statusLine(time: InboxTime.resolved(record.resolved)), systemImage: "checkmark.circle.fill")
-                .font(.system(size: 13.5, weight: .semibold))
+                .scaledFont(13.5, weight: .semibold)
                 .foregroundStyle(.green)
-            Text(record.title).font(.system(size: 24, weight: .bold)).textSelection(.enabled)
+            Text(record.title).scaledFont(24, weight: .bold).textSelection(.enabled)
             InboxOriginText(line: record.originLine, time: InboxTime.arrived(record.created), onOpenChat: onOpenChat)
         }
         .padding(14)
@@ -350,9 +350,9 @@ private struct InboxOriginText: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: line.symbol).font(.system(size: 11)).accessibilityHidden(true)
+            Image(systemName: line.symbol).scaledFont(11).accessibilityHidden(true)
             Text(InboxChatLink.text(line, time: time))
-                .font(.system(size: 13))
+                .scaledFont(13)
                 .textSelection(.enabled)
                 .environment(\.openURL, OpenURLAction { url in
                     guard let thread = InboxChatLink.thread(from: url) else { return .discarded }
@@ -388,7 +388,7 @@ private struct InboxSourcesSection: View {
                                 .truncationMode(.middle)
                         }
                     }
-                    .font(.system(size: 13.5))
+                    .scaledFont(13.5)
                     .padding(.horizontal, 14)
                     .frame(minHeight: 40)
                 }

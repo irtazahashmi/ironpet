@@ -60,18 +60,18 @@ struct ScreenSection: View {
         ListScroll {
             VStack(alignment: .leading, spacing: 4) {
                 Text(ScreenSectionText.summary(captures: model.captureCount, lastCapture: model.lastCapture))
-                    .font(.caption)
+                    .scaledFont(.caption)
                     .foregroundStyle(.secondary)
                 if !config.config.screenCapture.enabled {
                     HStack {
-                        Text("Screen capture is off").font(.caption).foregroundStyle(.secondary)
+                        Text("Screen capture is off").scaledFont(.caption).foregroundStyle(.secondary)
                         Button("Open Settings", action: onOpenSettings).controlSize(.small)
                     }
                 }
             }
             .padding(.horizontal, 2)
             if query.isEmpty {
-                if recent.isEmpty { Text("Captures appear here once screen capture has read a window.").font(.caption).foregroundStyle(.secondary) }
+                if recent.isEmpty { Text("Captures appear here once screen capture has read a window.").scaledFont(.caption).foregroundStyle(.secondary) }
                 ForEach(recent) { capture in
                     row(id: capture.id, at: capture.at, app: capture.appName, window: ScreenSectionText.windowLabel(capture),
                         text: ScreenSectionText.preview(capture.text, lines: 1))
@@ -83,7 +83,7 @@ struct ScreenSection: View {
                 }
             }
             Text("Text is stored on this Mac with secrets redacted, and is deleted after \(config.config.screenCapture.retentionDays) days.")
-                .font(.caption).foregroundStyle(.secondary)
+                .scaledFont(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 2)
         }
     }
@@ -94,7 +94,7 @@ struct ScreenSection: View {
                 leading: { ListRowIcon(symbol: "macwindow") },
                 extra: { EmptyView() },
                 trailing: { _ in
-                    Text(at.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                    Text(at.formatted(date: .abbreviated, time: .shortened)).scaledFont(.caption).foregroundStyle(.secondary)
                 })
     }
 
@@ -141,8 +141,8 @@ struct ScreenCaptureDetail: View {
         ListDetailPage(section: "Screen", onBack: onBack) {
             VStack(alignment: .leading, spacing: 8) {
                 if let app { Chip(text: app, tint: .purple) }
-                Text(title).font(.system(size: 20, weight: .bold)).textSelection(.enabled)
-                if let at { Text(at.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 12)).foregroundStyle(.secondary) }
+                Text(title).scaledFont(20, weight: .bold).textSelection(.enabled)
+                if let at { Text(at.formatted(date: .abbreviated, time: .shortened)).scaledFont(12).foregroundStyle(.secondary) }
                 if let ref { RecordIDLine(ref: ref) }
             }
             .padding(14)
@@ -150,7 +150,7 @@ struct ScreenCaptureDetail: View {
             .cardMaterial()
             CardSection(title: "Captured text") {
                 Text(text)
-                    .font(.system(size: 12))
+                    .scaledFont(12)
                     .textSelection(.enabled)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)

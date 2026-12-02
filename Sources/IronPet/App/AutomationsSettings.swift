@@ -15,7 +15,7 @@ struct AutomationsSettings: View {
             AutomationList(api: service, showLogs: model.showLogs, createWithAgent: model.createWithAgent, open: open)
         } else {
             ListScreen(title: IronPetSection.automations.title) {
-                Text("Automations are not ready yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("Automations are not ready yet.").scaledFont(13).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -71,7 +71,7 @@ struct AutomationList: View {
                             Chip(text: approval == .rejected ? "Rejected" : "Needs approval", tint: approval == .rejected ? .red : .orange)
                         }
                     }
-                    Text(a.name).font(.system(size: 24, weight: .bold)).textSelection(.enabled)
+                    Text(a.name).scaledFont(24, weight: .bold).textSelection(.enabled)
                     if let ref = api.ref(a.id) { RecordIDLine(ref: ref) }
                     HStack(spacing: 8) {
                         Button("Show logs…") { showLogs(a.id) }
@@ -114,7 +114,7 @@ struct AutomationList: View {
                     SummaryRow(label: "Created by", symbol: "person") { value(a.createdBy) }
                 }
                 if let hint = setupHint(a) {
-                    Label(hint, systemImage: "info.circle").font(.caption).foregroundStyle(.orange)
+                    Label(hint, systemImage: "info.circle").scaledFont(.caption).foregroundStyle(.orange)
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading).cardMaterial()
                 }
             }
@@ -132,8 +132,8 @@ struct AutomationList: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 CardSection(title: "Automations") {
-                    if api.automations.isEmpty { Text("None yet. Ask a pet, or add one.").foregroundStyle(.secondary).padding(14) }
-                    else if shown.isEmpty { Text("No automation has that text in its name or schedule.").foregroundStyle(.secondary).padding(14) }
+                    if api.automations.isEmpty { Text("None yet. Ask a pet, or add one.").scaledFont(13).foregroundStyle(.secondary).padding(14) }
+                    else if shown.isEmpty { Text("No automation has that text in its name or schedule.").scaledFont(13).foregroundStyle(.secondary).padding(14) }
                     ForEach(shown) { automation in
                         if automation.id != shown.first?.id { Divider() }
                         row(automation)
@@ -162,8 +162,8 @@ struct AutomationList: View {
                 .labelsHidden().toggleStyle(.switch)
             VStack(alignment: .leading, spacing: 2) {
                 Group {
-                    Text(a.name)
-                    Text(subtitle(a)).font(.caption).foregroundStyle(.secondary)
+                    Text(a.name).scaledFont(13)
+                    Text(subtitle(a)).scaledFont(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -171,15 +171,15 @@ struct AutomationList: View {
                 if DailySchedule.time(of: a.trigger) != nil { schedule(a) }
                 if let last = (try? api.status(a.id))?.lastRun {
                     Text("Last: \(last.outcome)\(last.output.isEmpty ? "" : ", \(last.output)")")
-                        .font(.caption).foregroundStyle(last.outcome == "failed" ? Color.red : Color.secondary).lineLimit(2)
+                        .scaledFont(.caption).foregroundStyle(last.outcome == "failed" ? Color.red : Color.secondary).lineLimit(2)
                 }
                 if let hint = setupHint(a) {
-                    Label(hint, systemImage: "info.circle").font(.caption).foregroundStyle(.orange)
+                    Label(hint, systemImage: "info.circle").scaledFont(.caption).foregroundStyle(.orange)
                 }
                 if let approval = (try? api.status(a.id))?.approval {
                     let rejected = approval == .rejected
                     Label(rejected ? "Rejected" : "Waiting for your approval", systemImage: rejected ? SharedSymbols.removeAttachment : SharedSymbols.approval)
-                        .font(.caption).foregroundStyle(rejected ? Color.red : Color.orange)
+                        .scaledFont(.caption).foregroundStyle(rejected ? Color.red : Color.orange)
                     HStack(spacing: 6) {
                         Button("Review…") { reviewing = a }
                         Button("Approve") { try? api.approve(a.id); tick += 1 }.buttonStyle(.borderedProminent)
@@ -267,12 +267,12 @@ private struct ReviewSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Allow \(automation.name)?").font(.headline)
+            Text("Allow \(automation.name)?").scaledFont(.headline)
             Text("Created by \(automation.createdBy). It wants to run this \(automation.action.type == "prompt" ? "prompt" : "command"):")
-                .font(.caption).foregroundStyle(.secondary)
+                .scaledFont(.caption).foregroundStyle(.secondary)
             ScrollView {
                 Text((try? api.approvalDetail(automation.id)) ?? "")
-                    .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    .scaledFont(.caption, design: .monospaced).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(6)
             }
             .frame(minHeight: 180, maxHeight: 360)
@@ -298,14 +298,14 @@ private struct EditSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Edit \(automation.name)").font(.headline)
+            Text("Edit \(automation.name)").scaledFont(.headline)
             Text("The automation as JSON. Fields are described in automations.schema.json next to automations.json.")
-                .font(.caption).foregroundStyle(.secondary)
+                .scaledFont(.caption).foregroundStyle(.secondary)
             TextEditor(text: $text)
-                .font(.system(.caption, design: .monospaced))
+                .scaledFont(.caption, design: .monospaced)
                 .frame(minHeight: 260)
                 .border(Color.secondary.opacity(0.3))
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let error { Text(error).scaledFont(.caption).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel", action: done)
@@ -327,11 +327,11 @@ private struct NewAutomationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("What kind of automation do you want?").font(.headline)
+            Text("What kind of automation do you want?").scaledFont(.headline)
             Text("Say it in your own words. Your pet creates it with the automation tools and tells you what it made. For example: remind me to stretch every 45 minutes, tell me when CI fails on one of my PRs, or every weekday at 17:30 ask the pet to summarize what I changed today.")
-                .font(.caption).foregroundStyle(.secondary)
+                .scaledFont(.caption).foregroundStyle(.secondary)
             TextEditor(text: $text)
-                .font(.body)
+                .scaledFont(.body)
                 .frame(minHeight: 120)
                 .border(Color.secondary.opacity(0.3))
             HStack {

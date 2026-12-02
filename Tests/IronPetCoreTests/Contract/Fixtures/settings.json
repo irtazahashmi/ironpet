@@ -185,7 +185,8 @@
           "window" : {
             "appearance" : "system",
             "autoHide" : false,
-            "keepOnTop" : true
+            "keepOnTop" : true,
+            "textSize" : "medium"
           }
         }
       }
@@ -378,7 +379,8 @@
           "window" : {
             "appearance" : "system",
             "autoHide" : false,
-            "keepOnTop" : true
+            "keepOnTop" : true,
+            "textSize" : "medium"
           }
         }
       }
@@ -568,7 +570,8 @@
           "window" : {
             "appearance" : "system",
             "autoHide" : false,
-            "keepOnTop" : true
+            "keepOnTop" : true,
+            "textSize" : "medium"
           }
         }
       }

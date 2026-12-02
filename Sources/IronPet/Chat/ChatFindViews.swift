@@ -44,10 +44,10 @@ struct FindBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: SharedSymbols.find).font(.system(size: 11)).foregroundStyle(.secondary)
+            Image(systemName: SharedSymbols.find).scaledFont(11).foregroundStyle(.secondary)
             TextField(Self.placeholder, text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .scaledFont(12.5)
                 .focused($focused)
                 .accessibilityIdentifier(Self.fieldID)
                 .focusEffectDisabled()
@@ -58,7 +58,7 @@ struct FindBar: View {
                     return .handled
                 }
             Text(label)
-                .font(.system(size: 11).monospacedDigit())
+                .scaledFont(11, monospacedDigit: true)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("findLabel")
             Button { step(-1) } label: { Image(systemName: "chevron.up") }
@@ -74,7 +74,7 @@ struct FindBar: View {
                 .help("Close (Esc)")
         }
         .buttonStyle(.plain)
-        .font(.system(size: 11, weight: .semibold))
+        .scaledFont(11, weight: .semibold)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .chromeGlass(in: Capsule())

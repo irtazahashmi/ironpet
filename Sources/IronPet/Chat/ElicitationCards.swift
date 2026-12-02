@@ -13,7 +13,7 @@ struct ElicitationCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(session.formHeading(pending), systemImage: SharedSymbols.question)
-                .font(.system(size: 13, weight: .semibold))
+                .scaledFont(13, weight: .semibold)
                 .foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
             let pages = pending.form.pages
@@ -30,7 +30,7 @@ struct ElicitationCard: View {
                         .help("Previous question")
                         .pointerCursor()
                     Text(page.label)
-                        .font(.system(size: 11.5).monospacedDigit())
+                        .scaledFont(11.5, monospacedDigit: true)
                         .foregroundStyle(.secondary)
                     if !page.isLast {
                         Button { move { $0.forward() } } label: { Image(systemName: SharedSymbols.chevron) }
@@ -83,10 +83,10 @@ struct ElicitationCard: View {
             if !field.title.isEmpty || !field.detail.isEmpty {
                 VStack(alignment: .leading, spacing: 1) {
                     if !field.title.isEmpty {
-                        Text(field.title + (field.required ? " *" : "")).font(.system(size: 12, weight: .semibold))
+                        Text(field.title + (field.required ? " *" : "")).scaledFont(12, weight: .semibold)
                     }
                     if !field.detail.isEmpty {
-                        Text(field.detail).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Text(field.detail).scaledFont(11.5).foregroundStyle(.secondary)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -109,10 +109,12 @@ struct ElicitationCard: View {
             case .text:
                 TextField("", text: text(field), axis: .vertical)
                     .textFieldStyle(.roundedBorder)
+                    .scaledFont(13)
                     .lineLimit(1...4)
             case .number:
                 TextField("", text: text(field))
                     .textFieldStyle(.roundedBorder)
+                    .scaledFont(13)
             case .boolean:
                 Toggle("", isOn: Binding(
                     get: { if case .flag(let on)? = pending.answers[field.id] { return on } else { return false } },
@@ -130,9 +132,9 @@ struct ElicitationCard: View {
                 Image(systemName: selected ? symbol : empty)
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(option.title).font(.system(size: 12.5))
+                    Text(option.title).scaledFont(12.5)
                     if !option.detail.isEmpty {
-                        Text(option.detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(option.detail).scaledFont(11).foregroundStyle(.secondary)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -168,16 +170,16 @@ struct ElicitationRecordCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(record.message.isEmpty ? "Question" : record.message, systemImage: record.skipped ? "forward.circle" : SharedSymbols.done)
-                .font(.system(size: 12.5, weight: .semibold))
+                .scaledFont(12.5, weight: .semibold)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if record.skipped {
-                Text("Skipped").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Skipped").scaledFont(12).foregroundStyle(.secondary)
             }
             ForEach(Array(record.lines.enumerated()), id: \.offset) { _, line in
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(line.question).font(.system(size: 11)).foregroundStyle(.secondary)
-                    Text(line.answer).font(.system(size: 12.5)).textSelection(.enabled)
+                    Text(line.question).scaledFont(11).foregroundStyle(.secondary)
+                    Text(line.answer).scaledFont(12.5).textSelection(.enabled)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }

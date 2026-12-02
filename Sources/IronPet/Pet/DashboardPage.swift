@@ -22,6 +22,7 @@ struct DashboardPage: View {
     @State private var showStack = false
     @State private var detail: DashboardDetail?
     @State private var asked: Set<String> = []
+    @Environment(\.textScale) private var textScale
 
     private var dashboard: RemoteDashboard? { dashboards.list().first { $0.id == id } }
 
@@ -45,7 +46,7 @@ struct DashboardPage: View {
                 if let error = view?.error {
                     errorCard(error)
                 } else if let root = view?.root {
-                    DashboardNodeView(node: root, onAction: click)
+                    DashboardNodeView(node: root, scale: textScale, onAction: click)
                 } else {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40)
                 }
@@ -65,7 +66,7 @@ struct DashboardPage: View {
     private func controls(_ dashboard: RemoteDashboard) -> some View {
         HStack(spacing: 8) {
             if let updated = view?.updated {
-                Text("Updated \(updated.formatted(.relative(presentation: .named)))").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Updated \(updated.formatted(.relative(presentation: .named)))").scaledFont(11).foregroundStyle(.secondary)
             }
             Button { generation += 1 } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Run the dashboard again")
@@ -85,9 +86,9 @@ struct DashboardPage: View {
 
     private func errorCard(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("This dashboard's code failed", systemImage: "exclamationmark.triangle.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
-            Text(message).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-            Text("Ask the pet to fix it, or edit the code.").font(.system(size: 11)).foregroundStyle(.secondary)
+            Label("This dashboard's code failed", systemImage: "exclamationmark.triangle.fill").scaledFont(13, weight: .semibold).foregroundStyle(.orange)
+            Text(message).scaledFont(12, design: .monospaced).textSelection(.enabled)
+            Text("Ask the pet to fix it, or edit the code.").scaledFont(11).foregroundStyle(.secondary)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
@@ -99,7 +100,7 @@ struct DashboardPage: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(error.summary).font(.system(size: 12)).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                Text(error.summary).scaledFont(12).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 Spacer(minLength: 8)
                 if let need = error.need {
                     Button("Approve") { approve(need) }.buttonStyle(.borderedProminent).controlSize(.small)
@@ -109,10 +110,10 @@ struct DashboardPage: View {
             }
             if let stack = error.stack {
                 DisclosureGroup("Details", isExpanded: $showStack) {
-                    Text(stack).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(stack).scaledFont(11, design: .monospaced).foregroundStyle(.secondary)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .font(.system(size: 11))
+                .scaledFont(11)
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -204,10 +205,10 @@ struct DashboardApprovalSheet: View {
                     .frame(width: 44, height: 44).background(RoundedRectangle(cornerRadius: 10).fill(DashboardColors.color(dashboard.color).opacity(0.15)))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(isEdit ? "Allow more for \"\(dashboard.title)\"?" : dashboard.capabilities.isEmpty ? "Add dashboard \"\(dashboard.title)\"?" : "Add dashboard \"\(dashboard.title)\"?")
-                        .font(.system(size: 15, weight: .semibold))
+                        .scaledFont(15, weight: .semibold)
                     Text(isEdit ? "This dashboard's code changed and it now asks for more. The other capabilities were approved before."
                          : "The pet made this dashboard. It runs only what you allow here. Until you approve, none of it runs.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .scaledFont(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             VStack(spacing: 0) {
@@ -217,10 +218,10 @@ struct DashboardApprovalSheet: View {
                         Image(systemName: Self.symbol(capability.kind)).frame(width: 22).foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(capability.title).font(.system(size: 13, weight: .semibold))
-                                if capability.isNew { Text("New").font(.system(size: 10, weight: .bold)).padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.orange)).foregroundStyle(.black) }
+                                Text(capability.title).scaledFont(13, weight: .semibold)
+                                if capability.isNew { Text("New").scaledFont(10, weight: .bold).padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.orange)).foregroundStyle(.black) }
                             }
-                            Text(capability.detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Text(capability.detail).scaledFont(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                     }
@@ -232,7 +233,7 @@ struct DashboardApprovalSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
             HStack {
                 Text(isEdit ? "Deny keeps what you approved before. The new capabilities stay off." : "Deny adds the dashboard with none of these.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .scaledFont(11).foregroundStyle(.secondary)
                 Spacer()
                 Button("Deny", action: onDeny).keyboardShortcut(.cancelAction)
                 Button("Approve", action: onApprove).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
@@ -274,8 +275,8 @@ struct DashboardIconPicker: View {
                 Image(systemName: icon).font(.system(size: 18)).foregroundStyle(DashboardColors.color(color))
                     .frame(width: 40, height: 40).background(RoundedRectangle(cornerRadius: 9).fill(DashboardColors.color(color).opacity(0.15)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(dashboard.title).font(.system(size: 13, weight: .semibold))
-                    Text("Icon and colour in the sidebar and on the iPhone").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(dashboard.title).scaledFont(13, weight: .semibold)
+                    Text("Icon and colour in the sidebar and on the iPhone").scaledFont(11).foregroundStyle(.secondary)
                 }
             }
             TextField("Search symbols", text: $query).textFieldStyle(.roundedBorder)
@@ -287,7 +288,7 @@ struct DashboardIconPicker: View {
                         header("All symbols")
                     }
                     grid(DashboardSymbols.matching(query).map(\.symbol))
-                    if !query.isEmpty && DashboardSymbols.matching(query).isEmpty { Text("No symbol matches").font(.system(size: 11)).foregroundStyle(.secondary) }
+                    if !query.isEmpty && DashboardSymbols.matching(query).isEmpty { Text("No symbol matches").scaledFont(11).foregroundStyle(.secondary) }
                 }
             }
             .frame(height: 210)
@@ -312,7 +313,7 @@ struct DashboardIconPicker: View {
     }
 
     private func header(_ text: String) -> some View {
-        Text(text.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+        Text(text.uppercased()).scaledFont(10, weight: .semibold).foregroundStyle(.secondary)
     }
 
     private func grid(_ symbols: [String]) -> some View {

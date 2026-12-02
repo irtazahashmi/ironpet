@@ -7,16 +7,17 @@ import SwiftUI
 struct SystemNoticeRow: View {
     let text: String
     @State private var expanded = false
+    @Environment(\.textScale) private var textScale
 
     private var notice: ChatNotice { ChatNotice(text) }
 
     var body: some View {
-        ChatSystemRow(expanded: expanded, canExpand: !notice.detail.isEmpty, label: Text(notice.label),
+        ChatSystemRow(expanded: expanded, canExpand: !notice.detail.isEmpty, scale: textScale, label: Text(notice.label),
                       toggle: { withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() } },
                       icon: { Image(systemName: SharedSymbols.settings) },
                       detail: {
             Text((try? AttributedString(markdown: notice.detail, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(notice.detail))
-                .font(.system(size: 12))
+                .scaledFont(12)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .padding(8)

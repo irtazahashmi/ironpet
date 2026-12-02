@@ -476,4 +476,43 @@ extension ConfigTests {
         """.write(to: file, atomically: true, encoding: .utf8)
         XCTAssertEqual(Config.load(from: file).config.window.appearance, "dark")
     }
+
+    func testWindowTextSizeDefaultsToMediumSanitizesUnknownAndStepsWithinBounds() throws {
+        XCTAssertEqual(Config().window.textSize, "medium")
+        XCTAssertEqual(Config().window.resolvedTextSize, .medium)
+        XCTAssertEqual(Config.Window.TextSize.medium.scale, 1.0)
+
+        try """
+        { "window": { "textSize": "huge" } }
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let (fallback, fallbackError) = Config.load(from: file)
+        XCTAssertNil(fallbackError)
+        XCTAssertEqual(fallback.window.textSize, "medium")
+        XCTAssertEqual(fallback.window.resolvedTextSize, .medium)
+
+        for size in Config.Window.TextSize.allCases {
+            try """
+            { "window": { "textSize": "\(size.rawValue)" } }
+            """.write(to: file, atomically: true, encoding: .utf8)
+            let (loaded, error) = Config.load(from: file)
+            XCTAssertNil(error)
+            XCTAssertEqual(loaded.window.textSize, size.rawValue)
+            XCTAssertEqual(loaded.window.resolvedTextSize, size)
+        }
+
+        // Stepping clamps at the ends and scale strictly increases.
+        XCTAssertEqual(Config.Window.TextSize.small.smaller, .small)
+        XCTAssertFalse(Config.Window.TextSize.small.canDecrease)
+        XCTAssertTrue(Config.Window.TextSize.small.canIncrease)
+        XCTAssertEqual(Config.Window.TextSize.small.larger, .medium)
+        XCTAssertEqual(Config.Window.TextSize.medium.larger, .large)
+        XCTAssertEqual(Config.Window.TextSize.large.larger, .extraLarge)
+        XCTAssertEqual(Config.Window.TextSize.extraLarge.larger, .extraLarge)
+        XCTAssertFalse(Config.Window.TextSize.extraLarge.canIncrease)
+        XCTAssertTrue(Config.Window.TextSize.extraLarge.canDecrease)
+        XCTAssertEqual(Config.Window.TextSize.extraLarge.smaller, .large)
+        let scales = Config.Window.TextSize.allCases.map(\.scale)
+        XCTAssertEqual(scales, scales.sorted())
+        XCTAssertEqual(Set(scales).count, Config.Window.TextSize.allCases.count)
+    }
 }

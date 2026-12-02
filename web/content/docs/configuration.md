@@ -31,7 +31,7 @@ List only the keys you want to change. Anything missing uses the default.
   "tasks": { "meetingSuggestions": true, "meetingSuggestionBubbles": true, "inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true },
   "jobs": { "maxRunning": 3, "permissionTimeoutMinutes": 10, "turnTimeoutMinutes": 60, "retentionDays": 30 },
   "welcomeBack": { "enabled": true },
-  "window": { "autoHide": false, "keepOnTop": true, "appearance": "system" },
+  "window": { "autoHide": false, "keepOnTop": true, "appearance": "system", "textSize": "medium" },
   "integrations": { "trackAgents": true, "shareMCPSignIns": false },
   "voice": { "enabled": false, "baseUrl": "http://localhost:8000/v1", "model": "mlx-community/parakeet-tdt-0.6b-v3", "holdToTalk": true, "provider": "server" },
   "speech": { "model": "mlx-community/Kokoro-82M-bf16", "voice": "am_puck", "speed": 1.0 },
@@ -83,6 +83,7 @@ Shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, di
 ## Window
 
 - **Appearance** (`window.appearance`) is `"system"`, `"light"` or `"dark"`. It applies to the pet, bubbles and windows. Settings → General.
+- **Text size** (`window.textSize`) is `"small"`, `"medium"` (default), `"large"` or `"extraLarge"`. It scales text across the ironpet window (Chat and every sidebar section). Unknown values fall back to `"medium"`. Set it in **Settings → General → App**, or use the **View** menu (**Make Text Bigger** <kbd>⌘+</kbd> / <kbd>⌘=</kbd>, **Make Text Smaller** <kbd>⌘-</kbd>, **Actual Size** <kbd>⌘0</kbd>).
 - **Window auto-hide** (`window.autoHide`, off by default) hides the ironpet window on every section when another app becomes active, and shows it again, on the same section and at the same place, when ironpet is activated (pet click, shortcut, menu bar item). A window you closed with <kbd>Esc</kbd> or the close button stays closed. It doesn't hide while an ironpet sheet, alert or open panel is up, a file drag is over the chat, a screen capture is running, or a voice note is being recorded or transcribed. The voice shortcut shows a hidden window as before. A running chat turn carries on while the window is hidden. Settings → General → "Auto-hide chat when not in focus" sets it, and a change applies at once.
 - **Keep on top** (`window.keepOnTop`, on by default) keeps the pet and its speech bubbles above other apps' windows and on every Space, full-screen apps included. Off, the pet is a normal window: other apps can cover it and it stays on its own Space. It is independent of auto-hide, and the chat window is always a normal window. The meeting recording panel, the voice pill and the dictation indicator keep floating either way. Settings → General → "Keep pet always on top" sets it, and a change applies at once.
 
