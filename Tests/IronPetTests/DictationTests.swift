@@ -294,16 +294,47 @@ final class DictationTests: XCTestCase {
 
     // MARK: Bar placement
 
-    func testBarSitsAboveTheFieldOrBelowWhenThereIsNoRoomAndTopCentreWithoutAField() {
+    func testBarOpensAtTheBottomMiddleOfTheVisibleFrameWithoutASavedSpot() {
+        let area = CGRect(x: 100, y: 80, width: 1000, height: 700)
+        let size = DictationPill.size
+        XCTAssertEqual(DictationBarPanel.origin(saved: nil, in: area),
+                       CGPoint(x: 600 - size.width / 2, y: 92))
+    }
+
+    func testBarReturnsToTheDraggedSpotAndSurvivesARestart() throws {
+        let suite = "ironpet-dictation-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(DictationBarPosition.load(from: defaults))
         let area = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let size = DictationPill.size
-        let above = DictationBarPanel.origin(for: CGRect(x: 400, y: 300, width: 200, height: 30), in: area)
-        XCTAssertEqual(above.y, 338)
-        XCTAssertEqual(above.x, 500 - size.width / 2)
-        let below = DictationBarPanel.origin(for: CGRect(x: 400, y: 770, width: 200, height: 30), in: area)
-        XCTAssertEqual(below.y, 770 - size.height - 8)
-        let top = DictationBarPanel.origin(for: nil, in: area)
-        XCTAssertEqual(top, CGPoint(x: 500 - size.width / 2, y: 800 - size.height - 12))
+        let dragged = CGPoint(x: 300, y: 500)
+        DictationBarPosition.save(DictationBarPosition(origin: dragged, in: area, size: size, screen: 7), to: defaults)
+        let restored = DictationBarPosition.load(from: defaults)
+        XCTAssertEqual(restored?.screen, 7)
+        let origin = DictationBarPanel.origin(saved: restored, in: area)
+        XCTAssertEqual(origin.x, dragged.x, accuracy: 0.001)
+        XCTAssertEqual(origin.y, dragged.y, accuracy: 0.001)
+        DictationBarPosition.save(nil, to: defaults)
+        XCTAssertNil(DictationBarPosition.load(from: defaults))
+    }
+
+    func testSavedSpotStaysInsideAnotherOrSmallerScreen() {
+        let size = DictationPill.size
+        let big = CGRect(x: 0, y: 0, width: 2560, height: 1400)
+        let top = DictationBarPosition(origin: CGPoint(x: 2500, y: 1390), in: big, size: size, screen: nil)
+        for area in [CGRect(x: 0, y: 0, width: 800, height: 600),
+                     CGRect(x: -1440, y: 200, width: 1440, height: 875),
+                     CGRect(x: 0, y: 0, width: 100, height: 20)] {
+            let origin = DictationBarPanel.origin(saved: top, in: area)
+            XCTAssertGreaterThanOrEqual(origin.x, area.minX)
+            XCTAssertGreaterThanOrEqual(origin.y, area.minY)
+            XCTAssertLessThanOrEqual(origin.x, max(area.maxX - size.width, area.minX))
+            XCTAssertLessThanOrEqual(origin.y, max(area.maxY - size.height, area.minY))
+        }
+        let corrupt = DictationBarPosition(screen: nil, x: 9, y: -4)
+        let origin = DictationBarPanel.origin(saved: corrupt, in: big)
+        XCTAssertEqual(origin, CGPoint(x: big.maxX - size.width, y: 0))
     }
 
     private func waitFor(_ condition: @escaping () -> Bool, seconds: Double = 3) async throws {

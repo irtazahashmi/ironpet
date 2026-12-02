@@ -379,9 +379,9 @@ The reply (`Voice/ReplySpeech.swift`). `ChatSession.start` sets `turnSpeaks` for
 
 Fn hold-to-talk (`hotkeys.dictation` = `fn`, `Voice/FnKeyDetector.swift`). `FnKeyDetector` is a pure state machine over `fnDown`, `fnUp` and `otherKeyDown` events and an injected clock. A press while idle starts recording. A release after 0.3 seconds or more stops it. A shorter release leaves recording on, and the next press stops it. Another key during the press cancels a recording that press started. `FnDictationTrigger` owns the event source: it asks `InputMonitoringAccess` and installs `FnEventTap` (a listen-only `CGEventTap` on the main run loop) only while the shortcut is `fn`, and removes it otherwise. `AppDelegate.registerHotKeys` calls `update(shortcut:)` on every config change and registers no Carbon hot key for `fn`.
 
-`DictationPill` is the bar: a non-activating `DictationBarPanel` over other apps, placed above the focused field (below it when there is no room, top of the screen under the mouse when the field's frame is unknown). It reads the accent colour the chat uses.
+`DictationPill` is the bar: a non-activating `DictationBarPanel` over other apps, opens at the bottom middle of the visible frame of the screen under the mouse. The user can drag it, and `DictationBarPosition` stores the spot in UserDefaults (`dictationBarPosition`) as fractions of the free space in that screen's visible frame, so a smaller or different screen clamps it back inside. The pill's context menu has Reset position. The panel stays non-activating while it drags, so the target app keeps focus. It reads the accent colour the chat uses.
 
-`Voice/DictationInsertion.swift` has the delivery rules as plain types over small protocols, so tests drive them with fakes. The bar reads the focused field's frame when recording starts. `DictationDelivery.deliver` reads the focus again, once, when the transcript is ready, and decides from that read:
+`Voice/DictationInsertion.swift` has the delivery rules as plain types over small protocols, so tests drive them with fakes. `DictationDelivery.deliver` reads the focus again, once, when the transcript is ready, and decides from that read:
 
 - a secure text field (`AXSecureTextField`) gets nothing; the text goes to the clipboard;
 - Accessibility not trusted also goes to the clipboard, with a notice;

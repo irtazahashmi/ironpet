@@ -74,7 +74,7 @@ The transcript goes into the chat input for you to edit, or is sent right away w
 
 ## Dictation in other apps
 
-With voice notes on, press the dictation shortcut (<kbd>⌃⌥Space</kbd> by default) in any app, speak, and press it again (or press <kbd>Enter</kbd>) to type the transcript at the cursor. A small dark pill with a recording dot, a dotted level meter and a close button shows while it records, above the focused field or at the top of the screen, in your macOS accent colour. <kbd>Esc</kbd> or the close button discards the recording and types nothing.
+With voice notes on, press the dictation shortcut (<kbd>⌃⌥Space</kbd> by default) in any app, speak, and press it again (or press <kbd>Enter</kbd>) to type the transcript at the cursor. A small dark pill with a recording dot, a dotted level meter and a close button shows while it records, at the bottom middle of the screen above the Dock, in your macOS accent colour. Drag it anywhere and it opens there next time, also after a restart. If that screen is gone or smaller, the bar stays inside the visible area. Right-click it and choose Reset position to bring it back to the bottom middle. <kbd>Esc</kbd> or the close button discards the recording and types nothing.
 
 Change or clear the shortcut in **Settings → Voice**. Besides the usual keys, the recorder accepts <kbd>§</kbd> (the ISO key left of 1) alone or with modifiers, and the JIS keys Yen, Underscore, Keypad Comma, Eisu and Kana with a modifier.
 
