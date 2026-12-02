@@ -87,7 +87,7 @@ final class OnboardingModel: ObservableObject {
     let composio: ComposioAPI
     let agent: OnboardingAgentModel
     private let store: OnboardingStore
-    private var forwarding: AnyCancellable?
+    private var forwarding: Set<AnyCancellable> = []
 
     // The Voice step. See OnboardingVoiceStep.swift for the actions.
     let voiceModels: OnDeviceVoiceModels
@@ -136,8 +136,9 @@ final class OnboardingModel: ObservableObject {
             self.flow.answer(summary)
             self.next()
         }
-        // The footer's Continue follows the Composio sign-in, so a change there redraws this model's views.
-        forwarding = composio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        // The footer's Continue follows the Composio sign-in and the agent detection, so a change in either redraws this model's views.
+        composio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwarding)
+        agent.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwarding)
     }
 
     /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.
