@@ -21,7 +21,10 @@ final class AudioPlayerEngine: NSObject, ClipEngine, AVAudioPlayerDelegate {
 
     func play(_ wav: Data, onFinish: @escaping @MainActor () -> Void) throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+        // The microphone may have set the voice chat mode, which cancels echo. Setting the category again would reset the mode.
+        if session.category != .playAndRecord {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+        }
         try session.setActive(true)
         let next = try AVAudioPlayer(data: wav)
         next.delegate = self

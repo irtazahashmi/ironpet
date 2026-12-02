@@ -70,6 +70,11 @@ final class SpokenMessageController {
 
     /// The shortcut: starts listening, sends what has been said, or, while the pet is speaking, stops it and listens.
     func press() {
+        if recorder.state == .listening, interruptSpeech() {
+            // The pet was reading while the microphone listened: the shortcut cuts the reading and listening goes on.
+            VoiceTiming.log("talk key: interrupted speech, still listening")
+            return
+        }
         if !recorder.isActive || recorder.state == .waiting, interruptSpeech() {
             VoiceTiming.log("talk key: interrupted speech")
         }
@@ -142,6 +147,7 @@ final class SpokenMessageController {
 final class SilentMic: ConversationListening {
     var onEvent: ((ConversationMic.Event) -> Void)?
     let levels = LevelBuffer()
+    var playback = false
     func start() throws {}
     func stop() {}
     func cutNow() { onEvent?(.discarded) }

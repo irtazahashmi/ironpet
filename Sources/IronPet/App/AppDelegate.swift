@@ -626,8 +626,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         controller.spokenTurnRunning = { [weak self] in self?.chat.readsReply ?? false }
-        // Listening resumes after the reply, once the pet has stopped reading it: its own voice must not reach the microphone.
+        // The microphone stays open while the pet reads. Echo cancellation keeps its voice out, and a loud, steady sound from
+        // the user stops the reading with the sentences still queued.
         controller.recorder.isSpeaking = { [weak self] in self?.chat.speech.isSpeaking ?? false }
+        controller.recorder.stopSpeech = { [weak self] in self?.chat.speech.stop() }
         chat.onSpokenTurnEnded = { [weak controller] failed in controller?.turnEnded(failed: failed) }
         spokenSpeechToken = chat.speech.changes.observe { [weak controller] in
             DispatchQueue.main.async { MainActor.assumeIsolated { controller?.speechChanged() } }

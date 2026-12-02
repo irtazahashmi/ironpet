@@ -322,6 +322,15 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertTrue(session.queue.first?.spoken == true)
     }
 
+    func testASpokenMessageAfterBargeInStopsPlaybackIsQueuedWhileTheTurnRuns() async {
+        await type("first")
+        session.speech.stop()
+        await say("stop, I meant tomorrow")
+        XCTAssertEqual(queuedTexts(), ["stop, I meant tomorrow"], "queued, not lost")
+        XCTAssertTrue(session.isRunning, "stopping the reading does not cancel the turn")
+        XCTAssertFalse(session.speech.isSpeaking)
+    }
+
     func testASpokenMessageTakesTheSameQueueAsATypedOne() async {
         await type("first")
         await type("typed")

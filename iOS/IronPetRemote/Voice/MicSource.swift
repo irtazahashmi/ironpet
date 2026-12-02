@@ -64,9 +64,14 @@ final class PCMConverter {
     }
 }
 
-/// The phone's microphone through `AVAudioEngine`.
+/// The phone's microphone through `AVAudioEngine`. With `voiceProcessing` the system removes the phone's own speaker from what the
+/// microphone hears (echo cancellation and noise suppression), so voice mode can listen while a reply plays.
 final class EngineMicSource: MicSource {
     private let engine = AVAudioEngine()
+    private let voiceProcessing: Bool
+    /// The route for a reply that plays. `AVAudioPlayer` leaves the mode alone when the category already allows recording, so the
+    /// voice processing mode survives its clips.
+    init(voiceProcessing: Bool = false) { self.voiceProcessing = voiceProcessing }
     private var running = false
     private var observers: [NSObjectProtocol] = []
     var onFailure: (@Sendable (String) -> Void)?
@@ -76,12 +81,18 @@ final class EngineMicSource: MicSource {
         guard await AVAudioApplication.requestRecordPermission() else { throw MicError.denied }
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setCategory(.playAndRecord, mode: voiceProcessing ? .voiceChat : .default, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
         } catch {
             throw MicError.unavailable(error.localizedDescription)
         }
         let input = engine.inputNode
+        if voiceProcessing {
+            do { try input.setVoiceProcessingEnabled(true) } catch {
+                // Without it the pet's own voice reaches the microphone: the louder barge-in level is the only guard left.
+                NSLog("ironpet: voice processing is not available on this microphone: \(error.localizedDescription)")
+            }
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.unavailable("no input") }
         let converter = PCMConverter()

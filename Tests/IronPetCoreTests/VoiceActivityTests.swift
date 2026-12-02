@@ -50,6 +50,54 @@ final class VoiceActivityTests: XCTestCase {
         XCTAssertEqual(feed(&activity, level: 0.7, seconds: 0.3), [.started])
     }
 
+    func testACoughOrADoorDuringPlaybackDoesNotInterrupt() {
+        var activity = VoiceActivity()
+        activity.playback = true
+        // Loud, but shorter than the hold, with quiet between: the hold restarts each time.
+        for _ in 0..<5 {
+            XCTAssertEqual(feed(&activity, level: 0.9, seconds: 0.2), [])
+            XCTAssertEqual(feed(&activity, level: 0.1, seconds: 0.3), [])
+        }
+        XCTAssertFalse(activity.isSpeaking)
+    }
+
+    func testThePetsOwnVoiceNeverStartsAnUtteranceEvenAtItsLoudestResidue() {
+        var activity = VoiceActivity()
+        activity.playback = true
+        XCTAssertEqual(feed(&activity, level: activity.tuning.bargeInLevel - 0.01, seconds: 60), [])
+    }
+
+    func testBargeInStartsWithinHalfASecondOfTheFirstVoicedFrame() {
+        var activity = VoiceActivity()
+        activity.playback = true
+        var elapsed: TimeInterval = 0
+        var started = false
+        while !started, elapsed < 2 {
+            started = activity.feed(level: 0.8, duration: frame) == .started
+            elapsed += frame
+        }
+        XCTAssertTrue(started)
+        XCTAssertLessThan(elapsed, 0.5)
+    }
+
+    func testTheFirstWordsOfABargeInAreInTheUtterance() {
+        var cutter = UtteranceCutter()
+        cutter.activity.playback = true
+        let samplesPerFrame = Int(Double(WAV.sampleRate) * frame)
+        func feed(_ level: Float, seconds: TimeInterval) -> [UtteranceCutter.Cut] {
+            (0..<Int((seconds / frame).rounded())).compactMap { _ in
+                cutter.feed([Int16](repeating: level > 0.3 ? 8_000 : 10, count: samplesPerFrame), level: level)
+            }
+        }
+        XCTAssertEqual(feed(0.2, seconds: 1), [])
+        XCTAssertEqual(feed(0.8, seconds: 0.5), [.started])
+        guard case .finished(let wav)? = feed(0.05, seconds: 1).last else { return XCTFail("expected the utterance to end") }
+        // The detector needs the hold to be sure, and the lead-in must cover it, so the voiced audio is whole.
+        XCTAssertLessThan(cutter.activity.tuning.bargeInHold, UtteranceCutter.leadIn)
+        let voiced = stride(from: 44, to: wav.count - 1, by: 2).filter { Int16(littleEndian: Int16(wav[$0]) | Int16(wav[$0 + 1]) << 8) == 8_000 }.count
+        XCTAssertEqual(Double(voiced) / Double(WAV.sampleRate), 0.5, accuracy: 0.03, "the voiced half second is all there")
+    }
+
     func testALongUtteranceIsCutAtTheLimit() {
         var activity = VoiceActivity()
         activity.tuning.maxUtterance = 2

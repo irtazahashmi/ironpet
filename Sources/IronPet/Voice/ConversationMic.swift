@@ -11,6 +11,10 @@ final class ConversationMic: ConversationListening {
 
     var onEvent: ((Event) -> Void)?
     let levels = LevelBuffer()
+    /// Whether the pet's voice plays. Takes effect on the cutter's queue, before the next frame is judged.
+    var playback = false {
+        didSet { cutting.setPlayback(playback) }
+    }
 
     private let engine = AVAudioEngine()
     /// Nothing plays through it. Voice processing needs an output path to start, and this node and mixer are that path.
@@ -148,6 +152,10 @@ private final class CuttingState: @unchecked Sendable {
         queue.async {
             if let wav = self.cutter.flush() { emit(.utterance(wav)) } else { emit(.discarded) }
         }
+    }
+
+    func setPlayback(_ playing: Bool) {
+        queue.async { self.cutter.activity.playback = playing }
     }
 
     func reset(then done: (@Sendable () -> Void)? = nil) {

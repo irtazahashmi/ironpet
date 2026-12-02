@@ -301,8 +301,8 @@ final class VoiceModeTests: XCTestCase {
         XCTAssertEqual(voice.state, .recording)
     }
 
-    func testAReplyThatPlaysResumesListeningOnlyWhenItsAudioHasEnded() async throws {
-        let (voice, mic, channel, _) = rig()
+    /// A voice mode message is sent and a one clip reply plays. Returns the stream id of the next message once the mic holds it.
+    private func replyPlaying(_ voice: VoiceModel, _ mic: FakeMic, _ channel: Channel) async throws {
         await voice.voiceModeTapped()
         mic.feed(loud: true, seconds: 1)
         mic.feed(loud: false, seconds: 3)
@@ -311,13 +311,74 @@ final class VoiceModeTests: XCTestCase {
         voice.handle(.text(VoiceServerMessage.transcript(id: id, text: "hello").json))
         voice.handle(.text(VoiceServerMessage.ttsChunk(reply: "r1", index: 0, last: true).json))
         voice.handle(.binary(VoiceWire.ttsFrame(index: 0, wav: Data([1, 2, 3]))))
-        voice.handle(.text(VoiceServerMessage.ttsEnd(reply: "r1").json))
+        await poll { voice.speaking && voice.state == .recording }
+    }
+
+    private func starts(_ channel: Channel) -> Int {
+        channel.messages.filter { if case .start = $0 { true } else { false } }.count
+    }
+
+    private func stops(_ channel: Channel) -> Int {
+        channel.messages.filter { if case .ttsStop = $0 { true } else { false } }.count
+    }
+
+    func testTheMicListensUnderAReplyThatPlays() async throws {
+        let (voice, mic, channel, _) = rig()
+        try await replyPlaying(voice, mic, channel)
+        XCTAssertTrue(voice.speaking)
+        XCTAssertEqual(voice.state, .recording, "the mic is open while the reply plays")
+        XCTAssertEqual(stops(channel), 0, "the reply plays on")
+    }
+
+    func testTheRepliesOwnEchoIsNotSentToTheMacAndNeverStopsIt() async throws {
+        let (voice, mic, channel, _) = rig()
+        try await replyPlaying(voice, mic, channel)
+        mic.feed(loud: false, seconds: 30)
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(voice.speaking)
-        XCTAssertEqual(voice.state, .idle, "the summary is still playing")
-        voice.player.stop()
-        await poll { voice.state == .recording }
+        XCTAssertEqual(stops(channel), 0)
+        XCTAssertEqual(voice.state, .recording, "20 s of quiet under a reply do not end the turn")
+        XCTAssertEqual(channel.cancels, 0)
+    }
+
+    func testACoughShorterThanTheHoldDoesNotStopTheReply() async throws {
+        let (voice, mic, channel, _) = rig()
+        try await replyPlaying(voice, mic, channel)
+        for _ in 0..<4 {
+            mic.feed(loud: true, seconds: 0.2)
+            mic.feed(loud: false, seconds: 0.3)
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(voice.speaking)
+        XCTAssertEqual(stops(channel), 0)
+    }
+
+    func testSpeakingOverTheReplyStopsItAndSendsTheMessage() async throws {
+        let (voice, mic, channel, _) = rig()
+        try await replyPlaying(voice, mic, channel)
+        let before = starts(channel)
+        mic.feed(loud: true, seconds: 0.5)
+        await poll { !voice.speaking }
+        XCTAssertFalse(voice.speaking, "the reply stopped on the phone")
+        await poll { stops(channel) == 1 }
+        XCTAssertEqual(stops(channel), 1, "and the Mac drops the rest of it")
         XCTAssertEqual(voice.state, .recording)
+        XCTAssertEqual(starts(channel), before, "the stream that was opened under the reply carries the message")
+        mic.feed(loud: false, seconds: 3)
+        await poll { channel.ends == 2 }
+        XCTAssertEqual(channel.ends, 2, "the message ends after the pause and goes to the Mac")
+    }
+
+    func testTheReplyEndingWithNobodyCuttingInStartsTheNextMessageNormally() async throws {
+        let (voice, mic, channel, _) = rig()
+        try await replyPlaying(voice, mic, channel)
+        voice.player.stop()
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(voice.state, .recording)
+        mic.feed(loud: true, seconds: 1)
+        mic.feed(loud: false, seconds: 3)
+        await poll { channel.ends == 2 }
+        XCTAssertEqual(channel.ends, 2)
     }
 
     // S3

@@ -82,7 +82,11 @@ final class VoiceModel {
         didSet {
             updateScreenAwake()
             // The reply is read out, so the next turn starts.
-            if oldValue, !speaking { resumeVoiceMode() }
+            if oldValue, !speaking {
+                endHold()
+                resumeVoiceMode()
+            }
+            if !oldValue, speaking { listenOverReply() }
         }
     }
     /// The id of the chat message that plays or arrives, so its speaker button shows Stop.
@@ -115,6 +119,12 @@ final class VoiceModel {
     @ObservationIgnored private var recordedPCM = Data()
     /// The Mac could not be reached since this recording began. The mic keeps recording and nothing more is sent.
     @ObservationIgnored private var offline = false
+    /// A reply plays while the mic listens: the audio waits here, not on the Mac, until the user is loud enough to cut in.
+    @ObservationIgnored private var holding = false
+    /// The last half second of audio while holding, sent first when the user cuts in so their first words are not lost.
+    @ObservationIgnored private var lead = Data()
+    @ObservationIgnored private var beginning = false
+    private static let leadBytes = VoiceWire.sampleRate * MemoryLayout<Int16>.size / 2
     /// True for a recording the phone sends itself: the Mac only transcribes it.
     @ObservationIgnored private var carry = false
     /// A saved recording whose text the app waits for.
@@ -247,11 +257,52 @@ final class VoiceModel {
         turn = nil
     }
 
-    private func beginRecording(voiceMode: Bool = false, requireMac: Bool = false) async {
+    /// A reply starts to play. In voice mode the mic listens under it, so the user can cut in. Someone already mid-message has the floor,
+    /// and the reply stops.
+    private func listenOverReply() {
+        guard voiceModeOn else { return }
+        switch state {
+        case .idle:
+            guard !beginning else { return }
+            Task { await beginRecording(voiceMode: true, holdForBargeIn: true) }
+        case .recording:
+            guard var detector = turn else { return }
+            if detector.hasSpeech {
+                Task { await stopSpeaking() }
+            } else {
+                detector.playback = true
+                turn = detector
+                holding = true
+                lead = Data()
+            }
+        case .transcribing:
+            break
+        }
+    }
+
+    /// The reply ended with nobody cutting in. What the mic held was the reply's own tail.
+    private func endHold() {
+        // After a barge-in `holding` is already off and the pump has yet to send `lead`: leave it.
+        if holding {
+            holding = false
+            lead = Data()
+        }
+        turn?.playback = false
+    }
+
+    /// The user spoke over the reply. It stops on the phone and on the Mac, and the audio held so far goes out first.
+    private func bargedIn() async {
+        holding = false
+        await stopSpeaking()
+    }
+
+    private func beginRecording(voiceMode: Bool = false, requireMac: Bool = false, holdForBargeIn: Bool = false) async {
         errorMessage = nil
         startFailure = nil
-        // The reply stops here, on the phone, before the Mac hears about it.
-        await stopSpeaking()
+        beginning = true
+        defer { beginning = false }
+        // The reply stops here, on the phone, before the Mac hears about it. Voice mode that listens under a reply lets it play.
+        if !holdForBargeIn { await stopSpeaking() }
         guard var channel = ensureChannel() else {
             startFailure = .macUnreachable
             return
@@ -282,6 +333,9 @@ final class VoiceModel {
         streamMode = sendAtOnce || voiceMode ? .send : .draft
         voiceModeOn = voiceMode
         turn = voiceMode ? VoiceTurnDetector(endPause: endPause, silence: silence) : nil
+        holding = holdForBargeIn && voiceMode
+        turn?.playback = holding
+        lead = Data()
         // With content in the composer the phone sends the message itself, so the Mac only turns the audio into text.
         carry = streamMode == .send && hasComposerContent()
         offline = false
@@ -322,6 +376,12 @@ final class VoiceModel {
                 let level = Self.level(of: pcm)
                 levels.record(level)
                 self?.listen(level: level, samples: pcm.count / MemoryLayout<Int16>.size)
+                // Held audio is the reply's echo until the user cuts in. Only the last half second is kept.
+                if self?.holding == true {
+                    self?.hold(pcm)
+                    continue
+                }
+                let pcm = (self?.takeLead() ?? Data()) + pcm
                 self?.recordedPCM.append(pcm)
                 for frame in framer.append(pcm) {
                     self?.recorded.append(frame)
@@ -336,6 +396,16 @@ final class VoiceModel {
         }
     }
 
+    private func hold(_ pcm: Data) {
+        lead.append(pcm)
+        if lead.count > Self.leadBytes { lead = Data(lead.suffix(Self.leadBytes)) }
+    }
+
+    private func takeLead() -> Data {
+        defer { lead = Data() }
+        return lead
+    }
+
     /// Feeds voice mode's detector. A pause after speech sends the message. Silence from the start ends voice mode and drops the stream.
     private func listen(level: Float, samples: Int) {
         guard voiceModeOn, state == .recording, var detector = turn else { return }
@@ -343,6 +413,7 @@ final class VoiceModel {
         turn = detector
         switch action {
         case .endMessage: Task { await endRecording() }
+        case .bargeIn: Task { await bargedIn() }
         case .giveUp:
             // Silence ends the turn, not voice mode: the stream is dropped and a new one starts.
             Task {

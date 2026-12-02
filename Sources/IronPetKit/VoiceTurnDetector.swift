@@ -16,6 +16,9 @@ public struct VoiceTurnDetector: Sendable {
         case endMessage
         /// Nothing was said for `silence`. The turn ends, voice mode does not.
         case giveUp
+        /// While `playback` was on, the user got loud enough for long enough to cut in. `playback` is off now, and the detector
+        /// goes on as if the message had started with the first loud chunk.
+        case bargeIn
     }
 
     public var endPause: TimeInterval
@@ -29,6 +32,14 @@ public struct VoiceTurnDetector: Sendable {
     /// Less voiced time than this is a click or a cough and does not start a message.
     public var minSpeech: TimeInterval = 0.3
 
+    /// True while the pet's voice plays. The user must then be this loud, for this long, to interrupt. Echo cancellation leaves some
+    /// of the pet's voice in the signal, and a cough or a door must not stop the reply. Nothing else counts while it is on: the
+    /// silence limit and the end pause wait for the reply to end.
+    public var playback = false
+    /// The loudness needed to interrupt, on the same 0...1 scale as `minLevel`.
+    public var bargeInLevel: Float = 0.55
+    public var bargeInHold: TimeInterval = 0.25
+
     public private(set) var hasSpeech = false
     public private(set) var noiseFloor: Float = 0.05
     private var above: TimeInterval = 0
@@ -41,11 +52,26 @@ public struct VoiceTurnDetector: Sendable {
         self.silence = silence
     }
 
+    private mutating func feedDuringPlayback(level: Float, duration: TimeInterval) -> Action? {
+        guard level >= max(threshold, bargeInLevel) else {
+            above = 0
+            return nil
+        }
+        above += duration
+        guard above >= bargeInHold else { return nil }
+        playback = false
+        hasSpeech = true
+        voiced = above
+        quiet = 0
+        return .bargeIn
+    }
+
     private var threshold: Float { max(minLevel, noiseFloor + margin) }
 
     /// Feeds one chunk: its loudness and how long it lasts. Returns an action once, then nothing more.
     public mutating func feed(level: Float, duration: TimeInterval) -> Action? {
         guard !finished else { return nil }
+        if playback { return feedDuringPlayback(level: level, duration: duration) }
         let loud = level >= threshold
         if loud {
             above += duration
