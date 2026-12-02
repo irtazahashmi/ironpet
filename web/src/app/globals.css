@@ -2267,28 +2267,26 @@ kbd {
 
 .story-stack {
   display: grid;
-  gap: 72px;
+  gap: 28px;
 }
 
 .story-row {
   display: grid;
-  grid-template-columns: 5fr 7fr;
-  gap: 48px;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: clamp(28px, 4vw, 48px);
   align-items: center;
-}
-
-.story-row.is-flipped {
-  grid-template-columns: 7fr 5fr;
-}
-
-.story-row.is-flipped .story-stage {
-  order: -1;
+  padding: clamp(20px, 3vw, 36px);
+  border-radius: 28px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  box-shadow: 0 1px 2px rgb(28 32 38 / 3%);
 }
 
 .story-copy {
   display: grid;
   gap: 14px;
   justify-items: start;
+  padding-right: 8px;
 }
 
 .story-step {
@@ -2296,7 +2294,7 @@ kbd {
   padding: 4px 11px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: var(--surface-raised);
+  background: var(--surface);
   font-family: var(--font-mono);
   font-size: 12.5px;
   color: var(--muted);
@@ -2322,11 +2320,10 @@ kbd {
 
 .story-stage {
   position: relative;
-  border-radius: 24px;
-  border: 1px solid var(--line);
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   padding: clamp(18px, 3vw, 34px);
   overflow: hidden;
-  box-shadow: var(--shadow);
   display: flex;
   align-items: center;
   min-height: 440px;
@@ -3007,17 +3004,19 @@ kbd {
 }
 
 @media (max-width: 860px) {
-  .story-row,
-  .story-row.is-flipped {
+  .story-row {
     grid-template-columns: 1fr;
     gap: 24px;
+    padding: 18px;
+    border-radius: 22px;
   }
-  .story-row.is-flipped .story-stage {
-    order: 0;
+  .story-copy {
+    padding-right: 0;
   }
   .story-stage {
     min-height: 0;
     padding: 14px;
+    border-radius: 16px;
   }
   .story-panel {
     padding: 14px;
