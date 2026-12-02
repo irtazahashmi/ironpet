@@ -30,6 +30,10 @@ struct OnDeviceVoiceSection: View {
     }
 
     var body: some View {
+        content.onAppear { models.refresh() }
+    }
+
+    private var content: some View {
         Section {
             Picker("Voice runs on", selection: Binding(
                 get: { provider },
@@ -67,13 +71,19 @@ struct OnDeviceVoiceSection: View {
         LabeledContent {
             switch models.state(kind) {
             case .notDownloaded:
-                Text("About \(Self.sizeText(OnDeviceVoiceModels.estimatedBytes(kind)))").foregroundStyle(.secondary)
+                HStack {
+                    Text("Not downloaded, \(Self.sizeText(OnDeviceVoiceModels.estimatedBytes(kind)))").lineLimit(1).fixedSize().foregroundStyle(.secondary)
+                    Button("Download") { models.download(kind) }.disabled(!OnDeviceVoiceModels.isSupported)
+                }
             case .downloading(let fraction):
                 Text("\(Int(fraction * 100))%").monospacedDigit().foregroundStyle(.secondary)
             case .ready:
                 Text(Self.sizeText(models.bytesOnDisk(kind))).foregroundStyle(.secondary)
             case .failed(let message):
-                Text(message).foregroundStyle(.red).lineLimit(2).textSelection(.enabled)
+                HStack {
+                    Text(message).foregroundStyle(.red).lineLimit(2).textSelection(.enabled)
+                    Button("Retry") { models.download(kind) }.disabled(!OnDeviceVoiceModels.isSupported)
+                }
             }
         } label: {
             VStack(alignment: .leading) {
