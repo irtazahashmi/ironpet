@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import IronPetCore
 import SwiftUI
 
@@ -22,13 +23,13 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag. `creation` draws
     /// a pet in the background and belongs to the app, so it keeps going after this window closes. `saveAboutYou` writes the
     /// About you answers to memory and the nudge settings, and returns where each fact landed.
-    init(agent: OnboardingAgentModel, creation: PetCreation, openSettings: @escaping (String) -> Void,
+    init(agent: OnboardingAgentModel, composio: ComposioAPI, creation: PetCreation, openSettings: @escaping (String) -> Void,
          saveAboutYou: @escaping (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64],
          voiceKey: VoiceKey, previewVoice: @escaping (String) async throws -> Void,
          onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
         model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, agent: agent,
-                                pet: PetStepModel(creation: creation), openSettings: openSettings,
+                                pet: PetStepModel(creation: creation), composio: composio, openSettings: openSettings,
                                 voiceKey: voiceKey, previewVoice: previewVoice)
         model.saveAboutYou = saveAboutYou
         self.onFinish = onFinish
@@ -83,8 +84,10 @@ final class OnboardingModel: ObservableObject {
     let openSettings: (String) -> Void
     let screen: ScreenStepModel
     var onFinish: () -> Void = {}
+    let composio: ComposioAPI
     let agent: OnboardingAgentModel
     private let store: OnboardingStore
+    private var forwarding: AnyCancellable?
 
     // The Voice step. See OnboardingVoiceStep.swift for the actions.
     let voiceModels: OnDeviceVoiceModels
@@ -111,7 +114,7 @@ final class OnboardingModel: ObservableObject {
     private var savedFacts: [AboutYouQuestion: Int64] = [:]
     var saveAboutYou: (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64] = { _, _ in [:] }
 
-    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, pet: PetStepModel, screen: ScreenStepModel? = nil,
+    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, pet: PetStepModel, composio: ComposioAPI, screen: ScreenStepModel? = nil,
          openSettings: @escaping (String) -> Void,
          voiceModels: OnDeviceVoiceModels? = nil, voiceKey: VoiceKey = .unsupported,
          previewVoice: @escaping (String) async throws -> Void = { _ in }) {
@@ -120,6 +123,7 @@ final class OnboardingModel: ObservableObject {
         self.store = store
         self.agent = agent
         self.pet = pet
+        self.composio = composio
         self.screen = screen
         self.openSettings = openSettings
         self.voiceModels = voiceModels ?? .shared
@@ -132,6 +136,8 @@ final class OnboardingModel: ObservableObject {
             self.flow.answer(summary)
             self.next()
         }
+        // The footer's Continue follows the Composio sign-in, so a change there redraws this model's views.
+        forwarding = composio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.
@@ -172,7 +178,13 @@ final class OnboardingModel: ObservableObject {
     /// Records the current step's answer for the ready screen.
     func answer(_ text: String) { flow.answer(text); save() }
 
-    func next() { screen.cancel(); flow.next(); save() }
+    /// Records what the current step settled before moving on. The Apps step answers with the apps connected so far.
+    func next() {
+        if flow.current == .apps, let answer = OnboardingApps(state: composio.state, apps: composio.apps).answer { flow.answer(answer) }
+        screen.cancel()
+        flow.next()
+        save()
+    }
 
     /// Back inside the Agent step first, then to the previous step.
     func back() {
@@ -265,6 +277,10 @@ struct OnboardingView: View {
     }
 
     private var step: OnboardingStep { model.flow.current }
+    /// The Apps step needs the Composio sign-in before Continue. Skip is the way past it.
+    private var canContinue: Bool {
+        step != .apps || OnboardingApps(state: model.composio.state, apps: model.composio.apps).canContinue
+    }
     private var petName: String { settings.config.pet.name }
 
     var body: some View {
@@ -296,12 +312,12 @@ struct OnboardingView: View {
         switch step {
         case .welcome: welcome
         case .agent: OnboardingAgentStep(model: model.agent, openSettings: model.openSettings)
+        case .apps: OnboardingAppsStep(model: model, composio: model.composio)
         case .screen: ScreenStepView(model: model.screen)
         case .pet: petStep
         case .ready: ready
         case .voice: OnboardingVoiceStep(model: model, models: model.voiceModels)
         case .aboutYou: AboutYouView(model: model)
-        case .apps: EmptyView()
         }
     }
 
@@ -437,10 +453,10 @@ struct OnboardingView: View {
                 Button("Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip")
                 ScreenPrimaryButton(model: model.screen)
             default:
-                if model.flow.canSkip { Button(step == .pet ? "Not now" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
+                if model.flow.canSkip { Button(step == .pet ? "Not now" : step == .apps ? "Skip apps" : "Skip") { model.skip() }.accessibilityIdentifier("onboarding.skip") }
                 Button("Continue") { model.advance() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(step == .agent && model.agent.isDetecting)
+                    .disabled(!canContinue || (step == .agent && model.agent.isDetecting))
                     .accessibilityIdentifier("onboarding.next")
             }
         }

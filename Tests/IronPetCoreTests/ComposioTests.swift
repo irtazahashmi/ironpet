@@ -324,4 +324,72 @@ final class ComposioTests: XCTestCase {
         await composio.refreshApps()
         XCTAssertEqual(composio.error, "Monthly tool call limit reached")
     }
+
+    // MARK: Apps step of the onboarding
+
+    /// A browser whose sign-in page never comes back until the test lets it, the way a closed tab behaves.
+    private func stalledBrowser(_ gate: Gate) -> ComposioAPI.Browser {
+        ComposioAPI.Browser(redirect: { "http://127.0.0.1:1/callback" }, authorize: { _ in try await gate.wait() })
+    }
+
+    func testClosingTheBrowserAndCancellingLeavesSignInWithNoError() async throws {
+        let composio = api()
+        let gate = Gate()
+        let attempt = Task { await composio.signIn(browser: stalledBrowser(gate)) }
+        while composio.state != .signingIn || requests.count < 3 { await Task.yield() }
+        XCTAssertEqual(composio.state, .signingIn)
+
+        composio.cancelSignIn()
+        XCTAssertEqual(composio.state, .signedOut)
+        XCTAssertNil(composio.error)
+
+        // The abandoned wait ends later with the browser's timeout. It must not bring an error back.
+        gate.fail("The Composio sign-in was not finished in time.")
+        await attempt.value
+        XCTAssertEqual(composio.state, .signedOut)
+        XCTAssertNil(composio.error)
+        let step = OnboardingApps(state: composio.state, apps: composio.apps)
+        XCTAssertFalse(step.signedIn)
+        XCTAssertFalse(step.signingIn)
+        XCTAssertNil(composio.error)
+    }
+
+    func testACancelledSignInDoesNotSpoilTheNextOne() async throws {
+        let composio = api()
+        let gate = Gate()
+        let first = Task { await composio.signIn(browser: stalledBrowser(gate)) }
+        while composio.state != .signingIn || requests.count < 3 { await Task.yield() }
+        composio.cancelSignIn()
+        await composio.signIn(browser: ComposioAPI.Browser(redirect: { "http://127.0.0.1:2/callback" }, authorize: { url in
+            let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+            return URL(string: "http://127.0.0.1:2/callback?code=abc&state=\(state)")!
+        }))
+        guard case .signedIn = composio.state else { return XCTFail("the second sign-in should finish") }
+        gate.fail("late")
+        await first.value
+        guard case .signedIn = composio.state else { return XCTFail("the abandoned attempt changed the state") }
+    }
+}
+
+/// Lets a test hold a suspended call and end it with an error.
+private final class Gate: @unchecked Sendable { // `continuation` is touched only under `lock`.
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var failure: String?
+
+    func wait() async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.lock()
+            defer { lock.unlock() }
+            if let failure { continuation.resume(throwing: ComposioOAuth.Failure(message: failure)) } else { self.continuation = continuation }
+        }
+    }
+
+    func fail(_ message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        failure = message
+        continuation?.resume(throwing: ComposioOAuth.Failure(message: message))
+        continuation = nil
+    }
 }

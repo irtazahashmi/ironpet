@@ -27,6 +27,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/IronPet" "$APP/Contents/MacOS/IronPet"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+mkdir -p "$APP/Contents/Resources/app-icons"
+cp Resources/app-icons/* "$APP/Contents/Resources/app-icons/"
 # Sparkle ships as a binary framework in the SwiftPM artifacts. The executable finds it through the @rpath entry added here.
 SPARKLE_FRAMEWORK=$(find .build/artifacts -path '*macos-arm64_x86_64/Sparkle.framework' -type d | sed -n 1p)
 if [ -z "$SPARKLE_FRAMEWORK" ]; then echo "error: Sparkle.framework is not in .build/artifacts; run swift build first" >&2; exit 1; fi

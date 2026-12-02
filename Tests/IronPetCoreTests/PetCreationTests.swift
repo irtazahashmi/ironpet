@@ -29,6 +29,11 @@ final class PetCreationTests: XCTestCase {
         for _ in 0..<5 { await Task.yield() }
     }
 
+    /// Yields until `condition` holds. A fixed number of yields is not enough on a loaded CI runner.
+    private func wait(until condition: () -> Bool) async {
+        for _ in 0..<10_000 where !condition() { await Task.yield() }
+    }
+
     // MARK: S2 a slow creation does not block, and the new pet takes over when it is ready
 
     func testStartReturnsAtOnceAndTheCurrentPetStaysUntilTheSheetArrives() async {
@@ -111,14 +116,14 @@ final class PetCreationTests: XCTestCase {
         let creator = SlowCreator()
         let creation = PetCreation(creator: creator) { _ in "x" }
         creation.start(description: "a red fox")
-        await settle()
+        await wait { creator.isWaiting }
         creator.fail(DrawingFailed())
-        await settle()
+        await wait { if case .failed = creation.state { true } else { false } }
         creation.acknowledge()
         XCTAssertEqual(creation.state, .idle)
 
         creation.start(description: "a red fox")
-        await settle()
+        await wait { creator.requests.count == 2 }
         XCTAssertEqual(creator.requests.count, 2)
     }
 

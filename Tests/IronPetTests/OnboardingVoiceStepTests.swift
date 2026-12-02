@@ -64,7 +64,7 @@ final class OnboardingVoiceStepTests: XCTestCase {
         flow.next()
         let store = OnboardingStore(file: directory.appendingPathComponent("onboarding.json"))
         let pet = PetStepModel(creation: PetCreation(creator: NeverCreator()) { _ in "" }, entries: [])
-        return OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: pet, openSettings: { _ in }, voiceModels: models, previewVoice: preview)
+        return OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: pet, composio: ComposioAPI(store: .unsupported, transport: { _ in (Data(), 404) }), openSettings: { _ in }, voiceModels: models, previewVoice: preview)
     }
 
     // MARK: S1

@@ -1094,6 +1094,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let onboarding = OnboardingWindow(
             agent: agent,
+            composio: composio,
             creation: petCreation,
             openSettings: { [weak self] tab in self?.showSettings(tab: tab) },
             saveAboutYou: { [weak self] answers, previous in

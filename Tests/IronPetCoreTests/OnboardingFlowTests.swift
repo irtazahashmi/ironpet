@@ -114,7 +114,8 @@ final class OnboardingFlowTests: XCTestCase {
     func testSavedStepThatNoLongerExistsFallsBackToTheFirst() {
         var progress = OnboardingProgress()
         progress.step = .apps
-        let flow = OnboardingFlow(progress: progress)   // implemented steps only
+        // A build that has no Apps screen. Every slot has a screen now, so the list is explicit.
+        let flow = OnboardingFlow(progress: progress, steps: [.welcome, .ready])
         XCTAssertEqual(flow.current, .welcome)
     }
 
@@ -144,5 +145,61 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(flow.current.indicator, "Ready · 8 of 8")
         XCTAssertTrue(flow.isLast)
         XCTAssertEqual(flow.summary.map(\.step), [.aboutYou])
+    }
+
+    // MARK: Apps step
+
+    func testNotSignedInDisablesTilesAndContinueButSkipWorks() {
+        let step = OnboardingApps(state: .signedOut, apps: [])
+        XCTAssertFalse(step.tilesEnabled)
+        XCTAssertFalse(step.canContinue)
+        XCTAssertNil(step.answer)
+        XCTAssertEqual(OnboardingApps.tiles.map(\.name), ["Gmail", "Google Calendar", "Slack", "Notion", "Outlook", "GitHub"])
+
+        var flow = OnboardingFlow(steps: [.welcome, .apps, .ready])
+        flow.next()
+        XCTAssertEqual(flow.current, .apps)
+        XCTAssertTrue(flow.canSkip)
+        flow.skip()
+        XCTAssertEqual(flow.current, .ready)
+    }
+
+    func testSigningInWhileTheBrowserIsOpenKeepsTilesAndContinueOff() {
+        let step = OnboardingApps(state: .signingIn, apps: [])
+        XCTAssertTrue(step.signingIn)
+        XCTAssertFalse(step.tilesEnabled)
+        XCTAssertFalse(step.canContinue)
+    }
+
+    func testSignedInWithGmailAndCalendarShowsChecksAndEnablesContinue() {
+        let apps = [ComposioApp(slug: "gmail", name: "Gmail", connected: true), ComposioApp(slug: "googlecalendar", name: "Google Calendar", connected: true),
+                    ComposioApp(slug: "slack", name: "Slack", connected: false), ComposioApp(slug: "googledrive", name: "Google Drive", connected: true)]
+        let step = OnboardingApps(state: .signedIn(account: "me@example.com"), apps: apps)
+        XCTAssertTrue(step.tilesEnabled)
+        XCTAssertTrue(step.canContinue)
+        let connected = OnboardingApps.tiles.filter(step.isConnected).map(\.slug)
+        XCTAssertEqual(connected, ["gmail", "googlecalendar"], "an app outside the six tiles does not count")
+        XCTAssertEqual(step.answer, "Gmail, Google Calendar")
+    }
+
+    func testSignedInWithNothingConnectedStillAnswers() {
+        XCTAssertEqual(OnboardingApps(state: .signedIn(account: "x"), apps: []).answer, "Signed in to Composio")
+    }
+
+    func testSkippingAppsShowsSetUpInSettingsOnTheReadySummary() {
+        var flow = OnboardingFlow(steps: [.welcome, .apps, .ready])
+        flow.next()                      // apps
+        flow.skip()
+        let row = flow.summary.first { $0.step == .apps }
+        XCTAssertNil(row?.detail)
+        XCTAssertEqual(row?.settingsPage, "integrations")
+    }
+
+    func testConnectingAppsFillsTheReadySummary() {
+        var flow = OnboardingFlow(steps: [.welcome, .apps, .ready])
+        flow.next()
+        flow.answer("Gmail, Google Calendar")
+        flow.next()
+        XCTAssertEqual(flow.summary.first { $0.step == .apps }?.detail, "Gmail, Google Calendar")
     }
 }

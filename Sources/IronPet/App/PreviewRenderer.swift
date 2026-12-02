@@ -508,6 +508,7 @@ enum PreviewRenderer {
     /// so the summary shows both row kinds.
     private static func renderOnboarding(to dir: URL) {
         let store = OnboardingStore(file: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-onboarding.json"))
+        let signedOut = ComposioAPI(store: .unsupported, transport: { _ in (Data(), 404) })
         var flow = OnboardingFlow(steps: OnboardingStep.allCases)
         let sheets = PetLibrary.entries(bundled: PetLibrary.bundledFolder, library: PetLibrary.folder, current: nil)
         func petModel() -> PetStepModel {
@@ -515,14 +516,14 @@ enum PreviewRenderer {
             model.reduceMotionOverride = true
             return model
         }
-        let welcome = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        let welcome = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
         var petFlow = OnboardingFlow(steps: OnboardingStep.implemented)
         while petFlow.current != .pet { petFlow.next() }
-        let pickPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
-        let drawingPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        let pickPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
+        let drawingPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
         drawingPet.pet.description = "a red fox with a scarf"
         drawingPet.pet.creationChanged(.creating(description: "a red fox with a scarf"))
-        let failedPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        let failedPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
         failedPet.pet.description = "a red fox with a scarf"
         failedPet.pet.creationChanged(.failed(description: "a red fox with a scarf", reason: "The agent stopped before it saved a sheet."))
         let answers = ["Claude Code · found on this Mac", "Gmail, Google Calendar", "On this Mac", "On · kept 30 days", nil, "Ghost"]
@@ -533,7 +534,8 @@ enum PreviewRenderer {
             if answer == nil { flow.back() }
         }
         flow.next()
-        let ready = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        renderOnboardingApps(to: dir, store: store)
+        let ready = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
         // The Agent step: agents found, none found, the built-in agent, the model pickers and a model list that could not be read.
         let claude = AgentCatalog.agent(id: "claude")!
         let models = [ChatModel(id: "opus", name: "Opus 4.5"), ChatModel(id: "sonnet", name: "Sonnet 4.5 (default)"), ChatModel(id: "haiku", name: "Haiku 4.5 (fast, cheaper)")]
@@ -549,7 +551,7 @@ enum PreviewRenderer {
         for (name, installed, screen, list, chat, summary) in agentScreens {
             let agent = OnboardingAgentModel()
             agent.loadPreview(installed: installed, screen: screen, models: list, chat: chat, summary: summary)
-            let model = OnboardingModel(flow: agentFlow, store: store, agent: agent, pet: petModel(), openSettings: { _ in })
+            let model = OnboardingModel(flow: agentFlow, store: store, agent: agent, pet: petModel(), composio: signedOut, openSettings: { _ in })
             for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
                 render(OnboardingView(model: model), to: dir, "onboarding-\(name)-\(suffix)", scheme: scheme)
             }
@@ -557,28 +559,29 @@ enum PreviewRenderer {
         // The screen step with nothing chosen, and mid-walk with Accessibility granted and Screen Recording pending.
         var screenFlow = OnboardingFlow(steps: OnboardingStep.implemented)
         screenFlow.next()
+        screenFlow.next()
         var deps = ScreenStepModel.Dependencies()
         deps.read = { Config.ScreenCapture() }
         deps.write = { _ in }
         deps.request = { _ in }
         deps.open = { _ in }
-        let screenChoose = OnboardingModel(flow: screenFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), screen: ScreenStepModel(dependencies: deps), openSettings: { _ in })
+        let screenChoose = OnboardingModel(flow: screenFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, screen: ScreenStepModel(dependencies: deps), openSettings: { _ in })
         deps.isGranted = { $0 == .accessibility }
         let walkModel = ScreenStepModel(dependencies: deps)
         walkModel.choices.remember = true
         walkModel.choices.readImages = true
         walkModel.confirm()
         walkModel.cancelPolling()
-        let screenWalk = OnboardingModel(flow: screenFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), screen: walkModel, openSettings: { _ in })
+        let screenWalk = OnboardingModel(flow: screenFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, screen: walkModel, openSettings: { _ in })
         // About you: three answers in and the multiple-choice question up, then the summary after all five.
         var aboutFlow = OnboardingFlow(steps: OnboardingStep.allCases)
         for _ in 0..<5 { aboutFlow.next() }
-        let asking = OnboardingModel(flow: aboutFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        let asking = OnboardingModel(flow: aboutFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
         asking.chooseChip("Meetings and email")
         asking.chooseChip(AboutYou.weekdays9to6)
         asking.chooseChip(AboutYou.quietly)
         for chip in ["Staying on top of email", "Remembering follow-ups", "Tracking tasks across tools"] { asking.chooseChip(chip) }
-        let summary = OnboardingModel(flow: aboutFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), openSettings: { _ in })
+        let summary = OnboardingModel(flow: aboutFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
         summary.chooseChip("Meetings and email")
         summary.chooseChip(AboutYou.weekdays9to6)
         summary.chooseChip(AboutYou.quietly)
@@ -615,7 +618,7 @@ enum PreviewRenderer {
             if let answer { flow.answer(answer) }
             if ready { flow.next() }
             let pet = PetStepModel(creation: PetCreation(creator: PendingPetCreator()) { _ in "" }, entries: [])
-            return OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: pet, openSettings: { _ in }, voiceModels: models)
+            return OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: pet, composio: ComposioAPI(store: .unsupported, transport: { _ in (Data(), 404) }), openSettings: { _ in }, voiceModels: models)
         }
         let choosing = model(voiceModels([:]))
         choosing.voiceSelection = .onDevice
@@ -635,6 +638,35 @@ enum PreviewRenderer {
             render(OnboardingView(model: downloading), to: dir, "onboarding-voice-downloading-\(suffix)", scheme: scheme)
             render(OnboardingView(model: done), to: dir, "onboarding-voice-ready-to-try-\(suffix)", scheme: scheme)
             render(OnboardingView(model: readyWhileDownloading), to: dir, "onboarding-ready-voice-downloading-\(suffix)", scheme: scheme)
+        }
+    }
+
+    /// The Apps step signed out, and signed in with Gmail and Google Calendar connected.
+    private static func renderOnboardingApps(to dir: URL, store: OnboardingStore) {
+        let signedOut = ComposioAPI(store: .unsupported, transport: { _ in (Data(), 404) })
+        let secrets = ComposioCredentialStore(store: InMemorySecretStore())
+        secrets.save(ComposioCredential(kind: .apiKey, secret: "preview"))
+        let signedIn = ComposioAPI(store: secrets, transport: { request in
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+            let toolkits = ((body["params"] as? [String: Any])?["arguments"] as? [String: Any])?["toolkits"] as? [String] ?? []
+            var results: [String: Any] = [:]
+            for slug in toolkits {
+                results[slug] = ["gmail", "googlecalendar"].contains(slug) ? ["status": "ACTIVE"] : ["status": "INITIATED", "redirect_url": "https://connect.composio.dev/link/\(slug)"]
+            }
+            let text = String(decoding: (try? JSONSerialization.data(withJSONObject: ["data": ["results": results]])) ?? Data(), as: UTF8.self)
+            let result: [String: Any] = ["content": [["type": "text", "text": text]], "isError": false]
+            return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
+        })
+        Task { await signedIn.refreshApps() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        var flow = OnboardingFlow(steps: OnboardingStep.allCases)
+        flow.next(); flow.next()
+        for (name, composio) in [("signed-out", signedOut), ("signed-in", signedIn)] {
+            let pet = PetStepModel(creation: PetCreation(creator: PendingPetCreator()) { _ in "" }, entries: PetLibrary.entries(bundled: PetLibrary.bundledFolder, library: PetLibrary.folder, current: nil))
+            let model = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: pet, composio: composio, openSettings: { _ in })
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                render(OnboardingView(model: model), to: dir, "onboarding-apps-\(name)-\(suffix)", scheme: scheme)
+            }
         }
     }
 
