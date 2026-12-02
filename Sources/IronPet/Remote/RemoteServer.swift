@@ -601,10 +601,10 @@ final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.chatFile(id, context)
         }
-        // A preview of a file a reply named, inside the folders the Mac chat works in. The path is in the query, which no log keeps.
+        // A preview of a file a reply named, inside the folders the Mac chat works in or mentioned by the thread in `thread`. The path is in the query, which no log keeps.
         router.get("/v1/files/preview") { [self] request, context in
-            let path = Self.query(request)["path"]?.first ?? ""
-            return await self.filePreview(path, context)
+            let query = Self.query(request)
+            return await self.filePreview(query["path"]?.first ?? "", thread: query["thread"]?.first, agentId: query["agentId"]?.first, context)
         }
         router.get("/v1/chat/threads") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first
@@ -807,10 +807,10 @@ final class RemoteServer {
         }
     }
 
-    private func filePreview(_ path: String, _ context: RemoteContext) async -> Response {
+    private func filePreview(_ path: String, thread: String?, agentId: String?, _ context: RemoteContext) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         do {
-            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads).filePreview(path: path)
+            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).filePreview(path: path, thread: thread)
             var headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
             if found.truncated, let name = HTTPField.Name("X-Ironpet-Truncated") { headers[name] = "1" }
             return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))

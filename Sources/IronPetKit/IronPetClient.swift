@@ -202,12 +202,13 @@ public final class IronPetClient: @unchecked Sendable {
         try await perform(request("GET", APIPath.chatMessageFile(messageID), query: Self.agentQuery(agentId)))
     }
 
-    /// A file a reply named, from the folder the Mac chat works in: the start of a text file, or an image. It throws the Mac's reason,
+    /// A file a reply named, from the folder the Mac chat works in: the start of a text file, an image or a PDF. It throws the Mac's reason,
     /// such as "the Mac only previews files inside the folders its chat works in".
-    public func filePreview(path: String) async throws -> RemoteFilePreview {
+    /// `thread` names the thread the phone reads the path in, so a file that thread mentions outside those folders is allowed too.
+    public func filePreview(path: String, thread: String? = nil, agentId: String? = nil) async throws -> RemoteFilePreview {
         // Every character but the unreserved ones is escaped, so a `+` or `&` in a file name reaches the Mac as it is.
         let value = path.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")) ?? path
-        let (data, response) = try await performWithResponse(request("GET", APIPath.filePreview, encodedQuery: "path=" + value))
+        let (data, response) = try await performWithResponse(request("GET", APIPath.filePreview, encodedQuery: "path=" + value + Self.encodedQuery(thread: thread, agentId: agentId)))
         let type = response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
         return RemoteFilePreview(path: path, contentType: type, data: data, truncated: response.value(forHTTPHeaderField: "X-Ironpet-Truncated") == "1")
     }
@@ -221,6 +222,16 @@ public final class IronPetClient: @unchecked Sendable {
 
     func post(_ path: String, query: [URLQueryItem] = [], json: [String: Any] = [:]) async throws {
         _ = try await perform(request("POST", path, query: query, body: try JSONSerialization.data(withJSONObject: json)))
+    }
+
+    /// The `thread` and `agentId` parameters of a file preview, already percent-encoded and each starting with `&`. Nil and empty values add nothing.
+    private static func encodedQuery(thread: String?, agentId: String?) -> String {
+        var extra = ""
+        for (name, value) in [("thread", thread), ("agentId", agentId)] {
+            guard let value, !value.isEmpty, let escaped = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) else { continue }
+            extra += "&\(name)=" + escaped
+        }
+        return extra
     }
 
     /// The `agentId` query item of a chat call. Nil, and the empty id, add nothing, so the call is agent 1's and an older Mac sees the
