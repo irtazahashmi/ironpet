@@ -55,10 +55,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     # The signing secrets belong to this environment, not to the repository. A repository secret would reach any workflow
-    # a writer pushes on any branch, whatever this file checks. The environment admits only main and v* tags, but a writer
-    # can still push a v* tag on a commit with an edited copy of this file (the checks in here would be the edited ones),
-    # so it is only a gate together with the two protections CONTRIBUTING.md > Releasing the Mac app requires before the
-    # first secret is added: a tag ruleset that limits who may create v* tags, and a required reviewer on the environment.
+    # a writer pushes on any branch, whatever this file checks. The environment admits only main and v* tags (no required
+    # reviewers) and is paired with the v* tag ruleset in CONTRIBUTING.md > Releasing the Mac app.
     environment: release
     permissions:
       contents: read
