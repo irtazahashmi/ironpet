@@ -51,6 +51,8 @@ final class OnDeviceVoiceModels: ObservableObject {
         ModelRegistry.revisionOverrides.merge(pinnedRevisions) { _, pinned in pinned }
     }
 
+    static let missingFilesMessage = "The download finished but the model files are not on disk. Try again."
+
     static let unsupportedMessage = "On-device voice needs a Mac with Apple silicon. Use a speech server instead."
 
     @Published private(set) var states: [Kind: State]
@@ -91,6 +93,17 @@ final class OnDeviceVoiceModels: ObservableObject {
     private static func readyKey(_ kind: Kind) -> String { "onDeviceVoiceReady." + kind.rawValue }
 
     func state(_ kind: Kind) -> State { states[kind] ?? .notDownloaded }
+
+    /// Checks the disk again. A model recorded as ready whose files are gone becomes not downloaded, and the stored flag is cleared.
+    /// Running downloads are left alone. Settings and onboarding call this when they appear.
+    func refresh() {
+        for kind in Kind.allCases {
+            guard state(kind) == .ready, !filesPresent(kind) else { continue }
+            defaults.set(false, forKey: Self.readyKey(kind))
+            states[kind] = .notDownloaded
+            OnDeviceSpeech.shared.engine = nil
+        }
+    }
 
     /// True when both models are downloaded. The onboarding Voice step waits for this.
     var isReady: Bool { Kind.allCases.allSatisfy { state($0) == .ready } }
@@ -137,12 +150,20 @@ final class OnDeviceVoiceModels: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
+                // A download that returns without error but leaves no files must not count as done.
+                guard filesPresent(kind) else {
+                    defaults.set(false, forKey: Self.readyKey(kind))
+                    states[kind] = .failed(Self.missingFilesMessage)
+                    tasks[kind] = nil
+                    return
+                }
                 defaults.set(true, forKey: Self.readyKey(kind))
                 states[kind] = .ready
                 registerEngineIfReady()
             } catch is CancellationError {
                 states[kind] = .notDownloaded
             } catch {
+                defaults.set(false, forKey: Self.readyKey(kind))
                 states[kind] = .failed(error.localizedDescription)
             }
             tasks[kind] = nil

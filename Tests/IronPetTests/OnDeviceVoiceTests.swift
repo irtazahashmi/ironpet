@@ -53,6 +53,57 @@ final class OnDeviceVoiceModelsTests: XCTestCase {
         XCTAssertEqual(models.downloadCount, 2, "a ready model is not downloaded again")
     }
 
+    private struct Boom: LocalizedError { var errorDescription: String? { "network down" } }
+
+    func testRecordedReadyWithoutFilesStartsAsNotDownloaded() {
+        let defaults = defaults()
+        defaults.set(true, forKey: "onDeviceVoiceReady.speech")
+        defaults.set(true, forKey: "onDeviceVoiceReady.transcription")
+        let models = models(defaults: defaults, files: Box())
+        XCTAssertEqual(models.state(.speech), .notDownloaded)
+        XCTAssertEqual(models.state(.transcription), .notDownloaded)
+        XCTAssertFalse(models.isReady)
+    }
+
+    func testRefreshDemotesAReadyModelWhoseFilesWereDeleted() async {
+        let files = Box()
+        let defaults = defaults()
+        let models = models(defaults: defaults, files: files)
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.speech), .ready)
+        files.present.removeAll()
+        models.refresh()
+        XCTAssertEqual(models.state(.speech), .notDownloaded)
+        XCTAssertFalse(defaults.bool(forKey: "onDeviceVoiceReady.speech"))
+    }
+
+    func testAFailedDownloadShowsTheErrorAndIsNotRecordedAsReady() async {
+        let defaults = defaults()
+        let models = models(defaults: defaults, onDownload: { _ in throw Boom() })
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.speech), .failed("network down"))
+        XCTAssertFalse(defaults.bool(forKey: "onDeviceVoiceReady.speech"))
+    }
+
+    func testADownloadThatLeavesNoFilesFailsInsteadOfBecomingReady() async {
+        let defaults = defaults()
+        let models = OnDeviceVoiceModels(
+            defaults: defaults, engine: nil,
+            download: { _, _ in },
+            filesPresent: { _ in false },
+            deleteFiles: { _ in },
+            bytesOnDisk: { _ in 0 })
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.speech), .failed(OnDeviceVoiceModels.missingFilesMessage))
+        XCTAssertFalse(defaults.bool(forKey: "onDeviceVoiceReady.speech"))
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.downloadCount, 2, "a failed model can be retried")
+    }
+
     func testEstimatedSizesAreShownBeforeDownloading() {
         let total = OnDeviceVoiceModels.Kind.allCases.reduce(Int64(0)) { $0 + OnDeviceVoiceModels.estimatedBytes($1) }
         XCTAssertGreaterThan(total, 500_000_000)

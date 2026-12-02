@@ -126,6 +126,10 @@ struct OnboardingVoiceStep: View {
     private enum Field { case url, key }
 
     var body: some View {
+        content.onAppear { models.refresh() }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             PetBubble { Text("Want to talk to me? I can listen when you hold a shortcut and answer out loud.") }
             if model.voiceConfirmed == .onDevice {

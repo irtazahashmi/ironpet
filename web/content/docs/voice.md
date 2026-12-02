@@ -20,7 +20,7 @@ Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is ope
 | Parakeet TDT 0.6B v3 | Speech to text. The same model as the default mlx-audio server | About 500 MB |
 | Kokoro 82M | Text to speech, with 28 American and British English voices | About 110 MB |
 
-Nothing downloads until you press **Download**, and the button shows the size. Each model has its own progress, and the pane shows the size each one uses on disk. If a download fails or is interrupted, press **Retry download**: files already fetched are kept and continue where they stopped. **Remove** deletes both models and frees the space, and voice shows as not set up until you download them again.
+Nothing downloads until you press **Download**, and the button shows the size. Each model row says "Not downloaded" until its files are on disk, and has its own **Download** button, progress and size on disk. ironpet checks the disk each time the pane opens, so a model whose files were deleted shows as not downloaded again. If a download fails or is interrupted, the row shows the error with a **Retry** button, and **Retry download** retries every missing model: files already fetched are kept and continue where they stopped. **Remove** deletes both models and frees the space, and voice shows as not set up until you download them again.
 
 On-device voice needs a Mac with Apple silicon. On an Intel Mac, Settings says so and the speech server stays the only choice. The on-device models read WAV audio, so voice from Telegram, which arrives as Opus, is converted first when macOS can decode it. The word list's spelling fixes still apply, but its `prompt` hint is only sent to servers.
 
