@@ -15,6 +15,13 @@ extension XCUIElement {
         poll(timeout: timeout) { !self.exists }
     }
 
+    /// Waits for the label to contain `text`, reading the element again on every check. An `XCTNSPredicateExpectation` on
+    /// the label can keep judging an old snapshot, so a label that already has the text still times out on a slow runner.
+    @discardableResult
+    func labelContains(_ text: String, timeout: TimeInterval) -> Bool {
+        poll(timeout: timeout) { self.exists && self.label.contains(text) }
+    }
+
     private func poll(timeout: TimeInterval, until condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while true {

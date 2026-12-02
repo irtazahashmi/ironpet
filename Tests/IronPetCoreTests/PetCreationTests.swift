@@ -29,9 +29,11 @@ final class PetCreationTests: XCTestCase {
         for _ in 0..<5 { await Task.yield() }
     }
 
-    /// Yields until `condition` holds. A fixed number of yields is not enough on a loaded CI runner.
+    /// Waits until `condition` holds, for up to 10 seconds. Counting yields is not enough on a loaded CI runner, because
+    /// the other task may not have been scheduled yet when the yields run out.
     private func wait(until condition: () -> Bool) async {
-        for _ in 0..<10_000 where !condition() { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(1)) }
     }
 
     // MARK: S2 a slow creation does not block, and the new pet takes over when it is ready

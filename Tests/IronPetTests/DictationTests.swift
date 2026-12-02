@@ -217,9 +217,11 @@ final class DictationTests: XCTestCase {
     func testTwoDictationsInARowEachLandOnceAndTheClipboardEndsAsItWas() async {
         var received: [String] = []
         let delivery = delivery(.none, paste: readingPaste { received.append($0 ?? "") })
-        async let first = delivery.deliver("one")
-        async let second = delivery.deliver("two")
-        let outcomes = await [first, second]
+        // `async let` does not promise which child starts first, so start the second only once the first has pasted.
+        let first = Task { await delivery.deliver("one") }
+        while received.isEmpty { await Task.yield() }
+        let second = Task { await delivery.deliver("two") }
+        let outcomes = await [first.value, second.value]
         XCTAssertEqual(outcomes, [.pasted, .pasted])
         XCTAssertEqual(received, ["one", "two"])
         XCTAssertEqual(board.string(forType: .string), "before")

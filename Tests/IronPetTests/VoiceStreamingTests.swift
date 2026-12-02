@@ -93,7 +93,8 @@ final class VoiceStreamingTests: XCTestCase {
         return voice
     }
 
-    private func waitFor(_ condition: @escaping () -> Bool, seconds: Double = 5) async throws {
+    /// Generous by default: the clip plays in real time and a loaded CI runner can take many seconds to start recording or to answer.
+    private func waitFor(_ condition: @escaping () -> Bool, seconds: Double = 40) async throws {
         for _ in 0..<Int(seconds * 50) where !condition() { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(condition())
     }
@@ -129,7 +130,7 @@ final class VoiceStreamingTests: XCTestCase {
         try await waitFor({ SlowTranscriptionStub.arrivalTimes.count >= 1 }, seconds: 40)
         try await Task.sleep(for: .seconds(1.5))
         voice.stop()
-        try await waitFor({ text != nil }, seconds: 10)
+        try await waitFor { text != nil }
         let sizes = SlowTranscriptionStub.bodySizes
         XCTAssertEqual(sizes.count, 3)
         XCTAssertGreaterThan(sizes.last ?? 0, sizes.dropLast().max() ?? 0, "the last request carried the whole recording")
@@ -144,7 +145,7 @@ final class VoiceStreamingTests: XCTestCase {
         try await waitFor { voice.phase == .recording }
         try await Task.sleep(for: .seconds(2))
         voice.stop()
-        try await waitFor({ text != nil }, seconds: 10)
+        try await waitFor { text != nil }
         XCTAssertEqual(text, "part1")
         XCTAssertEqual(SlowTranscriptionStub.arrivalTimes.count, 1)
     }
