@@ -149,7 +149,7 @@ final class PetStepFlowTests: XCTestCase {
     func testThePetStepIsImplementedBetweenWelcomeAndReady() {
         XCTAssertTrue(OnboardingStep.implemented.contains(.pet))
         XCTAssertEqual(OnboardingStep.implemented.last, .ready)
-        XCTAssertEqual(OnboardingStep.pet.indicator, "Pet · 7 of 8")
+        XCTAssertEqual(OnboardingStep.pet.indicator, "Pet · 7 of 9")
     }
 
     func testALateAnswerUpdatesTheSummaryAfterTheUserMovedOn() {

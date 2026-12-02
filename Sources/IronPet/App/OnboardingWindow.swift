@@ -83,6 +83,7 @@ final class OnboardingModel: ObservableObject {
     let pet: PetStepModel
     let openSettings: (String) -> Void
     let screen: ScreenStepModel
+    let login: LoginStepModel
     var onFinish: () -> Void = {}
     let composio: ComposioAPI
     let agent: OnboardingAgentModel
@@ -114,7 +115,7 @@ final class OnboardingModel: ObservableObject {
     private var savedFacts: [AboutYouQuestion: Int64] = [:]
     var saveAboutYou: (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64] = { _, _ in [:] }
 
-    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, pet: PetStepModel, composio: ComposioAPI, screen: ScreenStepModel? = nil,
+    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, pet: PetStepModel, composio: ComposioAPI, screen: ScreenStepModel? = nil, login: LoginStepModel? = nil,
          openSettings: @escaping (String) -> Void,
          voiceModels: OnDeviceVoiceModels? = nil, voiceKey: VoiceKey = .unsupported,
          previewVoice: @escaping (String) async throws -> Void = { _ in }) {
@@ -125,6 +126,7 @@ final class OnboardingModel: ObservableObject {
         self.pet = pet
         self.composio = composio
         self.screen = screen
+        self.login = login ?? LoginStepModel()
         self.openSettings = openSettings
         self.voiceModels = voiceModels ?? .shared
         self.voiceKey = voiceKey
@@ -144,6 +146,10 @@ final class OnboardingModel: ObservableObject {
     /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.
     func advance() {
         if flow.current == .pet { commitPet() }
+        if flow.current == .openAtLogin {
+            guard login.confirm() else { return }
+            flow.answer(login.answer)
+        }
         // The Agent step has three screens, so it moves on only after the last one saves.
         guard flow.current == .agent else { return next() }
         Task { [weak self] in
@@ -319,6 +325,7 @@ struct OnboardingView: View {
         case .ready: ready
         case .voice: OnboardingVoiceStep(model: model, models: model.voiceModels)
         case .aboutYou: AboutYouView(model: model)
+        case .openAtLogin: OnboardingLoginStep(model: model.login)
         }
     }
 
