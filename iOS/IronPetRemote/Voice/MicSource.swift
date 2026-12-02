@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 
 /// A source of microphone audio as 16 kHz mono 16-bit little-endian PCM, in chunks of any size.
 protocol MicSource: AnyObject {
@@ -23,11 +24,14 @@ extension MicSource {
 
 enum MicError: LocalizedError {
     case denied
+    /// A call holds the microphone.
+    case busy
     case unavailable(String)
 
     var errorDescription: String? {
         switch self {
         case .denied: return "IronPet Remote has no access to the microphone. Allow it in Settings."
+        case .busy: return "The microphone is busy because of a phone call."
         case .unavailable(let reason): return "The microphone is not available: \(reason)"
         }
     }
@@ -66,6 +70,15 @@ final class PCMConverter {
 
 /// The phone's microphone through `AVAudioEngine`.
 final class EngineMicSource: MicSource {
+    private static let logger = Logger(subsystem: "com.ironpet.remote", category: "mic")
+
+    /// Maps the error of `setActive(true)` to what the user needs to know. `insufficientPriority` is what a call returns while it
+    /// holds the microphone. Every other code stays in the message, so a report says which one iOS gave.
+    static func micError(forActivation error: NSError) -> MicError {
+        if error.code == AVAudioSession.ErrorCode.insufficientPriority.rawValue { return .busy }
+        return .unavailable("\(error.localizedDescription) (code \(error.code))")
+    }
+
     private let engine = AVAudioEngine()
     private var running = false
     private var observers: [NSObjectProtocol] = []
@@ -79,7 +92,9 @@ final class EngineMicSource: MicSource {
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
         } catch {
-            throw MicError.unavailable(error.localizedDescription)
+            let nsError = error as NSError
+            Self.logger.error("session activation failed: \(nsError.domain, privacy: .public) \(nsError.code)")
+            throw Self.micError(forActivation: nsError)
         }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
