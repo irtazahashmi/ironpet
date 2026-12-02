@@ -7,15 +7,15 @@ import IronPetKit
 /// notes when each one arrived.
 final class SlowTranscriptionStub: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var delay: TimeInterval = 0.3
-    nonisolated(unsafe) static var failBelow: Int?
+    nonisolated(unsafe) static var failFirst = 0
     nonisolated(unsafe) private static var arrivals: [Date] = []
     nonisolated(unsafe) private static var sizes: [Int] = []
     private static let lock = NSLock()
 
-    static func reset(delay: TimeInterval = 0.3, failBelow: Int? = nil) {
+    static func reset(delay: TimeInterval = 0.3, failFirst: Int = 0) {
         lock.withLock { arrivals = []; sizes = [] }
         self.delay = delay
-        self.failBelow = failBelow
+        self.failFirst = failFirst
     }
 
     static var arrivalTimes: [Date] { lock.withLock { arrivals } }
@@ -49,9 +49,9 @@ final class SlowTranscriptionStub: URLProtocol, @unchecked Sendable {
             Self.sizes.append(size)
             return Self.arrivals.count
         }
-        let failing = Self.failBelow.map { size < $0 } ?? false
+        let failing = number <= Self.failFirst
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.delay) { [self] in
-            let status = failing ? 400 : 200
+            let status = failing ? 500 : 200
             let body = failing ? Data(#"{"error":"too short"}"#.utf8) : Data(#"{"text":"part\#(number)"}"#.utf8)
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -105,8 +105,10 @@ final class VoiceStreamingTests: XCTestCase {
         voice.onTranscript = { text = $0 }
         voice.start(.file(clip))
         try await waitFor { voice.phase == .recording }
-        try await Task.sleep(for: .seconds(8))
-        XCTAssertGreaterThanOrEqual(SlowTranscriptionStub.arrivalTimes.count, 1, "the first piece was sent while the user was still talking")
+        // The file plays in real time and a loaded machine plays it slowly, so wait for the first piece instead of a fixed time.
+        try await waitFor({ SlowTranscriptionStub.arrivalTimes.count >= 1 }, seconds: 40)
+        XCTAssertEqual(voice.phase, .recording, "the first piece was sent while the user was still talking")
+        try await Task.sleep(for: .seconds(1.5))
         let stopped = Date()
         voice.stop()
         try await waitFor { text != nil }
@@ -117,18 +119,21 @@ final class VoiceStreamingTests: XCTestCase {
 
     // S5
     func testAServerThatRejectsPiecesGetsTheWholeRecording() async throws {
-        SlowTranscriptionStub.reset(delay: 0.05, failBelow: 200_000)
+        // The first piece and the last stretch are refused; the third request is the whole recording.
+        SlowTranscriptionStub.reset(delay: 0.05, failFirst: 2)
         let voice = controller()
         var text: String?
         voice.onTranscript = { text = $0 }
         voice.start(.file(clip))
         try await waitFor { voice.phase == .recording }
-        try await Task.sleep(for: .seconds(8))
+        try await waitFor({ SlowTranscriptionStub.arrivalTimes.count >= 1 }, seconds: 40)
+        try await Task.sleep(for: .seconds(1.5))
         voice.stop()
-        try await waitFor { text != nil }
-        let whole = SlowTranscriptionStub.bodySizes.max() ?? 0
-        XCTAssertGreaterThan(whole, 200_000, "the last request carried the whole recording")
-        XCTAssertNotNil(text)
+        try await waitFor({ text != nil }, seconds: 10)
+        let sizes = SlowTranscriptionStub.bodySizes
+        XCTAssertEqual(sizes.count, 3)
+        XCTAssertGreaterThan(sizes.last ?? 0, sizes.dropLast().max() ?? 0, "the last request carried the whole recording")
+        XCTAssertEqual(text, "part3")
     }
 
     func testAShortRecordingIsOneRequestLikeBefore() async throws {
@@ -139,7 +144,7 @@ final class VoiceStreamingTests: XCTestCase {
         try await waitFor { voice.phase == .recording }
         try await Task.sleep(for: .seconds(2))
         voice.stop()
-        try await waitFor { text != nil }
+        try await waitFor({ text != nil }, seconds: 10)
         XCTAssertEqual(text, "part1")
         XCTAssertEqual(SlowTranscriptionStub.arrivalTimes.count, 1)
     }

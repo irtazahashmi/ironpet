@@ -87,8 +87,10 @@ final class DictationTests: XCTestCase {
         defer { controller.cancel() }
         controller.shortcutPressed(.file(clip))
         try await waitFor { controller.voice.phase == .recording }
-        try await Task.sleep(for: .seconds(8))
-        XCTAssertGreaterThanOrEqual(SlowTranscriptionStub.arrivalTimes.count, 1, "a piece went out before the key was pressed again")
+        // The file plays in real time, so wait for the first piece instead of a fixed time.
+        try await waitFor({ SlowTranscriptionStub.arrivalTimes.count >= 1 }, seconds: 40)
+        XCTAssertEqual(controller.voice.phase, .recording, "a piece went out before the key was pressed again")
+        try await Task.sleep(for: .seconds(1.5))
         let stopped = Date()
         controller.shortcutPressed(.file(clip))
         try await waitFor { !field.inserted.isEmpty }
@@ -302,8 +304,8 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(top, CGPoint(x: 500 - size.width / 2, y: 800 - size.height - 12))
     }
 
-    private func waitFor(_ condition: @escaping () -> Bool) async throws {
-        for _ in 0..<150 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+    private func waitFor(_ condition: @escaping () -> Bool, seconds: Double = 3) async throws {
+        for _ in 0..<Int(seconds * 50) where !condition() { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(condition())
     }
 }
