@@ -1157,6 +1157,7 @@ private struct MemoryMergeSheet: View {
             }
             TextField("Filter \(target.entity.type.label.lowercased()) pages…", text: $query)
                 .textFieldStyle(.roundedBorder)
+                .scaledFont(13)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     if filtered.isEmpty {

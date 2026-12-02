@@ -279,7 +279,7 @@ struct DashboardIconPicker: View {
                     Text("Icon and colour in the sidebar and on the iPhone").scaledFont(11).foregroundStyle(.secondary)
                 }
             }
-            TextField("Search symbols", text: $query).textFieldStyle(.roundedBorder)
+            TextField("Search symbols", text: $query).textFieldStyle(.roundedBorder).scaledFont(13)
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if query.isEmpty {
