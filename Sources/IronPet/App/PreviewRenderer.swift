@@ -1176,6 +1176,11 @@ struct PetScene: View {
     /// A flat backdrop; gradients band badly in a GIF's 256 colours.
     var solid = false
     static let solidBackdrop = Color(red: 0.12, green: 0.14, blue: 0.21)
+    static let lightSolidBackdrop = Color(red: 0.945, green: 0.955, blue: 0.973)
+    static func solidBackdrop(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? solidBackdrop : lightSolidBackdrop
+    }
+    @Environment(\.colorScheme) private var colorScheme
     private let store = BubbleStore()
 
     init(atlas: Atlas?, row: AtlasRow, frame: Int, bubbles: [BubbleDraft], canvas: CGSize? = nil, solid: Bool = false) {
@@ -1187,7 +1192,10 @@ struct PetScene: View {
         bubbles.forEach(store.show)
     }
 
-    @MainActor var fittingSize: CGSize { NSHostingView(rootView: self.environment(\.colorScheme, .dark)).fittingSize }
+    @MainActor func fittingSize(for scheme: ColorScheme = .dark) -> CGSize {
+        NSHostingView(rootView: self.environment(\.colorScheme, scheme)).fittingSize
+    }
+    @MainActor var fittingSize: CGSize { fittingSize(for: .dark) }
 
     var body: some View {
         let size = CGSize(width: Atlas.cell.width * 0.9, height: Atlas.cell.height * 0.9)
@@ -1207,7 +1215,10 @@ struct PetScene: View {
         .frame(width: canvas?.width, height: canvas?.height, alignment: .bottomTrailing)
         .background {
             if solid {
-                Self.solidBackdrop
+                Self.solidBackdrop(for: colorScheme)
+            } else if colorScheme == .light {
+                LinearGradient(colors: [Color(red: 0.965, green: 0.973, blue: 0.988), Color(red: 0.910, green: 0.933, blue: 0.969)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
             } else {
                 LinearGradient(colors: [Color(red: 0.16, green: 0.2, blue: 0.3), Color(red: 0.09, green: 0.1, blue: 0.16)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)

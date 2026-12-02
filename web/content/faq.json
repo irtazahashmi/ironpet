@@ -1,58 +1,58 @@
 [
   {
-    "q": "What is ironpet?",
-    "a": "ironpet is a personal assistant that lives on your device. A pet (Ghost by default, a small direwolf in a Night's Watch cloak) floats above your windows, remembers what matters, keeps one inbox, takes meeting notes and runs reminders. When the work needs a coding agent, it can watch your agents, ask before they run commands, and open a chat with them when you click it."
+    "q": "What is ironpet, in plain English?",
+    "a": "ironpet is a personal superhero that lives on your Mac. A small pet (Ghost by default) stays right beside your windows to handle whatever you need: prepping you for calls, remembering people and projects, catching promises from meetings, answering questions about your screen, and running the routine checks you forget."
   },
   {
-    "q": "Is it only for coding agents?",
-    "a": "No. ironpet is a personal assistant for everyday work: inbox, memory, meetings, reminders and more. Coding agents are one powerful mode when you want them. The For developers page covers watching agents, chat approvals and multi-agent setups."
+    "q": "Do I need to be a developer to use it?",
+    "a": "No. You can use ironpet purely for everyday work: meeting notes, memory, one inbox, screen help, voice, reminders and custom boards. If you do use coding agents like Cursor or Claude Code, ironpet also has a full developer mode built right in."
+  },
+  {
+    "q": "What does it cost, and what AI account do I need?",
+    "a": "ironpet itself is free and open source under the MIT license, with no subscription or ironpet account. Instead of charging you for API keys, it connects through the sign-in of an AI tool you already have on your Mac, such as Claude Code, Cursor, Codex, Gemini CLI or OpenCode."
+  },
+  {
+    "q": "Where does my data go? Does it track me?",
+    "a": "Your chats, memory pages, inbox and recordings stay on your Mac (in ~/.ironpet). There are no ironpet cloud servers and zero analytics. Messages go only to the AI tool you chose, and optional features like voice, meetings, Telegram and iPhone sync stay off until you turn them on."
+  },
+  {
+    "q": "Can it act or run commands without asking me?",
+    "a": "When an assistant asks to run a command or edit something, ironpet puts an Allow / Deny card right beside your pet. (Each AI tool decides when to ask for permission, so check its permission mode before relying on approvals.) Anything risky stays under your eye."
+  },
+  {
+    "q": "Does it work on iPhone?",
+    "a": "Yes. Pair the iPhone companion app from Settings → Devices on your Mac to see your pet, check your Inbox, talk in voice mode (even from the Action button), record in-person meetings, and answer approvals directly over your Wi-Fi or Tailscale with no cloud relay."
+  },
+  {
+    "q": "Can I change how the pet looks?",
+    "a": "Yes. Pick from six bundled pets in Settings (Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat), or ask your pet to draw you a brand new one. Same assistant, different face."
   },
   {
     "q": "Which coding agents does it work with?",
     "a": "Your pet watches Cursor (IDE and CLI), Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi. The chat works with Cursor, Claude Code, Codex, Gemini CLI, OpenCode and any other agent from the ACP registry that you have installed."
   },
   {
-    "q": "Does it need API keys, and what does it cost?",
-    "a": "ironpet is free and open source under the MIT license. It has no subscription or API keys of its own: chat goes through the sign-in your existing AI tool already has, such as Claude Code, Cursor, Codex or Gemini CLI."
-  },
-  {
-    "q": "Is my data private?",
-    "a": "ironpet keeps its data locally in ~/.ironpet, and its local server listens only on 127.0.0.1 with a token. Your chat messages go to the agent you picked and its model provider, just as if you used the agent directly. Features that would send data elsewhere, such as voice, Telegram and the iPhone connection, are off by default."
-  },
-  {
     "q": "Does ironpet send anything over the network?",
-    "a": "On its own, a release build checks GitHub once a day for updates, which you can turn off. Everything else happens only if you turn it on or ask for it: GitHub and Sentry alerts, voice features, Telegram, the iPhone connection, the speaker recognition models and a one-time Bun download. SECURITY.md lists each request."
+    "a": "On its own, a release build checks GitHub once a day for updates, which you can turn off. Everything else happens only if you turn it on or ask for it: GitHub and Sentry alerts, voice features, Telegram, the iPhone connection, speaker recognition models and a one-time Bun download. SECURITY.md lists every single request."
   },
   {
     "q": "Which Macs does it run on?",
-    "a": "ironpet needs macOS 14 or later. The DMG download and the Homebrew cask are built for Apple Silicon only. On an Intel Mac, clone the repository and build it with ./scripts/install.sh."
-  },
-  {
-    "q": "Can an agent run commands without asking?",
-    "a": "Yes, if the agent is set up that way. The agent decides when to ask for permission, and ironpet shows a card for every request it receives but cannot force an agent to ask. Check each agent's own permission settings, such as its mode or allow-list, before you rely on the cards."
+    "a": "ironpet needs macOS 14 or later. The DMG download and Homebrew cask are built for Apple Silicon. On an Intel Mac, clone the repository and build it with ./scripts/install.sh."
   },
   {
     "q": "Will it slow down my Mac or block my agents?",
-    "a": "No. The hooks that report agent status never block an agent: they have a one-second timeout and always succeed."
+    "a": "No. ironpet is a lightweight native Swift app, and the hooks that report coding-agent status never block an agent. They have a one-second timeout and always succeed."
   },
   {
     "q": "How do I move my pet?",
-    "a": "Drag it. It stays where you leave it."
-  },
-  {
-    "q": "Can I change the pet?",
-    "a": "Yes. Open Settings, then General, then Pets, to rename it or pick one of six bundled pets: Ghost, Mochi the mint wolf, a hamster, a panda, a bunny and a cat. You can also add your own sprite sheet, or click Build a new pet to have your agent draw one. Same assistant, different face."
-  },
-  {
-    "q": "Does it work on iPhone?",
-    "a": "Yes. Install the IronPet app from TestFlight and pair it in Settings, then Devices on the Mac. The phone can show your pet, chat, answer approvals and show your Inbox, agents and alerts, and it talks only to your Mac over your Wi-Fi or Tailscale."
+    "a": "Drag it anywhere on your screen. It stays right where you leave it."
   },
   {
     "q": "How do updates work?",
-    "a": "The DMG and Homebrew builds check GitHub once a day and install a newer release in the background when no agent turn, voice note or meeting recording is running. You can turn either step off in Settings, then General, then Updates. A build from install.sh never updates itself; run the script again to update."
+    "a": "The DMG and Homebrew builds check GitHub once a day and install a newer release quietly when no chat, voice note or meeting recording is running. You can turn update checks off anytime in Settings → General → Updates."
   },
   {
     "q": "How do I uninstall it?",
-    "a": "With Homebrew, run brew uninstall --cask ironpet, adding --zap to delete its preferences too. From the DMG, quit ironpet, run /Applications/IronPet.app/Contents/MacOS/IronPet --uninstall to remove its hooks and login item, then drag the app to the Trash; the Uninstall page lists the rest. From a clone, run ./scripts/uninstall.sh."
+    "a": "With Homebrew, run brew uninstall --cask ironpet (add --zap to remove preferences too). From the DMG, quit ironpet, run /Applications/IronPet.app/Contents/MacOS/IronPet --uninstall to clean up hooks and the login item, then drag the app to the Trash."
   }
 ]

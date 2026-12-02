@@ -7,11 +7,11 @@ import { cellH, cellPosition, cellW, lookIndex, lookRow, rows, type Row } from "
 export type DemoMode = "assistant" | "developer";
 
 type DevAct = "working" | "waiting" | "done" | "failed" | "water" | "stretch" | "wave";
-type AssistantAct = "meeting" | "memory" | "inbox" | "welcome" | "water" | "stretch" | "wave";
+type AssistantAct = "memory" | "meeting" | "screen" | "inbox" | "water" | "wave";
 type Act = DevAct | AssistantAct;
 
 type DevState = "idle" | "working" | "waiting" | "done" | "failed";
-type AssistantState = "idle" | "meeting" | "memory" | "inbox" | "inboxDone" | "welcome";
+type AssistantState = "idle" | "memory" | "meeting" | "screen" | "inbox" | "inboxDone";
 type Point = { x: number; y: number };
 
 type Bubble = {
@@ -34,16 +34,14 @@ const devActs: { act: DevAct; label: string }[] = [
 ];
 
 const assistantActs: { act: AssistantAct; label: string }[] = [
-  { act: "meeting", label: "After a meeting" },
   { act: "memory", label: "Before a call" },
+  { act: "meeting", label: "After a meeting" },
+  { act: "screen", label: "Ask about screen" },
   { act: "inbox", label: "Needs a reply" },
-  { act: "welcome", label: "Welcome back" },
   { act: "water", label: "Water break" },
-  { act: "stretch", label: "Stretch" },
-  { act: "wave", label: "Wave" },
 ];
 
-const bubbleWidth = 280;
+const bubbleWidth = 284;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), Math.max(min, max));
@@ -61,7 +59,19 @@ function useReducedMotion() {
   return reduced;
 }
 
-export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
+export function GhostDemo({
+  mode = "assistant",
+  anchorId,
+  waveOnLoad = false,
+  followScroll = false,
+  petOnly = false,
+}: {
+  mode?: DemoMode;
+  anchorId?: string;
+  waveOnLoad?: boolean;
+  followScroll?: boolean;
+  petOnly?: boolean;
+}) {
   const reduced = useReducedMotion();
   const anchorRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
@@ -70,6 +80,10 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
   const posRef = useRef<Point | null>(null);
   /** Set once Ghost has left his spot in the demo, so a resize no longer snaps him back. */
   const freeRef = useRef(false);
+  /** Set only when the visitor explicitly drags Ghost, so we honor where they dropped him. */
+  const userDraggedRef = useRef(false);
+  const followingRef = useRef(false);
+  const lastWaveAtRef = useRef(0);
 
   const [row, setRow] = useState<Row>(rows.idle);
   const rowRef = useRef<Row>(rows.idle);
@@ -91,6 +105,7 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
   const bubbleRef = useRef<Bubble | null>(null);
   const [devState, setDevState] = useState<DevState>("idle");
   const [assistantState, setAssistantState] = useState<AssistantState>("idle");
+  const [activeAct, setActiveAct] = useState<Act | null>(null);
 
   const move = useCallback((p: Point) => {
     posRef.current = p;
@@ -119,9 +134,9 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
     setBubble(value);
   }, []);
 
-  // Sit on the demo desktop until someone moves him.
+  // Sit on the hero anchor (or demo desktop) until someone moves him.
   const anchor = useCallback(() => {
-    const el = anchorRef.current;
+    const el = (anchorId ? document.getElementById(anchorId) : null) ?? anchorRef.current;
     if (!el) return;
     if (!freeRef.current) {
       const rect = el.getBoundingClientRect();
@@ -130,7 +145,7 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
       const maxX = document.documentElement.clientWidth - cellW - 8;
       move({ x: clamp(posRef.current.x, 8, maxX), y: posRef.current.y });
     }
-  }, [move]);
+  }, [anchorId, move]);
 
   useEffect(() => {
     setMounted(true);
@@ -143,6 +158,141 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
       window.removeEventListener("resize", anchor);
     };
   }, [anchor]);
+
+  // Greet the visitor with a gentle wave on arrival.
+  useEffect(() => {
+    if (!waveOnLoad || !mounted || reduced) return;
+    const timer = setTimeout(() => {
+      if (!draggingRef.current && !bubbleRef.current) {
+        lastWaveAtRef.current = performance.now();
+        play(rows.waving);
+      }
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [waveOnLoad, mounted, reduced, play]);
+
+  // Walk alongside the visitor as they scroll down the page, then stop and wave.
+  useEffect(() => {
+    if (!followScroll || !mounted || reduced) return;
+    let raf = 0;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    let movedDistance = 0;
+    let walkPhase = 0;
+    let basePos: Point | null = null;
+
+    const getTarget = (): Point | null => {
+      const margin = document.documentElement.clientWidth < 640 ? 12 : 28;
+      if (window.scrollY < 240) {
+        const el = (anchorId ? document.getElementById(anchorId) : null) ?? anchorRef.current;
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          return { x: rect.left + window.scrollX, y: rect.top + window.scrollY };
+        }
+      }
+      return {
+        x: window.scrollX + document.documentElement.clientWidth - cellW - margin,
+        y: window.scrollY + window.innerHeight - cellH - margin,
+      };
+    };
+
+    const startWalk = () => {
+      if (draggingRef.current || userDraggedRef.current || !posRef.current) return;
+      walkingRef.current = false;
+      if (followingRef.current) return;
+
+      followingRef.current = true;
+      movedDistance = 0;
+      walkPhase = 0;
+      basePos = { ...posRef.current };
+      let last = performance.now();
+
+      const step = (now: number) => {
+        if (!followingRef.current || draggingRef.current || userDraggedRef.current) {
+          followingRef.current = false;
+          basePos = null;
+          return;
+        }
+        const cur = basePos ?? posRef.current;
+        const target = getTarget();
+        if (!cur || !target) {
+          followingRef.current = false;
+          basePos = null;
+          return;
+        }
+
+        const dt = Math.min((now - last) / 1000, 0.05);
+        last = now;
+
+        const dx = target.x - cur.x;
+        const dy = target.y - cur.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist <= 4) {
+          basePos = null;
+          move(target);
+          followingRef.current = false;
+          if (!bubbleRef.current) {
+            const elapsed = performance.now() - lastWaveAtRef.current;
+            if (movedDistance > 80 && elapsed > 1800) {
+              lastWaveAtRef.current = performance.now();
+              play(rows.waving);
+            } else {
+              play(baseRef.current);
+            }
+          }
+          return;
+        }
+
+        // Steady, readable walking pace (speeds up gently only across very long scrolls).
+        const speed = clamp(190 + dist * 0.35, 190, 420);
+        const travel = Math.min(dist, speed * dt);
+        const nx = cur.x + (dx / dist) * travel;
+        const ny = cur.y + (dy / dist) * travel;
+        basePos = { x: nx, y: ny };
+        movedDistance += travel;
+
+        // Subtle step hop + gentle sway so vertical walking reads like real footsteps.
+        walkPhase += dt * 11;
+        const stepHop = Math.abs(Math.sin(walkPhase)) * 5;
+        const verticalRatio = Math.abs(dy) / dist;
+        const swayX = Math.sin(walkPhase * 0.5) * 8 * verticalRatio;
+
+        if (!bubbleRef.current) {
+          // Face toward horizontal travel; when walking straight down the right edge, face inward toward the page.
+          const want = dx < -8 ? rows.runLeft : dx > 8 ? rows.runRight : dy > 0 ? rows.runLeft : rows.runRight;
+          if (rowRef.current !== want) play(want);
+        }
+
+        freeRef.current = true;
+        move({ x: nx + swayX, y: ny - stepHop });
+        raf = requestAnimationFrame(step);
+      };
+
+      raf = requestAnimationFrame(step);
+    };
+
+    const onScroll = () => {
+      if (draggingRef.current || userDraggedRef.current) return;
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(startWalk, 90);
+      if (followingRef.current) return;
+      const cur = posRef.current;
+      const target = getTarget();
+      if (cur && target && Math.hypot(target.x - cur.x, target.y - cur.y) > 48) {
+        startWalk();
+      }
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      clearTimeout(settleTimer);
+      cancelAnimationFrame(raf);
+      followingRef.current = false;
+    };
+  }, [followScroll, anchorId, mounted, reduced, move, play]);
 
   // Frame clock, with the app's per-frame durations.
   useEffect(() => {
@@ -186,26 +336,37 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
     setAssistantState("inboxDone");
     baseRef.current = rows.idle;
     play(rows.jumping);
-    say({ title: "Marked done", body: "Removed from your Inbox.", ttl: 3500 });
+    say({ title: "Marked done", body: "Cleared from your Inbox.", ttl: 3500 });
   }
 
   function deferInbox() {
     setBase(rows.idle);
-    say({ title: "Still in your Inbox", body: "Your pet will keep it there until you're ready.", ttl: 3500 });
+    say({ title: "Kept in your Inbox", body: "Your pet will hold onto it until you're ready.", ttl: 3500 });
   }
 
   function act(name: Act) {
     walkingRef.current = false;
+    setActiveAct(name);
     switch (name) {
       case "wave":
         play(rows.waving);
         say({
-          title: "Hi, I'm your pet.",
+          title: "Hi, I'm Ghost.",
           body:
             mode === "developer"
-              ? "Drag me anywhere. In the app, a click on me opens the chat."
-              : "Drag me anywhere. In the app, click me to chat, dictate or ask about your screen.",
+              ? "Drag me anywhere. In the app, click me to open chat."
+              : "Drag me anywhere on the page. On your Mac, click me to chat, dictate, or ask about your screen.",
           ttl: 5000,
+        });
+        break;
+      case "memory":
+        setAssistantState("memory");
+        setBase(rows.working);
+        say({
+          title: "Call with Maya in 10 min",
+          body: "She leads Q3 launch. You promised her the revised timeline by Friday.",
+          ttl: 6500,
+          onExpire: () => setBase(rows.idle),
         });
         break;
       case "meeting":
@@ -214,16 +375,16 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
         play(rows.jumping);
         say({
           title: "Design Review · 2 follow-ups",
-          body: "Saved your promises to the Inbox so they don't slip.",
+          body: "Saved your commitments straight to your Inbox.",
           ttl: 6500,
         });
         break;
-      case "memory":
-        setAssistantState("memory");
+      case "screen":
+        setAssistantState("screen");
         setBase(rows.working);
         say({
-          title: "Meeting Maya in 10 min",
-          body: "She owns the Q3 launch. You promised her the updated timeline.",
+          title: "Looking at your spreadsheet",
+          body: "Q3 hosting rose 24% in October, mostly from the new Lisbon seats.",
           ttl: 6500,
           onExpire: () => setBase(rows.idle),
         });
@@ -233,21 +394,11 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
         setBase(rows.waiting);
         say({
           title: "Reply to Sam about Q4 budget",
-          body: "Flagged by your Gmail watcher.",
+          body: "Flagged by your email watcher. Draft is ready to review.",
           actions: [
             { label: "Later", hint: "esc", run: deferInbox },
             { label: "Mark done", hint: "⌘↩", primary: true, run: markInboxDone },
           ],
-        });
-        break;
-      case "welcome":
-        setAssistantState("welcome");
-        baseRef.current = rows.idle;
-        play(rows.waving);
-        say({
-          title: "Welcome back (1 h 2 min)",
-          body: "2 meeting follow-ups and 1 reply from Sam are waiting in your Inbox.",
-          ttl: 6500,
         });
         break;
       case "working":
@@ -286,7 +437,7 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
         play(water ? rows.drinking : rows.stretching);
         say({
           title: water ? "Drink some water" : "Stretch a bit",
-          body: water ? "Have a glass of water." : "Stand up, roll your shoulders, stretch your back.",
+          body: water ? "Have a glass of water while you take a breath." : "Stand up, roll your shoulders, stretch your back.",
           ttl: 9000,
           actions: [
             {
@@ -364,7 +515,16 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
     const tryWalk = () => {
       const p = posRef.current;
       const onScreen = p && p.y - window.scrollY > -cellH && p.y - window.scrollY < window.innerHeight;
-      if (!p || !onScreen || rowRef.current !== rows.idle || draggingRef.current || bubbleRef.current || document.hidden) {
+      if (
+        !p ||
+        !onScreen ||
+        rowRef.current !== rows.idle ||
+        draggingRef.current ||
+        followingRef.current ||
+        bubbleRef.current ||
+        document.hidden ||
+        (followScroll && window.scrollY < 240 && !userDraggedRef.current)
+      ) {
         return schedule();
       }
       const maxX = window.scrollX + document.documentElement.clientWidth - cellW - 12;
@@ -427,6 +587,8 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
       d.moved = true;
       draggingRef.current = true;
       freeRef.current = true;
+      userDraggedRef.current = true;
+      followingRef.current = false;
       setDragging(true);
       setLook(null);
     }
@@ -449,7 +611,7 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
       play(rows.jumping);
       if (!droppedOnce.current) {
         droppedOnce.current = true;
-        say({ title: "It stays where you leave it.", body: "Same as on your desktop.", ttl: 3500 });
+        say({ title: "It stays where you leave it.", body: "Just like on your Mac.", ttl: 3500 });
       }
     } else if (!cancelled) {
       act("wave");
@@ -468,6 +630,8 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
     if (!d || !posRef.current) return;
     e.preventDefault();
     freeRef.current = true;
+    userDraggedRef.current = true;
+    followingRef.current = false;
     walkingRef.current = false;
     move(clampToPage({ x: posRef.current.x + d.x, y: posRef.current.y + d.y }));
   }
@@ -497,15 +661,59 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
 
   const chips = mode === "developer" ? devActs : assistantActs;
 
+  const petPortal =
+    live &&
+    createPortal(
+      <div className="pet-layer">
+        <button
+          type="button"
+          className={`pet${dragging ? " is-dragging" : ""}`}
+          style={{ left: pos.x, top: pos.y }}
+          aria-label="Ghost, the ironpet pet. Press to wave; arrow keys move it."
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={() => onPointerUp(false)}
+          onPointerCancel={() => onPointerUp(true)}
+          onClick={(e) => e.detail === 0 && act("wave")}
+          onKeyDown={onKeyDown}
+        >
+          <span className="sprite" style={{ backgroundPosition: cell }} />
+        </button>
+        <div className="bubble-region" role="status" aria-live="polite">
+          {bubble && (
+            <div key={bubble.id} className={`bubble bubble-${side}`} style={bubbleStyle}>
+              <p className="bubble-title">{bubble.title}</p>
+              {bubble.body && <div className="bubble-body">{bubble.body}</div>}
+              {bubble.actions && (
+                <div className="bubble-actions">
+                  {bubble.actions.map((a) => (
+                    <button key={a.label} type="button" className={a.primary ? "primary" : undefined} onClick={a.run}>
+                      {a.label}
+                      {a.hint && <kbd>{a.hint}</kbd>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>,
+      document.body,
+    );
+
+  if (petOnly) {
+    return petPortal;
+  }
+
   return (
     <div className="demo">
       <div className="desktop-wrap">
         <div
-          className="desktop"
+          className={`desktop${mode === "assistant" ? " is-assistant" : ""}`}
           aria-label={
             mode === "developer"
               ? "A demo desktop with an agent session and the pet"
-              : "A demo desktop with your assistant window and the pet"
+              : "A demo Mac desktop with your IronPet assistant window and Ghost the pet"
           }
         >
           <div className="desktop-menubar" aria-hidden="true">
@@ -518,123 +726,105 @@ export function GhostDemo({ mode = "assistant" }: { mode?: DemoMode }) {
               </>
             ) : (
               <>
-                <span className="desktop-app">Calendar</span>
-                <span>File</span>
-                <span>Edit</span>
-                <span>View</span>
+                <span className="desktop-app">ironpet</span>
+                <span>Today</span>
+                <span>Inbox</span>
+                <span>Memory</span>
               </>
             )}
-            <span className="desktop-clock">Fri 10:42</span>
+            <span className="desktop-clock">Tue 10:50</span>
           </div>
           {mode === "developer" ? <AgentWindow state={devState} /> : <AssistantWindow state={assistantState} />}
         </div>
-        <div className="desktop-anchor" ref={anchorRef}>
-          {!live && <div className="sprite" style={{ backgroundPosition: cellPosition(0, 0) }} aria-hidden="true" />}
-        </div>
+        {!anchorId && (
+          <div className="desktop-anchor" ref={anchorRef}>
+            {!live && <div className="sprite" style={{ backgroundPosition: cellPosition(0, 0) }} aria-hidden="true" />}
+          </div>
+        )}
       </div>
 
-      <div className="acts" role="group" aria-label="Show what the pet does">
+      <div className="acts" role="group" aria-label="Try what the pet does">
         <span className="acts-label">Try it</span>
         {chips.map(({ act: name, label }) => (
-          <button key={name} type="button" className="chip" onClick={() => act(name)}>
+          <button
+            key={name}
+            type="button"
+            className={`chip${activeAct === name ? " is-active" : ""}`}
+            onClick={() => act(name)}
+          >
             {label}
           </button>
         ))}
       </div>
-      <p className="acts-hint">Drag the pet anywhere on the page. With the keyboard, Tab to it and use the arrow keys.</p>
+      <p className="acts-hint">Click or drag Ghost anywhere on the page. With the keyboard, Tab to it and use arrow keys.</p>
 
-      {live &&
-        createPortal(
-          <div className="pet-layer">
-            <button
-              type="button"
-              className={`pet${dragging ? " is-dragging" : ""}`}
-              style={{ left: pos.x, top: pos.y }}
-              aria-label="The ironpet pet. Press to wave; arrow keys move it."
-              onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={() => onPointerUp(false)}
-              onPointerCancel={() => onPointerUp(true)}
-              onClick={(e) => e.detail === 0 && act("wave")}
-              onKeyDown={onKeyDown}
-            >
-              <span className="sprite" style={{ backgroundPosition: cell }} />
-            </button>
-            <div className="bubble-region" role="status" aria-live="polite">
-              {bubble && (
-                <div key={bubble.id} className={`bubble bubble-${side}`} style={bubbleStyle}>
-                  <p className="bubble-title">{bubble.title}</p>
-                  {bubble.body && <div className="bubble-body">{bubble.body}</div>}
-                  {bubble.actions && (
-                    <div className="bubble-actions">
-                      {bubble.actions.map((a) => (
-                        <button key={a.label} type="button" className={a.primary ? "primary" : undefined} onClick={a.run}>
-                          {a.label}
-                          {a.hint && <kbd>{a.hint}</kbd>}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>,
-          document.body,
-        )}
+      {petPortal}
     </div>
   );
 }
 
 const assistantCards: Record<
   AssistantState,
-  { title: string; heading: string; rows: { badge?: "warn" | "ok" | "muted"; primary: string; meta: string }[] }
+  {
+    title: string;
+    pill: string;
+    heading: string;
+    rows: { badge?: "warn" | "ok" | "muted"; primary: string; meta: string }[];
+  }
 > = {
   idle: {
     title: "Ghost · Today",
-    heading: "Quiet beside your windows",
+    pill: "10:50 AM",
+    heading: "Ready for your day",
     rows: [
-      { primary: "Send design review notes to the team", meta: "From Design Review · Due Friday" },
-      { primary: "Next up: 1:1 with Maya Chen at 11:00", meta: "Memory ready · 2 open notes" },
-    ],
-  },
-  meeting: {
-    title: "Ghost · Inbox",
-    heading: "Captured from Design Review",
-    rows: [
-      { badge: "ok", primary: "Send design review notes to the team", meta: "Meeting follow-up · Due Friday" },
-      { badge: "ok", primary: "Share updated Q3 timeline with Maya", meta: "Meeting follow-up · Assigned to you" },
+      { badge: "warn", primary: "11:00 call with Maya Chen", meta: "Memory ready · You promised the revised Q3 timeline" },
+      { primary: "Reply to Sam about Q4 budget", meta: "Inbox · Flagged by your email watcher" },
+      { badge: "ok", primary: "Design Review notes saved", meta: "Meetings · 2 action items added to Inbox" },
     ],
   },
   memory: {
     title: "Ghost · Memory · Maya Chen",
+    pill: "In 10 min",
     heading: "Before your 11:00 call",
     rows: [
-      { primary: "Owns the Q3 launch plan and reviews release milestones", meta: "Saved from earlier chats" },
-      { badge: "warn", primary: "Waiting on your updated timeline from last week's call", meta: "Saved from Design Review" },
+      { primary: "Leads the Q3 launch and signs off on release milestones", meta: "Learned from earlier chats · Editable on your Mac" },
+      { badge: "warn", primary: "Waiting on your revised timeline by Friday", meta: "Captured from Tuesday's Design Review" },
+    ],
+  },
+  meeting: {
+    title: "Ghost · Inbox",
+    pill: "2 new",
+    heading: "Captured from Design Review",
+    rows: [
+      { badge: "ok", primary: "Send revised Q3 timeline to Maya", meta: "From Design Review · Due Friday" },
+      { badge: "ok", primary: "Share final pricing sheet with finance", meta: "From Design Review · Assigned to you" },
+    ],
+  },
+  screen: {
+    title: "Ghost · Screen help",
+    pill: "⇧⌥⌘G",
+    heading: "Asked about: Q3 Budget.xlsx",
+    rows: [
+      { primary: "“Why did October jump?”", meta: "You pointed at rows 12–18" },
+      { badge: "ok", primary: "Hosting rose 24% (+$1,420) from the 6 new Lisbon seats", meta: "Answered straight from what's on your screen" },
     ],
   },
   inbox: {
     title: "Ghost · Inbox",
-    heading: "1 item needs your reply",
+    pill: "Needs you",
+    heading: "1 item waiting on your decision",
     rows: [
-      { badge: "warn", primary: "Reply to Sam about the Q4 budget", meta: "Gmail watcher · Just now" },
-      { primary: "Send design review notes to the team", meta: "Design Review · Due Friday" },
+      { badge: "warn", primary: "Reply to Sam about Q4 budget", meta: "Email watcher · Waiting on you" },
+      { primary: "Send revised Q3 timeline to Maya", meta: "Design Review · Due Friday" },
     ],
   },
   inboxDone: {
     title: "Ghost · Inbox",
-    heading: "All caught up",
+    pill: "Caught up",
+    heading: "Cleared from your plate",
     rows: [
-      { badge: "ok", primary: "Reply to Sam about the Q4 budget", meta: "Marked done just now" },
-      { primary: "Send design review notes to the team", meta: "Design Review · Due Friday" },
-    ],
-  },
-  welcome: {
-    title: "Ghost · Welcome back",
-    heading: "While you were away (1 h 2 min)",
-    rows: [
-      { badge: "warn", primary: "Reply to Sam about the Q4 budget", meta: "Gmail watcher" },
-      { primary: "Design Review summary and 2 follow-ups ready", meta: "Meetings · Inbox" },
+      { badge: "ok", primary: "Reply to Sam about Q4 budget", meta: "Marked done just now" },
+      { primary: "Send revised Q3 timeline to Maya", meta: "Design Review · Due Friday" },
     ],
   },
 };
@@ -650,6 +840,7 @@ function AssistantWindow({ state }: { state: AssistantState }) {
           <i />
         </span>
         <span className="agent-title">{card.title}</span>
+        <span className="assistant-pill">{card.pill}</span>
       </div>
       <div className="assistant-body">
         <p className="assistant-heading">{card.heading}</p>

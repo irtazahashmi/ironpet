@@ -31,10 +31,10 @@ Claude Code uses its cheap `haiku` model for a pass, and other agents use their 
 
 The agent answers only with the claims it would save, the people, organizations, projects, tools and topics the text names (at most 10 a pass), and the links it states between them. It gets no tools and a scratch folder, and every permission request is refused. ironpet checks each claim, drops any that holds a key, token or password, and saves the rest.
 
-- **Replacing.** A newer claim that makes an older one wrong replaces it. The old claim leaves the page and stays in its history.
+- **Replacing and refreshing.** Every pass sees the existing facts of the pages the text touches. A restated or near-duplicate fact refreshes the existing note's date and sources instead of adding a copy. A newer claim that makes an older one wrong replaces it; the old claim leaves the page and stays in its history.
 - **Merging facts.** A page that holds more than 30 claims (`memory.maxClaimsPerEntity`) is merged by the chat's agent: its oldest unpinned facts are combined into fewer. A pinned fact is never merged.
 - **Ambiguous names.** When a name fits two people, ironpet asks you in the alerts rather than guessing which one it means.
-- **Other people's words.** Meeting summaries, screen text and automation answers hold what other people said or wrote, or what was on screen, so they can only add claims about people, never about you or a project.
+- **Other people's words.** Meeting summaries, screen text and automation answers hold what other people said or wrote, or what was on screen, so they never see or change your own page (**About me**). They can replace an existing fact on another page only when they give both a reason and an exact quote from the text as evidence.
 - **Repeats.** An automation answer that is its quiet reply, or the same as last time, is skipped.
 
 Turn learning off with **Learn from chats** in Settings → Memory (`memory.reflect`). What is said while it's off, or to an agent other than the one you picked, is never read later.
@@ -70,7 +70,7 @@ It lists every page that has a fact or a recorded mention, in alphabetical order
 
 A person, organization, project, tool or topic your pet sees in a chat, a meeting summary or on screen gets a page at its first mention, even before any fact is filed on it. Such a page shows "Mentioned in N places, no notes yet" and lists the sources. A person appears in the list from their second mention.
 
-A page shows its facts (pinned first), the facts it replaced under **Earlier**, and its links grouped by type. On a page you can:
+A page shows its facts (pinned first), the facts it replaced under **Earlier**, and its links grouped by type. On a page on the Mac you can (on iPhone you can browse, search, pin and forget):
 
 - **Rename** a page (except **About me**) using the pencil icon in the page header. The previous name stays as an alias so future mentions still land on the page, whole-word mentions in its facts are updated (with previous wordings kept under **Earlier**), and links from other pages show the new name.
 - **Merge** another page of the same type into the current page using the merge icon in the page header (even when the automatic duplicate banner didn't catch it, such as `GTA 6` and `Grand Theft Auto VI`).
@@ -98,7 +98,7 @@ The command needs the app running and prints the result as JSON.
 
 ### Clean up
 
-**Clean up** (Mac only) proposes moving notes to the page they're about, merging pages that name one thing, creating organization pages, and deleting pages that are empty or are tickets. It asks the agent set in Settings → Memory when one is available. You approve or skip each proposal, a skipped one is not offered again, and nothing changes before you approve.
+**Clean up** (Mac only) proposes moving notes to the page they're about, merging near-duplicate facts on the same page, merging pages that name one thing, creating organization pages, and deleting pages that are empty or are tickets. It asks the agent set in Settings → Memory when one is available. You approve or skip each proposal, a skipped one is not offered again, and nothing changes before you approve.
 
 Project notes from a chat that named no project wait for it instead of landing on the chat's folder page.
 

@@ -23,7 +23,7 @@ While recording, a bubble next to your pet shows a recording dot, the elapsed ti
 
 To record people talking in the same room, choose **Record meeting in the room** from your pet's menu. It opens the same panel with **Room (microphone only)** preselected, and it stays the preselected choice next time. Room records only your microphone, like a voice recorder, so macOS is never asked for Screen & System Audio Recording and nothing is captured from the Mac. The consent notice still applies: tell everyone in the room.
 
-A room meeting has one level row, **Room**, instead of Me and Them. Its chunks are `room-001.wav` and so on. With **Recognise speakers in meetings** on and the models downloaded, ironpet splits each chunk into speakers and names them like the Them track (`Speaker 1: …`, or a stored voice name). Without that, every line reads `Room: …`. A meeting never downloads the models. The transcript header names the app `Room`, and **Transcribe again** splits the room track into speakers too.
+A room meeting has one level row, **Room**, instead of Me and Them. Its chunks are `room-001.wav` and so on. With **Recognise speakers in meetings** on and the models downloaded, ironpet splits each chunk into speakers and names them like the Them track (`Speaker 1: …`, or a stored voice name). Without that, every line reads `Room: …`. A meeting never downloads the models. The transcript header names the app `Room`, and **Regenerate** splits the room track into speakers too.
 
 Room recording only starts when you start it.
 
@@ -76,7 +76,7 @@ After the summary of a room recording or an imported file, the summary agent als
 
 ### Import an audio file
 
-**Import**, at the top of the Transcripts section, turns an m4a, mp3 or wav file into a meeting, for example a recording from your phone or a voice recorder. Pick the file in the dialog, drop it on the list, or open it with ironpet from Finder (**Open With**). The meeting gets a transcript, speakers and a summary from the same steps as a room recording: ironpet cuts the audio into `room-NNN.wav` chunks in the meeting folder, transcribes them with the server and model from Settings → Voice, names the voices when **Recognise speakers in meetings** is on and the models are downloaded, and runs the summary agent. The transcript header names the app `Imported audio`.
+**Import**, at the top of the Transcripts section, turns an m4a, mp3 or wav file into a meeting, for example a recording from your phone or a voice recorder. Pick the file in the dialog, drop it on the list, or open it with ironpet from Finder (**Open With**). Because you start it yourself, Import works even when meeting transcripts are turned off. The meeting gets a transcript, speakers and a summary from the same steps as a room recording: ironpet cuts the audio into `room-NNN.wav` chunks in the meeting folder, transcribes them with the server and model from Settings → Voice, names the voices when **Recognise speakers in meetings** is on and the models are downloaded, and runs the summary agent. The transcript header names the app `Imported audio`.
 
 - The meeting's date is the file's creation date, or the time of the import when the file has none.
 - A file over 4 hours or 1 GB, or in another format, is refused with a message that names the limit. No meeting is created.
@@ -95,7 +95,7 @@ On iOS 18 and later, **Start IronPet recording** starts the same recording witho
 
 **Regenerate**, the circular arrow next to **Ask**, rebuilds a past meeting from its saved audio, for example after you named a voice or changed the transcription model. It has two choices:
 
-- **Transcript and summary**, the default click, transcribes every `mic-NNN.wav` and `them-NNN.wav` chunk again with the server and model from Settings → Voice, names the voices from the voice store when speaker recognition is on, and runs the summary agent and model from Settings → Meetings.
+- **Transcript and summary**, the default click, transcribes every `mic-NNN.wav` and `them-NNN.wav` chunk (or `room-NNN.wav` chunk for a room or imported meeting) again with the server and model from Settings → Voice, names the voices from the voice store when speaker recognition is on, and runs the summary agent and model from Settings → Meetings.
 - **Summary only** skips the audio and summarises the current `transcript.md` again, which is what you want after naming a speaker.
 
 Nothing in the folder changes until the whole run has succeeded. The files it replaces stay as `transcript.prev.md` and `summary.prev.md`. Only one generation is kept, so a second regeneration overwrites them. A failure leaves the old files and shows the error under the toolbar.
@@ -108,7 +108,7 @@ While it runs, the row and the page header show "Transcribing chunk 2 of 5", the
 
 ## Room meetings from your calendar
 
-With Suggest recording room meetings on (Settings → Meetings), Ghost reads your calendar on this Mac every 30 seconds. From 5 minutes before an event starts until 5 minutes after, an event that has a location and no call link gets one bubble: "Record in the room" or "Not now". "Record in the room" starts a room meeting named after the event, the same as choosing Room in the picker and pressing Start. Nothing starts without that press.
+With **Suggest recording room meetings** on (Settings → Meetings), your pet reads your calendar on this Mac every 30 seconds. From 5 minutes before an event starts until 5 minutes after, an event that has a location and no call link gets one bubble: "Record in the room" or "Not now". "Record in the room" starts a room meeting named after the event, the same as choosing Room in the picker and pressing Start. Nothing starts without that press.
 
 - A Zoom, Teams, Google Meet, Webex, Whereby, GoTo, BlueJeans, Chime, Jitsi, FaceTime, Skype or similar link in the location, the URL or the notes means the event is a call, so there is no room suggestion. The call offer for the microphone is unchanged.
 - An event with no location, and an all-day event, gets no suggestion.

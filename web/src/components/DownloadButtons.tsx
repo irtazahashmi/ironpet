@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { useRelease } from "@/components/ReleaseProvider";
 import type { Release } from "@/lib/release";
 import { site } from "@/lib/site";
 
@@ -7,7 +10,7 @@ type SecondaryCta = { href: string; label: string; external?: boolean };
 const defaultSecondary: SecondaryCta = { href: site.repo, label: "View on GitHub", external: true };
 
 export function DownloadButtons({
-  release,
+  release: initialRelease,
   centered = false,
   secondary = defaultSecondary,
   showBrew = false,
@@ -17,12 +20,20 @@ export function DownloadButtons({
   secondary?: SecondaryCta;
   showBrew?: boolean;
 }) {
+  const release = useRelease(initialRelease);
   return (
     <div className={`download${centered ? " is-centered" : ""}`}>
       <div className="download-buttons">
         <a className="button primary" href={release.dmgUrl}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 2v8.5M4.5 7 8 10.5 11.5 7M3 13.5h10" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            <path
+              d="M8 2v8.5M4.5 7 8 10.5 11.5 7M3 13.5h10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           </svg>
           Download for Mac
         </a>
@@ -42,8 +53,7 @@ export function DownloadButtons({
         </p>
       )}
       <p className="download-note">
-        macOS 14 or later · Apple silicon · Free and open source.{" "}
-        <Link href="/download/">Homebrew and Intel Macs</Link>
+        Free · MIT open source · <Link href="/download/">All install options</Link>
       </p>
     </div>
   );

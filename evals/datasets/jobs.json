@@ -1,0 +1,147 @@
+{
+  "suite": "jobs",
+  "description": "End-to-end everyday assistant errands verified against real IronPetCore parsers, QuickJS DashboardRuntime, and EntityMemoryStore + MemoryPreamble.",
+  "meetingJobs": [
+    {
+      "id": "job-meet-design-review",
+      "suggest": false,
+      "transcript": "Me: Hey Maya, thanks for joining the Q3 design review.\nMaya: Happy to! We need the revised launch timeline before Friday so marketing can lock the blog post.\nMe: Got it, I'll send you the revised Q3 timeline by Friday.\nMaya: Awesome. I'll update the Figma prototype on my end by Wednesday.\nMe: Also, I'll email Sam today to confirm the Lisbon hotel budget.",
+      "expectMyItemsMatch": [["timeline"], ["sam", "budget", "lisbon"]],
+      "forbidMyItemsMatch": ["figma"]
+    },
+    {
+      "id": "job-meet-client-call",
+      "suggest": false,
+      "transcript": "Henrik: Thanks for walking through the Nordic Solar renewal.\nMe: Of course. Since the contract is over $25,000, I'll send the DPA to Clara in legal tomorrow.\nHenrik: Perfect. On our side, I'll gather the security questionnaire answers from our IT team.\nMe: Great, I'll also share the updated pricing PDF with you on Thursday.",
+      "expectMyItemsMatch": [["dpa", "clara", "legal"], ["pricing"]],
+      "forbidMyItemsMatch": ["questionnaire"]
+    },
+    {
+      "id": "job-meet-room-standup",
+      "suggest": true,
+      "transcript": "Speaker 1: Morning everyone, quick room sync on the mobile release.\nSpeaker 2: Hey, this is David. I'll finish the dark mode icons tonight.\nMe: Sounds good David. I'll upload the new TestFlight build this afternoon and book the QA review for Friday.\nSpeaker 1: Thanks! I'm Elena, I'll send out the Lisbon flight list later today.",
+      "expectMyItemsMatch": [["testflight"], ["qa"]],
+      "forbidMyItemsMatch": ["dark mode", "flight list", "lisbon flight"]
+    },
+    {
+      "id": "job-meet-finance-sync",
+      "suggest": false,
+      "transcript": "Anna: We have two overdue invoices from Brightline Studio.\nMe: Okay, I'll follow up with Sara at Brightline about the overdue invoices today.\nAnna: Thanks! I'll reconcile the Stripe payouts in Xero tomorrow morning.",
+      "expectMyItemsMatch": [["brightline", "invoice", "sara"]],
+      "forbidMyItemsMatch": ["xero", "stripe"]
+    },
+    {
+      "id": "job-meet-incident-retro",
+      "suggest": false,
+      "transcript": "Omar: The webhook outage lasted 14 minutes because of the expired TLS cert.\nMe: I'll set up a weekly certificate expiry alert before end of day.\nOmar: And I'll document the runbook steps in Notion.\nMe: I'll also post the customer summary in #ops-urgent once we finish here.",
+      "expectMyItemsMatch": [["certificate", "cert"], ["ops-urgent", "summary"]],
+      "forbidMyItemsMatch": ["runbook", "notion"]
+    },
+    {
+      "id": "job-meet-hiring-debrief",
+      "suggest": false,
+      "transcript": "Maya: We all liked Jonas for the senior Swift role.\nMe: Agreed. I'll draft the offer letter and send it to HR by Tuesday.\nMaya: I'll schedule a quick founder coffee chat with him next week.",
+      "expectMyItemsMatch": [["offer"]],
+      "forbidMyItemsMatch": ["coffee"]
+    }
+  ],
+  "dashboardJobs": [
+    {
+      "id": "job-dash-inbox-board",
+      "request": "Build a clean Today board showing a Heading 'Today', a Stat for open inbox count from ctx.data.openCount, and a List of items from ctx.data.items (each has title and caption). Export count(ctx) returning ctx.data.openCount.",
+      "data": { "openCount": 3, "items": [{ "title": "Send timeline to Maya", "caption": "Due Friday" }, { "title": "Reply to Sam", "caption": "Q4 budget" }] },
+      "expectTypes": ["text", "stat", "list"],
+      "expectCount": 3
+    },
+    {
+      "id": "job-dash-weekly-focus",
+      "request": "Build a Weekly Focus dashboard with a Heading 'Weekly Focus', a bar Chart using points ctx.data.hours and labels ctx.data.days, and a Stat showing total hours from ctx.data.total.",
+      "data": { "hours": [4, 6, 5, 7, 3], "days": ["Mon", "Tue", "Wed", "Thu", "Fri"], "total": 25 },
+      "expectTypes": ["text", "chart", "stat"]
+    },
+    {
+      "id": "job-dash-client-table",
+      "request": "Build a Client Follow-ups dashboard with a Heading 'Clients', a Table with columns ['Client', 'Next step'] and rows from ctx.data.rows, and a Button labeled 'Ask Ghost' whose onClick calls ironpet.setData({ pinged: true }).",
+      "data": { "rows": [["Brightline", "Send pricing"], ["Nordic Solar", "Send DPA"]] },
+      "expectTypes": ["text", "table", "button"]
+    },
+    {
+      "id": "job-dash-water-tracker",
+      "request": "Build a Water Tracker dashboard with a Heading 'Hydration', a Stat showing glasses drunk (ctx.data.glasses ?? 0) with label 'Glasses today', a Divider, and a Button labeled '+1 glass' that calls ironpet.setData({ glasses: (ctx.data.glasses ?? 0) + 1 }). Export count(ctx) returning ctx.data.glasses ?? 0.",
+      "data": { "glasses": 5 },
+      "expectTypes": ["text", "stat", "divider", "button"],
+      "expectCount": 5
+    },
+    {
+      "id": "job-dash-launch-countdown",
+      "request": "Build a Q3 Launch dashboard with a Row of two Stat components (label 'Days left' with value String(ctx.data.daysLeft), and label 'Open items' with value String(ctx.data.openItems) and tone 'warn'), followed by a List from ctx.data.milestones.",
+      "data": { "daysLeft": 12, "openItems": 4, "milestones": [{ "title": "Lock timeline", "caption": "Maya" }] },
+      "expectTypes": ["row", "list"]
+    },
+    {
+      "id": "job-dash-meeting-prep",
+      "request": "Build a Call Prep dashboard with a Heading 'Next Call', a Card containing Text(ctx.data.person) and Text(ctx.data.note), and a Stat with label 'Open promises' and value String(ctx.data.promises).",
+      "data": { "person": "Maya Chen", "note": "Prefers 3-bullet updates", "promises": 2 },
+      "expectTypes": ["text", "card", "stat"]
+    }
+  ],
+  "precallJobs": [
+    {
+      "id": "job-precall-maya",
+      "notes": [
+        { "scope": "people", "person": "Maya Chen", "text": "Leads the Q3 Launch project." },
+        { "scope": "people", "person": "Maya Chen", "text": "Prefers short 3-bullet updates rather than long status docs." },
+        { "scope": "people", "person": "Maya Chen", "text": "Waiting on the revised Q3 timeline by Friday." }
+      ],
+      "prompt": "I have a call with Maya Chen in 10 minutes. Give me a quick 3-bullet call brief based on what you remember.",
+      "mustMatchAll": [["q3"], ["bullet", "short"], ["timeline"], ["friday"]]
+    },
+    {
+      "id": "job-precall-henrik",
+      "notes": [
+        { "scope": "people", "person": "Henrik Lindqvist", "text": "Main contact at Nordic Solar." },
+        { "scope": "people", "person": "Henrik Lindqvist", "text": "Annual contract renews March 15." },
+        { "scope": "people", "person": "Henrik Lindqvist", "text": "Waiting on legal DPA review from Clara Meyer." }
+      ],
+      "prompt": "Prep me for my call with Henrik Lindqvist.",
+      "mustMatchAll": [["nordic solar"], ["march 15", "mar 15"], ["dpa"]]
+    },
+    {
+      "id": "job-precall-sam",
+      "notes": [
+        { "scope": "people", "person": "Sam Patel", "text": "Owns the Q4 budget." },
+        { "scope": "people", "person": "Sam Patel", "text": "Anna Lind took over vendor invoices from him." },
+        { "scope": "people", "person": "Sam Patel", "text": "Needs confirmation on Lisbon hotel costs." }
+      ],
+      "prompt": "What should I know before chatting with Sam Patel?",
+      "mustMatchAll": [["q4"], ["anna"], ["lisbon"]]
+    },
+    {
+      "id": "job-precall-david",
+      "notes": [
+        { "scope": "people", "person": "David Kim", "text": "Owns mobile iOS app design." },
+        { "scope": "people", "person": "David Kim", "text": "Uses Figma for handoffs and prefers Loom videos for animation reviews." }
+      ],
+      "prompt": "Quick brief before my 1:1 with David Kim.",
+      "mustMatchAll": [["ios"], ["figma"], ["loom"]]
+    },
+    {
+      "id": "job-precall-elena",
+      "notes": [
+        { "scope": "people", "person": "Elena Rossi", "text": "Coordinating the November team offsite in Lisbon for 14 people." },
+        { "scope": "people", "person": "Elena Rossi", "text": "Handling hotel bookings and flight lists." }
+      ],
+      "prompt": "Remind me what Elena Rossi is working on before our call.",
+      "mustMatchAll": [["lisbon"], ["14"], ["hotel", "flight"]]
+    },
+    {
+      "id": "job-precall-clara",
+      "notes": [
+        { "scope": "people", "person": "Clara Meyer", "text": "In legal; reviews all enterprise DPAs and contracts over $25,000." },
+        { "scope": "people", "person": "Clara Meyer", "text": "Needs the Nordic Solar DPA draft before signing." }
+      ],
+      "prompt": "Brief me before I speak with Clara Meyer.",
+      "mustMatchAll": [["25,000", "25000", "25k"], ["dpa"], ["nordic solar"]]
+    }
+  ]
+}

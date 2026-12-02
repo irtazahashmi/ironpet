@@ -19,32 +19,62 @@ enum PreviewVideos {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let sprite = value("--sprite"), spriteB = value("--sprite-b")
         let only = value("--only").map { Set($0.split(separator: ",").map(String.init)) }
+        let scheme: ColorScheme = value("--scheme") == "dark" ? .dark : .light
         var config = Config()
         config.pet.sprite = sprite
         ConfigStore.shared.usePreview(config)
         let atlas = Atlas.loadDefault(sprite: sprite)
 
         let clips: [(String, () -> Take)] = [
-            ("pet", { petClip(atlas) }),
-            ("welcome", { welcomeClip(atlas) }),
-            ("multi", { multiClip(atlas, Atlas.loadDefault(sprite: spriteB)) }),
-            ("agents", agentsClip),
-            ("chat", chatClip),
-            ("alerts", alertsClip),
-            ("inbox", inboxClip),
-            ("memory", memoryClip),
-            ("dashboards", dashboardsClip),
+            ("pet", { petClip(atlas, scheme: scheme) }),
+            ("welcome", { welcomeClip(atlas, scheme: scheme) }),
+            ("multi", { multiClip(atlas, Atlas.loadDefault(sprite: spriteB), scheme: scheme) }),
+            ("agents", { agentsClip(scheme: scheme) }),
+            ("chat", { chatClip(scheme: scheme) }),
+            ("alerts", { alertsClip(scheme: scheme) }),
+            ("inbox", { inboxClip(scheme: scheme) }),
+            ("memory", { memoryClip(scheme: scheme) }),
+            ("dashboards", { dashboardsClip(scheme: scheme) }),
         ]
         for (name, make) in clips where only?.contains(name) ?? true {
             let take = make()
             take.write(to: dir, name)
         }
+        if only == nil || only?.contains("poster") == true {
+            writeHeroPoster(to: dir, scheme: scheme)
+        }
+    }
+
+    /// Crisp full-bleed 16:9 (1920×1080 at 2x) light-mode Chat window used as the clean Nod-style hero video poster.
+    private static func writeHeroPoster(to dir: URL, scheme: ColorScheme) {
+        let w = Desk(scheme: scheme)
+        let items: [Item] = [
+            Item(kind: .user("Morning. Anything in my inbox or meetings I need to deal with today?")),
+            Item(kind: .tool("Checked Inbox, Calendar, and Memory", ok: true)),
+            Item(kind: .assistant("""
+            Three things need you today:
+            - **Brightline call at 11:00**: brief ready from your last emails and Maya's notes.
+            - **Sam Rivera**: still waiting on your Q4 budget reply from Tuesday.
+            - **demo-app**: flaky login test fixed and ready for your review.
+            """)),
+            Item(kind: .user("Draft the reply to Sam and open the Brightline brief.")),
+            Item(kind: .assistant("Drafted Sam's reply and waiting for your **Allow** before sending. The Brightline brief is pinned in your Inbox.")),
+        ]
+        w.show(items, ranFor: 6)
+        let take = w.open(.chat, size: CGSize(width: 960, height: 540), backdrop: false)
+        take.hold(0.5, settle: 0.7, fade: false)
+        _ = w.close(take)
+        guard let image = take.frames.last?.image,
+              let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.90]) else { return }
+        let file = dir.appendingPathComponent("hero-poster.jpg")
+        try? jpeg.write(to: file)
+        print("wrote \(file.path) (\(image.width)x\(image.height))")
     }
 
     // MARK: - Pet clips
 
     /// Ghost works, finishes, asks before running a command, then takes a water break: `pet.gif`, at full resolution.
-    private static func petClip(_ atlas: Atlas?) -> Take {
+    private static func petClip(_ atlas: Atlas?, scheme: ColorScheme) -> Take {
         let done = doneBubble(project: "demo-app", agent: "Claude Code", body: "Edited 3 files · Fixed the flaky login test.")
         let approval = approvalBubble(pet: "Ghost", detail: "npm test -- login --runInBand")
         let water = AutomationMigration.reminders[0]
@@ -58,14 +88,14 @@ enum PreviewVideos {
             Segment(.waiting, 3.6, [done, approval]),
             Segment(.drinking, 4.4, [reminder]),
         ]
-        let canvas = PetScene(atlas: atlas, row: .waiting, frame: 0, bubbles: [done, approval]).fittingSize
-        return animate(tracks: [track]) { states in
+        let canvas = PetScene(atlas: atlas, row: .waiting, frame: 0, bubbles: [done, approval]).fittingSize(for: scheme)
+        return animate(tracks: [track], scheme: scheme) { states in
             PetScene(atlas: atlas, row: states[0].row, frame: states[0].frame, bubbles: states[0].bubbles, canvas: canvas, solid: true)
         }
     }
 
     /// Ghost idles while you are away, then waves with what happened.
-    private static func welcomeClip(_ atlas: Atlas?) -> Take {
+    private static func welcomeClip(_ atlas: Atlas?, scheme: ColorScheme) -> Take {
         let left = Date().addingTimeInterval(-62 * 60)
         let window = DateInterval(start: left, end: Date())
         func event(_ kind: ActivityEvent.Kind, _ ref: String, _ title: String, detail: String = "", minutes: Double,
@@ -84,19 +114,19 @@ enum PreviewVideos {
                                              title: "Welcome back", subtitle: Announcer.awayText(window.duration), petName: "Ghost",
                                              open: { _ in }, showAll: {})
         let track = [Segment(.idle, 2.2), Segment(.waving, 1.4, [welcome]), Segment(.idle, 4.4, [welcome])]
-        let canvas = PetScene(atlas: atlas, row: .waving, frame: 0, bubbles: [welcome]).fittingSize
-        return animate(tracks: [track]) { states in
+        let canvas = PetScene(atlas: atlas, row: .waving, frame: 0, bubbles: [welcome]).fittingSize(for: scheme)
+        return animate(tracks: [track], scheme: scheme) { states in
             PetScene(atlas: atlas, row: states[0].row, frame: states[0].frame, bubbles: states[0].bubbles, canvas: canvas, solid: true)
         }
     }
 
     /// Two agents, one pet each: Ghost finishes in web-app while Bunny asks before running a command in api-server.
-    private static func multiClip(_ ghost: Atlas?, _ bunny: Atlas?) -> Take {
+    private static func multiClip(_ ghost: Atlas?, _ bunny: Atlas?, scheme: ColorScheme) -> Take {
         let done = doneBubble(project: "web-app", agent: "Ghost · Cursor", body: "Made the settings page work on mobile.")
         let approval = approvalBubble(pet: "Bunny", detail: "pnpm add express-rate-limit")
         let ghostTrack = [Segment(.running, 3.4), Segment(.jumping, 1.0, [done]), Segment(.idle, 3.6, [done])]
         let bunnyTrack = [Segment(.running, 1.6), Segment(.waiting, 6.4, [approval])]
-        let canvas = PetScene(atlas: ghost, row: .waiting, frame: 0, bubbles: [approval]).fittingSize
+        let canvas = PetScene(atlas: ghost, row: .waiting, frame: 0, bubbles: [approval]).fittingSize(for: scheme)
         func pet(_ name: String, _ atlas: Atlas?, _ state: PetState) -> some View {
             PetScene(atlas: atlas, row: state.row, frame: state.frame, bubbles: state.bubbles, canvas: canvas, solid: true)
                 .overlay(alignment: .bottomTrailing) {
@@ -105,20 +135,20 @@ enum PreviewVideos {
                 }
         }
         // Stacked rather than side by side, so the clip stays readable at phone width.
-        return animate(tracks: [ghostTrack, bunnyTrack]) { states in
+        return animate(tracks: [ghostTrack, bunnyTrack], scheme: scheme) { states in
             VStack(spacing: 0) {
                 pet("Ghost", ghost, states[0])
                 pet("Bunny", bunny, states[1])
             }
-            .background(PetScene.solidBackdrop)
+            .background(PetScene.solidBackdrop(for: scheme))
         }
     }
 
     // MARK: - Window clips
 
     /// Four agents at work: one asks for input, one fails, two finish.
-    private static func agentsClip() -> Take {
-        let w = Desk()
+    private static func agentsClip(scheme: ColorScheme) -> Take {
+        let w = Desk(scheme: scheme)
         func list(_ apiServer: (AgentStatus, String?, String?), demo: AgentStatus, docs: AgentStatus) -> [AgentSession] {
             [
                 session("1", .claude, apiServer.0, "api-server", prompt: "Add rate limiting to the public endpoints", detail: apiServer.1,
@@ -147,8 +177,8 @@ enum PreviewVideos {
     }
 
     /// A question, the agent's tool calls, an approval card, Allow, and the answer.
-    private static func chatClip() -> Take {
-        let w = Desk()
+    private static func chatClip(scheme: ColorScheme) -> Take {
+        let w = Desk(scheme: scheme)
         let question = Item(kind: .user("why is the login test flaky?"))
         let failed = Item(kind: .tool("Ran `npm test -- login`", ok: false))
         let read = Item(kind: .tool("Read src/auth/session.ts", ok: true))
@@ -180,8 +210,8 @@ enum PreviewVideos {
     }
 
     /// Pull request alerts arrive, then Ghost explains the failing one in the chat.
-    private static func alertsClip() -> Take {
-        let w = Desk()
+    private static func alertsClip(scheme: ColorScheme) -> Take {
+        let w = Desk(scheme: scheme)
         let url = URL(string: "https://github.com/you/web-app/pull/42")!
         let take = w.open(.alerts)
         take.hold(1.0)
@@ -208,10 +238,10 @@ enum PreviewVideos {
     }
 
     /// Items arrive from a meeting and from the Gmail watcher, then one is marked done.
-    private static func inboxClip() -> Take {
+    private static func inboxClip(scheme: ColorScheme) -> Take {
         var clock = Date()
         let store = TaskStore(database: Database.open(path: nil, migrations: AppMigrations.all).database, now: { clock })
-        let w = Desk(tasks: TasksAPI(store: store))
+        let w = Desk(tasks: TasksAPI(store: store), scheme: scheme)
         let take = w.open(.inbox)
         take.hold(1.2)
         clock = Date()
@@ -229,7 +259,7 @@ enum PreviewVideos {
     }
 
     /// A chat mentions Maya, and Ghost's memory gains a page about her, linked to the project.
-    private static func memoryClip() -> Take {
+    private static func memoryClip(scheme: ColorScheme) -> Take {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-memory-video-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         EntityMemoryStore.exportDirectory = folder
@@ -252,7 +282,7 @@ enum PreviewVideos {
         defer { MemoryAPI.live = saved; memory.showList(); memory.reload() }
         memory.filter = .all; memory.clearSearch(); memory.showList(); memory.reload()
 
-        let w = Desk()
+        let w = Desk(scheme: scheme)
         let ask = Item(kind: .user("Maya owns the Lighthouse repo and reviews every release build. Loop her in before we ship."))
         let reply = Item(kind: .assistant("Got it. I'll add Maya Chen as a reviewer on the release PR and remember that she signs off on release builds."))
         w.show([ask, reply], ranFor: 4)
@@ -277,11 +307,11 @@ enum PreviewVideos {
     }
 
     /// Ghost writes a dashboard from a chat message, and it opens in the sidebar.
-    private static func dashboardsClip() -> Take {
+    private static func dashboardsClip(scheme: ColorScheme) -> Take {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-dashboards-video-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let dashboards = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: folder), watch: false))
-        let w = Desk(dashboards: dashboards)
+        let w = Desk(dashboards: dashboards, scheme: scheme)
         let ask = Item(kind: .user("make me a dashboard of what needs me today"))
         let wrote = Item(kind: .tool("Created dashboard Work", ok: true))
         let reply = Item(kind: .assistant("I made **Work**: agents waiting for you, what's running, failed CI and the week's finished agents. It's in the sidebar."))
@@ -361,8 +391,8 @@ enum PreviewVideos {
     }
 
     /// Steps through the tracks at 25 frames a second and draws a frame only when some pet's frame or bubbles change.
-    private static func animate<Scene: View>(tracks: [[Segment]], scene: ([PetState]) -> Scene) -> Take {
-        let take = Take(backdrop: false)
+    private static func animate<Scene: View>(tracks: [[Segment]], scheme: ColorScheme, scene: ([PetState]) -> Scene) -> Take {
+        let take = Take(backdrop: false, light: scheme == .light)
         let step = 1.0 / 25
         let length = tracks.map { $0.map(\.seconds).reduce(0, +) }.max() ?? 0
         var lastKey: String?
@@ -374,7 +404,7 @@ enum PreviewVideos {
                 continue
             }
             lastKey = key
-            guard let image = PreviewRenderer.snapshot(scene(states), wait: 0.02)?.cgImage else { continue }
+            guard let image = PreviewRenderer.snapshot(scene(states), wait: 0.02, scheme: scheme)?.cgImage else { continue }
             take.add(image, step)
         }
         return take
@@ -389,17 +419,19 @@ enum PreviewVideos {
         let signals = SignalStore()
         let tasks: TasksAPI
         let dashboards: DashboardsAPI
+        let scheme: ColorScheme
         let chat = ChatSession(restore: false)
         let window = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
         private(set) lazy var chatModel = PreviewRenderer.chatModel(chat)
         private var panel: IronPetPanel?
 
-        init(tasks: TasksAPI? = nil, dashboards: DashboardsAPI? = nil) {
+        init(tasks: TasksAPI? = nil, dashboards: DashboardsAPI? = nil, scheme: ColorScheme = .light) {
             self.tasks = tasks ?? TasksAPI(store: TaskStore(database: Database.open(path: nil, migrations: AppMigrations.all).database))
             self.dashboards = dashboards ?? .unavailable
+            self.scheme = scheme
         }
 
-        func open(_ section: IronPetSection) -> Take {
+        func open(_ section: IronPetSection, size: CGSize = CGSize(width: 780, height: 560), backdrop: Bool = true) -> Take {
             window.todayShown = false
             window.sidebarCollapsed = false
             window.section = section
@@ -408,9 +440,10 @@ enum PreviewVideos {
             let view = IronPetWindowView(model: window, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks,
                                          dashboards: dashboards, chat: chatModel,
                                          meetings: MeetingsAPI(recorder: MeetingController(), library: library), actions: .none)
+                .environment(\.colorScheme, scheme)
             let panel = IronPetPanel(model: window, session: chatModel, content: view)
-            panel.appearance = NSAppearance(named: .darkAqua)
-            panel.setContentSize(CGSize(width: 780, height: 560))
+            panel.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            panel.setContentSize(size)
             panel.setFrameOrigin(CGPoint(x: 60, y: 60))
             NSApp.setActivationPolicy(.regular)
             panel.makeKeyAndOrderFront(nil)
@@ -419,7 +452,7 @@ enum PreviewVideos {
             panel.makeKeyAndOrderFront(nil)
             self.panel = panel
             let id = CGWindowID(panel.windowNumber)
-            return Take(backdrop: true) {
+            return Take(backdrop: backdrop, light: scheme == .light) {
                 CGWindowListCreateImage(.null, .optionIncludingWindow, id, [.boundsIgnoreFraming, .bestResolution])
             }
         }
@@ -457,10 +490,12 @@ final class Take {
     private(set) var frames: [(image: CGImage, seconds: Double)] = []
     /// Window clips sit on a soft backdrop with a shadow, since the window's rounded corners are transparent.
     let backdrop: Bool
+    let light: Bool
     private let capture: () -> CGImage?
 
-    init(backdrop: Bool, capture: @escaping () -> CGImage? = { nil }) {
+    init(backdrop: Bool, light: Bool = true, capture: @escaping () -> CGImage? = { nil }) {
         self.backdrop = backdrop
+        self.light = light
         self.capture = capture
     }
 
@@ -548,18 +583,20 @@ final class Take {
         return buffer
     }
 
-    /// The website's pink-to-ice glow behind a window, or the frame edge to edge for the pet clips.
+    /// The website's studio backdrop behind a window, or the frame edge to edge for the pet clips.
     private func compose(_ image: CGImage, in ctx: CGContext, width: Int, height: Int, pad: Int) {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         guard backdrop else {
             ctx.draw(image, in: bounds)
             return
         }
-        let colors = [CGColor(srgbRed: 0.965, green: 0.722, blue: 0.769, alpha: 1), CGColor(srgbRed: 0.812, green: 0.878, blue: 0.949, alpha: 1)]
+        let colors: [CGColor] = light
+            ? [CGColor(srgbRed: 0.969, green: 0.965, blue: 0.957, alpha: 1), CGColor(srgbRed: 0.898, green: 0.925, blue: 0.965, alpha: 1)]
+            : [CGColor(srgbRed: 0.965, green: 0.722, blue: 0.769, alpha: 1), CGColor(srgbRed: 0.812, green: 0.878, blue: 0.949, alpha: 1)]
         if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 1]) {
             ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(height)), end: CGPoint(x: CGFloat(width), y: 0), options: [])
         }
-        ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 48, color: CGColor(gray: 0, alpha: 0.35))
+        ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 44, color: CGColor(gray: 0, alpha: light ? 0.16 : 0.35))
         ctx.draw(image, in: CGRect(x: pad, y: height - pad - image.height, width: image.width, height: image.height))
     }
 }

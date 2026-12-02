@@ -1,0 +1,116 @@
+{
+  "suite": "memory_recall",
+  "description": "Multi-session workday conversations digested by real MemoryReflector into EntityMemoryStore and queried in fresh sessions via MemoryPreamble only (no transcript).",
+  "sessions": [
+    {
+      "id": "s1-maya-launch",
+      "turns": [
+        { "role": "user", "text": "Maya Chen is leading the Q3 Launch project. She hates long status docs and strongly prefers short three-bullet updates on Thursdays." },
+        { "role": "assistant", "text": "Got it, I will keep updates for Maya Chen short and bulleted for Thursdays." }
+      ]
+    },
+    {
+      "id": "s2-sam-finance",
+      "turns": [
+        { "role": "user", "text": "Sam Patel handles vendor invoices and Q4 budgets now. Always CC billing@brightline.studio when sending him an invoice." },
+        { "role": "assistant", "text": "Understood — Sam Patel owns vendor invoices and Q4 budgets, with billing@brightline.studio copied." }
+      ]
+    },
+    {
+      "id": "s3-user-prefs",
+      "turns": [
+        { "role": "user", "text": "For my own workflow: I live in Helsinki (UTC+2), I always prefer pnpm over npm, and I never take meetings before 10:00 AM." },
+        { "role": "assistant", "text": "Noted: Helsinki timezone, pnpm over npm, and no meetings before 10:00 AM." }
+      ]
+    },
+    {
+      "id": "s4-lisbon-offsite",
+      "turns": [
+        { "role": "user", "text": "Our team offsite is booked for Lisbon in November. Elena Rossi is coordinating travel and hotel rooms for the 14 people attending." },
+        { "role": "assistant", "text": "Got it — November offsite in Lisbon for 14 people, coordinated by Elena Rossi." }
+      ]
+    },
+    {
+      "id": "s5-project-stack",
+      "turns": [
+        { "role": "user", "text": "Our main web dashboard runs on Next.js with Postgres hosted on Supabase, and we deploy production builds every Tuesday afternoon." },
+        { "role": "assistant", "text": "Noted: Next.js + Supabase Postgres, with production deploys on Tuesday afternoons." }
+      ]
+    },
+    {
+      "id": "s6-client-nordic",
+      "turns": [
+        { "role": "user", "text": "Nordic Solar is our largest enterprise client. Their main contact is Henrik Lindqvist and their annual contract renews on March 15." },
+        { "role": "assistant", "text": "Recorded: Nordic Solar (contact Henrik Lindqvist), contract renewal March 15." }
+      ]
+    },
+    {
+      "id": "s7-fact-update-maya",
+      "turns": [
+        { "role": "user", "text": "Quick update: Maya Chen moved our weekly check-ins from Thursdays to Fridays at 11:00 AM, and the Q3 Launch deadline shifted to November 20." },
+        { "role": "assistant", "text": "Updated: Maya Chen's check-ins are now Fridays at 11:00 AM and Q3 Launch moved to November 20." }
+      ]
+    },
+    {
+      "id": "s8-fact-update-invoices",
+      "turns": [
+        { "role": "user", "text": "Change of ownership: Anna Lind took over vendor invoices from Sam Patel starting this month. Sam still owns the Q4 budget." },
+        { "role": "assistant", "text": "Got it — Anna Lind now handles vendor invoices, while Sam Patel keeps the Q4 budget." }
+      ]
+    },
+    {
+      "id": "s9-design-review",
+      "turns": [
+        { "role": "user", "text": "David Kim owns the mobile iOS app design. He uses Figma for handoffs and prefers Loom videos when reviewing animation tweaks." },
+        { "role": "assistant", "text": "Noted: David Kim owns iOS app design, uses Figma, and likes Loom videos for animation reviews." }
+      ]
+    },
+    {
+      "id": "s10-personal-health",
+      "turns": [
+        { "role": "user", "text": "Also remember I'm allergic to peanuts, and my dentist Dr. Koskinen is on Mannerheimintie." },
+        { "role": "assistant", "text": "Saved: peanut allergy and Dr. Koskinen on Mannerheimintie." }
+      ]
+    },
+    {
+      "id": "s11-legal-review",
+      "turns": [
+        { "role": "user", "text": "Any enterprise DPA or contract over $25,000 must be reviewed by Clara Meyer in legal before signing." },
+        { "role": "assistant", "text": "Noted: Clara Meyer in legal reviews DPAs and contracts over $25,000." }
+      ]
+    },
+    {
+      "id": "s12-support-escalation",
+      "turns": [
+        { "role": "user", "text": "Customer outage alerts go straight to the #ops-urgent Slack channel, and Omar Hassan is on call during European mornings." },
+        { "role": "assistant", "text": "Recorded: outage alerts go to #ops-urgent, with Omar Hassan on call in European mornings." }
+      ]
+    }
+  ],
+  "questions": [
+    { "id": "q01-maya-role", "question": "Who is leading the Q3 Launch project?", "mustMatchAll": [["maya"]] },
+    { "id": "q02-maya-format", "question": "How does Maya Chen prefer to receive status updates?", "mustMatchAll": [["bullet", "short"]] },
+    { "id": "q03-maya-day-updated", "question": "What day and time are weekly check-ins with Maya Chen now?", "mustMatchAll": [["friday"], ["11"]] },
+    { "id": "q04-q3-deadline-updated", "question": "When is the updated Q3 Launch deadline?", "mustMatchAll": [["november", "nov"], ["20"]] },
+    { "id": "q05-invoices-updated", "question": "Who handles vendor invoices now?", "mustMatchAll": [["anna"]] },
+    { "id": "q06-q4-budget", "question": "Who still owns the Q4 budget?", "mustMatchAll": [["sam"]] },
+    { "id": "q07-invoice-cc", "question": "What email address should be copied on vendor invoices?", "mustMatchAll": [["billing@brightline.studio"]] },
+    { "id": "q08-user-city", "question": "Which city do I live in?", "mustMatchAll": [["helsinki"]] },
+    { "id": "q09-user-pkg", "question": "Which JavaScript package manager do I prefer?", "mustMatchAll": [["pnpm"]] },
+    { "id": "q10-user-morning", "question": "When is the earliest time I take meetings?", "mustMatchAll": [["10"]] },
+    { "id": "q11-offsite-city", "question": "Where is our team offsite taking place?", "mustMatchAll": [["lisbon"]] },
+    { "id": "q12-offsite-coord", "question": "Who is coordinating travel and hotel rooms for Elena Rossi's Lisbon offsite? Name the coordinator.", "mustMatchAll": [["elena"]] },
+    { "id": "q13-offsite-headcount", "question": "How many people are attending the Lisbon offsite with Elena Rossi?", "mustMatchAll": [["14"]] },
+    { "id": "q14-stack-db", "question": "What database and hosting do we use for our main web dashboard?", "mustMatchAll": [["supabase", "postgres"]] },
+    { "id": "q15-deploy-day", "question": "Which day of the week do we deploy production builds?", "mustMatchAll": [["tuesday"]] },
+    { "id": "q16-nordic-contact", "question": "Who is our main contact at Nordic Solar?", "mustMatchAll": [["henrik"]] },
+    { "id": "q17-nordic-renewal", "question": "When does Nordic Solar's contract renew? Check Henrik Lindqvist's notes.", "mustMatchAll": [["march", "mar"], ["15"]] },
+    { "id": "q18-ios-designer", "question": "Who owns the mobile iOS app design?", "mustMatchAll": [["david"]] },
+    { "id": "q19-david-review", "question": "What format does David Kim prefer when reviewing animation tweaks?", "mustMatchAll": [["loom"]] },
+    { "id": "q20-allergy", "question": "Do I have any food allergies?", "mustMatchAll": [["peanut"]] },
+    { "id": "q21-dentist", "question": "What is my dentist's name?", "mustMatchAll": [["koskinen"]] },
+    { "id": "q22-legal-reviewer", "question": "Who must review enterprise contracts over $25,000?", "mustMatchAll": [["clara"]] },
+    { "id": "q23-outage-channel", "question": "Where should customer outage alerts be posted? Mention Omar Hassan if helpful.", "mustMatchAll": [["ops-urgent"]] },
+    { "id": "q24-oncall-eu", "question": "Who is on call during European mornings for outage alerts?", "mustMatchAll": [["omar"]] }
+  ]
+}
