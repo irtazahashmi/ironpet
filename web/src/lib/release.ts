@@ -1,32 +1,47 @@
-import { site } from "./site";
+import { cache } from "react";
+import {
+  RELEASE_API_URL,
+  REPO_API_URL,
+  fallbackRelease,
+  parseGitHubRelease,
+  type GitHubReleasePayload,
+  type GitHubRepoPayload,
+  type Release,
+} from "./releaseShared";
 
-export type Release = {
-  version: string | null;
-  dmgUrl: string;
-  notesUrl: string;
-};
+export type { Release };
 
-const fallback: Release = { version: null, dmgUrl: `${site.releases}/latest`, notesUrl: `${site.releases}/latest` };
-
-type GitHubRelease = { tag_name: string; html_url: string; assets: { name: string; browser_download_url: string }[] };
-
-/** The latest published release, read once at build time. Falls back to the Releases page when GitHub can't be reached. */
-export async function latestRelease(): Promise<Release> {
+async function fetchRepoStars(): Promise<number | null> {
   try {
-    const res = await fetch("https://api.github.com/repos/irtazahashmi/ironpet/releases/latest", {
+    const res = await fetch(REPO_API_URL, {
       headers: { Accept: "application/vnd.github+json" },
-      cache: "force-cache",
     });
-    if (!res.ok) return fallback;
-    const release = (await res.json()) as GitHubRelease;
-    const dmgs = release.assets.filter((a) => a.name.endsWith(".dmg"));
-    const dmg = dmgs.find((a) => !a.name.includes("unsigned")) ?? dmgs[0];
-    return {
-      version: release.tag_name.replace(/^v/, ""),
-      dmgUrl: dmg?.browser_download_url ?? release.html_url,
-      notesUrl: release.html_url,
-    };
+    if (!res.ok) return null;
+    const repo = (await res.json()) as GitHubRepoPayload;
+    return typeof repo.stargazers_count === "number" ? repo.stargazers_count : null;
   } catch {
-    return fallback;
+    return null;
   }
 }
+
+/**
+ * The latest published release, read once per build (and refreshed in the browser by ReleaseProvider).
+ * Falls back to the Releases page when GitHub can't be reached.
+ */
+export const latestRelease = cache(async (): Promise<Release> => {
+  const [releaseRes, stars] = await Promise.all([
+    fetch(RELEASE_API_URL, {
+      headers: { Accept: "application/vnd.github+json" },
+    }).catch(() => null),
+    fetchRepoStars(),
+  ]);
+
+  if (!releaseRes?.ok) return { ...fallbackRelease, stars };
+
+  try {
+    const payload = (await releaseRes.json()) as GitHubReleasePayload;
+    return parseGitHubRelease(payload, stars);
+  } catch {
+    return { ...fallbackRelease, stars };
+  }
+});

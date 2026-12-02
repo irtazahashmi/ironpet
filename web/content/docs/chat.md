@@ -63,7 +63,7 @@ Chats are saved in `~/.ironpet/threads` and can be reopened from **Previous chat
 
 - Opening chat with text selected in another app attaches that selection as a removable chip, when Accessibility is already allowed.
 - <kbd>⇧⌥⌘G</kbd> and <kbd>⌃⌥⌘G</kbd> open a chat with a screenshot attached. See [Screen help](/docs/screen/).
-- Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is open, and the dictation is sent automatically. With voice notes on, <kbd>⌃⇧V</kbd> sends what you say as a message in the same chat. See [Voice](/docs/voice/).
+- Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is open, and the dictation is sent automatically. With voice notes on, use the chat input's voice button (swipe or right-click to switch between voice notes and voice mode) or press <kbd>⌃⇧V</kbd> to talk to the chat. Right-click one of your messages and choose **Correct a word** to fix a misheard term and add it to your word list. See [Voice](/docs/voice/).
 - A paste over 4000 characters or 60 lines becomes a `pasted-text.txt` attachment instead of staying in the input. Both limits are in Settings → General.
 
 ## Long chats
@@ -88,6 +88,14 @@ claude mcp add ironpet -- /Applications/IronPet.app/Contents/MacOS/IronPet mcp
 
 Other agents take the same command and argument in their MCP settings. ironpet doesn't edit their config files.
 
-## Background jobs
+## Background work and jobs
 
-For work that takes a while, such as "fix the flaky login test in ironpet", the chat agent can hand it to a background job instead of doing it in the chat. See [Automations](/docs/automations/#background-jobs).
+When the chat's agent spawns background work — subagents, background shells, monitors, workflows, or ironpet [background jobs](/docs/automations/#background-jobs) — a pill appears centered above the chat input showing how many are running, waiting for approval, or failed. It stays hidden while nothing needs attention.
+
+Click the pill to open the **Background work** list (a popover on Mac, a sheet on iPhone):
+
+- Click a row to expand its progress, recent steps, or the last 40 lines of a shell or monitor's output file (with a button to open the file).
+- Stop a running shell, workflow or background job directly from its row. Subagents and monitors can't be stopped from the list.
+- Finished rows disappear 10 seconds after they end (or when you close the list); unseen failures stay until you open the list. **Clear finished** removes completed, stopped and failed rows at once.
+
+For larger work you want to hand off cleanly — such as "fix the flaky login test in ironpet" — the chat agent can start a dedicated background job instead of running it inline in the chat. See [Automations](/docs/automations/#background-jobs).

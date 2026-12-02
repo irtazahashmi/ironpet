@@ -1,14 +1,18 @@
+"use client";
+
 import Link from "next/link";
+import { useRelease } from "@/components/ReleaseProvider";
 import type { Release } from "@/lib/release";
 import { site } from "@/lib/site";
 
-export function Footer({ release }: { release: Release }) {
+export function Footer({ release: initialRelease }: { release: Release }) {
+  const release = useRelease(initialRelease);
   return (
     <footer className="footer">
       <div className="footer-inner">
         <div className="footer-brand">
           <span className="wordmark">
-            <img src="/icon.png" alt="" width={24} height={24} />
+            <img src="/icon.png" alt="" width={30} height={30} />
             <span>ironpet</span>
           </span>
           <p>{site.tagline}</p>
@@ -17,14 +21,14 @@ export function Footer({ release }: { release: Release }) {
         <div>
           <h2>Product</h2>
           <a href={release.dmgUrl}>Download for Mac</a>
-          <Link href="/download/">All downloads</Link>
-          <Link href="/developers/">For developers</Link>
+          <Link href="/download/">All install options</Link>
           <Link href="/docs/">Docs</Link>
         </div>
         <div>
           <h2>Resources</h2>
-          <Link href="/blog/">Blog</Link>
           <Link href="/faq/">FAQ</Link>
+          <Link href="/blog/">Blog</Link>
+          <Link href="/docs/privacy/">Privacy</Link>
           <a href={site.releases}>Release notes</a>
         </div>
         <div>
