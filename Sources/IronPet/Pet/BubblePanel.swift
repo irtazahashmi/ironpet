@@ -18,14 +18,13 @@ final class BubblePanel {
         didSet { if isSuppressed != oldValue { update() } }
     }
 
-    init(store: BubbleStore, meetings: @escaping () -> MeetingsAPI? = { nil }) {
+    init(store: BubbleStore, keepOnTop: Bool = true, meetings: @escaping () -> MeetingsAPI? = { nil }) {
         self.store = store
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        PetController.applyKeepOnTop(keepOnTop, to: panel)
         panel.hidesOnDeactivate = false
         host = FirstMouseHostingView(rootView: BubbleStackView(api: BubblesAPI(store: store), meetings: meetings))
         panel.contentView = host
@@ -45,6 +44,9 @@ final class BubblePanel {
             }
         }
     }
+
+    /// Bubbles follow the pet's `window.keepOnTop`.
+    func setKeepOnTop(_ keepOnTop: Bool) { PetController.applyKeepOnTop(keepOnTop, to: panel) }
 
     func follow(_ petFrame: CGRect) {
         guard petFrame != anchor else { return }

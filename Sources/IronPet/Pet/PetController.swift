@@ -124,13 +124,12 @@ final class PetController: NSObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.hidesOnDeactivate = false
         panel.contentView = view
         self.view = view
         self.panel = panel
         super.init()
+        syncKeepOnTop()
 
         view.onClick = { [weak self] in self?.handleClick() }
         view.onBadgeClick = { [weak self] in self?.handleBadgeClick() }
@@ -339,8 +338,20 @@ final class PetController: NSObject {
         refreshMood()
     }
 
-    /// Applies `window.keepOnTop` to the window if it exists. The window picks the setting up when it is built.
-    func syncWindowLevel() { builtWindow?.syncKeepOnTop() }
+    /// Whether `window.keepOnTop` is on. Read by `syncKeepOnTop()`.
+    var keepOnTopEnabled: () -> Bool = { SettingsAPI.live.config.window.keepOnTop }
+
+    /// Re-reads `window.keepOnTop`, so a change in Settings applies to the live pet without a restart.
+    func syncKeepOnTop() {
+        Self.applyKeepOnTop(keepOnTopEnabled(), to: panel)
+    }
+
+    /// On, a pet panel floats above other apps and follows to every Space, full-screen ones included. Off, it is a normal
+    /// window that other apps can cover and that stays on its own Space. The pet's bubbles use the same two states.
+    static func applyKeepOnTop(_ keepOnTop: Bool, to panel: NSPanel) {
+        panel.level = keepOnTop ? .floating : .normal
+        panel.collectionBehavior = keepOnTop ? [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary] : [.managed, .ignoresCycle]
+    }
 
     /// A bubble was clicked: show the Notifications page with this entry open.
     func openNotification(_ id: String) {
@@ -414,8 +425,6 @@ final class PetController: NSObject {
         }
         window.onClose = { [weak self] in self?.onWindowClosed?() }
         window.autoHideEnabled = { SettingsAPI.live.config.window.autoHide }
-        window.keepOnTopEnabled = { SettingsAPI.live.config.window.keepOnTop }
-        window.syncKeepOnTop()
         window.isCapturing = { [weak self] in self?.isCapturing ?? false }
         windowModel.$section
             .receive(on: RunLoop.main)

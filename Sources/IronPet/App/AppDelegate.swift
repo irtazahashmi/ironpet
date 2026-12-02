@@ -259,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         pet.onOpenSession = { [weak self] id in self?.openSession(id) }
         pet.onOpenJob = { [weak self] id in self?.openJob(id) }
-        bubblePanel = BubblePanel(store: announcer.bubbles, meetings: { [weak self] in self?.api.meetings })
+        bubblePanel = BubblePanel(store: announcer.bubbles, keepOnTop: config.config.window.keepOnTop, meetings: { [weak self] in self?.api.meetings })
         pet.extraMenuItems = { [weak self] in self?.hookMenuItems() ?? [] }
         pet.chatMood = { [weak self] in self?.chat.mood }
         pet.voiceMood = { [weak self] in self?.spokenMessages.recorder.mood }
@@ -967,7 +967,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             setHooks(removed: HookInstaller.Agent.allCases.filter { installer.isInstalled($0) })
         }
         pet.setAgentsTracked(new.integrations.trackAgents)
-        if new.window.keepOnTop != old.window.keepOnTop { pet.syncWindowLevel() }
+        if new.window.keepOnTop != old.window.keepOnTop { syncPetsOnTop(new.window.keepOnTop) }
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled { registerHotKeys() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }
@@ -980,6 +980,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dockIcon.update(sprite: new.pet.sprite)
         }
         if new.screenCapture != old.screenCapture { capture?.apply(new.screenCapture) }
+    }
+
+    /// `window.keepOnTop` applies to every pet and to the bubbles beside them.
+    private func syncPetsOnTop(_ keepOnTop: Bool) {
+        pet.syncKeepOnTop()
+        agentPets?.pets.values.forEach { $0.controller.syncKeepOnTop() }
+        bubblePanel.setKeepOnTop(keepOnTop)
     }
 
     private func registerHotKeys() {
