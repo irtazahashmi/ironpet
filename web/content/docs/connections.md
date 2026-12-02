@@ -19,7 +19,7 @@ If you prefer your own Composio API key, open **Use my own API key**, paste it a
 
 While you are signed in, every chat agent, background job and automation session gets Composio's tools. Ask for what you want, for example "what needs a reply today?".
 
-If the agent needs an app you have not connected, a link appears in the chat. Approve it in your browser and the agent continues. The connect screens show Composio, not IronPet, and Composio stores the connections. The **Apps** list in Settings shows what is connected and has a **Connect** button for the rest. **Disconnect** opens Composio, where connections are removed.
+If the agent needs an app you have not connected, a link appears in the chat. Approve it in your browser and the agent continues. The connect screens show Composio, not IronPet, and Composio stores the connections. The **Apps** list in Settings shows what is connected and has a **Connect** button for the rest. **Disconnect** removes the connection right away if you use your own Composio API key, and shows an error if Composio refuses. If you signed in with Composio, it opens Composio's page, where connections are removed.
 
 ## What asks first
 

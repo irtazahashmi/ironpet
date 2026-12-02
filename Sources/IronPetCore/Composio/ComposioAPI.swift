@@ -56,6 +56,9 @@ package final class ComposioAPI: ObservableObject {
 
     package var isSignedIn: Bool { credential != nil }
     package var usesAPIKey: Bool { credential?.kind == .apiKey }
+    /// True when IronPet can remove a connection itself. A sign-in credential cannot: Composio documents no remove call for it,
+    /// so Settings opens Composio's page instead.
+    package var canDisconnectInApp: Bool { usesAPIKey }
 
     private static func state(for credential: ComposioCredential?) -> State {
         guard let credential else { return .signedOut }
@@ -227,5 +230,82 @@ package final class ComposioAPI: ObservableObject {
             throw ComposioOAuth.Failure(message: "Composio gave no link to connect \(app).")
         }
         return link.url
+    }
+
+    // MARK: Disconnect
+
+    /// Deletes `app`'s connected accounts through Composio's REST API with the user's API key, then reloads the list. Throws when
+    /// the credential is a sign-in (no remove call exists for it) or when Composio refuses, and leaves the app connected then.
+    package func disconnect(_ app: String) async throws {
+        guard let credential, credential.kind == .apiKey else {
+            throw ComposioOAuth.Failure(message: "Remove this app on Composio's page.")
+        }
+        let slug = app.lowercased()
+        let rest = ComposioREST(apiKey: credential.secret, transport: transport)
+        let accounts = try await rest.activeAccountIDs(toolkit: slug)
+        guard !accounts.isEmpty else { throw ComposioOAuth.Failure(message: "Composio shows no connected account for \(app).") }
+        do {
+            for id in accounts { try await rest.deleteAccount(id: id) }
+        } catch {
+            // Some accounts may already be gone, so show what Composio has now before reporting the failure.
+            await refreshApps()
+            throw error
+        }
+        error = nil
+        await refreshApps()
+    }
+}
+
+/// Composio's REST API (`backend.composio.dev/api/v3`), which takes the project API key in `x-api-key`. The key is never put in an
+/// error message.
+package struct ComposioREST: Sendable {
+    package static let base = URL(string: "https://backend.composio.dev/api/v3")!
+
+    package var apiKey: String
+    package var transport: ComposioOAuth.Transport
+
+    /// The ids of the active connected accounts of one toolkit. Composio's reference names the filter `toolkit_slugs` in one place
+    /// and `toolkit_slug` in another, so both are sent and the answer is filtered here as well.
+    package func activeAccountIDs(toolkit: String) async throws -> [String] {
+        var parts = URLComponents(url: Self.base.appendingPathComponent("connected_accounts"), resolvingAgainstBaseURL: false)!
+        parts.queryItems = [URLQueryItem(name: "toolkit_slugs", value: toolkit), URLQueryItem(name: "toolkit_slug", value: toolkit),
+                            URLQueryItem(name: "statuses", value: "ACTIVE"), URLQueryItem(name: "limit", value: "50")]
+        var request = URLRequest(url: parts.url!)
+        request.httpMethod = "GET"
+        let (data, status) = try await send(request)
+        guard (200..<300).contains(status) else { throw ComposioOAuth.Failure(message: Self.message(status: status, body: data)) }
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let items = object["items"] as? [[String: Any]] else {
+            throw ComposioOAuth.Failure(message: "Composio sent an answer IronPet could not read.")
+        }
+        return items.compactMap { item in
+            guard let id = item["id"] as? String, ((item["toolkit"] as? [String: Any])?["slug"] as? String)?.lowercased() == toolkit else { return nil }
+            let state = (item["status"] as? String)?.uppercased()
+            return state == nil || state == "ACTIVE" ? id : nil
+        }
+    }
+
+    package func deleteAccount(id: String) async throws {
+        var request = URLRequest(url: Self.base.appendingPathComponent("connected_accounts").appendingPathComponent(id))
+        request.httpMethod = "DELETE"
+        let (data, status) = try await send(request)
+        guard (200..<300).contains(status) else { throw ComposioOAuth.Failure(message: Self.message(status: status, body: data)) }
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Data, Int) {
+        var request = request
+        request.timeoutInterval = 30
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        do { return try await transport(request) } catch {
+            throw ComposioOAuth.Failure(message: "Could not reach Composio: \(error.localizedDescription)")
+        }
+    }
+
+    private static func message(status: Int, body: Data) -> String {
+        switch status {
+        case 401, 403: return "Composio refused this API key. It may lack permission to remove connections."
+        case 404: return "Composio no longer has this connection."
+        default: return "Composio answered \(status) when removing the connection."
+        }
     }
 }
