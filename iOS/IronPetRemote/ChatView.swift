@@ -804,6 +804,21 @@ private struct FormCard: View {
 
 // MARK: Composer
 
+/// The one button inside the composer field. Kept apart from the view so the guards can be tested.
+enum ComposerAction: Equatable {
+    case stop, send, startVoiceMode, endVoiceMode, stopAndEndVoiceMode, voiceModeBusy, sendDisabled
+
+    /// `canSend` already excludes a send in progress and whitespace-only text. `voiceIdle` is false while a recording or upload runs.
+    static func current(canSend: Bool, running: Bool, voiceAvailable: Bool, voiceModeOn: Bool, voiceIdle: Bool) -> ComposerAction {
+        if canSend { return .send }
+        // A spoken message starts a turn, so voice mode and a running turn overlap. Both stay reachable, as with the two buttons before.
+        if voiceAvailable, voiceModeOn { return running ? .stopAndEndVoiceMode : .endVoiceMode }
+        if running { return .stop }
+        guard voiceAvailable else { return .sendDisabled }
+        return voiceIdle ? .startVoiceMode : .voiceModeBusy
+    }
+}
+
 private struct Composer: View {
     @Environment(\.macAccent) private var macAccent
     @ChatScale(.body) private var bodyScale
@@ -840,7 +855,7 @@ private struct Composer: View {
                     .accessibilityLabel("Attach").accessibilityIdentifier("attach-button")
                 field
                 if let voice {
-                    VoiceButton(voice: voice)
+                    MicButton(voice: voice)
                 }
             }
         }
@@ -878,7 +893,7 @@ private struct Composer: View {
                     Text("Message").font(.system(size: ChatMetrics.macBody * bodyScale)).foregroundStyle(.placeholder).padding(.leading, 6).padding(.vertical, ComposerTextView.verticalInset).allowsHitTesting(false).accessibilityHidden(true)
                 }
                 ComposerTextView(text: Bindable(model).draft, isFocused: $focused) { data in Task { await model.attachPastedImage(data) } }
-                    .padding(.trailing, Self.inlineSendWidth - 4)
+                    .padding(.trailing, Self.inlineSendWidth - 4 + (showsTwoCapsules ? Self.capsuleWidth + 4 : 0))
             }
         }
         .padding(.horizontal, 4)
@@ -893,16 +908,44 @@ private struct Composer: View {
         .onTapGesture { focused = true }
     }
 
-    /// Stop while a turn runs and nothing is typed, otherwise Send (grey when empty).
+    private var showsTwoCapsules: Bool { currentAction == .stopAndEndVoiceMode }
+
+    private var currentAction: ComposerAction {
+        ComposerAction.current(canSend: model.canSend, running: model.running, voiceAvailable: voice != nil,
+                               voiceModeOn: voice?.voiceModeOn ?? false, voiceIdle: voice?.state == .idle)
+    }
+
+    /// What the one in-field button does now. Stop while a turn runs and nothing is typed, Send once there is something to send,
+    /// otherwise voice mode (or a disabled Send when this phone has no voice model).
     @ViewBuilder
     private var capsuleButton: some View {
-        if model.running, !model.canSend {
+        switch currentAction {
+        case .stop:
             capsule(SharedSymbols.stop, fill: .red, foreground: .white) { Task { await model.stopTurn() } }
                 .accessibilityLabel("Stop").accessibilityIdentifier("stop-button")
-        } else {
-            capsule(SharedSymbols.send, fill: model.canSend ? macAccent : Color(.tertiarySystemFill),
-                    foreground: model.canSend ? .white : Color.secondary) { Task { await model.send() } }
-                .disabled(!model.canSend)
+        case .send:
+            capsule(SharedSymbols.send, fill: macAccent, foreground: .white) { Task { await model.send() } }
+                .accessibilityLabel("Send").accessibilityIdentifier("send-button")
+        case .startVoiceMode:
+            capsule("waveform", fill: Color(.tertiarySystemFill), foreground: .primary) { Task { await voice?.voiceModeTapped() } }
+                .accessibilityLabel("Voice mode").accessibilityIdentifier("voice-mode-button")
+        case .endVoiceMode:
+            capsule(SharedSymbols.stop, fill: .red, foreground: .white) { Task { await voice?.voiceModeTapped() } }
+                .accessibilityLabel("End voice mode").accessibilityIdentifier("voice-mode-button")
+        case .stopAndEndVoiceMode:
+            HStack(spacing: 4) {
+                capsule(SharedSymbols.stop, fill: .red, foreground: .white) { Task { await model.stopTurn() } }
+                    .accessibilityLabel("Stop").accessibilityIdentifier("stop-button")
+                capsule("waveform", fill: .red, foreground: .white) { Task { await voice?.voiceModeTapped() } }
+                    .accessibilityLabel("End voice mode").accessibilityIdentifier("voice-mode-button")
+            }
+        case .voiceModeBusy:
+            capsule("waveform", fill: Color(.tertiarySystemFill), foreground: .secondary) {}
+                .disabled(true)
+                .accessibilityLabel("Voice mode").accessibilityIdentifier("voice-mode-button")
+        case .sendDisabled:
+            capsule(SharedSymbols.send, fill: Color(.tertiarySystemFill), foreground: .secondary) {}
+                .disabled(true)
                 .accessibilityLabel("Send").accessibilityIdentifier("send-button")
         }
     }
