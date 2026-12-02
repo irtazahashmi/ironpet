@@ -502,7 +502,7 @@ package final class ChatSession {
     /// between a rollover and the first turn of the new session.
     package private(set) var agentSessionID: String?
     /// Writes the thread in the background, a moment after the last change.
-    package var threadSaver = ThreadSaver()
+    package var threadSaver = ThreadSaver.shared
     /// The saved file of the open thread without its items, kept so a save does not read it again.
     private var earlierCache: (id: String, thread: ChatThread?)?
     /// The open thread without its items, as the last save left it.

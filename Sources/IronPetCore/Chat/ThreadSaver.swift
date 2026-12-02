@@ -7,6 +7,9 @@ import Foundation
 /// when the timer fires. All writes run on one serial queue and each takes the newest snapshot of its thread, so an
 /// older snapshot never overwrites a newer one.
 package final class ThreadSaver: @unchecked Sendable {
+    /// The saver every chat uses, so a reader can flush the writes of all of them.
+    package static let shared = ThreadSaver()
+
     private let delay: TimeInterval
     private let write: @Sendable (ChatThread) -> Void
     private let queue = DispatchQueue(label: "ironpet.thread-saver", qos: .utility)
@@ -43,11 +46,21 @@ package final class ThreadSaver: @unchecked Sendable {
         queue.sync { drain() }
     }
 
-    private func drain() {
+    /// Writes the pending save of one thread, if there is one, and returns when it is on disk. Other threads keep waiting.
+    package func flush(id: String) {
+        queue.sync { drain(only: id) }
+    }
+
+    private func drain(only id: String? = nil) {
         lock.lock()
-        let threads = pending
-        pending = [:]
-        timerArmed = false
+        var threads = pending
+        if let id {
+            threads = pending[id].map { [id: $0] } ?? [:]
+            pending[id] = nil
+        } else {
+            pending = [:]
+            timerArmed = false
+        }
         lock.unlock()
         for thread in threads.values { write(thread) }
     }
