@@ -69,17 +69,25 @@ final class VoiceRecordingUITests: XCTestCase {
         XCTAssertFalse(app.buttons["voice-cancel"].appears(timeout: 1), "Stop ends the recording and the bar goes")
     }
 
-    // MARK: The one voice button
+    // MARK: The voice mode button in the field
 
-    func testOneVoiceButtonShowsDictateFirstAndASwipeSwitchesItToVoiceMode() {
+    func testTheFieldShowsVoiceModeWhenEmptyAndSendWhenThereIsText() {
         openChat()
-        XCTAssertTrue(app.buttons["mic-button"].appears(timeout: 10))
-        XCTAssertFalse(app.buttons["voice-mode-button"].exists, "only one voice button shows")
-        // swipeLeft() on a 36 pt element moves too short a distance, so drag 60 pt from its centre.
-        let start = app.buttons["mic-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -60, dy: 0)))
-        XCTAssertTrue(app.buttons["voice-mode-button"].appears(timeout: 5))
-        XCTAssertFalse(app.buttons["mic-button"].exists)
+        XCTAssertTrue(app.buttons["voice-mode-button"].appears(timeout: 10))
+        XCTAssertEqual(app.buttons["voice-mode-button"].label, "Voice mode")
+        XCTAssertFalse(app.buttons["send-button"].exists)
+        XCTAssertTrue(app.buttons["mic-button"].exists, "the microphone stays to the right of the field")
+        attach("composer-voice-mode")
+        let input = app.textViews["chat-input"]
+        input.tap()
+        input.typeText("hello")
+        XCTAssertTrue(app.buttons["send-button"].appears(timeout: 5))
+        XCTAssertTrue(app.buttons["send-button"].isEnabled)
+        XCTAssertFalse(app.buttons["voice-mode-button"].exists)
+        XCTAssertTrue(app.buttons["mic-button"].exists)
+        attach("composer-send")
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+        XCTAssertTrue(app.buttons["voice-mode-button"].appears(timeout: 5), "clearing the text brings voice mode back")
         app.buttons["voice-mode-button"].tap()
         XCTAssertTrue(app.otherElements["voice-recording-bar"].appears(timeout: 10), "a tap starts voice mode")
         XCTAssertTrue(app.staticTexts["voice-listening"].appears(timeout: 5))
