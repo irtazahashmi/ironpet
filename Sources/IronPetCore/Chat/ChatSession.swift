@@ -1234,6 +1234,10 @@ package final class ChatSession {
         case .delivered:
             let origin = message.origin?.client ?? (message.spoken ? Self.voiceOrigin : nil)
             if isRunning, case .assistant = items.last?.kind { splitReply = items.last?.id }
+            // The user's own message may have stopped the speech (speaking over it, a new voice note). That stop belongs to the message,
+            // so the rest of the turn is read again. A message from another client never touched this Mac's speech, so an Esc or a stop
+            // on the speaker bar before it arrived still holds.
+            if message.origin == nil { turnSpeechStops = speech.stopCount }
             items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin) }
             let prompt = Self.displayText(message)
             var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection)
@@ -1743,6 +1747,15 @@ package final class ChatSession {
         }
     }
 
+    /// A reply that stopped at the end of a sentence is finished. Text after a steered message then opens a new reply below it. A reply cut
+    /// mid-sentence keeps growing above the message, so one sentence stays in one bubble.
+    private static func endsSentence(_ text: String) -> Bool {
+        guard let last = text.last else { return false }
+        if last.isNewline { return true }
+        guard let end = text.trimmingCharacters(in: .whitespaces).last else { return false }
+        return ".!?".contains(end)
+    }
+
     /// Text and tool items. Outside a running turn, text opens a new item instead of extending the last reply.
     private func applyTranscript(_ event: AgentEvent) {
         switch event {
@@ -1752,7 +1765,7 @@ package final class ChatSession {
                 onlyLastItemEdited = true
                 items[items.count - 1].kind = .assistant(previous + text)
             } else if isRunning, let id = splitReply, let index = items.firstIndex(where: { $0.id == id }),
-                      case .assistant(let previous) = items[index].kind {
+                      case .assistant(let previous) = items[index].kind, !Self.endsSentence(previous) {
                 items[index].kind = .assistant(previous + text)
             } else {
                 let item = Item(kind: .assistant(text))
