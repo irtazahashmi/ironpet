@@ -1,0 +1,139 @@
+import XCTest
+
+/// Demo mode, as App Review sees it: no Mac, no mock server. The app starts unpaired, "Try the demo" opens every tab with sample data,
+/// the buttons answer, and Exit demo goes back to pairing. The screenshots go to the test results.
+final class DemoModeUITests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["--reset-credentials", "--fake-voice"]
+    }
+
+    private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
+
+    private func containing(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func openTab(_ name: String) {
+        let tab = app.tabBars.buttons[name]
+        XCTAssertTrue(tab.appears(timeout: 10), "the \(name) tab exists in the demo")
+        tab.tap()
+    }
+
+    private func startDemo() {
+        app.launch()
+        let button = app.buttons["demo-button"]
+        XCTAssertTrue(button.appears(timeout: 20), "the pairing screen offers the demo")
+        attach("pairing")
+        button.tap()
+        XCTAssertTrue(any("demo-banner").appears(timeout: 10), "the demo says it is a demo")
+    }
+
+    /// Opens a screen behind More, checks that `element` shows, and goes back.
+    private func visitMore(_ row: String, shows element: String, name: String) {
+        app.buttons[row].tap()
+        XCTAssertTrue(any(element).appears(timeout: 10), "\(row) shows sample data")
+        attach(name)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["more-settings"].appears(timeout: 5), "back on the More list")
+    }
+
+    func testEveryTabShowsSampleDataAndTheButtonsAnswer() {
+        startDemo()
+
+        // Pet
+        XCTAssertTrue(any("pet-sprite").appears(timeout: 10))
+        XCTAssertTrue(any("pet-mood").labelContains("Needs you", timeout: 10))
+        XCTAssertTrue(app.buttons["trick-Wave"].appears(timeout: 10))
+        attach("pet")
+        app.buttons["trick-Wave"].tap()
+
+        // Inbox
+        openTab("Inbox")
+        let done = app.buttons["done-demo-in-1"]
+        XCTAssertTrue(done.appears(timeout: 10))
+        attach("inbox")
+        done.tap()
+        XCTAssertTrue(done.vanishes(timeout: 10), "Done takes the item off the list")
+
+        // Agents
+        openTab("Agents")
+        XCTAssertTrue(app.staticTexts["agents-section-needs-input"].appears(timeout: 10))
+        attach("agents")
+        app.buttons["agent-demo-s-needs"].tap()
+        XCTAssertTrue(containing("Fix the flaky checkout test").appears(timeout: 10), "the session's detail opens")
+        attach("agent-detail")
+        // The detail is a lazy list and the sample reply is long, so Ask sits below the fold.
+        for _ in 0..<5 where !app.buttons["ask-agent-button"].exists { app.swipeUp() }
+        XCTAssertTrue(app.buttons["ask-agent-button"].appears(timeout: 5))
+        app.buttons["ask-agent-button"].tap()
+        XCTAssertTrue(app.staticTexts["agent-notice"].appears(timeout: 10))
+
+        // More and everything behind it
+        openTab("More")
+        XCTAssertTrue(app.buttons["more-alerts"].appears(timeout: 10))
+        attach("more")
+        visitMore("more-alerts", shows: "dismiss-demo-al-ci", name: "alerts")
+        visitMore("more-automations", shows: "automation-demo-ci", name: "automations")
+        visitMore("more-meetings", shows: "meeting-demo-m-release", name: "meetings")
+        visitMore("more-memory", shows: "memory-row-page_demo01", name: "memory")
+        visitMore("more-screen", shows: "screen-status", name: "screen")
+        visitMore("more-phone-agent", shows: "phone-agent-input", name: "phone-agent")
+        app.buttons["more-settings"].tap()
+        XCTAssertTrue(app.buttons["demo-exit-settings"].appears(timeout: 10), "Settings offers the way out")
+        attach("settings")
+
+        // Chat last, because the keyboard stays up after a send and covers the tab bar: allow the waiting command, then send a message.
+        openTab("Chat")
+        let allow = app.buttons["allow-demo-approval-1"]
+        XCTAssertTrue(allow.appears(timeout: 10), "the chat has an approval to answer")
+        attach("chat")
+        allow.tap()
+        XCTAssertTrue(allow.vanishes(timeout: 10))
+        XCTAssertTrue(containing("checkout tests pass").appears(timeout: 15), "allowing runs the tests and the agent replies")
+        let input = app.textViews["chat-input"]
+        XCTAssertTrue(input.appears(timeout: 10))
+        input.tap()
+        input.typeText("Hello Ghost")
+        app.buttons["send-button"].tap()
+        XCTAssertTrue(containing("This is the demo").appears(timeout: 15), "a sent message gets a reply")
+        attach("chat-reply")
+
+        // Exit from the strip: back to pairing.
+        app.buttons["demo-exit"].tap()
+        XCTAssertTrue(app.buttons["scan-button"].appears(timeout: 10), "Exit demo goes back to pairing")
+        XCTAssertFalse(any("demo-banner").exists)
+        XCTAssertTrue(app.buttons["demo-button"].exists, "the demo can start again")
+    }
+
+    func testTheDemoInDarkModeAndExitFromTheDeviceSheet() {
+        app.launchArguments.append("--force-dark")
+        startDemo()
+        XCTAssertTrue(any("pet-sprite").appears(timeout: 10))
+        sleep(2) // The sheet decodes after the first read; let it show before the screenshot.
+        attach("pet-dark")
+        for tab in ["Chat", "Inbox", "Agents", "More"] {
+            openTab(tab)
+            sleep(1)
+            attach("\(tab.lowercased())-dark")
+        }
+        openTab("Pet")
+        app.buttons["device-button"].tap()
+        let exit = app.buttons["demo-exit-settings"]
+        XCTAssertTrue(exit.appears(timeout: 10), "the Device sheet offers the way out instead of Unpair")
+        XCTAssertFalse(app.buttons["unpair-button"].exists)
+        attach("device-dark")
+        exit.tap()
+        XCTAssertTrue(app.buttons["scan-button"].appears(timeout: 10))
+    }
+}

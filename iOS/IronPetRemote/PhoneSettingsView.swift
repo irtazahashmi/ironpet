@@ -8,10 +8,12 @@ struct PhoneSettingsView: View {
     let model: PhoneSettingsModel
     @Environment(VoiceModel.self) private var voice: VoiceModel?
     @AppStorage(ChatTextSize.storageKey) private var chatTextSize = ChatTextSize.default.rawValue
+    @Environment(\.exitDemo) private var exitDemo
 
     var body: some View {
         Form {
             Group {
+                if let exitDemo { DemoExitSection(exit: exitDemo) }
                 Section("Chat") {
                     Picker("Chat text size", selection: $chatTextSize) {
                         ForEach(ChatTextSize.allCases) { Text($0.label).tag($0.rawValue) }
