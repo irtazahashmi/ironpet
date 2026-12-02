@@ -12,6 +12,8 @@ protocol AudioSource: AnyObject {
     func cancel()
     /// Called, from any thread, when capture dies mid-recording and could not be recovered.
     var onFailure: (@Sendable (String) -> Void)? { get set }
+    /// Sees each chunk of samples as it is captured, from any thread. Unlike `sink`, the source still keeps the audio for `finish()`.
+    var onSamples: (@Sendable ([Int16]) -> Void)? { get set }
 }
 
 /// A source that can hand over its samples as they arrive, so a long recording never sits in memory (meetings).
@@ -105,6 +107,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
 
     var sink: (@Sendable ([Int16]) -> Void)?
     var onFailure: (@Sendable (String) -> Void)?
+    var onSamples: (@Sendable ([Int16]) -> Void)?
     private let engine: CaptureEngine
     private let clock: CaptureClock
     private let lock = NSLock()
@@ -163,6 +166,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
     }
 
     private func append(_ chunk: [Int16]) {
+        onSamples?(chunk)
         if let sink {
             sink(chunk)
             return
@@ -291,6 +295,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
 final class FileSource: StreamingSource, @unchecked Sendable {
     var sink: (@Sendable ([Int16]) -> Void)?
     var onFailure: (@Sendable (String) -> Void)?
+    var onSamples: (@Sendable ([Int16]) -> Void)?
     private let samples: [Float]
     private var timer: DispatchSourceTimer?
     private static let tick = 0.04
@@ -309,10 +314,14 @@ final class FileSource: StreamingSource, @unchecked Sendable {
         var position = 0
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
         timer.schedule(deadline: .now(), repeating: Self.tick)
-        timer.setEventHandler { [samples, sink] in
+        timer.setEventHandler { [samples, sink, onSamples] in
             let end = min(position + window, samples.count)
             level(position < end ? PCMConverter.level(of: samples[position..<end]) : 0)
-            if position < end { sink?(PCMConverter.int16(Array(samples[position..<end]))) }
+            if position < end {
+                let chunk = PCMConverter.int16(Array(samples[position..<end]))
+                sink?(chunk)
+                onSamples?(chunk)
+            }
             position = end
         }
         timer.resume()

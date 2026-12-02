@@ -72,6 +72,32 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(controller.voice.phase, .idle)
     }
 
+    // S6
+    func testDictationSendsPiecesWhileTalkingAndInsertsWithinASecondOfStopping() async throws {
+        SlowTranscriptionStub.reset()
+        let clip = try writeStreamingTestClip()
+        defer { try? FileManager.default.removeItem(at: clip) }
+        let field = FakeField()
+        let controller = DictationController(delivery: delivery(.field(field)))
+        controller.voice.isEnabled = { true }
+        controller.voice.correct = { $0 }
+        controller.voice.makeTranscriber = {
+            Transcriber(baseURL: "http://stub.test/v1", model: "m", apiKey: nil, session: SlowTranscriptionStub.session())
+        }
+        defer { controller.cancel() }
+        controller.shortcutPressed(.file(clip))
+        try await waitFor { controller.voice.phase == .recording }
+        // The file plays in real time, so wait for the first piece instead of a fixed time.
+        try await waitFor({ SlowTranscriptionStub.arrivalTimes.count >= 1 }, seconds: 40)
+        XCTAssertEqual(controller.voice.phase, .recording, "a piece went out before the key was pressed again")
+        try await Task.sleep(for: .seconds(1.5))
+        let stopped = Date()
+        controller.shortcutPressed(.file(clip))
+        try await waitFor { !field.inserted.isEmpty }
+        XCTAssertLessThan(Date().timeIntervalSince(stopped), 1, "stop to inserted text")
+        XCTAssertEqual(field.inserted, ["part1 part2"])
+    }
+
     // MARK: S2
 
     func testCancelInsertsNothingAndSendsNoAudio() async throws {
@@ -278,8 +304,8 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(top, CGPoint(x: 500 - size.width / 2, y: 800 - size.height - 12))
     }
 
-    private func waitFor(_ condition: @escaping () -> Bool) async throws {
-        for _ in 0..<150 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+    private func waitFor(_ condition: @escaping () -> Bool, seconds: Double = 3) async throws {
+        for _ in 0..<Int(seconds * 50) where !condition() { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(condition())
     }
 }

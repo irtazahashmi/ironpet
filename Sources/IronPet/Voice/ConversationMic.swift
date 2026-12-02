@@ -135,6 +135,7 @@ private final class CuttingState: @unchecked Sendable {
         queue.async {
             switch self.cutter.feed(samples, level: level) {
             case .started: emit(.speechStarted)
+            case .piece(let wav): emit(.piece(wav))
             case .finished(let wav): emit(.utterance(wav))
             case .discarded: emit(.discarded)
             case nil: break
