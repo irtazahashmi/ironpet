@@ -7,6 +7,7 @@ import XCTest
 private final class WakeMic: ConversationListening {
     var onEvent: ((ConversationMicEvent) -> Void)?
     let levels = LevelBuffer()
+    var playback = false
     private(set) var startCount = 0
     private(set) var stopCount = 0
     private(set) var isOpen = false

@@ -13,6 +13,51 @@ final class VoiceTurnDetectorTests: XCTestCase {
         XCTAssertEqual(VoiceTurnDetector.defaultSilence, 20)
     }
 
+    func testLoudSpeechOverPlaybackIsABargeInAfterTheHold() {
+        var detector = VoiceTurnDetector()
+        detector.playback = true
+        XCTAssertNil(run(&detector, level: 0.8, seconds: 0.2), "shorter than the hold")
+        XCTAssertEqual(run(&detector, level: 0.8, seconds: 0.2), .bargeIn)
+        XCTAssertFalse(detector.playback)
+        XCTAssertTrue(detector.hasSpeech, "the message counts as started")
+        XCTAssertEqual(run(&detector, level: 0, seconds: 2.8), .endMessage, "and ends after the usual pause")
+    }
+
+    func testTheEchoOfThePetsOwnVoiceNeverInterrupts() {
+        var detector = VoiceTurnDetector()
+        detector.playback = true
+        XCTAssertNil(run(&detector, level: 0.4, seconds: 60))
+        XCTAssertTrue(detector.playback)
+        XCTAssertFalse(detector.hasSpeech)
+    }
+
+    func testACoughOrADoorDuringPlaybackDoesNotInterrupt() {
+        var detector = VoiceTurnDetector()
+        detector.playback = true
+        for _ in 0..<5 {
+            XCTAssertNil(run(&detector, level: 0.9, seconds: 0.2))
+            XCTAssertNil(run(&detector, level: 0.05, seconds: 0.3))
+        }
+        XCTAssertTrue(detector.playback)
+    }
+
+    func testTwentySecondsOfPlaybackDoNotGiveUpTheTurn() {
+        var detector = VoiceTurnDetector()
+        detector.playback = true
+        XCTAssertNil(run(&detector, level: 0.05, seconds: 60))
+        detector.playback = false
+        XCTAssertNil(run(&detector, level: 0.05, seconds: 19), "the silence limit starts when the reply ends")
+        XCTAssertEqual(run(&detector, level: 0.05, seconds: 2), .giveUp)
+    }
+
+    func testTheNoiseFloorDoesNotFollowThePetsEchoDuringPlayback() {
+        var detector = VoiceTurnDetector()
+        let before = detector.noiseFloor
+        detector.playback = true
+        _ = run(&detector, level: 0.45, seconds: 30)
+        XCTAssertEqual(detector.noiseFloor, before)
+    }
+
     func testAMessageEndsAfterTheEndPauseFollowingSpeech() {
         var detector = VoiceTurnDetector()
         XCTAssertNil(run(&detector, level: 0.7, seconds: 1))

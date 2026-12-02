@@ -19,6 +19,9 @@ package enum ConversationMicEvent: Equatable {
 package protocol ConversationListening: AnyObject {
     var onEvent: ((ConversationMicEvent) -> Void)? { get set }
     var levels: LevelBuffer { get }
+    /// True while the pet's voice plays. The microphone then needs a louder, longer sound to report `speechStarted`, so the
+    /// pet does not interrupt itself.
+    var playback: Bool { get set }
     /// Throws `CapabilityError.unsupported` where nothing can listen.
     func start() throws
     func stop()
@@ -33,6 +36,7 @@ package final class UnsupportedConversationMic: ConversationListening {
     package var platform = PlatformName.current
     package var onEvent: ((ConversationMicEvent) -> Void)?
     package let levels = LevelBuffer()
+    package var playback = false
 
     package init() {}
 
