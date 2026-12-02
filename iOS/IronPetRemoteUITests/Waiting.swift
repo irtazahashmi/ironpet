@@ -15,6 +15,12 @@ extension XCUIElement {
         poll(timeout: timeout) { !self.exists }
     }
 
+    /// Waits for the element to be hittable, which a menu that is still animating in is not.
+    @discardableResult
+    func becomesHittable(timeout: TimeInterval) -> Bool {
+        poll(timeout: timeout) { self.exists && self.isHittable }
+    }
+
     /// Waits for the label to contain `text`, reading the element again on every check. An `XCTNSPredicateExpectation` on
     /// the label can keep judging an old snapshot, so a label that already has the text still times out on a slow runner.
     @discardableResult
