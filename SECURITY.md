@@ -64,7 +64,7 @@ On the iPhone, a tapped record id asks the paired Mac for that record over the s
 | All of the files above | Settings → General → **Track coding agents** (`integrations.trackAgents`, on for installs that predate it) | Turning it off removes ironpet's hooks from every agent, ignores hook events still arriving from running sessions, and hides the Agents section on the Mac and the iPhone. Your per-agent choices come back when you turn it on |
 | `~/.cursor/projects/*/mcp-auth.json` | Only with **Share MCP sign-ins** on (off by default) | Turn it off; copied entries stay until you sign out of that server |
 | `~/.ironpet/instance.lock` | Created at every launch of the app window. Holds the process id of the running app and an advisory lock the system drops when that process exits, so a crash leaves nothing stale | Delete it while the app is not running |
-| Login item | Only if you turn Launch at login on | Settings → General, or right-click → Launch at login |
+| Login item | Only if you leave the switch on in the Open at login onboarding step or turn Launch at login on | Settings → General, or right-click → Launch at login |
 | Keychain item `ironpet.sentry` | Only if you run `scripts/configure_sentry.sh` | `security delete-generic-password -s ironpet.sentry` |
 | Keychain item `ironpet.telegram` | Only if you save a bot token in Settings → Integrations | Remove in Settings → Integrations, or `security delete-generic-password -s ironpet.telegram` |
 | Keychain item `ironpet.builtin-agent` | Only if you save a provider key for the built-in agent in Settings → General | Remove in Settings → General → Built-in agent, or `security delete-generic-password -s ironpet.builtin-agent` |
