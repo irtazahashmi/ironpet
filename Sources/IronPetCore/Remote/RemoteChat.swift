@@ -325,7 +325,7 @@ package struct RemoteChat {
     // MARK: Sending
 
     /// `{text, upload_ids?, reply?: {item_id, selection_text?}, spoken?}`. `spoken` marks a voice mode message the phone sends itself: its
-    /// reply starts with a summary line, which the phone's voice socket reads to it.
+    /// reply is brief and the phone's voice socket reads it to the phone as it streams in.
     package func send(_ body: [String: Any]) async throws -> [String: Any] {
         let text = (body["text"] as? String ?? "")
         let ids = body["upload_ids"] as? [String] ?? []

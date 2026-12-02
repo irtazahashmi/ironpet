@@ -104,7 +104,7 @@ To fix a word once, right-click one of your messages in the chat, choose Correct
 
 ## Spoken replies
 
-Your pet answers out loud in voice mode, the same on the Mac and the iPhone. There is no setting for it. When you say a message, the reply starts with a one or two sentence summary on its own first line. Your pet reads that line, and the full answer stays in the chat, links, lists and paths included. The agent writes the summary as part of the reply, so speech starts without a second model call, as soon as the first line is complete.
+Your pet answers out loud in voice mode, the same on the Mac and the iPhone. There is no setting for it. When you say a message, your pet tells the agent that its reply is read out loud and should be very brief, like a natural conversation. Your pet reads the whole reply, one sentence at a time as the agent writes it, so speech starts after the first sentence. The agent is also asked to narrate in short lines: an acknowledgement right away, a line after each command or lookup about what it found, and a line when you send a message while it works. A message the agent writes between tool calls is read as soon as it is complete, while the tools run. The full reply, links and paths included, stays in the chat.
 
 Replies to messages you type or dictate are not read on their own. Every reply has a speaker button below it (shown on hover) and a **Read Aloud** menu item that reads the whole reply, in or out of voice mode.
 
@@ -117,9 +117,9 @@ Set it up under **Settings → Voice → … talks back** (your pet's name): pic
 | Speed | `speech.speed` | Default `1.0`, from 0.5 to 2.0. Sent with each speech request |
 
 - **Upgrading.** Older config files have `speech.speakReplies`, `speech.enabled` and `voiceMode.enabled`. All three are ignored. Replies are read in voice mode and nowhere else, whatever those keys said.
-- **What is read.** Only the summary, never the full answer. A typed or dictated message isn't read, even right after a spoken one, and its prompt doesn't ask for a summary. Replies to Telegram messages and automations are never read. Code, tables, bare links and emoji are skipped in what is read. If the reply has no line break, the one line is read once the turn ends.
-- **When it stops.** <kbd>Esc</kbd> in the chat, a new voice note, sending a message, pressing the talk shortcut, or the speaker button. A reply isn't read on its own during a call (any other app using the microphone) or while a meeting is recording. The speaker button still works then. Apps you list under **Never treat as a call** in [Meetings](/docs/meetings/#settings) don't count as a call.
-- **Where the text goes.** The summary's text goes to the base URL above. With a local server it stays on your Mac.
+- **What is read.** The whole reply, sentence by sentence. A typed or dictated message isn't read, even right after a spoken one, and its prompt doesn't ask for a brief reply. Replies to Telegram messages and automations are never read. Code, tables, bare links and emoji are skipped, and links and lists are read as plain words. An agent that sends its reply only at the end is read once the reply arrives.
+- **When it stops.** <kbd>Esc</kbd> in the chat, a new voice note, sending a message, pressing the talk shortcut, speaking over the reply, or the speaker button. What was not read yet is dropped. A reply isn't read on its own during a call (any other app using the microphone) or while a meeting is recording. The speaker button still works then. Apps you list under **Never treat as a call** in [Meetings](/docs/meetings/#settings) don't count as a call.
+- **Where the text goes.** The reply's text goes to the base URL above, a sentence at a time. With a local server it stays on your Mac.
 
 | Provider | Base URL | Speech model | Voices |
 | --- | --- | --- | --- |

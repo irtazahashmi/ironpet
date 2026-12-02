@@ -107,7 +107,7 @@ final class SocketSendTests: XCTestCase {
         model.voiceEvent(.started(id: id, carry: true))
         model.voiceEvent(.text(id: id, text: "and then said"))
         await poll { socket.sent.count == 1 }
-        XCTAssertEqual(socket.spokenFlags, [true], "the Mac asks for a summary line and reads it to the phone")
+        XCTAssertEqual(socket.spokenFlags, [true], "the Mac tells the agent to keep its reply brief and reads it to the phone")
         model.stop()
     }
 

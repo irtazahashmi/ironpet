@@ -96,8 +96,9 @@ final class ActiveAgentRoutingTests: XCTestCase {
 
         try hub.select(active: AgentOwner.defaultID)
         deliver = [:]
-        await one.model.sendSpokenNow("again?")
+        // One voice for both agents: a message sent to either stops what is being read, so the active agent's goes last.
         await bunny.model.sendSpokenNow("again?")
+        await one.model.sendSpokenNow("again?")
         await finish(AgentOwner.defaultID, "One again.")
         await finish(bunnyID, "Bunny again.")
         XCTAssertEqual(speech.spoken.map(\.text), ["Bunny is done.", "One again."])

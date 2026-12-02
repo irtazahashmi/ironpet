@@ -21,6 +21,11 @@ package protocol SpeechOutput: AnyObject {
 
     /// Reads a reply's prose and replaces whatever is being read. Throws `CapabilityError.unsupported` where nothing can play.
     func speak(_ markdown: String, id: UUID) throws
+    /// Reads one piece of prose, already cleaned, after the pieces queued before it. Playback starts at once when nothing plays, and
+    /// pieces play in order, never together. `id` is the chat item the piece belongs to. Throws like `speak`.
+    func enqueue(_ text: String, id: UUID) throws
+    /// How many times `stop()` was called. A reader that queues pieces over a turn compares it to see that the user cut the turn short.
+    var stopCount: Int { get }
     func stop()
     /// Speaks one line with `synthesizer` regardless of the switch. Throws what the server answered, or `CancellationError`.
     func preview(_ text: String, using synthesizer: Synthesizer) async throws
@@ -47,6 +52,8 @@ package final class UnsupportedSpeechOutput: SpeechOutput {
     private var error: CapabilityError { .unsupported(capability: "SpeechOutput", platform: platform) }
 
     package func speak(_ markdown: String, id: UUID) throws { throw error }
+    package func enqueue(_ text: String, id: UUID) throws { throw error }
+    package var stopCount: Int { 0 }
     package func stop() {}
     package func preview(_ text: String, using synthesizer: Synthesizer) async throws { throw error }
 }

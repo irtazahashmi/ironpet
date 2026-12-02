@@ -187,7 +187,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
         await settle()
     }
 
-    func testListensAgainWhenTheSpokenSummaryEnds() async {
+    func testListensAgainWhenTheSpokenReplyEnds() async {
         var speaking = true
         recorder.isSpeaking = { speaking }
         await listen()
@@ -196,7 +196,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
         XCTAssertEqual(mic.startCount, 1)
         recorder.turnEnded(failed: false)
         XCTAssertEqual(recorder.state, .waiting, "the pet is still reading")
-        XCTAssertEqual(mic.startCount, 1, "the microphone stays closed while the summary plays")
+        XCTAssertEqual(mic.startCount, 1, "the microphone stays closed while the reply plays")
         recorder.speechEnded()
         XCTAssertEqual(recorder.state, .waiting, "still speaking")
         speaking = false

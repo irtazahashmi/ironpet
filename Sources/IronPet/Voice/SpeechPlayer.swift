@@ -28,6 +28,10 @@ final class SpeechPlayer: ObservableObject {
     private var previewing: Task<Void, Error>?
     private var reader: SpeechChunkReader?
     private var saying: Task<Void, Error>?
+    /// Pieces of a turn's reply waiting to play, each already being synthesized.
+    private var queued: [(id: UUID, audio: Task<Data, Error>)] = []
+    private var draining: Task<Void, Never>?
+    private(set) var stopCount = 0
 
     init(player: ClipPlaying? = nil) {
         self.player = player ?? ClipPlayer()
@@ -60,6 +64,45 @@ final class SpeechPlayer: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.finish()
         }
+    }
+
+    /// Adds a piece of prose to what is being read. Its synthesis starts at once, so it is ready when the piece before it ends,
+    /// and the pieces play one at a time in the order they were added. Does not replace what is being read.
+    func enqueue(_ text: String, id: UUID) {
+        let synthesize = synthesize
+        queued.append((id, Task { try await synthesize(text) }))
+        if speakingID == nil {
+            speakingID = id
+            phase = .preparing
+        }
+        guard draining == nil else { return }
+        draining = Task { [weak self] in await self?.drain() }
+    }
+
+    private func drain() async {
+        while !queued.isEmpty {
+            let piece = queued.removeFirst()
+            speakingID = piece.id
+            do {
+                let audio = try await piece.audio.value
+                try Task.checkCancellation()
+                phase = .playing
+                try await player.play(audio)
+            } catch is CancellationError {
+                // A stop ends the loop. A piece whose synthesis was cut short is skipped.
+                if Task.isCancelled { return }
+            } catch {
+                // The server failed, so the pieces behind it would fail the same way.
+                guard !Task.isCancelled else { return }
+                for rest in queued { rest.audio.cancel() }
+                queued = []
+                onFailure?(error.localizedDescription)
+            }
+        }
+        // A stop clears `draining` itself, and must not be undone by a drain that ended before it noticed.
+        guard !Task.isCancelled else { return }
+        draining = nil
+        finish()
     }
 
     /// Reads `markdown` and returns once it has been spoken, for spoken job updates. Throws what the
@@ -107,6 +150,11 @@ final class SpeechPlayer: ObservableObject {
     }
 
     func stop() {
+        stopCount += 1
+        draining?.cancel()
+        draining = nil
+        for piece in queued { piece.audio.cancel() }
+        queued = []
         previewing?.cancel()
         previewing = nil
         reading?.cancel()
