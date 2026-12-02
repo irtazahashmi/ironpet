@@ -181,6 +181,42 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertEqual(text, "The microphone is not available: Session activation failed")
     }
 
+    // S2
+    func testAUsableInputFormatPassesTheCheckBeforeTheTap() throws {
+        let usable = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        XCTAssertNoThrow(try EngineMicSource.requireUsable(usable))
+    }
+
+    // S4
+    func testTheSessionIsMixableSoABackgroundIntentCanActivateIt() {
+        XCTAssertTrue(EngineMicSource.sessionOptions.contains(.mixWithOthers), "without it iOS answers cannotInterruptOthers from the background")
+    }
+
+    // S4
+    func testCannotInterruptOthersKeepsItsCodeInTheNotice() async {
+        let refused = NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue)
+        guard case .unavailable(let reason) = EngineMicSource.micError(forActivation: refused) else { return XCTFail("expected unavailable") }
+        XCTAssertTrue(reason.contains("code \(refused.code)"))
+        useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.unavailable(reason)))
+        let failure = await VoiceLaunch.shared.start()
+        let text = String(localized: (failure ?? .notPaired).localizedStringResource)
+        XCTAssertTrue(text.hasSuffix(reason), text)
+        XCTAssertEqual(text.components(separatedBy: "The microphone is not available:").count, 2, text)
+    }
+
+    // S2
+    func testEveryMicrophoneFailureEndsWithTheFullReasonAndTheNoticePrefixOnce() async {
+        let reasons = ["the microphone reports no input format", "Session activation failed (code 561145187)", "engine start failed"]
+        for reason in reasons {
+            pair() // a new token, because the launch keeps one model per pairing
+            useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.unavailable(reason)))
+            let failure = await VoiceLaunch.shared.start()
+            let text = String(localized: (failure ?? .notPaired).localizedStringResource)
+            XCTAssertTrue(text.hasSuffix(reason), text)
+            XCTAssertEqual(text.components(separatedBy: "The microphone is not available:").count, 2, text)
+        }
+    }
+
     // S4
     func testNoPairingSaysTheAppIsNotPaired() async {
         VoiceLaunch.shared.credentials = { nil }
