@@ -24,7 +24,8 @@ final class CameraUITests: XCTestCase {
         tab.tap()
         let attach = app.buttons["attach-button"]
         XCTAssertTrue(attach.appears(timeout: 20))
-        attach.tap()
+        // A tap at the button's centre. A plain `tap()` scrolls to the element first, which fails on some simulators (as on CI).
+        attach.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     private func shot(_ name: String) {
