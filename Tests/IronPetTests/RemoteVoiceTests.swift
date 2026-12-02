@@ -238,11 +238,19 @@ final class RemoteVoiceTests: XCTestCase {
     func testFifteenSecondsOfFramesAreTranscribedBeforeTheEndAndTheTranscriptFollowsQuickly() async throws {
         let audio = fifteenSeconds()
         var sizes: [Int] = []
+        var starts: [Int] = []
+        // Name each piece by where it starts in the audio. Naming it by call order made the expected text depend on which
+        // piece's request started first, and the requests do not start in piece order.
         api.voice.transcribeAudio = { wav, _, _ in
-            sizes.append(WAV.samples(of: wav).count)
-            let number = sizes.count
+            let samples = WAV.samples(of: wav)
+            sizes.append(samples.count)
+            let head = Array(samples.prefix(32))
+            let start = audio.indices.first { index in
+                index + head.count <= audio.count && audio[index..<index + head.count].elementsEqual(head)
+            } ?? -1
+            starts.append(start)
             try await Task.sleep(for: .milliseconds(300))
-            return "part\(number)"
+            return "at\(start)"
         }
         start()
         feed(audio)
@@ -254,7 +262,8 @@ final class RemoteVoiceTests: XCTestCase {
         let took = ContinuousClock.now - began
         XCTAssertLessThan(took, .seconds(1), "voice.end to voice.transcript took \(took)")
         XCTAssertEqual(sizes.reduce(0, +), audio.count, "no sample is lost or sent twice")
-        XCTAssertEqual(transcript()?.text, (1...sizes.count).map { "part\($0)" }.joined(separator: " "))
+        XCTAssertFalse(starts.contains(-1), "every piece is a slice of the audio")
+        XCTAssertEqual(transcript()?.text, starts.sorted().map { "at\($0)" }.joined(separator: " "), "the pieces' texts follow the audio order")
     }
 
     func testFramesOutOfOrderGiveTheSameAudioAsInOrder() async throws {
