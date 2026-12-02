@@ -202,7 +202,9 @@ final class OnDeviceVoiceModels: ObservableObject {
 
     /// Lets `Transcriber` and `Synthesizer` use the models once both are on disk.
     private func registerEngineIfReady() {
-        if isReady, let engine { OnDeviceSpeech.shared.engine = engine }
+        guard isReady, let engine else { return }
+        OnDeviceSpeech.shared.engine = engine
+        WakeWordController.shared.speechModelReady()
     }
 
     // MARK: FluidAudio

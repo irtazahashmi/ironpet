@@ -363,4 +363,65 @@ final class WakeWordFlowTests: XCTestCase {
         await eventually("unavailable") { self.listener.status.isUnavailable }
         XCTAssertFalse(mic.isOpen)
     }
+
+    // S4
+    func testTheListenerStartsWhenTheSpeechModelArrivesWithoutARestart() async {
+        petName = "Bunny"
+        var modelReady = false
+        listener.unavailableReason = { modelReady ? nil : "Download the model." }
+        listener.setEnabled(true)
+        await settle()
+        XCTAssertEqual(listener.status, .unavailable("Download the model."))
+        XCTAssertEqual(listener.status.summary(petName: "Bunny"), "Download the model.")
+        modelReady = true
+        listener.speechModelReady()
+        await settle()
+        XCTAssertEqual(listener.status, .waiting)
+        XCTAssertEqual(listener.status.summary(petName: "Bunny"), "Listening for \"Hey Bunny\".")
+        XCTAssertEqual(mics.count, 1)
+    }
+
+    func testTheModelArrivingDoesNothingWhileSwitchedOffOrAlreadyListening() async {
+        listener.speechModelReady()
+        await settle()
+        XCTAssertEqual(listener.status, .off)
+        XCTAssertTrue(mics.isEmpty)
+        _ = await enable()
+        listener.speechModelReady()
+        await settle()
+        XCTAssertEqual(mics.count, 1)
+    }
+
+    // S1: the rest of the sentence is the first message of the conversation.
+    func testHeyBonnieStartsVoiceModeWithTheRestAsTheFirstMessage() async {
+        petName = "Bunny"
+        script[8] = "Hi Bunny what's the weather"
+        script[9] = "Hey Bonnie"
+        let mic = await enable()
+        mic.say(8)
+        await eventually("woke") { !self.wakes.isEmpty }
+        XCTAssertEqual(wakes, ["what's the weather"])
+        await eventually("message") { !self.messages.isEmpty }
+        XCTAssertEqual(messages.first, "what's the weather")
+    }
+
+    // S5: every utterance and every status change reaches the logging hooks.
+    func testEveryUtteranceAndStatusChangeIsReported() async {
+        var heard: [(String, Bool)] = []
+        var statuses: [WakeWordListener.Status] = []
+        listener.onHeard = { heard.append(($0, $1)) }
+        listener.onStatusChange = { statuses.append($0) }
+        let mic = await enable()
+        XCTAssertEqual(statuses, [.starting, .waiting])
+        mic.say(4)
+        await eventually("heard") { !heard.isEmpty }
+        XCTAssertEqual(heard.first?.0, "what's the weather like in the office")
+        XCTAssertEqual(heard.first?.1, false)
+        XCTAssertEqual(listener.lastHeard, "what's the weather like in the office")
+        mic.say(1)
+        await eventually("matched") { heard.count == 2 }
+        XCTAssertEqual(heard.last?.0, "Hey Ghost")
+        XCTAssertEqual(heard.last?.1, true)
+        XCTAssertEqual(listener.lastHeard, "Hey Ghost")
+    }
 }
