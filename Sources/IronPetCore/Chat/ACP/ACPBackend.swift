@@ -698,7 +698,7 @@ package final class ACPBackend {
                         forkOutcome = .forked
                         emit(.session(id))
                         await readSessionModes(result, when: "session/fork")
-                        readModels(result)
+                        readModels(result, startsOnDefault: false)
                         return
                     }
                     forkOutcome = .unsupported("\(agent.name) returned no session for session/fork")
@@ -718,7 +718,7 @@ package final class ACPBackend {
                 load["sessionId"] = existing
                 let result = try await guarded(client, seconds: 60) { try await client.request("session/load", load) }
                 await readSessionModes(result, when: "session/load")
-                readModels(result)
+                readModels(result, startsOnDefault: false)
                 sessionReady = true
                 freshSession = false
                 // What the session spent before this run is not this run's cost.
@@ -740,7 +740,7 @@ package final class ACPBackend {
         freshSession = true
         emit(.session(id))
         await readSessionModes(result, when: "session/new")
-        readModels(result)
+        readModels(result, startsOnDefault: true)
     }
 
     /// The mode to switch to at session start, or nil to leave the session in the mode the agent started in. Only the user's pick
@@ -809,15 +809,33 @@ package final class ACPBackend {
         return (nil, [], nil)
     }
 
-    private func readModels(_ result: JSON) {
+    /// `startsOnDefault` is true for `session/new`: the model it reports is the agent's own default. A loaded or forked session reports the
+    /// model it last ran on, which may be a voice model, so it never replaces the default.
+    private func readModels(_ result: JSON, startsOnDefault: Bool) {
         let parsed = Self.parseModels(result)
         models = parsed.models
         modelConfigID = parsed.configID
         currentModel = parsed.current
+        // What "Default" means for this agent, so a turn with no chosen model can return to it explicitly. It is kept across launches,
+        // because the first session after a restart is usually a `session/load` that reports the model the last turn ran on.
+        let key = "agentDefaultModel.\(agent.id)"
+        if startsOnDefault, let current = parsed.current {
+            sessionDefaultModel = current
+            UserDefaults.standard.set(current, forKey: key)
+        } else if sessionDefaultModel == nil {
+            sessionDefaultModel = UserDefaults.standard.string(forKey: key) ?? (switchedModel ? nil : parsed.current)
+        }
         emit(.models(current: currentModel, models))
     }
 
-    private func applyModel(_ wanted: String?) async {
+    /// The model the session started on, and whether ironpet has switched away from it.
+    private var sessionDefaultModel: String?
+    private var switchedModel = false
+
+    /// Switches only when the wanted model differs from the session's current one. No wanted model means the agent's default, which a
+    /// spoken turn on the voice model needs to get back to.
+    private func applyModel(_ requested: String?) async {
+        let wanted = requested ?? sessionDefaultModel
         guard let client, let sessionID, let wanted, wanted != currentModel, models.contains(where: { $0.id == wanted }) else { return }
         do {
             if let modelConfigID {
@@ -826,6 +844,7 @@ package final class ACPBackend {
                 _ = try await client.request("session/set_model", ["sessionId": sessionID, "modelId": wanted])
             }
             currentModel = wanted
+            switchedModel = true
         } catch {
             NSLog("ironpet: could not switch \(agent.name) to \(wanted): \(error.localizedDescription)")
         }

@@ -178,8 +178,9 @@ struct ChatView: View {
         VStack(spacing: 10) {
             SettingsCard {
                 SettingsRow("Project") { projectMenu }
-                SettingsRow("Agent", last: session.models.isEmpty) { backendMenu }
-                if !session.models.isEmpty { SettingsRow("Model", last: true) { modelMenu } }
+                SettingsRow("Agent") { backendMenu }
+                if !session.models.isEmpty { SettingsRow("Model") { modelMenu } }
+                SettingsRow("Voice model", last: true) { voiceModelMenu }
             }
             SettingsCard {
                 if !session.modes.isEmpty { SettingsRow("Mode") { modeMenu } }
@@ -890,7 +891,7 @@ struct ChatView: View {
                            onAsk: { askAbout(item) }, onCopy: { copyText(item, text) },
                            onCorrect: { correction = WordCorrection(heard: SelectionProbe.selectedText() ?? "") },
                            onHoverChange: { hoverChanged(item.id, $0) },
-                           source: item.origin, find: highlights[item.id],
+                           source: item.origin, answeredBy: item.answeredBy, find: highlights[item.id],
                            expanded: expandedMessages.contains(item.id),
                            onToggleExpand: { if !expandedMessages.insert(item.id).inserted { expandedMessages.remove(item.id) } })
             case .screenshot(let path):
@@ -1325,6 +1326,39 @@ struct ChatView: View {
         .help("Model used for the next message")
     }
 
+    /// The model for spoken messages: the same list as the chat model plus "Same as chat". An agent that lists no models cannot change
+    /// model between turns, so the row says so instead of offering a choice that would do nothing.
+    @ViewBuilder
+    private var voiceModelMenu: some View {
+        if session.canPickVoiceModel {
+            Menu {
+                Button {
+                    session.voiceModel = nil
+                } label: {
+                    if session.voiceModel == nil { Label("Same as chat", systemImage: SharedSymbols.allow) } else { Text("Same as chat") }
+                }
+                Divider()
+                ForEach(session.models) { model in
+                    Button {
+                        session.voiceModel = model.id
+                    } label: {
+                        if session.voiceModel == model.id { Label(model.name, systemImage: SharedSymbols.allow) } else { Text(model.name) }
+                    }
+                }
+            } label: {
+                Text(session.voiceModelName)
+            }
+            .settingsValueMenu()
+            .disabled(session.isRunning)
+            .help("Model used when you speak a message: voice mode, a voice note or dictation sent to the chat. A typed message uses the chat model")
+        } else {
+            Text("Not available for this agent")
+                .font(.system(size: 13))
+                .foregroundStyle(.tertiary)
+                .help(ChatViewModel.voiceModelUnavailableReason)
+        }
+    }
+
     @ViewBuilder
     private func modelButton(_ model: ChatModel) -> some View {
         Button {
@@ -1486,6 +1520,8 @@ private struct UserBubble: View {
     @State private var hovering = false
     /// Where the message came from when it was not typed in this chat, such as "telegram".
     var source: String?
+    /// The model that answered this turn, when it was not the chat model.
+    var answeredBy: String?
     var find: ChatFind.RowHighlight?
     @ObservedObject private var paths = PathCache.shared
     /// Whether the user expanded this message. ChatView owns it, because a lazy row scrolled out of view
@@ -1550,6 +1586,7 @@ private struct UserBubble: View {
                     Image(systemName: SharedSymbols.sourceIPhone).font(.system(size: 9))
                     Text(ChatOrigin.badge(for: source)?.label ?? "").font(.system(size: 10))
                 }
+                if let answeredBy { Text("Answered by \(answeredBy)").font(.system(size: 10)) }
                 if let date { Text(timeFormatter.string(from: date)).font(.system(size: 10)) }
             }
             .foregroundStyle(.tertiary)

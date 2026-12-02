@@ -5,8 +5,9 @@ import Foundation
 package struct AgentRecord: Codable, Equatable, Sendable {
     package init(id: String, number: Int, name: String, pet: String? = nil, agentCli: String, model: String? = nil,
                  cliModels: [String: String] = [:], instructions: String = "", permissions: [String: String] = [:],
-                 enabled: Bool = true, deviceID: String? = nil, created: Date = Date(timeIntervalSince1970: 0),
+                 enabled: Bool = true, deviceID: String? = nil, voiceModel: String? = nil, created: Date = Date(timeIntervalSince1970: 0),
                  updated: Date = Date(timeIntervalSince1970: 0)) {
+        self.voiceModel = voiceModel
         self.id = id
         self.enabled = enabled
         self.deviceID = deviceID
@@ -34,6 +35,8 @@ package struct AgentRecord: Codable, Equatable, Sendable {
     package var agentCli: String
     /// The model picked for `agentCli`. Nil uses that CLI's own default.
     package var model: String?
+    /// The model a spoken message runs on, picked for `agentCli`. Nil is "Same as chat". A CLI switch clears it, since model ids belong to one CLI.
+    package var voiceModel: String?
     /// The model last picked for each CLI, so switching CLI and back keeps each one's choice.
     package var cliModels: [String: String]
     /// Standing instructions for this agent. Empty today: no setting writes them before the agents UI exists.
@@ -53,7 +56,7 @@ package struct AgentRecord: Codable, Equatable, Sendable {
     package var isRemote: Bool { deviceID != nil }
 
     private enum CodingKeys: String, CodingKey {
-        case id, number, name, pet, agentCli, model, cliModels, instructions, permissions, enabled, deviceID = "deviceId", created, updated
+        case id, number, name, pet, agentCli, model, cliModels, instructions, permissions, enabled, deviceID = "deviceId", voiceModel, created, updated
     }
 
     /// `enabled` is new on the wire, so a record from an older node, which has none, is enabled.
@@ -70,6 +73,7 @@ package struct AgentRecord: Codable, Equatable, Sendable {
         permissions = try c.decodeIfPresent([String: String].self, forKey: .permissions) ?? [:]
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID)
+        voiceModel = try c.decodeIfPresent(String.self, forKey: .voiceModel)
         created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date(timeIntervalSince1970: 0)
         updated = try c.decodeIfPresent(Date.self, forKey: .updated) ?? Date(timeIntervalSince1970: 0)
     }
@@ -78,7 +82,8 @@ package struct AgentRecord: Codable, Equatable, Sendable {
 /// A change to an agent. A nil field is left as it is. `model` and `pet` are double optionals so a caller can also clear them.
 package struct AgentRecordPatch: Equatable {
     package init(name: String? = nil, pet: String?? = nil, agentCli: String? = nil, model: String?? = nil, instructions: String? = nil,
-                 enabled: Bool? = nil) {
+                 enabled: Bool? = nil, voiceModel: String?? = nil) {
+        self.voiceModel = voiceModel
         self.enabled = enabled
         self.name = name
         self.pet = pet
@@ -93,6 +98,7 @@ package struct AgentRecordPatch: Equatable {
     package var model: String??
     package var instructions: String?
     package var enabled: Bool?
+    package var voiceModel: String??
 }
 
 /// The `agents` table: every agent on this install, and the one the chat runs. Agents never open the database themselves; this is the
@@ -143,9 +149,12 @@ package final class AgentRegistry {
         .init(600, "agents: the paired device an agent runs on, for the agent loop on the phone", sql: """
             ALTER TABLE agents ADD COLUMN device_id TEXT;
             """),
+        .init(605, "agents: the model a spoken message runs on", sql: """
+            ALTER TABLE agents ADD COLUMN voice_model TEXT;
+            """),
     ]
 
-    private static let columns = "id, number, name, pet, agent_cli, model, cli_models, instructions, permissions, created, updated, enabled, device_id"
+    private static let columns = "id, number, name, pet, agent_cli, model, cli_models, instructions, permissions, created, updated, enabled, device_id, voice_model"
 
     package init(database: Database, now: @escaping () -> Date = Date.init) {
         self.database = database
@@ -179,7 +188,7 @@ package final class AgentRegistry {
     package var chatAgent: AgentRecord? { self.get(Self.chatAgentID) }
 
     private static func record(_ row: [Database.Value]) -> AgentRecord? {
-        guard row.count == 13, let id = row[0] as? String, let number = row[1] as? Int64, let name = row[2] as? String,
+        guard row.count == 14, let id = row[0] as? String, let number = row[1] as? Int64, let name = row[2] as? String,
               let cli = row[4] as? String else { return nil }
         func map(_ value: Database.Value) -> [String: String] {
             guard let text = value as? String, let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: String] else { return [:] }
@@ -187,7 +196,7 @@ package final class AgentRegistry {
         }
         return AgentRecord(id: id, number: Int(number), name: name, pet: row[3] as? String, agentCli: cli, model: row[5] as? String,
                            cliModels: map(row[6]), instructions: row[7] as? String ?? "", permissions: map(row[8]),
-                           enabled: (row[11] as? Int64 ?? 1) != 0, deviceID: row[12] as? String,
+                           enabled: (row[11] as? Int64 ?? 1) != 0, deviceID: row[12] as? String, voiceModel: row[13] as? String,
                            created: Date(timeIntervalSince1970: row[9] as? Double ?? 0), updated: Date(timeIntervalSince1970: row[10] as? Double ?? 0))
     }
 
@@ -208,11 +217,13 @@ package final class AgentRegistry {
             record.agentCli = cli
             // A CLI switch brings back the model last picked for that CLI, unless the same patch sets one.
             if patch.model == nil { record.model = record.cliModels[cli] }
+            if cli != before.agentCli, patch.voiceModel == nil { record.voiceModel = nil }
         }
         if let model = patch.model {
             record.model = model
             if let model { record.cliModels[record.agentCli] = model } else { record.cliModels[record.agentCli] = nil }
         }
+        if let voiceModel = patch.voiceModel { record.voiceModel = voiceModel }
         if let instructions = patch.instructions { record.instructions = instructions }
         if let enabled = patch.enabled {
             guard enabled || record.id != Self.chatAgentID else { throw APIError.invalid("agent 1 cannot be disabled") }
@@ -224,10 +235,10 @@ package final class AgentRegistry {
         if before.enabled, !record.enabled { clearActive(if: record.id) }
         try database.write { db in
             try db.execute("""
-                UPDATE agents SET name = ?, pet = ?, agent_cli = ?, model = ?, cli_models = ?, instructions = ?, permissions = ?, enabled = ?, updated = ?
+                UPDATE agents SET name = ?, pet = ?, agent_cli = ?, model = ?, cli_models = ?, instructions = ?, permissions = ?, enabled = ?, voice_model = ?, updated = ?
                 WHERE id = ?
                 """, [record.name, record.pet, record.agentCli, record.model, Self.json(record.cliModels), record.instructions,
-                      Self.json(record.permissions), Int64(record.enabled ? 1 : 0), record.updated.timeIntervalSince1970, record.id])
+                      Self.json(record.permissions), Int64(record.enabled ? 1 : 0), record.voiceModel, record.updated.timeIntervalSince1970, record.id])
         }
         return record
     }

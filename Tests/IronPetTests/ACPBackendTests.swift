@@ -41,7 +41,7 @@ final class ACPBackendTests: XCTestCase {
                   "modes": ({"currentModeId": custom.split(":")[0], "availableModes": [{"id": i} for i in custom.split(":")[1].split(",")]} if custom else
                             {"currentModeId": "bypassPermissions" if mode == "bypass" else "default",
                             "availableModes": [{"id": "default"}, {"id": "bypassPermissions"}]}),
-                  "models": {"currentModelId": "m1", "availableModels": [{"modelId": "m1", "name": "Model One"}, {"modelId": "m2", "name": "Model Two"}]}}})
+                  "models": {"currentModelId": (os.environ.get("FAKE_LOAD_MODEL") if method == "session/load" and os.environ.get("FAKE_LOAD_MODEL") else "m1"), "availableModels": [{"modelId": "m1", "name": "Model One"}, {"modelId": "m2", "name": "Model Two"}]}}})
         elif method == "session/set_mode" and os.environ.get("FAKE_SETMODE_FAIL"):
             send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "cannot switch"}})
         elif method in ("session/set_model", "session/set_mode"):
@@ -803,6 +803,51 @@ final class ACPBackendTests: XCTestCase {
         _ = await run(backend, turn("hi", model: "m2"))
         let set = logged().first { $0["method"] as? String == "session/set_model" }
         XCTAssertEqual((set?["params"] as? JSON)?["modelId"] as? String, "m2")
+        backend.shutdown()
+    }
+
+    func testVoiceTurnSwitchesModelAndTheNextTurnSwitchesBackOnTheSameSession() async {
+        let backend = ACPBackend(agent: agent, spawner: POSIXProcessSpawner())
+        _ = await run(backend, turn("typed", model: "m1"))
+        _ = await run(backend, turn("spoken", model: "m2"))
+        _ = await run(backend, turn("spoken again", model: "m2"))
+        _ = await run(backend, turn("typed again", model: "m1"))
+        _ = await run(backend, turn("typed with the default", model: nil))
+        let sets = logged().filter { $0["method"] as? String == "session/set_model" }.compactMap { ($0["params"] as? JSON)?["modelId"] as? String }
+        XCTAssertEqual(sets, ["m2", "m1"], "one switch each way, none for a turn already on the wanted model")
+        XCTAssertEqual(logged().filter { $0["method"] as? String == "session/new" }.count, 1, "the conversation stays on one session")
+        // The model is set before the prompt it is for.
+        let order = logged().compactMap { $0["method"] as? String }.filter { ["session/set_model", "session/prompt"].contains($0) }
+        XCTAssertEqual(Array(order.prefix(4)), ["session/prompt", "session/set_model", "session/prompt", "session/prompt"])
+        backend.shutdown()
+    }
+
+    func testTypedTurnAfterARestartReturnsToTheAgentDefaultWhenSessionLoadReportsTheVoiceModel() async {
+        UserDefaults.standard.removeObject(forKey: "agentDefaultModel.\(agent.id)")
+        defer { UserDefaults.standard.removeObject(forKey: "agentDefaultModel.\(agent.id)") }
+        // Chat model Default, voice model m2. The first launch starts on the agent's default, m1, and a spoken turn moves it to m2.
+        let first = ACPBackend(agent: agent, spawner: POSIXProcessSpawner())
+        _ = await run(first, turn("spoken", model: "m2"))
+        first.shutdown()
+        // After a restart the thread is reopened with session/load, which reports m2, the model the last turn ran on.
+        setenv("FAKE_LOAD_MODEL", "m2", 1)
+        defer { unsetenv("FAKE_LOAD_MODEL") }
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("log"))
+        let second = ACPBackend(agent: agent, spawner: POSIXProcessSpawner())
+        _ = await run(second, turn("spoken again", resume: "sess-1", model: "m2"))
+        _ = await run(second, turn("typed", resume: "sess-1", model: nil))
+        let sets = logged().filter { $0["method"] as? String == "session/set_model" }.compactMap { ($0["params"] as? JSON)?["modelId"] as? String }
+        XCTAssertEqual(sets, ["m1"], "no switch for the spoken turn, then an explicit switch to the agent default for the typed one")
+        XCTAssertTrue(logged().contains { $0["method"] as? String == "session/load" })
+        second.shutdown()
+    }
+
+    func testNoChosenModelReturnsToTheAgentDefaultAfterAVoiceTurn() async {
+        let backend = ACPBackend(agent: agent, spawner: POSIXProcessSpawner())
+        _ = await run(backend, turn("spoken", model: "m2"))
+        _ = await run(backend, turn("typed on the default", model: nil))
+        let sets = logged().filter { $0["method"] as? String == "session/set_model" }.compactMap { ($0["params"] as? JSON)?["modelId"] as? String }
+        XCTAssertEqual(sets, ["m2", "m1"])
         backend.shutdown()
     }
 

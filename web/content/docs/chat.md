@@ -29,6 +29,14 @@ Signing in with a subscription instead of an API key is not supported, and the b
 
 The chat has an agent picker and a model picker. The models come from the agent. ironpet detects the project folder you're working in. When you open the chat from an app that isn't about code, such as a browser or Slack, your pet asks which project the question is about, or you can pick **No project** for a general question. Work that isn't about code runs in `~/.ironpet/scratch`.
 
+### A separate model for voice
+
+The chat settings also have a **Voice model** picker, with the same models as the chat model plus **Same as chat** (the default). A message you say runs on the voice model: voice mode, a voice note or dictation sent to the chat, and a message you speak on the iPhone. A typed message runs on the chat model. Use it to answer spoken questions on a fast model such as Haiku while typed work stays on a stronger one such as Opus.
+
+Both kinds of message stay in one conversation, so the agent sees the spoken exchange when you type next. Only the model changes from turn to turn. When a turn runs on the voice model, the message shows "Answered by" and the model's name. A turn on the chat model shows nothing extra. The picker is disabled for an agent that does not list its models, because ironpet cannot switch it between turns. A change applies to the next spoken message, with no restart. Switching the agent clears the voice model, since model names belong to one agent.
+
+A spoken message sent while a typed turn runs waits for that turn to end instead of joining it, because a running turn cannot change model.
+
 With several pets on, each pet runs its own chat, and the chat header switches between them. See [Pets](/docs/pets/).
 
 ## Approvals
