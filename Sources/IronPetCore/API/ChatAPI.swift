@@ -656,6 +656,8 @@ package final class ChatAPI {
     package func threads(agentId: String?) async throws -> [ChatThreadInfo] {
         let agent = try AgentOwner.resolve(agentId, registry: registry)
         if agent == session.ownerAgentID { return currentThreads }
+        // Another agent's chat may hold a save that is not on disk yet.
+        session.threadSaver.flush()
         let history = ThreadStore.recent(agent: agent)
         let refs = records?.refs(.chat, history.map(\.id)) ?? [:]
         return history.map { Self.info($0, ref: refs[$0.id]) }
@@ -802,6 +804,8 @@ package final class ChatAPI {
 
     /// Opens a saved thread in the chat, stopping the running turn.
     package func openThread(_ id: String) async throws {
+        // The thread's latest state may still be waiting for its background write.
+        session.threadSaver.flush(id: id)
         guard let thread = ThreadStore.load(id), thread.ownerAgentID == session.ownerAgentID else {
             throw APIError.notFound("no thread with id \"\(id)\"")
         }
