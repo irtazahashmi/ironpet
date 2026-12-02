@@ -83,6 +83,17 @@ final class VoiceLaunch {
         return nil
     }
 
+    /// The tap on the pet: ends voice mode when it runs, wherever it started, and starts it otherwise.
+    /// Returns nil when the tap worked, or the reason voice mode did not start.
+    func toggle() async -> VoiceStartFailure? {
+        // The model of the pairing that is current now, not one left from an earlier pairing.
+        if let device = credentials(), model(for: IronPetClient(endpoint: device.endpoint, token: device.token)).voiceModeOn {
+            await stop()
+            return nil
+        }
+        return await start()
+    }
+
     /// The Stop button of the Live Activity.
     func stop() async {
         guard let model = current?.model, model.voiceModeOn else {

@@ -293,4 +293,84 @@ final class StartVoiceModeIntentTests: XCTestCase {
         let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
         XCTAssertEqual(modes, ["audio"])
     }
+
+    // MARK: Tap on the pet (#582)
+
+    // S1
+    func testATapOnThePetStartsVoiceModeThroughTheSharedLaunch() async {
+        let socket = FakeChannel()
+        useModel(sockets: [socket])
+        let failure = await VoiceLaunch.shared.toggle()
+        XCTAssertNil(failure)
+        XCTAssertEqual(socket.starts, 1)
+        XCTAssertEqual(activity.starts, 1, "the Live Activity shows, as for the Action button")
+        let device = VoiceLaunch.shared.credentials()!
+        XCTAssertTrue(VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token)).voiceModeOn)
+    }
+
+    // S2
+    func testASecondTapEndsVoiceModeAndTheListeningLabelGoesAway() async {
+        useModel(sockets: [FakeChannel()])
+        _ = await VoiceLaunch.shared.toggle()
+        let device = VoiceLaunch.shared.credentials()!
+        let model = VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token))
+        XCTAssertEqual(PetStatusLabel.text(mood: "idle", voiceOn: model.voiceModeOn, recording: model.state == .recording, failure: nil), "Listening")
+        let failure = await VoiceLaunch.shared.toggle()
+        XCTAssertNil(failure)
+        XCTAssertFalse(model.voiceModeOn)
+        XCTAssertEqual(activity.ends, 1)
+        XCTAssertNotEqual(PetStatusLabel.text(mood: "idle", voiceOn: model.voiceModeOn, recording: model.state == .recording, failure: nil), "Listening")
+    }
+
+    // S3
+    func testATapThatCannotStartShowsTheReasonAndNeverListening() async {
+        let cases: [(VoiceStartFailure, () -> Void)] = [
+            (.microphoneDenied, { self.useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.denied)) }),
+            (.macUnreachable, { self.useModel(sockets: [FakeChannel(dead: true)]) }),
+            (.notPaired, { VoiceLaunch.shared.credentials = { nil } }),
+        ]
+        for (expected, arrange) in cases {
+            pair()
+            arrange()
+            let failure = await VoiceLaunch.shared.toggle()
+            XCTAssertEqual(failure, expected)
+            let label = PetStatusLabel.text(mood: "listening", voiceOn: false, recording: false, failure: failure)
+            XCTAssertEqual(label, String(localized: expected.localizedStringResource))
+            XCTAssertNotEqual(label, "Listening")
+        }
+    }
+
+    // S4
+    func testVoiceModeStartedFromThePetEndsFromTheLiveActivityAndTheModel() async {
+        useModel(sockets: [FakeChannel()])
+        _ = await VoiceLaunch.shared.toggle()
+        let device = VoiceLaunch.shared.credentials()!
+        let model = VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token))
+        await VoiceLaunch.shared.stop()
+        XCTAssertFalse(model.voiceModeOn, "one session: the Stop button of the Live Activity ends what the pet started")
+
+        // Started by the Action button (VoiceLaunch.start), ended by a tap on the pet.
+        _ = await VoiceLaunch.shared.start()
+        XCTAssertTrue(model.voiceModeOn)
+        _ = await VoiceLaunch.shared.toggle()
+        XCTAssertFalse(model.voiceModeOn)
+
+        // Started by the pet, ended by the composer button (the model's own toggle).
+        _ = await VoiceLaunch.shared.toggle()
+        XCTAssertTrue(model.voiceModeOn)
+        await model.voiceModeTapped()
+        XCTAssertFalse(model.voiceModeOn)
+    }
+
+    // S5
+    func testTheMacListeningMoodIsNotShownAsListeningWithoutTheMicrophone() {
+        XCTAssertNotEqual(PetStatusLabel.text(mood: "listening", voiceOn: false, recording: false, failure: nil), "Listening")
+        XCTAssertEqual(PetStatusLabel.text(mood: "listening", voiceOn: true, recording: true, failure: nil), "Listening")
+    }
+
+    func testThePetLabelShowsTheMoodWhenVoiceModeIsOff() {
+        XCTAssertEqual(PetStatusLabel.text(mood: "idle", voiceOn: false, recording: false, failure: nil), PetMoodLabel.text("idle"))
+        XCTAssertNotEqual(PetStatusLabel.text(mood: "idle", voiceOn: true, recording: false, failure: nil), "Listening",
+                          "voice mode on but the microphone closed (the reply plays) is not listening")
+    }
 }
