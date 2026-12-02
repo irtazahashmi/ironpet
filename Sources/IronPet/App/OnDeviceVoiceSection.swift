@@ -14,6 +14,13 @@ struct OnDeviceVoiceSection: View {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    /// The on-device models, their sizes, the download button and the explanation only apply to "This Mac". The view hides them
+    /// and clears nothing, so a running download and the typed server fields come back when the user switches back.
+    static func showsModels(provider: VoiceProvider) -> Bool { provider == .onDevice }
+
+    /// The Server section (base URL, models, API key, test) only applies to "A speech server".
+    static func showsServer(provider: VoiceProvider) -> Bool { provider == .server }
+
     /// One line saying what voice uses right now.
     static func inUseText(provider: VoiceProvider, ready: Bool, baseUrl: String) -> String {
         switch provider {
@@ -33,21 +40,25 @@ struct OnDeviceVoiceSection: View {
             .pickerStyle(.segmented)
             Text(Self.inUseText(provider: provider, ready: models.isReady, baseUrl: store.config.voice.baseUrl))
                 .font(.caption).foregroundStyle(.secondary)
-            if !OnDeviceVoiceModels.isSupported {
-                Text(OnDeviceVoiceModels.unsupportedMessage).font(.caption).foregroundStyle(.orange)
+            if Self.showsModels(provider: provider) {
+                if !OnDeviceVoiceModels.isSupported {
+                    Text(OnDeviceVoiceModels.unsupportedMessage).font(.caption).foregroundStyle(.orange)
+                }
+                ForEach(OnDeviceVoiceModels.Kind.allCases) { kind in
+                    modelRow(kind)
+                }
+                if models.isDownloading {
+                    ProgressView(value: models.overallFraction)
+                }
+                actions
             }
-            ForEach(OnDeviceVoiceModels.Kind.allCases) { kind in
-                modelRow(kind)
-            }
-            if models.isDownloading {
-                ProgressView(value: models.overallFraction)
-            }
-            actions
         } header: {
             Text("Speech models")
         } footer: {
-            Text("On this Mac, voice notes, dictation, spoken messages, meeting transcripts and spoken replies run on models ironpet downloads once. They need no server and no network after the download. Choosing a speech server keeps recordings and reply text going to it, as before.")
-                .font(.caption).foregroundStyle(.secondary)
+            if Self.showsModels(provider: provider) {
+                Text("On this Mac, voice notes, dictation, spoken messages, meeting transcripts and spoken replies run on models ironpet downloads once. They need no server and no network after the download. Choosing a speech server keeps recordings and reply text going to it, as before.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 

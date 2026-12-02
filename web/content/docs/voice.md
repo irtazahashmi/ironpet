@@ -13,7 +13,7 @@ Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is ope
 
 ## On-device voice
 
-**Settings → Voice → Speech models** has a switch between **This Mac** and **A speech server**. On **This Mac**, voice notes, dictation, spoken messages, meeting transcripts and spoken replies run on two models that ironpet downloads once. After the download, voice needs no server and no network.
+**Settings → Voice → Speech models** has a switch between **This Mac** and **A speech server**. On **This Mac**, voice notes, dictation, spoken messages, meeting transcripts and spoken replies run on two models that ironpet downloads once. After the download, voice needs no server and no network. The page shows only the settings for the choice you picked: the models, their sizes and the Download button for **This Mac**, the Server section for **A speech server**. Switching hides the other group and keeps its values, and a running download continues.
 
 | Model | Used for | Download |
 | --- | --- | --- |
