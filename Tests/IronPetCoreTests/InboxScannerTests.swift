@@ -257,6 +257,50 @@ final class InboxScannerTests: XCTestCase {
         XCTAssertEqual(tasks.suggestions.first?.originKind, .capture)
     }
 
+    func testThePromptAddsOnlyCommitmentsTheUserMadeAndNamesTheDemoCase() async {
+        config.inboxScanScreen = true
+        captures = [screen(2, "hello")]
+        await scan()
+        let prompt = prompts[0]
+        XCTAssertTrue(prompt.contains("Add only commitments the user made or that were assigned to the user"))
+        XCTAssertTrue(prompt.contains("Text the user is only reading adds nothing"))
+        XCTAssertTrue(prompt.contains("someone else's example or demo"))
+        XCTAssertTrue(prompt.contains("You promised to send Maya the revised Q3 timeline by Friday. I saved 2 items owned by you to Inbox"))
+        XCTAssertTrue(prompt.contains("I'll send you the deck by Thursday"), "real commitments stay in scope")
+    }
+
+    func testTheIronpetWebsiteSampleChatAddsNoItems() async {
+        let site = "You promised to send Maya the revised Q3 timeline by Friday. Share the load test results with the team. "
+            + "Maya Chen, Q3 Launch, Design Review"
+        config.inboxScanScreen = true
+        captures = [StoredCapture(id: 2, at: clock, app: "com.google.Chrome", appName: "Google Chrome", window: "ironpet.ai", trigger: "typingPause", text: site)]
+        answers = [.success(#"{"items":[],"updates":[],"resolves":[]}"#)]
+        await scan()
+        XCTAssertTrue(prompts[0].contains("Google Chrome · ironpet.ai: You promised to send Maya"), "the scan still reads the capture")
+        XCTAssertTrue(tasks.suggestions.isEmpty)
+        for name in ["Maya Chen", "Q3 Launch", "Design Review"] {
+            XCTAssertFalse(tasks.suggestions.contains { $0.title.contains(name) }, name)
+        }
+    }
+
+    func testIronpetDocsShownOnScreenAreMarkedAsReadOnlyInThePrompt() async {
+        config.inboxScanScreen = true
+        captures = [StoredCapture(id: 2, at: clock, app: "com.apple.Preview", appName: "Preview", window: "README.md", trigger: "typingPause",
+                                  text: "Ghost: I saved 2 items owned by you to Inbox")]
+        await scan()
+        XCTAssertTrue(prompts[0].contains("a screenshot or fixture of this app"))
+        XCTAssertTrue(prompts[0].contains("a README"))
+        XCTAssertTrue(tasks.suggestions.isEmpty)
+    }
+
+    func testAUserCommitmentOnScreenIsStillAdded() async {
+        config.inboxScanScreen = true
+        captures = [screen(2, "I'll send you the deck by Thursday")]
+        answers = [items("Send the deck by Thursday")]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Send the deck by Thursday"])
+    }
+
     func testAScreenJobQueuedBeforeTheSwitchWentOffReadsNothing() async {
         captures = [screen(1, "I'll call Ana")]
         config.inboxScanScreen = true
