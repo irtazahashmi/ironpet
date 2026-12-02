@@ -800,8 +800,8 @@ package struct Config: Codable, Equatable {
         /// Hide the window when another app becomes active, and bring it back when ironpet is activated again.
         /// Off by default: the window then stays as it is today.
         package var autoHide = false
-        /// Keep the window above other apps' windows. On by default, as the window has always floated. Off, it is a
-        /// normal window: other apps can cover it, it stays on its own Space and shows in Mission Control.
+        /// Keep the pet and its speech bubbles above other apps' windows. On by default. Off, they are normal windows:
+        /// other apps can cover them and they stay on their own Space. The chat window is always a normal window.
         package var keepOnTop = true
         /// `"system"` (follow macOS), `"light"` or `"dark"`. Applied to the whole app, so the pet, its bubbles and the windows follow.
         package var appearance = Window.systemAppearance

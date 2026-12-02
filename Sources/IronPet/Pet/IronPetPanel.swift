@@ -15,8 +15,6 @@ final class IronPetPanel: NSPanel {
     var onClose: (() -> Void)?
     /// Whether `window.autoHide` is on. Read each time ironpet loses focus, so a change applies without a restart.
     var autoHideEnabled: () -> Bool = { false }
-    /// Whether `window.keepOnTop` is on. Read each time the window opens and by `syncKeepOnTop()`.
-    var keepOnTopEnabled: () -> Bool = { true }
     /// ironpet's own window or region capture is running.
     var isCapturing: () -> Bool = { false }
     /// The window was hidden because another app became active, and comes back when ironpet is activated again.
@@ -36,7 +34,9 @@ final class IronPetPanel: NSPanel {
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         backgroundColor = .windowBackgroundColor
-        applyKeepOnTop(true)
+        // A normal window that other apps can cover; `window.keepOnTop` belongs to the pet and its bubbles.
+        level = .normal
+        collectionBehavior = [.managed, .participatesInCycle]
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true
@@ -76,22 +76,6 @@ final class IronPetPanel: NSPanel {
                 MainActor.assumeIsolated { self?.appBecameActive() }
             },
         ]
-    }
-
-    /// Floats above other apps and joins every Space, or behaves like any other window: other apps can cover it, it
-    /// stays on its own Space and Mission Control lists it.
-    func applyKeepOnTop(_ keepOnTop: Bool) {
-        level = keepOnTop ? .floating : .normal
-        collectionBehavior = keepOnTop ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.managed, .participatesInCycle]
-    }
-
-    /// Re-reads `window.keepOnTop`, so a change in Settings applies to an open window without a restart.
-    func syncKeepOnTop() {
-        let keepOnTop = keepOnTopEnabled()
-        guard (level == .floating) != keepOnTop else { return }
-        applyKeepOnTop(keepOnTop)
-        // A window that stops floating can end up behind the app that is active; the user just asked for it from Settings.
-        if !keepOnTop, isVisible { orderFront(nil) }
     }
 
     /// Another app became active. With auto-hide on the window hides on every section; otherwise it closes off Chat only.
@@ -253,7 +237,6 @@ final class IronPetPanel: NSPanel {
             origin.y = min(max(origin.y, screen.minY + 8), screen.maxY - size.height - 8)
             setFrame(CGRect(origin: origin, size: size), display: true)
         }
-        syncKeepOnTop()
         makeKeyAndOrderFront(nil)
         onVisibilityChange?(true)
     }

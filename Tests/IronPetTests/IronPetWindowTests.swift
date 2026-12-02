@@ -732,30 +732,62 @@ final class IronPetWindowTests: XCTestCase {
 
 @MainActor
 final class WindowKeepOnTopTests: XCTestCase {
-    func testFloatsByDefaultAndFollowsTheSettingWithoutRebuilding() {
-        let panel = IronPetPanel.chat(ChatHarness())
-        defer { panel.close() }
-        XCTAssertEqual(panel.level, .floating)
-        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
-        var keepOnTop = false
-        panel.keepOnTopEnabled = { keepOnTop }
-        panel.syncKeepOnTop()
-        XCTAssertEqual(panel.level, .normal)
-        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
-        XCTAssertTrue(panel.collectionBehavior.contains(.managed))
-        XCTAssertTrue(panel.collectionBehavior.contains(.participatesInCycle))
-        keepOnTop = true
-        panel.syncKeepOnTop()
-        XCTAssertEqual(panel.level, .floating)
-        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
+    private func makePet(keepOnTop: @escaping () -> Bool) -> PetController {
+        let pet = PetController(store: SessionStore(), signals: SignalStore())
+        pet.keepOnTopEnabled = keepOnTop
+        pet.syncKeepOnTop()
+        return pet
     }
 
-    func testOpeningTheWindowAppliesTheSetting() {
+    func testChatWindowIsNormalWhateverKeepOnTopSays() {
         let panel = IronPetPanel.chat(ChatHarness())
         defer { panel.close() }
-        panel.keepOnTopEnabled = { false }
+        XCTAssertEqual(panel.level, .normal)
+        XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
         panel.show(near: .zero)
         XCTAssertEqual(panel.level, .normal)
+    }
+
+    func testPetFloatsAcrossSpacesWhenOn() {
+        let pet = makePet { true }
+        XCTAssertEqual(pet.panel.level, .floating)
+        XCTAssertTrue(pet.panel.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(pet.panel.collectionBehavior.contains(.fullScreenAuxiliary))
+    }
+
+    func testPetIsANormalWindowWhenOff() {
+        let pet = makePet { false }
+        XCTAssertEqual(pet.panel.level, .normal)
+        XCTAssertFalse(pet.panel.collectionBehavior.contains(.canJoinAllSpaces))
+    }
+
+    func testChangingTheSettingUpdatesTheLivePetWithoutRebuilding() {
+        var keepOnTop = true
+        let pet = makePet { keepOnTop }
+        keepOnTop = false
+        pet.syncKeepOnTop()
+        XCTAssertEqual(pet.panel.level, .normal)
+        keepOnTop = true
+        pet.syncKeepOnTop()
+        XCTAssertEqual(pet.panel.level, .floating)
+        XCTAssertTrue(pet.panel.collectionBehavior.contains(.canJoinAllSpaces))
+    }
+
+    func testBubblesFollowThePet() {
+        let bubbles = BubblePanel(store: BubbleStore(), keepOnTop: false)
+        XCTAssertEqual(bubbles.panel.level, .normal)
+        bubbles.setKeepOnTop(true)
+        XCTAssertEqual(bubbles.panel.level, .floating)
+        XCTAssertTrue(bubbles.panel.collectionBehavior.contains(.canJoinAllSpaces))
+    }
+
+    func testRecordingIndicatorsKeepFloatingWhateverKeepOnTopSays() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        for file in ["Meeting/MeetingPanel.swift", "Voice/VoicePill.swift", "Voice/DictationController.swift"] {
+            let source = try String(contentsOf: root.appendingPathComponent("Sources/IronPet/\(file)"), encoding: .utf8)
+            XCTAssertTrue(source.contains("level = .floating"), "\(file) keeps its level")
+            XCTAssertFalse(source.contains("keepOnTop"), "\(file) ignores window.keepOnTop")
+        }
     }
 }
 

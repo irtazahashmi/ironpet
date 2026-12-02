@@ -307,9 +307,9 @@ private struct GeneralSettings: View {
                 Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
                 Toggle("Also show macOS notifications", isOn: Binding(get: { model.alsoSystemNotifications },
                                                                       set: { model.alsoSystemNotifications = $0 }))
-                Toggle("Hide the window when another app is in front", isOn: Binding(
+                Toggle("Auto-hide chat when not in focus", isOn: Binding(
                     get: { store.config.window.autoHide }, set: { on in store.update { $0.window.autoHide = on } }))
-                Toggle("Keep IronPet on top of other windows", isOn: Binding(
+                Toggle("Keep pet always on top", isOn: Binding(
                     get: { store.config.window.keepOnTop }, set: { on in store.update { $0.window.keepOnTop = on } }))
             }
             if let updates = model.updates { UpdatesSection(updates: updates) }
