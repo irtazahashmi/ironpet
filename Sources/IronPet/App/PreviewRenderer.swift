@@ -542,7 +542,7 @@ enum PreviewRenderer {
         let failedPet = OnboardingModel(flow: petFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
         failedPet.pet.description = "a red fox with a scarf"
         failedPet.pet.creationChanged(.failed(description: "a red fox with a scarf", reason: "The agent stopped before it saved a sheet."))
-        let answers = ["Claude Code · found on this Mac", "Gmail, Google Calendar", "On this Mac", "On · kept 30 days", nil, "Ghost"]
+        let answers = ["Claude Code · found on this Mac", "Gmail, Google Calendar", "On this Mac", "On · kept 30 days", nil, "Ghost", "On"]
         for answer in answers {
             flow.next()
             if let answer { flow.answer(answer) } else { flow.skip() }
@@ -589,6 +589,18 @@ enum PreviewRenderer {
         walkModel.confirm()
         walkModel.cancelPolling()
         let screenWalk = OnboardingModel(flow: screenFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, screen: walkModel, openSettings: { _ in })
+        // Open at login: the default, and after macOS refused the registration.
+        var loginFlow = OnboardingFlow(steps: OnboardingStep.implemented)
+        while loginFlow.current != .openAtLogin { loginFlow.next() }
+        struct RefusingLoginItem: LoginItemService {
+            var isEnabled: Bool { false }
+            func register() throws { throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "The app is not in /Applications."]) }
+            func unregister() throws {}
+        }
+        let loginOn = OnboardingModel(flow: loginFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, login: LoginStepModel(), openSettings: { _ in })
+        let loginRefused = OnboardingModel(flow: loginFlow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut,
+                                           login: LoginStepModel(service: RefusingLoginItem()), openSettings: { _ in })
+        _ = loginRefused.login.confirm()
         // About you: three answers in and the multiple-choice question up, then the summary after all five.
         var aboutFlow = OnboardingFlow(steps: OnboardingStep.allCases)
         for _ in 0..<5 { aboutFlow.next() }
@@ -614,6 +626,8 @@ enum PreviewRenderer {
             render(OnboardingView(model: drawingPet), to: dir, "onboarding-pet-drawing-\(suffix)", scheme: scheme)
             render(OnboardingView(model: failedPet), to: dir, "onboarding-pet-failed-\(suffix)", scheme: scheme)
             render(OnboardingView(model: pickPet), to: dir, "onboarding-pet-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: loginOn), to: dir, "onboarding-login-\(suffix)", scheme: scheme)
+            render(OnboardingView(model: loginRefused), to: dir, "onboarding-login-refused-\(suffix)", scheme: scheme)
             render(OnboardingView(model: ready), to: dir, "onboarding-ready-\(suffix)", scheme: scheme)
         }
         renderOnboardingVoice(to: dir, store: store)

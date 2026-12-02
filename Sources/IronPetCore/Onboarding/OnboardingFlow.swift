@@ -1,12 +1,12 @@
 import Foundation
 
-/// The eight slots of the onboarding window, in order. The slots are fixed so the indicator always reads "n of 8";
+/// The nine slots of the onboarding window, in order. The slots are fixed so the indicator always reads "n of 9";
 /// `OnboardingStep.implemented` lists the ones that have content yet, and the window only walks those.
 package enum OnboardingStep: String, CaseIterable, Codable {
-    case welcome, agent, apps, voice, screen, aboutYou, pet, ready
+    case welcome, agent, apps, voice, screen, aboutYou, pet, openAtLogin, ready
 
     /// Slots that have a screen. A later step adds its case here and its view to `OnboardingWindow`; nothing else changes.
-    package static let implemented: [OnboardingStep] = [.welcome, .agent, .apps, .voice, .screen, .aboutYou, .pet, .ready]
+    package static let implemented: [OnboardingStep] = [.welcome, .agent, .apps, .voice, .screen, .aboutYou, .pet, .openAtLogin, .ready]
 
     package static var total: Int { allCases.count }
 
@@ -19,14 +19,15 @@ package enum OnboardingStep: String, CaseIterable, Codable {
         case .screen: "Screen"
         case .aboutYou: "About you"
         case .pet: "Pet"
+        case .openAtLogin: "Open at login"
         case .ready: "Ready"
         }
     }
 
-    /// Position among all eight slots, starting at 1.
+    /// Position among all nine slots, starting at 1.
     package var number: Int { (Self.allCases.firstIndex(of: self) ?? 0) + 1 }
 
-    /// "Voice · 4 of 8".
+    /// "Voice · 4 of 9".
     package var indicator: String { "\(title) · \(number) of \(Self.total)" }
 
     /// Welcome, Agent and Ready cannot be skipped: the first two need an answer and the last ends the flow.
@@ -42,6 +43,7 @@ package enum OnboardingStep: String, CaseIterable, Codable {
         case .screen: "screen"
         case .aboutYou: "memory"
         case .pet: "general"
+        case .openAtLogin: "general"
         }
     }
 }
