@@ -184,10 +184,12 @@ package struct Config: Codable, Equatable {
     /// Spoken messages: a shortcut records one utterance through ironpet's microphone and sends it to the primary chat.
     /// The key keeps its old name, `voiceMode`, so existing config files still load.
     package struct VoiceMode: Codable, Equatable {
-        package init(silenceSeconds: Int = Int(VoiceTurnDetector.defaultSilence), endPauseSeconds: Double = VoiceMode.defaultEndPauseSeconds, speakJobUpdates: Bool = true) {
+        package init(silenceSeconds: Int = Int(VoiceTurnDetector.defaultSilence), endPauseSeconds: Double = VoiceMode.defaultEndPauseSeconds, speakJobUpdates: Bool = true,
+                         wakeWord: Bool = false) {
             self.silenceSeconds = silenceSeconds
             self.endPauseSeconds = endPauseSeconds
             self.speakJobUpdates = speakJobUpdates
+            self.wakeWord = wakeWord
         }
 
         /// Listening stops after this long with nothing said.
@@ -196,6 +198,10 @@ package struct Config: Codable, Equatable {
         package var endPauseSeconds = VoiceMode.defaultEndPauseSeconds
         /// Speak up when a job started during a spoken turn finishes, fails or needs an OK.
         package var speakJobUpdates = true
+        /// Saying "Hey <pet name>" starts a spoken conversation. Off by default because it keeps the microphone open. The Mac
+        /// listens for the phrase on its own, with the on-device speech model, and `silenceSeconds` with nothing said ends the
+        /// conversation it started.
+        package var wakeWord = false
 
         package static let silenceRange = 5...120
         package static let defaultEndPauseSeconds = VoiceTurnDetector.defaultEndPause

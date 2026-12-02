@@ -7,13 +7,15 @@ enum VoiceStartFailure: Error, Equatable, CustomLocalizedStringResourceConvertib
     case notPaired
     case macUnreachable
     case microphoneDenied
+    case microphoneBusy
     case microphoneUnavailable(String)
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notPaired: "IronPet is not paired with a Mac. Open the app and scan the code your Mac shows."
         case .macUnreachable: "IronPet could not reach your Mac. Check that it is awake and on the same network."
-        case .microphoneDenied: "IronPet has no access to the microphone. Allow it in Settings."
+        case .microphoneDenied: "IronPet has no access to the microphone. Allow it in Settings > IronPet > Microphone."
+        case .microphoneBusy: "The microphone is busy because of a phone call. Try again when the call ends."
         case .microphoneUnavailable(let reason): "The microphone is not available: \(reason)"
         }
     }
@@ -66,15 +68,18 @@ final class VoiceLaunch {
         }
         let model = model(for: IronPetClient(endpoint: device.endpoint, token: device.token))
         Self.logger.info("starting voice mode")
+        // iOS activates the recording session of an AudioRecordingIntent from the background only while a Live Activity shows it,
+        // so the activity starts before the session does.
+        let shown = activity.start()
+        if !shown { Self.logger.error("Live Activities are unavailable, so iOS may refuse the microphone from the background") }
         guard await model.startVoiceMode() else {
+            activity.end()
             let failure = model.startFailure ?? .macUnreachable
             Self.logger.error("voice mode did not start: \(String(describing: failure), privacy: .public)")
             return failure
         }
         model.onVoiceModeChange = { [weak self] on in if !on { self?.activity.end() } }
-        if activity.start() {
-            Self.logger.info("voice mode listens, Live Activity shown")
-        }
+        Self.logger.info("voice mode listens")
         return nil
     }
 

@@ -44,6 +44,17 @@ package final class SpokenMessageRecorder: ObservableObject {
     /// Something went wrong that the user should see in a bubble.
     package var onFailure: (String) -> Void = { _ in }
     package var quietCheckInterval: TimeInterval = 2
+    /// When set, a conversation ends after this long listening with nothing said, and `onIdle` runs. The wake phrase sets it from
+    /// `voiceMode.silenceSeconds`, because nobody is there to press Esc. The shortcut leaves it nil: that conversation goes on until
+    /// the user ends it. It does not count while a message is being answered, since the reply can take minutes.
+    package var idleLimit: TimeInterval?
+    /// Waits out `idleLimit`. Tests replace it, as with `silenceSleep`.
+    package var idleSleep: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    /// The conversation ended because `idleLimit` passed. `onEnded` follows.
+    package var onIdle: () -> Void = {}
+    /// `start` gave up before listening began: the microphone was refused or would not open, or a call is on. `onFailure` has
+    /// said why. `onEnded` does not run, because `onStarted` did not.
+    package var onStartFailed: () -> Void = {}
 
     package private(set) var mic: ConversationListening?
     private var work: Task<Void, Never>?
@@ -56,6 +67,7 @@ package final class SpokenMessageRecorder: ObservableObject {
     /// A second press cut the utterance in progress: the message is sent as soon as it arrives.
     private var sendOnUtterance = false
     private var quietWatch: Task<Void, Never>?
+    private var idleWatch: Task<Void, Never>?
     /// Bumped by every end, so a transcription that was overtaken drops its result.
     private var generation = 0
     private var starting = false
@@ -103,24 +115,59 @@ package final class SpokenMessageRecorder: ObservableObject {
 
     package func start() {
         guard !isActive else { return }
-        if let reason = quietReason() { return onFailure("Voice doesn't listen during \(reason).") }
+        if let reason = quietReason() {
+            onFailure("Voice doesn't listen during \(reason).")
+            return startFailed()
+        }
         starting = true
         endRequested = false
         Task { [weak self] in
             guard let self else { return }
             defer { starting = false }
             guard await microphoneAllowed() else {
-                return onFailure("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone, then try again.")
+                onFailure("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone, then try again.")
+                return startFailed()
             }
-            guard !endRequested else { return }
-            guard let opened = openMic() else { return }
-            guard !endRequested else { return opened.stop() }
+            guard !endRequested else { return startFailed() }
+            guard let opened = openMic() else { return startFailed() }
+            guard !endRequested else {
+                opened.stop()
+                return startFailed()
+            }
             mic = opened
             heard = nil
             beginListening()
             watchQuiet()
             onStarted()
         }
+    }
+
+    /// Starts a conversation whose first message is already known: what the user said after the wake phrase. The message goes to
+    /// `onMessage` at once, and the microphone opens when the reply is done, as after any message.
+    package func start(withMessage text: String) {
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return start() }
+        guard !isActive else { return }
+        if let reason = quietReason() {
+            onFailure("Voice doesn't listen during \(reason).")
+            return startFailed()
+        }
+        endRequested = false
+        heard = message
+        state = .waiting
+        turnPending = true
+        watchQuiet()
+        onStarted()
+        onMessage(message)
+        if state == .waiting, turnPending, !isSpeaking() { resume() }
+    }
+
+    /// `onStartFailed`, and the idle limit of the attempt is dropped so a later conversation from the shortcut does not inherit it.
+    private func startFailed() {
+        // Cleared before `onStartFailed`, so the listener that reacts to it does not see a conversation still starting.
+        starting = false
+        idleLimit = nil
+        onStartFailed()
     }
 
     /// Opens the microphone, or reports why it could not.
@@ -142,6 +189,7 @@ package final class SpokenMessageRecorder: ObservableObject {
         dropClips()
         sendOnUtterance = false
         state = .listening
+        armIdle()
     }
 
     /// The reply to the last message is done, written and read. Listens again, or ends the conversation when the turn failed.
@@ -158,6 +206,8 @@ package final class SpokenMessageRecorder: ObservableObject {
             else if let reason = quietReason() {
                 onFailure("Stopped listening: \(reason) started.")
                 finish()
+            } else if !userSpeaking, utterances.isEmpty {
+                armIdle()
             }
         case .idle, .transcribing:
             break
@@ -171,6 +221,8 @@ package final class SpokenMessageRecorder: ObservableObject {
         let speaking = isSpeaking()
         if speaking, userSpeaking { return stopSpeech() }
         mic?.playback = speaking
+        // The idle limit counts quiet time, not the time the pet spends reading.
+        if speaking { idleWatch?.cancel() } else { armIdle() }
     }
 
     private func resume() {
@@ -208,6 +260,8 @@ package final class SpokenMessageRecorder: ObservableObject {
 
     private func finish() {
         endPause?.cancel()
+        idleWatch?.cancel()
+        idleLimit = nil
         quietWatch?.cancel()
         mic?.stop()
         mic = nil
@@ -228,6 +282,7 @@ package final class SpokenMessageRecorder: ObservableObject {
             mic?.playback = false
             userSpeaking = true
             endPause?.cancel()
+            idleWatch?.cancel()
             _ = currentClip()
         case .piece(let wav):
             currentClip().add(wav)
@@ -246,7 +301,7 @@ package final class SpokenMessageRecorder: ObservableObject {
             }
             let sendNow = sendOnUtterance
             sendOnUtterance = false
-            if !utterances.isEmpty { if sendNow { send() } else { armEndPause() } }
+            if !utterances.isEmpty { if sendNow { send() } else { armEndPause() } } else { armIdle() }
         case .failed(let message):
             onFailure(message)
             cancel()
@@ -273,6 +328,7 @@ package final class SpokenMessageRecorder: ObservableObject {
 
     private func send() {
         endPause?.cancel()
+        idleWatch?.cancel()
         let clips = utterances
         utterances = []
         openClip = nil
@@ -312,6 +368,20 @@ package final class SpokenMessageRecorder: ObservableObject {
             onMessage(text)
             // The turn may run for a while. Listening goes on, also while the pet reads, so the next sentence is queued.
             if state == .waiting, turnPending { resume() }
+        }
+    }
+
+    /// Ends the conversation when `idleLimit` passes with nothing said. Not while a message is being answered, and not once the
+    /// user has started a message: the end pause takes over then.
+    private func armIdle() {
+        idleWatch?.cancel()
+        guard let limit = idleLimit, !turnPending, !userSpeaking, !isSpeaking(), utterances.isEmpty else { return }
+        let sleep = idleSleep
+        idleWatch = Task { [weak self] in
+            try? await sleep(limit)
+            guard let self, !Task.isCancelled, state == .listening, !userSpeaking, utterances.isEmpty, !turnPending else { return }
+            onIdle()
+            cancel()
         }
     }
 

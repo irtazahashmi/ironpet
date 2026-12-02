@@ -1,4 +1,5 @@
 import AppIntents
+import AVFoundation
 import IronPetKit
 import XCTest
 @testable import IronPetRemote
@@ -30,8 +31,10 @@ private final class FakeChannel: VoiceChannel, @unchecked Sendable {
 private final class FakeMic: MicSource, @unchecked Sendable {
     var onFailure: (@Sendable (String) -> Void)?
     let error: Error?
+    var onStart: () -> Void = {}
     init(error: Error? = nil) { self.error = error }
     func start() async throws -> AsyncStream<Data> {
+        onStart()
         if let error { throw error }
         return AsyncStream<Data>.makeStream().stream
     }
@@ -51,7 +54,8 @@ private final class Idle: IdleTimerControl { var isIdleTimerDisabled = false }
 private final class FakeActivity: VoiceActivityControlling {
     var starts = 0
     var ends = 0
-    func start() -> Bool { starts += 1; return true }
+    var onStart: () -> Void = {}
+    func start() -> Bool { starts += 1; onStart(); return true }
     func end() { ends += 1 }
 }
 
@@ -128,11 +132,53 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertEqual(activity.ends, 1)
     }
 
-    // S3
-    func testAFailedRequestShowsNoLiveActivity() async {
+    // S1, S2
+    func testTheLiveActivityStartsBeforeTheMicrophoneSession() async {
+        var order: [String] = []
+        activity.onStart = { order.append("activity") }
+        let mic = FakeMic()
+        mic.onStart = { order.append("mic") }
+        useModel(sockets: [FakeChannel()], mic: mic)
+        _ = await VoiceLaunch.shared.start()
+        XCTAssertEqual(order, ["activity", "mic"], "iOS refuses a background recording session before the Live Activity shows")
+    }
+
+    func testAFailedRequestEndsTheLiveActivity() async {
         useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.denied))
         _ = await VoiceLaunch.shared.start()
-        XCTAssertEqual(activity.starts, 0)
+        XCTAssertEqual(activity.starts, 1)
+        XCTAssertEqual(activity.ends, 1)
+    }
+
+    // S3
+    func testACallSaysTheMicrophoneIsBusyOnce() async {
+        useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.busy))
+        let failure = await VoiceLaunch.shared.start()
+        XCTAssertEqual(failure, .microphoneBusy)
+        let text = String(localized: VoiceStartFailure.microphoneBusy.localizedStringResource)
+        XCTAssertTrue(text.contains("phone call"))
+        XCTAssertEqual(text.components(separatedBy: "microphone is busy").count, 2)
+    }
+
+    // S3
+    func testAnActivationErrorFromACallMapsToBusy() {
+        let call = NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.insufficientPriority.rawValue)
+        guard case .busy = EngineMicSource.micError(forActivation: call) else { return XCTFail("a call is not reported as busy") }
+        let other = NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.cannotStartRecording.rawValue)
+        guard case .unavailable(let reason) = EngineMicSource.micError(forActivation: other) else { return XCTFail("expected unavailable") }
+        XCTAssertTrue(reason.contains("code \(other.code)"))
+    }
+
+    // S4
+    func testTheDeniedNoticeSaysWhereToAllowIt() {
+        XCTAssertTrue(String(localized: VoiceStartFailure.microphoneDenied.localizedStringResource).contains("Settings > IronPet > Microphone"))
+    }
+
+    func testTheUnavailableNoticeStatesThePrefixOnce() async {
+        useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.unavailable("Session activation failed")))
+        let failure = await VoiceLaunch.shared.start()
+        let text = String(localized: (failure ?? .notPaired).localizedStringResource)
+        XCTAssertEqual(text, "The microphone is not available: Session activation failed")
     }
 
     // S4
@@ -166,7 +212,7 @@ final class StartVoiceModeIntentTests: XCTestCase {
 
     // S4
     func testEachReasonHasItsOwnMessage() {
-        let reasons: [VoiceStartFailure] = [.notPaired, .macUnreachable, .microphoneDenied, .microphoneUnavailable("x")]
+        let reasons: [VoiceStartFailure] = [.notPaired, .macUnreachable, .microphoneDenied, .microphoneBusy, .microphoneUnavailable("x")]
         let texts = Set(reasons.map { String(localized: $0.localizedStringResource) })
         XCTAssertEqual(texts.count, reasons.count)
     }

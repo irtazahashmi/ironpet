@@ -26,6 +26,11 @@ final class SpokenMessageController {
     /// Whether the chat is writing a reply that is read aloud, so a job that starts now gets its updates said.
     var spokenTurnRunning: () -> Bool = { false }
     var onStateChange: () -> Void = {}
+    /// A conversation began or ended, however it started. The wake-phrase listener hands its microphone over and takes it back.
+    var conversationStarted: () -> Void = {}
+    var conversationEnded: () -> Void = {}
+    /// The conversation could not begin (no microphone permission, a call). `conversationEnded` does not run then.
+    var conversationFailedToStart: () -> Void = {}
 
     private lazy var pill = VoicePillPanel(recorder: recorder, petName: { ConfigStore.shared.config.pet.name },
                                            onEnd: { [weak self] in self?.recorder.cancel() })
@@ -54,6 +59,7 @@ final class SpokenMessageController {
         recorder.makeMic = { ConversationMic() }
         recorder.onStarted = { [weak self] in self?.started() }
         recorder.onEnded = { [weak self] in self?.ended() }
+        recorder.onStartFailed = { [weak self] in self?.conversationFailedToStart() }
         recorder.onMessage = { [weak self] text in self?.send(text) }
         recorder.$state
             .removeDuplicates()
@@ -86,6 +92,7 @@ final class SpokenMessageController {
             MainActor.assumeIsolated { self?.recorder.cancel() }
         }
         pill.present(near: petFrame())
+        conversationStarted()
     }
 
     /// The chat finished the turn of a spoken message, or failed or was stopped.
@@ -97,6 +104,7 @@ final class SpokenMessageController {
     private func ended() {
         escape = nil
         pill.dismiss()
+        conversationEnded()
     }
 
     // MARK: Job updates

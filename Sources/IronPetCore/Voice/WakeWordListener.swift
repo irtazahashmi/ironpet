@@ -1,0 +1,257 @@
+import Foundation
+import IronPetKit
+
+/// Waits for "Hey <pet name>" with the microphone open and starts a spoken conversation when it hears it.
+///
+/// Everything happens on this Mac. The microphone's own voice-activity cutter finds utterances, and only those go to `transcribe`,
+/// which the app points at the on-device speech model, so a quiet room costs nothing. The audio stays in memory: nothing is
+/// written to a file, and no server sees it. Nothing leaves the Mac before the phrase is heard, and what follows the phrase goes
+/// wherever a spoken message goes anyway.
+///
+/// While a call or a meeting recording is on, or the screen is locked, the microphone is closed and nothing can wake the pet.
+/// Listening resumes by itself.
+@MainActor
+package final class WakeWordListener: ObservableObject {
+    package enum Status: Equatable {
+        /// Switched off; the microphone is closed.
+        case off
+        /// Opening the microphone.
+        case starting
+        /// The microphone is open and waiting for the phrase.
+        case waiting
+        /// Closed for now because of `reason` ("a call", "a locked screen"); resumes on its own.
+        case paused(String)
+        /// A spoken conversation started by the phrase is running, so the microphone belongs to it.
+        case inConversation
+        /// Cannot listen until the user changes something, such as the microphone permission or the speech model.
+        case unavailable(String)
+    }
+
+    @Published package private(set) var status: Status = .off
+
+    /// The pet's name now, read for every utterance so a rename applies without a restart.
+    package var petName: () -> String = { "" }
+    package var microphoneAllowed: () async -> Bool = { false }
+    /// Why the pet must not listen ("a call", "a locked screen"), or nil.
+    package var quietReason: () -> String? = { nil }
+    package var makeMic: () -> ConversationListening = { UnsupportedConversationMic() }
+    /// Why detection cannot work yet (the on-device speech model is not downloaded), or nil. Checked before the microphone opens,
+    /// so the system's microphone indicator never lights for a feature that cannot hear.
+    package var unavailableReason: () -> String? = { nil }
+    /// Whether a spoken conversation is running that the phrase did not start, such as one from the shortcut. It owns the microphone.
+    package var conversationActive: () -> Bool = { false }
+    /// Turns an utterance into text without a server. Throws when the on-device model is not ready.
+    package var transcribe: (Data) async throws -> String = { _ in throw OnDeviceSpeechError.notSetUp }
+    /// The phrase was heard. `rest` is what came after it in the same breath, or "". The microphone is already closed.
+    package var onWake: (_ rest: String) -> Void = { _ in }
+    package var quietCheckInterval: TimeInterval = 2
+
+    /// Utterances shorter than this are a cough or a click, and longer ones are a conversation in the room, not a command.
+    package var speechLimits: ClosedRange<TimeInterval> = 0.4...15
+
+    private var mic: ConversationListening?
+    private var enabled = false
+    private var starting = false
+    private var pieces: [Data] = []
+    private var queue: [Data] = []
+    private var recognizing: Task<Void, Never>?
+    private var quietWatch: Task<Void, Never>?
+    /// Bumped whenever listening closes, so a transcription that was overtaken drops its result.
+    private var generation = 0
+
+    package init() {}
+
+    /// Turns listening on or off, to follow `Config.voiceMode.wakeWord`. Safe to call again with the same value.
+    package func setEnabled(_ on: Bool) {
+        guard on != enabled else { return }
+        enabled = on
+        if on { open() } else { close(to: .off) }
+    }
+
+    /// A spoken conversation started, by the phrase or by the shortcut. It uses its own microphone, so this one closes.
+    package func conversationStarted() {
+        guard enabled else { return }
+        quietWatch?.cancel()
+        quietWatch = nil
+        closeMic()
+        status = .inConversation
+    }
+
+    /// The conversation ended, or never got going. Listens for the phrase again.
+    package func conversationEnded() {
+        guard enabled, status == .inConversation else { return }
+        open()
+    }
+
+    /// Opens the microphone again after a failure the user may have fixed, such as allowing the microphone.
+    package func retry() {
+        guard enabled else { return }
+        if case .unavailable = status { open() }
+    }
+
+    // MARK: Microphone
+
+    private func open() {
+        guard enabled, !starting else { return }
+        if conversationActive() { return conversationStarted() }
+        if let reason = unavailableReason() { return fail(reason) }
+        if let reason = quietReason() { return pause(reason) }
+        starting = true
+        status = .starting
+        let current = generation
+        Task { [weak self] in
+            guard let self else { return }
+            let allowed = await microphoneAllowed()
+            starting = false
+            guard enabled, current == generation, status == .starting else { return }
+            guard allowed else {
+                return fail("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone.")
+            }
+            let opened = makeMic()
+            opened.onEvent = { [weak self] event in self?.micEvent(event) }
+            do {
+                try opened.start()
+            } catch {
+                return fail("Could not open the microphone: \(error.localizedDescription)")
+            }
+            mic = opened
+            status = .waiting
+            watchQuiet()
+        }
+    }
+
+    private func pause(_ reason: String) {
+        closeMic()
+        status = .paused(reason)
+        watchQuiet()
+    }
+
+    private func fail(_ message: String) {
+        closeMic()
+        status = .unavailable(message)
+    }
+
+    private func close(to new: Status) {
+        closeMic()
+        quietWatch?.cancel()
+        quietWatch = nil
+        status = new
+    }
+
+    private func closeMic() {
+        generation += 1
+        mic?.stop()
+        mic = nil
+        pieces = []
+        queue = []
+        recognizing?.cancel()
+        recognizing = nil
+        starting = false
+    }
+
+    /// Checks for a call or a locked screen, closing the microphone when one starts and opening it when it is over.
+    private func watchQuiet() {
+        quietWatch?.cancel()
+        let interval = quietCheckInterval
+        quietWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(interval))
+                guard let self, !Task.isCancelled, enabled else { return }
+                switch (status, quietReason()) {
+                case (.waiting, let reason?): pause(reason)
+                case (.paused, nil): open()
+                case (.paused(let old), let reason?) where reason != old: status = .paused(reason)
+                default: break
+                }
+            }
+        }
+    }
+
+    // MARK: Hearing
+
+    private func micEvent(_ event: ConversationMicEvent) {
+        guard status == .waiting else { return }
+        switch event {
+        case .speechStarted:
+            pieces = []
+        case .piece(let wav):
+            pieces.append(wav)
+        case .utterance(let wav):
+            let all = pieces + [wav]
+            pieces = []
+            recognize(Self.joined(all))
+        case .discarded:
+            pieces = []
+        case .failed(let message):
+            fail(message)
+        }
+    }
+
+    private func recognize(_ wav: Data) {
+        guard let seconds = WAV.duration(of: wav), speechLimits.contains(seconds) else { return }
+        // Two waiting at most: the newest ones matter, and a busy model must not pile up audio in memory.
+        queue.append(wav)
+        if queue.count > 2 { queue.removeFirst() }
+        guard recognizing == nil else { return }
+        let current = generation
+        recognizing = Task { [weak self] in
+            while let self, current == generation, !queue.isEmpty {
+                let next = queue.removeFirst()
+                do {
+                    let text = try await transcribe(next)
+                    guard current == generation, status == .waiting else { return }
+                    if heard(text) { return }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard current == generation else { return }
+                    return fail(Self.message(for: error))
+                }
+            }
+            guard let self, current == generation else { return }
+            recognizing = nil
+        }
+    }
+
+    /// Wakes the pet when `text` opens with the phrase. Returns whether it did.
+    private func heard(_ text: String) -> Bool {
+        guard let match = WakePhrase.match(text, petName: petName()) else { return false }
+        // A call may have started since the last check. Nothing wakes then, and the next check closes the microphone.
+        guard quietReason() == nil else { return false }
+        quietWatch?.cancel()
+        quietWatch = nil
+        closeMic()
+        status = .inConversation
+        onWake(match.rest)
+        return true
+    }
+
+    private static func message(for error: Error) -> String {
+        if let known = error as? OnDeviceSpeechError { return known.errorDescription ?? "On-device speech is not ready." }
+        return "Listening for the wake phrase failed: \(error.localizedDescription)"
+    }
+
+    /// One WAV from the pieces of a long utterance and the rest that ended it.
+    nonisolated static func joined(_ parts: [Data]) -> Data {
+        guard parts.count > 1 else { return parts.first ?? WAV.encode([]) }
+        return WAV.encode(parts.flatMap { WAV.samples(of: $0) })
+    }
+}
+
+extension WakeWordListener.Status {
+    /// One line for Settings, or nil when there is nothing to say.
+    package func summary(petName: String) -> String? {
+        switch self {
+        case .off, .starting: return nil
+        case .waiting: return "Listening for \"Hey \(petName)\"."
+        case .paused(let reason): return "Paused during \(reason). It listens again when that is over."
+        case .inConversation: return "In a conversation. It listens for \"Hey \(petName)\" again when that ends."
+        case .unavailable(let message): return message
+        }
+    }
+
+    package var isUnavailable: Bool {
+        if case .unavailable = self { return true }
+        return false
+    }
+}
