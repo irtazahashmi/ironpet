@@ -42,7 +42,8 @@ package enum SpeechText {
     /// grow. With `final`, nothing is left over. Each sentence is cleaned as `chunks(of:)` cleans prose.
     package static func completeSentences(_ buffer: String, final: Bool) -> (sentences: [String], rest: String) {
         var lines = buffer.components(separatedBy: "\n")
-        let tail = lines.removeLast()
+        // Markup is removed before the tail is split, so a marker opened in one sentence and closed in the next goes from both.
+        let tail = stripMarkup(lines.removeLast())
         var done = lines.flatMap { prose(of: $0) }
         let parts = sentences(in: tail)
         // The last sentence of the tail may still be growing, unless the text ends with its punctuation.
@@ -63,18 +64,49 @@ package enum SpeechText {
     /// Headings, paragraphs, quotes and list items, with inline markup removed. Code, tables and rules are skipped:
     /// read aloud they are noise.
     package static func spokenBlocks(of markdown: String) -> [String] {
-        ChatMarkdown.parse(markdown).flatMap { block -> [String] in
+        func spoken(_ text: String) -> String { clean(stripMarkup(text)) }
+        return ChatMarkdown.parse(markdown).flatMap { block -> [String] in
             switch block {
-            case .paragraph, .quote:
-                return ChatMarkdown.segments(of: block).map { clean($0) }
-            case .heading, .list:
+            case .paragraph(let text), .quote(let text):
+                return [spoken(text)]
+            case .heading(_, let text):
                 // A heading or item without closing punctuation still gets a pause before the next one.
-                return ChatMarkdown.segments(of: block).map { ending(clean($0)) }
+                return [ending(spoken(text))]
+            case .list(_, let items):
+                return items.map { ending(spoken($0.task?.text ?? $0.text)) }
             case .code, .table, .rule:
                 return []
             }
         }.filter { !$0.isEmpty }
     }
+
+    /// Inline markdown and HTML removed, the text inside kept: `**bold**`, `__bold__`, `*italic*`, `_italic_`, `~~strike~~`,
+    /// `` `code` ``, `[text](url)` (the text stays), images (dropped) and HTML tags. A marker with no partner, such as one whose
+    /// closing half has not streamed in yet, is removed too. An asterisk or underscore inside a word or standing alone
+    /// ("5 * 3", "snake_case") is prose and stays.
+    package static func stripMarkup(_ text: String) -> String {
+        var result = text
+        for (pattern, template) in markupPatterns {
+            result = pattern.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: template)
+        }
+        return result
+    }
+
+    private static let markupPatterns: [(NSRegularExpression, String)] = [
+        (#"!\[[^\]]*\]\([^)]*\)"#, ""),
+        (#"\[([^\]]*)\]\([^)]*\)"#, "$1"),
+        (#"`([^`]*)`"#, "$1"),
+        (#"</?[A-Za-z][A-Za-z0-9-]*(?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))*\s*/?>"#, ""),
+        (#"(?<![\w*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\w*])"#, "$1"),
+        (#"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"#, "$1"),
+        (#"~~(?=\S)(.+?)(?<=\S)~~"#, "$1"),
+        (#"(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])"#, "$1"),
+        (#"(?<!\w)_(?=[^\s_])([^_]+?)(?<=[^\s_])_(?!\w)"#, "$1"),
+        // Unpaired markers: an opening one before a word, a closing one after a word.
+        (#"(?<![\w*])(\*\*|\*|__|_|~~)(?=[^\s*_~])"#, ""),
+        (#"(?<=[^\s*_~])(\*\*|\*|__|~~)(?![\w*])"#, ""),
+        (#"`"#, ""),
+    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
 
     private static let bareURL = try! NSRegularExpression(pattern: #"https?://\S+"#)
 

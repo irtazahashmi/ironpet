@@ -55,7 +55,7 @@ package enum ReplySpeech {
             var all = SpeechText.completeSentences(text, final: final).sentences
             // A full stop at the very end of the text may be the start of "e.g.", "3.5" or a link's address, so it counts only once
             // whatever follows it has arrived. The end of the message, or of the line, settles it.
-            if !final, let last = text.last, !last.isWhitespace, ".!?".contains(last) { all = Array(all.dropLast()) }
+            if !final, let last = SpeechText.stripMarkup(text).last, !last.isWhitespace, ".!?".contains(last) { all = Array(all.dropLast()) }
             let fresh = Array(all.dropFirst(returned))
             returned = final ? 0 : all.count
             return fresh

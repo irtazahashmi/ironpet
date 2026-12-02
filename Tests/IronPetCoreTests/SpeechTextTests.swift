@@ -108,5 +108,48 @@ final class SpeechTextTests: XCTestCase {
     func testFencedCodeInAStreamIsSkipped() {
         XCTAssertEqual(stream(["Run it.\n``", "`sh\nls -la\n```\nDone."]), ["Run it.", "Done."])
     }
-}
 
+    // MARK: Markdown never reaches the speaker
+
+    func testBoldClosedInTheNextSentenceHasNoAsterisks() {
+        XCTAssertEqual(stream(["This is **very important.** Next sentence."]), ["This is very important.", "Next sentence."])
+        XCTAssertEqual(SpeechText.chunks(of: "This is **very important.** Next sentence."), ["This is very important.", "Next sentence."])
+    }
+
+    func testMarkersSplitAcrossChunksHaveNoAsterisks() {
+        let text = "This is **very important.** Next sentence."
+        for cut in 1..<text.count {
+            let index = text.index(text.startIndex, offsetBy: cut)
+            let spoken = stream([String(text[..<index]), String(text[index...])])
+            XCTAssertEqual(spoken, ["This is very important.", "Next sentence."], "cut at \(cut)")
+        }
+        XCTAssertEqual(stream(text.map(String.init)), ["This is very important.", "Next sentence."])
+    }
+
+    func testCodeAndLinksAreSpokenAsPlainTextOnBothPaths() {
+        let text = "Use `fabrik ls` and see [the docs](https://x.y)"
+        XCTAssertEqual(stream([text]), ["Use fabrik ls and see the docs"])
+        XCTAssertEqual(stream(text.map(String.init)), ["Use fabrik ls and see the docs"])
+        XCTAssertEqual(SpeechText.chunks(of: text), ["Use fabrik ls and see the docs"])
+    }
+
+    func testOtherInlineMarkupIsRemoved() {
+        let text = "__Bold__ and *italic* and _italic_ and ~~gone~~ and ![logo](a.png) <b>tag</b>."
+        XCTAssertEqual(SpeechText.chunks(of: text), ["Bold and italic and italic and gone and tag."])
+        XCTAssertEqual(SpeechText.spokenBlocks(of: "## Title\n\n> quoted *text*\n\n* one\n1. two"), ["Title.", "quoted text", "one.", "two."])
+    }
+
+    func testPlainCharactersThatAreNotMarkupStay() {
+        let plain = ["5 * 3 = 15", "C#", "Rename snake_case_names", "A lone * in prose", "Both 3*4*5 and a_b_c", "Is a < b > c?", "If a<b and c>d then stop"]
+        for text in plain {
+            XCTAssertEqual(stream([text]), [text], "streamed")
+            XCTAssertEqual(SpeechText.chunks(of: text), [text], "whole")
+        }
+    }
+
+    func testAnUnclosedMarkerIsDroppedWhenTheReplyEnds() {
+        XCTAssertEqual(stream(["This is **never closed"]), ["This is never closed"])
+        XCTAssertEqual(stream(["Also *this and `that"]), ["Also this and that"])
+        XCTAssertEqual(SpeechText.chunks(of: "This is **never closed."), ["This is never closed."])
+    }
+}
