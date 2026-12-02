@@ -101,7 +101,9 @@ final class BackgroundWorkTests: XCTestCase {
         var stopped: [String] = []
         session.asyncTaskStopper = { stopped.append($0) }
         session.handleBackground(.asyncTask(spawn("m1", type: "monitor", description: "Watch the build", output: file.path, canStop: true)))
-        await settle()
+        // The tail is read off the main actor, so yielding a fixed number of times can finish before the read does.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while session.background.item("m1")?.now == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         let row = session.background.item("m1")
         XCTAssertEqual(row?.kind, .monitor)
         XCTAssertEqual(row?.title, "Watch the build")

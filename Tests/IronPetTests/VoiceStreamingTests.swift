@@ -93,8 +93,11 @@ final class VoiceStreamingTests: XCTestCase {
         return voice
     }
 
-    private func waitFor(_ condition: @escaping () -> Bool, seconds: Double = 5) async throws {
-        for _ in 0..<Int(seconds * 50) where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+    /// Waits up to `seconds` of wall-clock time. The clip plays in real time, and a loop that counts 20 ms sleeps can take
+    /// several times longer than `seconds` on a loaded CI runner, so the limit is a deadline.
+    private func waitFor(_ condition: @escaping () -> Bool, seconds: Double = 40) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(condition())
     }
 
@@ -118,19 +121,21 @@ final class VoiceStreamingTests: XCTestCase {
     }
 
     // S5
+    /// The first piece and the last stretch are refused; the third request is the whole recording. The rule lives in
+    /// `StreamedClip`, so the test feeds it two pieces directly. Going through a clip that plays in real time made the
+    /// number of pieces, and so of requests, depend on how fast the machine ran the playback.
     func testAServerThatRejectsPiecesGetsTheWholeRecording() async throws {
-        // The first piece and the last stretch are refused; the third request is the whole recording.
-        SlowTranscriptionStub.reset(delay: 0.05, failFirst: 2)
-        let voice = controller()
-        var text: String?
-        voice.onTranscript = { text = $0 }
-        voice.start(.file(clip))
-        try await waitFor { voice.phase == .recording }
-        try await waitFor({ SlowTranscriptionStub.arrivalTimes.count >= 1 }, seconds: 40)
-        try await Task.sleep(for: .seconds(1.5))
-        voice.stop()
-        try await waitFor({ text != nil }, seconds: 10)
-        let sizes = SlowTranscriptionStub.bodySizes
+        struct Rejected: Error {}
+        var sizes: [Int] = []
+        let clip = StreamedClip { wav in
+            sizes.append(wav.count)
+            if sizes.count <= 2 { throw Rejected() }
+            return "part\(sizes.count)"
+        }
+        let rate = WAV.sampleRate
+        clip.add(WAV.encode([Int16](repeating: 3_000, count: 4 * rate)))
+        clip.add(WAV.encode([Int16](repeating: 3_000, count: 3 * rate)))
+        let text = try await clip.text()
         XCTAssertEqual(sizes.count, 3)
         XCTAssertGreaterThan(sizes.last ?? 0, sizes.dropLast().max() ?? 0, "the last request carried the whole recording")
         XCTAssertEqual(text, "part3")
@@ -144,7 +149,7 @@ final class VoiceStreamingTests: XCTestCase {
         try await waitFor { voice.phase == .recording }
         try await Task.sleep(for: .seconds(2))
         voice.stop()
-        try await waitFor({ text != nil }, seconds: 10)
+        try await waitFor { text != nil }
         XCTAssertEqual(text, "part1")
         XCTAssertEqual(SlowTranscriptionStub.arrivalTimes.count, 1)
     }

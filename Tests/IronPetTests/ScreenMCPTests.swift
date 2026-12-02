@@ -37,10 +37,11 @@ final class ScreenMCPTests: XCTestCase {
     }
 
     func testSearchReturnsHitsWithIdTimeAppWindowAndSnippet() async throws {
-        let (value, isError, text) = try await call("screen_search", ["query": "4649", "since": "today"])
+        // A relative `since`, not "today": the start of the local day moves with the clock, so right after midnight "today" would cut off captures made 20 minutes ago. `today` itself is covered with a fixed clock in the parse test below.
+        let (value, isError, text) = try await call("screen_search", ["query": "4649", "since": "12h"])
         XCTAssertFalse(isError, text)
         let hits = try XCTUnwrap(value["hits"] as? [[String: Any]])
-        XCTAssertEqual(hits.count, 2, "the one from two days ago is before today")
+        XCTAssertEqual(hits.count, 2, "the one from 25 hours ago is before the window")
         for hit in hits {
             for key in ["id", "time", "app", "window", "snippet"] { XCTAssertNotNil(hit[key], key) }
         }

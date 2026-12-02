@@ -167,8 +167,7 @@ final class ChatParityUITests: XCTestCase {
         let bubble = any("bubble-m-stream")
         XCTAssertTrue(bubble.appears(timeout: 10))
         // The bubble exists after the first chunk. The other 40 are still on their way, so wait for the last one.
-        let grew = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'word40'"), object: bubble)
-        XCTAssertEqual(XCTWaiter().wait(for: [grew], timeout: 10), .completed, "the reply grew in place: \(bubble.label)")
+        XCTAssertTrue(bubble.labelContains("word40", timeout: 30), "the reply grew in place: \(bubble.label)")
         XCTAssertTrue(bubble.isHittable, "a reader at the end follows the stream")
         XCTAssertFalse(jump.exists)
         attach("stream-following")
