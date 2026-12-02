@@ -48,7 +48,7 @@ struct OutgoingMessage: Identifiable, Equatable {
     var quotedItem: RemoteChatItem?
     /// A message dictated and sent at once. Its text is empty until the Mac sends the transcript back.
     var isVoice = false
-    /// Sent in voice mode: the Mac asks the agent for a summary line and reads it to the phone.
+    /// Sent in voice mode: the Mac tells the agent to keep its reply brief and reads the reply to the phone as it streams in.
     var spoken = false
     /// Photos and files that upload when the message is sent. They stay on the message until it is delivered, so a waiting message can
     /// be sent after a relaunch.

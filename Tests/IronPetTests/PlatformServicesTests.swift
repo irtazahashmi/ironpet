@@ -81,6 +81,8 @@ final class FakeSpeechOutput: SpeechOutput {
     var voiceKey = VoiceKey.unsupported
 
     func speak(_ markdown: String, id: UUID) throws { spoken.append((markdown, id)); speakingID = id }
+    func enqueue(_ text: String, id: UUID) throws { spoken.append((text, id)); speakingID = id }
+    var stopCount: Int { stops }
     func stop() { stops += 1; speakingID = nil }
     func preview(_ text: String, using synthesizer: Synthesizer) async throws { previews.append(text) }
 }

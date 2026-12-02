@@ -550,18 +550,20 @@ package final class ChatSession {
     package let speech: SpeechOutput
     private var speechChanges: [ChangeToken] = []
     /// The running turn was sent from the chat, not by another client or an automation, and it is a voice mode message, so its
-    /// reply is read aloud: the first line of the reply is its spoken summary.
-    private var turnSpeaksSummary = false
-    /// The running turn was sent by a client that reads the reply aloud itself. Its prompt asks for the summary line, and the
-    /// client gets that line through `onSummaryTurn`.
+    /// reply is read aloud, sentence by sentence as it streams in.
+    private var turnSpeaks = false
+    /// The running turn was sent by a client that reads the reply aloud itself. Its prompt tells the agent to keep the reply brief,
+    /// and the client gets each sentence through `onReplyPiece`.
     private var turnReadAloudBySender = false
-    /// Tells a client that reads replies aloud how its turn ended: the summary line of the reply, or nil when the reply has none.
-    /// Called before `onTurn` reports the same turn as finished, and not for a failed turn.
-    package var onSummaryTurn: ((ChatOrigin, String?) -> Void)?
-    /// The summary of the running turn has been read, or skipped because the speaker is off or the Mac is quiet.
-    private var turnSummarySpoken = false
-    /// The summary of the running turn was actually handed to the speaker, not skipped.
-    private var turnSummaryRead = false
+    /// Hands a client that reads replies aloud each sentence of the turn's reply, as soon as the sentence is complete. After the last
+    /// sentence it is called with nil, just before `onTurn` reports the turn as finished. A failed turn gets no nil.
+    package var onReplyPiece: ((ChatOrigin, String?) -> Void)?
+    /// Cuts the message being written into sentences. A tool call or the end of the turn closes the message.
+    private var replyStream = ReplySpeech.Stream()
+    /// `speech.stopCount` when the turn started. A higher count means the user cut the speech short, so the rest of the turn is not read.
+    private var turnSpeechStops = 0
+    /// Something of the running turn was actually handed to the speaker, not skipped.
+    private var turnSpoke = false
     /// True once an approval card was shown during the running turn. The user took part, so a quiet reply stays visible.
     private var turnAskedApproval = false
     /// True during a call or a meeting recording, when a reply is not read aloud on its own. Set by `AppDelegate`.
@@ -972,9 +974,9 @@ package final class ChatSession {
     /// job runs there, so the chat sends it itself.
     package var jobFollowUp: ((String, String) -> Bool)?
     /// Whether a reply to a message sent from the chat is read aloud: only a voice mode message is, and only when a speech model
-    /// is set. Such a turn tells the agent to start its reply with a summary.
+    /// is set. Such a turn tells the agent to keep its reply very brief.
     /// A turn is running whose reply is read aloud, so a job it starts has its updates said.
-    package var readsReply: Bool { isRunning && turnSpeaksSummary }
+    package var readsReply: Bool { isRunning && turnSpeaks }
 
     private func replySpoken(afterSpokenMessage spoken: Bool) -> Bool {
         spoken && speech.isEnabled()
@@ -990,6 +992,8 @@ package final class ChatSession {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty else { return .ignored }
         speech.stop()
+        // This stop ends the reading of the turn before it. A steered message joins the running turn, whose reply is read again.
+        turnSpeechStops = speech.stopCount
         // A second process on the job's session would race it, so everything typed here goes to the job: a reply as its
         // quoted prompt, attachments as their paths.
         let message = Self.jobMessage(prompt, reply: reply, files: files, selection: selection)
@@ -1052,10 +1056,11 @@ package final class ChatSession {
         var preamble: String?
         if client == nil { preamble = buildPreamble?() }
         turnOrigin = client
-        turnSpeaksSummary = client == nil && automation == nil && !silent && replySpoken(afterSpokenMessage: spoken)
+        turnSpeaks = client == nil && automation == nil && !silent && replySpoken(afterSpokenMessage: spoken)
         turnReadAloudBySender = client != nil && readAloudBySender && automation == nil && !silent
-        turnSummarySpoken = false
-        turnSummaryRead = false
+        replyStream = ReplySpeech.Stream()
+        turnSpeechStops = speech.stopCount
+        turnSpoke = false
         turnAskedApproval = false
         if let client { onTurn?(client, .started) }
         automationRun = automation
@@ -1063,7 +1068,7 @@ package final class ChatSession {
         // Pending notices go with this turn once. What the user, a client or a tool wrote cannot contain a genuine meta tag.
         for index in items.indices where items[index].meta != nil && items[index].metaSent != true { items[index].metaSent = true }
         let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: reply, selection: selection))
-        var text = silent ? MetaTag.triggerLead : SpokenSummary.prompt(sent, on: turnSpeaksSummary || turnReadAloudBySender)
+        var text = silent ? MetaTag.triggerLead : ReplySpeech.prompt(sent, on: turnSpeaks || turnReadAloudBySender)
         if !pendingMeta.isEmpty { text += "\n\n" + MetaTag.block(pendingMeta) }
         run(ACPTurn(prompt: text, preamble: preamble, workspace: workspace, resume: agentSessionID, model: modelForTurn,
                     images: shots.filter(FolderFileIntake.isImageFile), files: shots.filter { !FolderFileIntake.isImageFile($0) }),
@@ -1217,7 +1222,7 @@ package final class ChatSession {
     private func steerTurn(_ message: QueuedMessage) -> ACPTurn {
         let prompt = Self.displayText(message)
         let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: message.reply, selection: message.selection))
-        return ACPTurn(prompt: SpokenSummary.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken)),
+        return ACPTurn(prompt: ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken)),
                        preamble: nil, workspace: workspace ?? Self.scratchWorkspace,
                        resume: agentSessionID, model: turnModel(spoken: message.isSpokenTurn),
                        images: message.attachments.filter(FolderFileIntake.isImageFile), files: message.attachments.filter { !FolderFileIntake.isImageFile($0) })
@@ -1272,8 +1277,8 @@ package final class ChatSession {
     /// text does, and never changes the chat's thread or folder. A busy agent queues it with the Mac's own queue until the
     /// turn ends. `files` are shown and sent like Mac attachments, without touching the draft the user may be composing.
     /// `onTurn` tells the sender how the turn goes.
-    /// With `readAloud`, the sender reads the reply aloud: the turn asks the agent for a summary line first and `onSummaryTurn` hands
-    /// that line to the sender.
+    /// With `readAloud`, the sender reads the reply aloud: the turn tells the agent to keep it brief and `onReplyPiece` hands each
+    /// sentence of the reply to the sender.
     package func submit(_ text: String, from origin: ChatOrigin, files: [URL] = [], reply: Reply? = nil, readAloud: Bool = false,
                         voiceInput: Bool = false) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1376,24 +1381,10 @@ package final class ChatSession {
         steeredOrigins = []
         steerFailed = false
         let answer = error == nil ? lastAnswer() : nil
-        if turnReadAloudBySender, error == nil, let origin = origins.first {
-            let reply = firstAnswerItem().flatMap { item -> String? in
-                if case .assistant(let text) = item.kind { return SpokenSummary.summary(in: text, final: true) } else { return nil }
-            }
-            onSummaryTurn?(origin, reply)
-        }
+        if turnReadAloudBySender, error == nil, let origin = origins.first { onReplyPiece?(origin, nil) }
         turnReadAloudBySender = false
         for origin in origins {
             if let error { onTurn?(origin, .failed(error)) } else { onTurn?(origin, .finished(answer)) }
-        }
-    }
-
-    /// The first assistant message with text after the newest user message. A reply that asked for a summary starts with it.
-    private func firstAnswerItem() -> Item? {
-        guard let start = items.lastIndex(where: { if case .user = $0.kind { return true } else { return false } }) else { return nil }
-        return items[(start + 1)...].first { item in
-            if case .assistant(let text) = item.kind { return !text.allSatisfy(\.isWhitespace) }
-            return false
         }
     }
 
@@ -1458,7 +1449,7 @@ package final class ChatSession {
         for origin in steered { onTurn?(origin, .failed("Stopped on the Mac.")) }
         restoreQueue()
         speech.stop()
-        turnSpeaksSummary = false
+        turnSpeaks = false
         turnID = nil
         onSpokenTurnEnded?(true)
         acp?.cancel()
@@ -1697,10 +1688,14 @@ package final class ChatSession {
             restoreQueue(reason: "\(agent.name) needs a runtime download. Approve it on the Mac.")
             onSpokenTurnEnded?(true)
         case .assistant, .toolStarted, .toolFinished:
+            // A tool call ends the message before it, so its last sentence is read now, while the tool runs.
+            if case .toolStarted = event { speakPieces(replyStream.finish()) }
             applyTranscript(event)
-            // The summary is read as soon as its line is complete, while the rest of the reply is still being written.
-            if case .assistant = event { speakSummary(final: false) }
+            // Each sentence is read as soon as it is complete, while the rest of the reply is still being written.
+            if case .assistant(let text) = event, turnSpeaks || turnReadAloudBySender { speakPieces(replyStream.add(text)) }
         case .finished(let error):
+            // Before `finishTurn` tells the sender the turn is over: a reply that came whole, at the end, is read too.
+            if error == nil { speakPieces(replyStream.finish()) } else { replyStream = ReplySpeech.Stream() }
             endTurn()
             if let error { items.append(Item(kind: .error(error))) }
             state = error == nil ? .done : .failed
@@ -1709,30 +1704,33 @@ package final class ChatSession {
             if let threadID { onTurnEnded?(threadID) }
             // Before the queue moves on: the next message replaces the origin this turn belongs to.
             finishTurn(error: error, noChange: hidden)
-            if error == nil, !hidden { speakSummary(final: true) }
             // A reply that was read aloud needs no "finished" bubble. Failures and unspoken turns still get one.
-            if !isVisible, !hidden, error != nil || !turnSummaryRead {
+            if !isVisible, !hidden, error != nil || !turnSpoke {
                 let name = agentDisplayName
                 onAttention?(error == nil ? "\(name) finished your task" : "\(name)'s task failed")
             }
-            turnSpeaksSummary = false
+            turnSpeaks = false
             if error == nil { sendNextQueued() } else { restoreQueue(reason: "The turn before it failed, so this message did not run.") }
             if error != nil || (!isRunning && queue.isEmpty) { onSpokenTurnEnded?(error != nil) }
             rolloverIfDue()
         }
     }
 
-    /// Reads the summary at the top of the running turn's reply, once. It is the reply's first line; a reply of one line has
-    /// it only when the turn is over. Only the summary is read: the full answer stays in the chat for the speaker button.
-    private func speakSummary(final: Bool) {
-        guard turnSpeaksSummary, !turnSummarySpoken, let start = items.lastIndex(where: { if case .user = $0.kind { return true } else { return false } }),
-              let answer = items[(start + 1)...].first(where: { if case .assistant(let text) = $0.kind { return !text.allSatisfy(\.isWhitespace) } else { return false } }),
-              case .assistant(let text) = answer.kind, let summary = SpokenSummary.summary(in: text, final: final) else { return }
-        turnSummarySpoken = true
+    /// Reads sentences of the running turn's reply. They play in order, behind the ones before them. The user's own stop, such as
+    /// speaking over the reply, ends the reading for the rest of the turn.
+    private func speakPieces(_ pieces: [String]) {
+        guard !pieces.isEmpty else { return }
+        if turnReadAloudBySender, let origin = turnOrigin {
+            for piece in pieces { onReplyPiece?(origin, piece) }
+        }
+        guard turnSpeaks else { return }
         // The switch comes first: the quiet check starts polling the microphone list, which must not happen while off.
-        guard speech.isEnabled(), speaksReplies(), !isQuiet() else { return }
-        turnSummaryRead = true
-        try? speech.speak(summary, id: answer.id)
+        guard speech.isEnabled(), speaksReplies(), !isQuiet(), speech.stopCount == turnSpeechStops else { return }
+        let id = items.last { if case .assistant = $0.kind { true } else { false } }?.id ?? UUID()
+        for piece in pieces {
+            turnSpoke = true
+            try? speech.enqueue(piece, id: id)
+        }
     }
 
     /// Updates that arrive after the turn ended, such as a background subagent's result. They join the transcript

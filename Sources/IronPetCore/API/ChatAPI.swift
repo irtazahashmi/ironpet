@@ -84,8 +84,8 @@ package struct SendChatRequest: Codable, Equatable {
     package var selection: FrontSelection?
     /// The agent whose chat gets the message. Nil is agent 1.
     package var agentId: String?
-    /// The user said the message aloud. Its reply starts with a summary that is read aloud: on the Mac for the voice shortcut, and for
-    /// a remote origin by the sender, which hears the line through `ChatAPI.onSummaryTurn`.
+    /// The user said the message aloud. Its reply is brief and is read aloud as it streams in: on the Mac for the voice shortcut, and for
+    /// a remote origin by the sender, which hears the sentences through `ChatAPI.onReplyPiece`.
     package var spoken: Bool?
     /// The text came from a voice note or dictation. Its reply is not read aloud, but the turn runs on the voice model.
     package var voiceInput: Bool?
@@ -517,7 +517,7 @@ package final class ChatAPI {
     /// The agent whose chat this is. Agent 1 unless `AgentChats` made the API for another agent.
     package var agentID: String { session.ownerAgentID }
     private var listeners: [UUID: (ChatOrigin, ChatTurnEvent) -> Void] = [:]
-    private var summaryListeners: [UUID: (ChatOrigin, String?) -> Void] = [:]
+    private var pieceListeners: [UUID: (ChatOrigin, String?) -> Void] = [:]
     private var formListeners: [UUID: () -> Void] = [:]
     private var backgroundListeners: [UUID: (BackgroundPermissions.Request?, UUID?, BackgroundPermissions.Outcome?) -> Void] = [:]
     private var stopBackground: (() -> Void)?
@@ -555,9 +555,9 @@ package final class ChatAPI {
             guard let self else { return }
             for listener in Array(listeners.values) { listener(origin, event) }
         }
-        session.onSummaryTurn = { [weak self] origin, summary in
+        session.onReplyPiece = { [weak self] origin, piece in
             guard let self else { return }
-            for listener in Array(summaryListeners.values) { listener(origin, summary) }
+            for listener in Array(pieceListeners.values) { listener(origin, piece) }
         }
         session.onFormsChanged = { [weak self] in
             guard let self else { return }
@@ -581,13 +581,13 @@ package final class ChatAPI {
         return { [weak self] in self?.listeners[id] = nil }
     }
 
-    /// Hears the summary line of a reply to a message sent with `spoken`, the line its sender reads aloud. Nil when the reply has no
-    /// text. It comes just before `onTurn` reports that turn as finished, and never for a failed turn.
+    /// Hears each sentence of the reply to a message sent with `spoken`, the sentences its sender reads aloud, as soon as each is
+    /// complete. After the last sentence of a turn the listener gets nil, before `onTurn` reports that turn as finished. A failed turn gets no nil.
     @discardableResult
-    package func onSummaryTurn(_ listener: @escaping (ChatOrigin, String?) -> Void) -> () -> Void {
+    package func onReplyPiece(_ listener: @escaping (ChatOrigin, String?) -> Void) -> () -> Void {
         let id = UUID()
-        summaryListeners[id] = listener
-        return { [weak self] in self?.summaryListeners[id] = nil }
+        pieceListeners[id] = listener
+        return { [weak self] in self?.pieceListeners[id] = nil }
     }
 
     /// Hears that a form opened, closed or got an answer, whoever started the turn. Read `forms()` for what is open now.

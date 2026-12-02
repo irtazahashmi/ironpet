@@ -70,8 +70,9 @@ package struct VoiceStreamBuffer {
 /// into the chat as a message from this device.
 ///
 /// Text to speech. The phone sends `tts.enable` with `true` while voice mode is on and with `false` otherwise. A message the phone
-/// sends in voice mode asks for a reply that starts with a summary line, and that line is synthesized chunk by chunk and written
-/// as a `tts.chunk` message followed by its WAV. A typed message, or a dictation sent outside voice mode, gets no audio. Nothing plays on this Mac and `isQuiet` is not asked: it guards only the Mac's speaker.
+/// sends in voice mode tells the agent to keep its reply very brief. Each sentence of the reply is synthesized as soon as the
+/// sentence is complete, while the turn goes on, and written as a `tts.chunk` message followed by its WAV. The chunks of one turn share
+/// a `reply` id and count up from 0, and `tts.end` closes the turn. A typed message, or a dictation sent outside voice mode, gets no audio. Nothing plays on this Mac and `isQuiet` is not asked: it guards only the Mac's speaker.
 /// `tts.speak` (`item`) reads one message of the open chat the same way, in or out of voice mode, and answers with the
 /// message id as the `reply`. Only an assistant message is read, and its text comes from the chat, not from the phone.
 /// `tts.stop` drops the reply that is being made.
@@ -111,9 +112,21 @@ package final class RemoteVoice {
     /// The phone is in voice mode, so the messages it sends here get a spoken reply.
     private var voiceMode = false
     private var unsubscribe: (() -> Void)?
-    private var unsubscribeSummary: (() -> Void)?
-    /// The summary of a spoken message's reply was just handled, so the same turn's `finished` event must not read the whole reply.
-    private var summaryHandled = false
+    private var unsubscribePieces: (() -> Void)?
+    /// The turns whose sentences are being sent, the running one last. A turn leaves the list once its `tts.end` is sent.
+    private var turns: [ReplyTurn] = []
+    /// The phone sent `tts.stop` during its turn, so the rest of that turn's sentences are dropped. The next turn clears it.
+    private var droppingTurn = false
+
+    /// One turn's reply on the wire. The id and the count of chunks sent are shared by all its sentences.
+    private final class ReplyTurn {
+        let reply = UUID().uuidString.lowercased()
+        var chunks = 0
+        /// One task per sentence. A task waits for the one before it, so the sentences reach the phone in order, while every
+        /// sentence is already being synthesized.
+        var sends: [Task<Void, Never>] = []
+        var ended = false
+    }
 
     /// Where gaps and refused frames are noted. The default writes to the system log.
     package var log: (String) -> Void = { NSLog("ironpet: %@", $0) }
@@ -129,17 +142,13 @@ package final class RemoteVoice {
         let origin = ChatOrigin.ios(device: device)
         unsubscribe = api.chat.onTurn { [weak self] sender, event in
             guard sender == origin else { return }
-            switch event {
-            case .finished:
-                self?.turnFinished()
-            case .failed:
-                self?.turnFailed()
-            default: break
-            }
+            // A finished turn ended its speech through `onReplyPiece`, just before this.
+            if case .started = event { self?.droppingTurn = false }
+            if case .failed = event { self?.turnFailed() }
         }
-        unsubscribeSummary = api.chat.onSummaryTurn { [weak self] sender, summary in
+        unsubscribePieces = api.chat.onReplyPiece { [weak self] sender, piece in
             guard sender == origin else { return }
-            self?.summaryReady(summary)
+            if let piece { self?.pieceReady(piece) } else { self?.replyEnded() }
         }
     }
 
@@ -147,8 +156,8 @@ package final class RemoteVoice {
     package func close() {
         unsubscribe?()
         unsubscribe = nil
-        unsubscribeSummary?()
-        unsubscribeSummary = nil
+        unsubscribePieces?()
+        unsubscribePieces = nil
         stream?.clip.cancel()
         stream = nil
         stopSpeech()
@@ -180,6 +189,7 @@ package final class RemoteVoice {
                 stream = nil
             }
         case .ttsStop:
+            droppingTurn = true
             stopSpeech()
         case .ttsSpeak(let item):
             speakMessage(item)
@@ -244,7 +254,7 @@ package final class RemoteVoice {
                 hop("mac.voice.transcript")
                 guard finished.mode == .send, !text.isEmpty else { return }
                 let origin = ChatOrigin.ios(device: device)
-                // A spoken message asks for a reply that starts with a summary line, and only that line is read to the phone.
+                // A spoken message gets a brief reply, which is read to the phone as it streams in.
                 let outcome = try await api.chat.send(SendChatRequest(text: text, origin: origin, spoken: voiceMode, voiceInput: true)).outcome
                 hop("mac.voice.item")
                 if outcome == .needsFolder {
@@ -259,26 +269,63 @@ package final class RemoteVoice {
 
     // MARK: Text to speech
 
-    private func turnFinished() {
-        // A voice mode message's reply was handled by `summaryReady`. The flag clears even when the turn has no answer. Any other
-        // reply stays silent: the speaker button reads it on request.
-        summaryHandled = false
+    /// The reply is complete and all its sentences were handed over, so `tts.end` follows the last of them and the phone knows
+    /// nothing more comes and listens again. A reply with no text gets `tts.end` alone. A typed message, or a dictation outside voice
+    /// mode, has no audio and no end.
+    private func replyEnded() {
+        guard voiceMode, !droppingTurn else { return }
+        let turn = currentTurn()
+        turn.ended = true
+        Task { [weak self] in
+            await turn.sends.last?.value
+            guard !Task.isCancelled, let self, voiceMode, turns.contains(where: { $0 === turn }) else { return }
+            turns.removeAll { $0 === turn }
+            send(.text(VoiceServerMessage.ttsEnd(reply: turn.reply).json))
+        }
     }
 
-    /// The summary line of the reply to a spoken message. Only this line is read to the phone and the full reply stays in the chat.
-    /// A reply with no summary still ends the speech, so the phone knows nothing more comes and listens again.
-    private func summaryReady(_ summary: String?) {
-        summaryHandled = true
-        guard voiceMode else { return }
-        guard let summary else { return send(.text(VoiceServerMessage.ttsEnd(reply: UUID().uuidString.lowercased()).json)) }
-        speak(summary, reply: UUID().uuidString.lowercased())
-    }
-
-    /// A turn failed or was stopped. Nothing is read, and the phone is told so it listens again.
+    /// A turn failed or was stopped. What is not sent yet is dropped, and the phone is told so it listens again.
     private func turnFailed() {
-        summaryHandled = false
+        let reply = turns.last { !$0.ended }?.reply
+        stopSpeech()
         guard voiceMode else { return }
-        send(.text(VoiceServerMessage.ttsEnd(reply: UUID().uuidString.lowercased()).json))
+        send(.text(VoiceServerMessage.ttsEnd(reply: reply ?? UUID().uuidString.lowercased()).json))
+    }
+
+    /// The turn that takes the next sentence: the one running, or a new one.
+    private func currentTurn() -> ReplyTurn {
+        if let turn = turns.last, !turn.ended { return turn }
+        let turn = ReplyTurn()
+        turns.append(turn)
+        return turn
+    }
+
+    /// One sentence of the reply to a spoken message. It is synthesized at once and sent after the sentences before it.
+    private func pieceReady(_ piece: String) {
+        guard voiceMode, !droppingTurn else { return }
+        let turn = currentTurn()
+        let audio = Task { [weak self] () -> [SpeechChunk] in
+            guard let self, let stream = try? api.voice.audio(SpeakRequest(text: piece)) else { return [] }
+            var chunks: [SpeechChunk] = []
+            do {
+                for try await chunk in stream { chunks.append(chunk) }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { fail(nil, error.localizedDescription) }
+            }
+            return chunks
+        }
+        let previous = turn.sends.last
+        turn.sends.append(Task { [weak self] in
+            await previous?.value
+            let chunks = await audio.value
+            guard !Task.isCancelled, let self else { return }
+            for chunk in chunks {
+                send(.text(VoiceServerMessage.ttsChunk(reply: turn.reply, index: turn.chunks, last: false).json))
+                send(.binary(VoiceWire.ttsFrame(index: UInt32(turn.chunks), wav: chunk.audio)))
+                turn.chunks += 1
+            }
+        })
     }
 
     /// Reads one assistant message of the open chat. The phone names the message; the text is the chat's own.
@@ -327,5 +374,7 @@ package final class RemoteVoice {
     private func stopSpeech() {
         speech?.cancel()
         speech = nil
+        for turn in turns { for send in turn.sends { send.cancel() } }
+        turns = []
     }
 }

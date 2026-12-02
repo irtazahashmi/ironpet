@@ -70,4 +70,43 @@ final class SpeechTextTests: XCTestCase {
         XCTAssertEqual(SpeechText.chunks(of: "```\nls -la\n```"), [])
         XCTAssertEqual(SpeechText.chunks(of: "   "), [])
     }
+
+    // MARK: The reply as it streams in
+
+    private func stream(_ parts: [String]) -> [String] {
+        var stream = ReplySpeech.Stream()
+        var out: [String] = []
+        for part in parts { out += stream.add(part) }
+        return out + stream.finish()
+    }
+
+    func testAStreamedReplyIsReturnedOneSentenceAtATimeWithNoSymbols() {
+        let spokenSentences = stream(["See [the docs](https://example.com/docs) for **details**.\n", "\n- first `item`\n", "- second item\n"])
+        XCTAssertEqual(spokenSentences, ["See the docs for details.", "first item.", "second item."])
+        for sentence in spokenSentences {
+            for symbol in ["*", "[", "]", "(", ")", "`", "http"] { XCTAssertFalse(sentence.contains(symbol), "\(sentence) holds \(symbol)") }
+        }
+    }
+
+    func testASentenceIsReturnedWhenItsPunctuationArrivesAndOnlyOnce() {
+        var stream = ReplySpeech.Stream()
+        XCTAssertEqual(stream.add("The first sen"), [])
+        XCTAssertEqual(stream.add("tence. The second"), ["The first sentence."])
+        XCTAssertEqual(stream.add(" one. Third"), ["The second one."])
+        XCTAssertEqual(stream.finish(), ["Third"], "the last sentence needs no punctuation once the message is closed")
+        XCTAssertEqual(stream.finish(), [])
+    }
+
+    func testTheSameTextGivesTheSameSentencesWhateverTheChunking() {
+        let text = "One thing happened. Then **another** did.\n\nA [link](https://x.y/z) here.\n- item a\n- item b"
+        let whole = stream([text])
+        let bytes = stream(text.map(String.init))
+        XCTAssertEqual(bytes, whole)
+        XCTAssertEqual(whole.count, 5)
+    }
+
+    func testFencedCodeInAStreamIsSkipped() {
+        XCTAssertEqual(stream(["Run it.\n``", "`sh\nls -la\n```\nDone."]), ["Run it.", "Done."])
+    }
 }
+

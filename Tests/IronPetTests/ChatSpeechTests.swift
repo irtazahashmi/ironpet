@@ -67,73 +67,129 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertFalse(session.items.contains { $0.origin == ChatSession.voiceOrigin && $0.id != user.id })
     }
 
-    // MARK: The spoken summary
+    // MARK: The whole reply is spoken
 
-    func testReplyToASpokenMessageSpeaksOnlyItsSummary() async throws {
+    func testReplyToASpokenMessageIsSpokenSentenceBySentence() async throws {
         await say("what changed?")
-        await answer(0, "Two files changed.\n\nThe details are in [the diff](https://example.com/d):\n\n- `a.swift`\n- `b.swift`")
-        XCTAssertEqual(spoken, ["Two files changed."])
+        await answer(0, "Two files changed.\n\nThe details are in [the diff](https://example.com/d):\n\n- `a.swift`\n- **b.swift**")
+        XCTAssertEqual(spoken, ["Two files changed.", "The details are in the diff:", "a.swift.", "b.swift."],
+                       "markdown is read as plain words, with no symbols or URLs")
         let reply = try lastReply()
         guard case .assistant(let text) = reply.kind else { return XCTFail("no reply") }
-        XCTAssertEqual(text, "Two files changed.\n\nThe details are in [the diff](https://example.com/d):\n\n- `a.swift`\n- `b.swift`",
-                       "the chat keeps the summary line and the full answer in one message")
-        XCTAssertEqual(session.items.filter { if case .assistant = $0.kind { true } else { false } }.count, 1)
+        XCTAssertTrue(text.contains("[the diff](https://example.com/d)"), "the chat keeps the markdown")
     }
 
-    func testSummaryIsSpokenAsSoonAsItsLineIsComplete() async {
+    func testEachSentenceIsSpokenAsSoonAsItIsComplete() async {
         await say("what changed?")
         await settle()
         deliver[0](.assistant("Two files"))
         await settle()
-        XCTAssertEqual(spoken, [], "the line is not complete yet")
-        deliver[0](.assistant(" changed.\n"))
+        XCTAssertEqual(spoken, [], "the sentence is not complete yet")
+        deliver[0](.assistant(" changed. Both are"))
         await settle()
         XCTAssertEqual(spoken, ["Two files changed."], "spoken while the rest of the reply is still being written")
-        deliver[0](.assistant("\nThe full answer follows."))
+        deliver[0](.assistant(" tests. And done."))
+        await settle()
+        XCTAssertEqual(spoken, ["Two files changed.", "Both are tests."], "the last full stop waits for what follows it")
         deliver[0](.finished(error: nil))
         await settle()
-        XCTAssertEqual(spoken, ["Two files changed."], "the summary is read once")
+        XCTAssertEqual(spoken, ["Two files changed.", "Both are tests.", "And done."], "nothing is read twice")
     }
 
-    func testAOneLineReplyIsItsOwnSummaryWhenTheTurnEnds() async {
-        await say("status?")
-        await answer(0, "All green.")
-        XCTAssertEqual(spoken, ["All green."])
+    func testAMessageBeforeAToolIsSpokenWhileTheToolRuns() async {
+        await say("fix the build")
+        await settle()
+        deliver[0](.assistant("Looking into it"))
+        await settle()
+        XCTAssertEqual(spoken, [], "no punctuation yet")
+        let written = Date()
+        deliver[0](.toolStarted(id: "t1", summary: "Run tests"))
+        await settle()
+        XCTAssertEqual(spoken, ["Looking into it"], "the message is complete once the tool starts, and the tool is still running")
+        XCTAssertLessThan(Date().timeIntervalSince(written), 1.5, "heard within 1.5 seconds, before the tool finishes")
+        deliver[0](.toolFinished(id: "t1", ok: true))
+        deliver[0](.assistant("All fixed."))
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(spoken, ["Looking into it", "All fixed."])
     }
 
-    func testTheAgentIsToldToStartWithASummary() async {
+    func testTwoToolCallsAreNarratedBeforeAndAfterEachOne() async {
+        await say("fix the build")
+        await settle()
+        deliver[0](.assistant("Okay, I need to check a few things."))
+        deliver[0](.toolStarted(id: "t1", summary: "Read Package.swift"))
+        await settle()
+        XCTAssertEqual(spoken, ["Okay, I need to check a few things."], "the acknowledgement is heard before the first tool finishes")
+        deliver[0](.toolFinished(id: "t1", ok: true))
+        deliver[0](.assistant("The manifest is missing a target. I will add it."))
+        deliver[0](.toolStarted(id: "t2", summary: "Edit Package.swift"))
+        await settle()
+        XCTAssertEqual(spoken.count, 3, "the line about the first result is heard while the second tool runs")
+        deliver[0](.toolFinished(id: "t2", ok: true))
+        deliver[0](.assistant("The target is added. The build passes."))
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(spoken, ["Okay, I need to check a few things.", "The manifest is missing a target.", "I will add it.",
+                                "The target is added.", "The build passes."], "in the order the agent wrote them, the answer last")
+    }
+
+    func testAReplyThatArrivesWholeAtTheEndIsStillSpoken() async {
         await say("status?")
-        XCTAssertTrue(turns[0].prompt.hasSuffix(SpokenSummary.note))
+        await answer(0, "Three things happened. First one. Then two.")
+        XCTAssertEqual(spoken, ["Three things happened.", "First one.", "Then two."])
+    }
+
+    func testFencedCodeIsNotSpoken() async {
+        await say("show me")
+        await answer(0, "Here it is.\n```swift\nlet x = 1\n```\nThat is all.")
+        XCTAssertEqual(spoken, ["Here it is.", "That is all."])
+    }
+
+    func testTheAgentIsToldToBeVeryBrief() async {
+        await say("status?")
+        XCTAssertTrue(turns[0].prompt.hasSuffix(ReplySpeech.note))
         XCTAssertTrue(turns[0].prompt.hasPrefix("status?"))
+        XCTAssertTrue(ReplySpeech.note.contains("read out loud"))
+        XCTAssertTrue(ReplySpeech.note.contains("very brief"))
+        XCTAssertTrue(ReplySpeech.note.contains("natural conversation"))
+        XCTAssertTrue(ReplySpeech.note.contains("Acknowledge the request"))
+        XCTAssertTrue(ReplySpeech.note.contains("After each command or lookup"))
+        XCTAssertTrue(ReplySpeech.note.contains("When a message arrives while you work"))
+        XCTAssertFalse(ReplySpeech.note.lowercased().contains("summary"))
+        XCTAssertNil(ReplySpeech.note.range(of: #"\b(one|two|three|\d+) (sentence|line)"#, options: .regularExpression), "no sentence count")
         let stored = session.items.compactMap { item -> String? in if case .user(let text) = item.kind { text } else { nil } }
         XCTAssertEqual(stored, ["status?"], "the stored message does not carry the note")
     }
 
-    func testSummaryParsing() {
-        XCTAssertEqual(SpokenSummary.summary(in: "\n  Done.\nMore.", final: false), "Done.")
-        XCTAssertNil(SpokenSummary.summary(in: "Still writing", final: false))
-        XCTAssertEqual(SpokenSummary.summary(in: "Still writing", final: true), "Still writing")
-        XCTAssertNil(SpokenSummary.summary(in: "   \n  ", final: true))
-        let long = String(repeating: "This sentence runs on. ", count: 30)
-        let summary = SpokenSummary.summary(in: long + "\nBody", final: false)
-        XCTAssertEqual(summary, "This sentence runs on. This sentence runs on.", "an overlong first line is cut to two sentences")
+    func testSpeakingOverTheReplyDropsTheRestOfTheTurn() async {
+        await say("what changed?")
+        await settle()
+        deliver[0](.assistant("First sentence. "))
+        await settle()
+        XCTAssertEqual(spoken, ["First sentence."])
+        session.speech.stop()
+        deliver[0](.assistant("Second sentence. Third one."))
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(spoken, ["First sentence."], "nothing of the turn is read after the stop")
     }
 
     // MARK: Voice mode speaks, typing does not
 
     func testTypedMessageAfterASpokenOneIsNotSpoken() async {
         await say("what changed?")
-        await answer(0, "Two files changed.\n\nDetails.")
+        await answer(0, "Two files changed.")
         XCTAssertEqual(spoken, ["Two files changed."])
         await type("and the tests?")
-        XCTAssertFalse(turns[1].prompt.contains(SpokenSummary.note), "no summary is asked for when nothing is read")
+        XCTAssertFalse(turns[1].prompt.contains(ReplySpeech.note), "no brief reply is asked for when nothing is read")
         await answer(1, "They pass.")
         XCTAssertEqual(spoken, ["Two files changed."], "speech output received nothing for the typed turn")
     }
 
     func testATypedMessageAloneIsNeverSpoken() async {
         await type("what changed?")
-        XCTAssertFalse(turns[0].prompt.contains(SpokenSummary.note))
+        XCTAssertFalse(turns[0].prompt.contains(ReplySpeech.note))
         await answer(0, "Two files changed.\n\nDetails.")
         XCTAssertEqual(spoken, [])
     }
@@ -142,7 +198,7 @@ final class ChatSpeechTests: XCTestCase {
         h.model.sendAfterDictation = true
         h.model.receiveTranscript("what changed?")
         await settle()
-        XCTAssertFalse(turns[0].prompt.contains(SpokenSummary.note))
+        XCTAssertFalse(turns[0].prompt.contains(ReplySpeech.note))
         await answer(0, "Two files changed.")
         XCTAssertEqual(spoken, [])
     }
@@ -150,7 +206,7 @@ final class ChatSpeechTests: XCTestCase {
     func testWithoutASpeechModelAVoiceModeReplyStaysSilentButStillShows() async throws {
         session.speech.isEnabled = { false }
         await say("what changed?")
-        XCTAssertFalse(turns[0].prompt.contains(SpokenSummary.note))
+        XCTAssertFalse(turns[0].prompt.contains(ReplySpeech.note))
         await answer(0, "Two files changed.\n\nDetails.")
         XCTAssertEqual(spoken, [])
         XCTAssertTrue(session.items.contains { if case .user("what changed?") = $0.kind { true } else { false } })
@@ -164,12 +220,12 @@ final class ChatSpeechTests: XCTestCase {
         await say("one")
         await settle()
         deliver[0](.session("agent-session"))
-        await answer(0, "First.\n\nFirst in full.")
+        await answer(0, "First.")
         let thread = try XCTUnwrap(session.threadID)
         await type("two")
         await answer(1, "Second.")
         await say("three")
-        await answer(2, "Third.\n\nThird in full.")
+        await answer(2, "Third.")
         XCTAssertEqual(turns.map(\.resume), [nil, "agent-session", "agent-session"], "every turn resumes the same agent session")
         XCTAssertEqual(session.threadID, thread)
         let users = session.items.compactMap { item -> (String, String?)? in if case .user(let text) = item.kind { (text, item.origin) } else { nil } }
@@ -186,7 +242,7 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertTrue(session.submitFromAutomation("check CI", automation: "ci"))
         await answer(1, "CI passed.")
         XCTAssertEqual(spoken, [])
-        XCTAssertFalse(turns[0].prompt.contains(SpokenSummary.note))
+        XCTAssertFalse(turns[0].prompt.contains(ReplySpeech.note))
     }
 
     func testQuietDuringACall() async {
@@ -342,12 +398,12 @@ final class ChatSpeechTests: XCTestCase {
 
     // MARK: The finished bubble
 
-    func testASpokenSummarySkipsTheFinishedBubble() async {
+    func testASpokenReplySkipsTheFinishedBubble() async {
         var bubbles: [String] = []
         session.isVisible = false
         session.onAttention = { bubbles.append($0) }
         await say("what changed?")
-        await answer(0, "Two files changed.\n\nDetails follow.")
+        await answer(0, "Two files changed.")
         XCTAssertEqual(spoken, ["Two files changed."])
         XCTAssertEqual(bubbles, [])
     }
