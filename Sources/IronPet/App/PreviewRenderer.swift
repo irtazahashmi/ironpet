@@ -575,6 +575,10 @@ enum PreviewRenderer {
         }
         flow.next()
         renderOnboardingApps(to: dir, store: store)
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(Form { KeychainAccessRow(allow: {}) }.formStyle(.grouped).frame(width: 520).padding(8).background { ChatBackdrop() },
+                   to: dir, "settings-telegram-keychain-access-\(suffix)", scheme: scheme)
+        }
         let ready = OnboardingModel(flow: flow, store: store, agent: OnboardingAgentModel(), pet: petModel(), composio: signedOut, openSettings: { _ in })
         // The Agent step: agents found, none found, the built-in agent, the model pickers and a model list that could not be read.
         let claude = AgentCatalog.agent(id: "claude")!
@@ -711,7 +715,7 @@ enum PreviewRenderer {
             let result: [String: Any] = ["content": [["type": "text", "text": text]], "isError": false]
             return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
         })
-        Task { await signedIn.refreshApps() }
+        Task { await signedIn.loadCredential(); await signedIn.refreshApps() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         var flow = OnboardingFlow(steps: OnboardingStep.allCases)
         flow.next(); flow.next()

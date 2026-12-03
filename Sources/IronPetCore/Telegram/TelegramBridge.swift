@@ -48,6 +48,9 @@ package final class TelegramBridge: ObservableObject {
     @Published package private(set) var status: Status = .off
     @Published package private(set) var pending: [Pending] = []
     @Published package private(set) var hasToken = false
+    /// The Keychain would not hand over the token without asking the user, so ironpet did not read it. Settings shows a button
+    /// that reads it, and the prompt appears then.
+    @Published package private(set) var keychainAccessNeeded = false
 
     /// A /start from an unknown user needs an Allow or Deny on the Mac.
     package var onPairingRequest: ((Pending) -> Void)?
@@ -159,9 +162,28 @@ package final class TelegramBridge: ObservableObject {
         }
     }
 
-    /// Reads the Keychain. Called when Settings opens or polling starts, not at launch, so a user who never turns
-    /// Telegram on never touches the Keychain.
-    package func refreshToken() { hasToken = tokens.load() != nil }
+    /// Reads the Keychain off the main thread, without a prompt. Called when Settings opens or polling starts, not at launch, so a
+    /// user who never turns Telegram on never touches the Keychain.
+    package func refreshToken() { Task { await refreshToken(allowingPrompt: false) } }
+
+    /// Reads the token on a background thread, then updates `hasToken` and `keychainAccessNeeded`. With `allowingPrompt` true the
+    /// Keychain may ask the user, which blocks only that thread.
+    package func refreshToken(allowingPrompt: Bool) async {
+        let tokens = tokens
+        let read = await Task.detached { tokens.read(allowingPrompt: allowingPrompt) }.value
+        switch read {
+        case .found: hasToken = true; keychainAccessNeeded = false
+        case .missing: hasToken = false; keychainAccessNeeded = false
+        case .interactionNeeded: hasToken = false; keychainAccessNeeded = true
+        }
+    }
+
+    /// The button in Settings → Telegram. Reads the token with the prompt allowed, then starts polling when Telegram is turned on.
+    package func grantKeychainAccess() async {
+        await refreshToken(allowingPrompt: true)
+        // The prompt just ran. Start without another read that forbids prompts, which would fail again when the user chose Allow once.
+        if hasToken, wanted, !isRunning { start(tokenChecked: true) }
+    }
 
     package var isRunning: Bool { pollTask != nil }
 
@@ -189,9 +211,16 @@ package final class TelegramBridge: ObservableObject {
     @discardableResult
     package func saveToken(_ token: String) -> Bool {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let changed = trimmed != tokens.load()
+        // A Keychain that needs the user counts as a change: the new token replaces the one that could not be read.
+        let changed: Bool
+        switch tokens.read(allowingPrompt: false) {
+        case .found(let old): changed = trimmed != old
+        case .missing: changed = true
+        case .interactionNeeded: changed = true
+        }
         guard tokens.save(trimmed) else { return false }
-        hasToken = tokens.load() != nil
+        hasToken = !trimmed.isEmpty
+        keychainAccessNeeded = false
         if changed {
             storage.setOffset(0)
             botName = nil
@@ -218,11 +247,20 @@ package final class TelegramBridge: ObservableObject {
         }
     }
 
-    package func start() {
+    package func start(tokenChecked: Bool = false) {
         guard pollTask == nil else { return }
-        refreshToken()
         status = .connecting
-        pollTask = Task { [weak self] in await self?.pollLoop() }
+        pollTask = Task { [weak self] in
+            // The token is read here, off the main thread and without a prompt. A Keychain that needs the user stops the start.
+            if !tokenChecked { await self?.refreshToken(allowingPrompt: false) }
+            guard let self, !Task.isCancelled else { return }
+            if keychainAccessNeeded {
+                pollTask = nil
+                status = .off
+                return
+            }
+            await pollLoop()
+        }
     }
 
     package func stop() {

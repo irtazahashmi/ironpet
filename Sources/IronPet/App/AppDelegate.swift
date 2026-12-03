@@ -970,7 +970,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // main-actor, and so is every caller of this closure.
         ACPBackend.defaultMCPServers = { [entry] + MainActor.assumeIsolated { self.composio.mcpServers } }
         ACPBackend.prepareMCPServers = { [composio] in await composio.renewIfNeeded() }
-        composio.scheduleRenewal()
+        Task { [composio] in
+            await composio.loadCredential()
+            composio.scheduleRenewal()
+        }
     }
 
     /// Applies settings that need more than being read at the point of use.

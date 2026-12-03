@@ -387,11 +387,26 @@ package struct TelegramAPI: TelegramClient {
 /// Where the bot token lives. The Keychain in the app; memory in tests and in `--test-mode`, where a Keychain
 /// approval dialog would block an automated run.
 package protocol TelegramTokenStore: AnyObject, Sendable {
-    func load() -> String?
+    /// The saved token. With `allowingPrompt` false it never shows a Keychain dialog and answers `.interactionNeeded` instead.
+    func read(allowingPrompt: Bool) -> TelegramTokenRead
     @discardableResult func save(_ token: String) -> Bool
 }
 
+/// What a token read found.
+package enum TelegramTokenRead: Equatable, Sendable {
+    case missing
+    case found(String)
+    /// The Keychain would ask the user before it hands the token over.
+    case interactionNeeded
+}
+
 extension TelegramTokenStore {
+    /// The saved token, asking the user if the Keychain needs it. Never call it on the main thread at launch.
+    package func load() -> String? {
+        if case .found(let token) = read(allowingPrompt: true) { return token }
+        return nil
+    }
+
     package var isSet: Bool { load() != nil }
 }
 
@@ -401,7 +416,7 @@ package final class MemoryTokenStore: TelegramTokenStore, @unchecked Sendable {
     private let lock = NSLock()
     private var value: String?
 
-    package func load() -> String? { lock.withLock { value } }
+    package func read(allowingPrompt: Bool) -> TelegramTokenRead { lock.withLock { value.map(TelegramTokenRead.found) ?? .missing } }
 
     package func save(_ token: String) -> Bool {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -419,7 +434,17 @@ package final class TelegramToken: TelegramTokenStore, @unchecked Sendable {
 
     package init(secrets: SecretStore) { self.secrets = secrets }
 
-    package func load() -> String? { secrets.text(service: Self.service, account: Self.account) }
+    package func read(allowingPrompt: Bool) -> TelegramTokenRead {
+        do {
+            guard let data = try secrets.get(service: Self.service, account: Self.account, allowingPrompt: allowingPrompt) else { return .missing }
+            let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? .missing : .found(text)
+        } catch SecretStoreError.interactionNeeded {
+            return .interactionNeeded
+        } catch {
+            return .missing
+        }
+    }
 
     /// Stores `token`, replacing any earlier one. An empty token removes it.
     package func save(_ token: String) -> Bool { secrets.save(text: token, service: Self.service, account: Self.account) }

@@ -397,6 +397,75 @@ final class TelegramTests: XCTestCase {
         XCTAssertEqual(bridge.status, .off)
     }
 
+    // MARK: Keychain access after an update
+
+    /// A Keychain that holds a token but needs the user for any read that does not allow a prompt, as after an update.
+    private final class NeedsUserKeychain: SecretStore, @unchecked Sendable { // The counters are touched only under `lock`.
+        private let lock = NSLock()
+        private var onMain = 0
+        private var prompted = 0
+        var mainThreadReads: Int { lock.withLock { onMain } }
+        var promptedReads: Int { lock.withLock { prompted } }
+        func get(service: String, account: String) throws -> Data? { try get(service: service, account: account, allowingPrompt: true) }
+        func get(service: String, account: String, allowingPrompt: Bool) throws -> Data? {
+            lock.withLock { if Thread.isMainThread { onMain += 1 }; if allowingPrompt { prompted += 1 } }
+            if !allowingPrompt { throw SecretStoreError.interactionNeeded }
+            return Data("123:abc".utf8)
+        }
+        func set(_ value: Data, service: String, account: String) throws {}
+        func delete(service: String, account: String) throws {}
+    }
+
+    private func waitFor(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func testStartingAtLaunchReadsNoTokenOnTheMainThreadAndAsksForAccess() async {
+        let keychain = NeedsUserKeychain()
+        let bridge = TelegramBridge(
+            client: client, host: chatAPI, tokens: TelegramToken(secrets: keychain),
+            storage: .init(users: { [] }, add: { _ in }, remove: { _ in }, offset: { 0 }, setOffset: { _ in }))
+        bridge.setEnabled(true)
+        await waitFor { bridge.keychainAccessNeeded }
+        XCTAssertTrue(bridge.keychainAccessNeeded)
+        XCTAssertFalse(bridge.hasToken)
+        XCTAssertFalse(bridge.isRunning)
+        XCTAssertEqual(bridge.status, .off)
+        XCTAssertEqual(keychain.mainThreadReads, 0)
+        XCTAssertEqual(keychain.promptedReads, 0, "nothing asked the user before the button")
+        XCTAssertEqual(TelegramIntegration.status(.off, enabled: true, hasToken: false, keychainAccessNeeded: true).label, "Keychain access needed")
+    }
+
+    func testTheKeychainAccessButtonReadsTheTokenAndStartsTheBridge() async {
+        let keychain = NeedsUserKeychain()
+        let bridge = TelegramBridge(
+            client: client, host: chatAPI, tokens: TelegramToken(secrets: keychain),
+            storage: .init(users: { [] }, add: { _ in }, remove: { _ in }, offset: { 0 }, setOffset: { _ in }),
+            sleep: { _ in try await Task.sleep(nanoseconds: 60_000_000_000) })
+        bridge.setEnabled(true)
+        await waitFor { bridge.keychainAccessNeeded }
+        await bridge.grantKeychainAccess()
+        XCTAssertFalse(bridge.keychainAccessNeeded)
+        XCTAssertTrue(bridge.hasToken)
+        await waitFor { bridge.status != .connecting }
+        XCTAssertTrue(bridge.isRunning, "an unprompted read that still fails must not stop the bridge the user just allowed")
+        XCTAssertFalse(bridge.keychainAccessNeeded)
+        XCTAssertEqual(keychain.promptedReads, 1)
+        XCTAssertEqual(keychain.mainThreadReads, 0)
+        bridge.stop()
+    }
+
+    func testSettingsOpeningReadsWithoutAPromptAndShowsTheRow() async {
+        let keychain = NeedsUserKeychain()
+        let bridge = TelegramBridge(
+            client: client, host: chatAPI, tokens: TelegramToken(secrets: keychain),
+            storage: .init(users: { [] }, add: { _ in }, remove: { _ in }, offset: { 0 }, setOffset: { _ in }))
+        bridge.refreshToken()
+        await waitFor { bridge.keychainAccessNeeded }
+        XCTAssertTrue(bridge.keychainAccessNeeded)
+        XCTAssertEqual(keychain.promptedReads, 0)
+    }
+
     func testHeaderStatusIsConnectedFailedOrOff() {
         let when = Date(timeIntervalSince1970: 0)
         XCTAssertEqual(TelegramIntegration.status(.off, enabled: false, hasToken: true).label, "Off")
