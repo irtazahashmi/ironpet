@@ -45,6 +45,8 @@ A chunk closes at the first silence after about 2 minutes, and is cut at 5 minut
 [14:02:15] Them: Yes, after the review.
 ```
 
+When the call plays on the Mac's speakers, the microphone also picks up the other side. ironpet drops a Me line from `transcript.md` when at least 60% of its words also appear, spelled the same or nearly the same, in the Them lines that started from 3 seconds after it to 6 seconds before it. That catches an echo the transcriber heard with small spelling differences, split into two lines, merged into one, or cut short. Only Me lines of 4 or more words are checked, so a short repeat such as "8 o'clock?" stays under Me, and a real echo of a short line stays too. Lines where you talk over the echo keep most of their own words and stay. A line that is mostly echo with a few words of yours is dropped. Headphones and calls with their own echo cancellation produce no echo, so nothing is dropped. **Regenerate** applies the same rule to old meetings.
+
 ironpet asks the server for `response_format=verbose_json` to get timed segments (Whisper `segments`, Parakeet `sentences`). If the server rejects that with a 400, as OpenAI's `gpt-4o-*-transcribe` models do, ironpet retries once with `json`. If the server answers with only text, which is what mlx-audio does for Parakeet, each chunk becomes one line stamped with the chunk's start time.
 
 The recordings are yours, so ironpet never deletes them. Remove a folder when you no longer need it.
