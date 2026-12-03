@@ -28,7 +28,8 @@ private final class Channel: VoiceChannel, @unchecked Sendable {
 @MainActor
 private final class SilentEngine: ClipEngine {
     var onFailure: (@MainActor (String) -> Void)?
-    func play(_ wav: Data, onFinish: @escaping @MainActor () -> Void) throws {}
+    var onRouteChange: (@MainActor () -> Void)?
+    func play(_ wav: Data, leadIn: TimeInterval, onFinish: @escaping @MainActor () -> Void) throws {}
     func stop() {}
 }
 

@@ -44,6 +44,7 @@ final class SpeechPlayerTests: XCTestCase {
         clips = FakeClips()
         speech = SpeechPlayer(player: clips)
         speech.isEnabled = { true }
+        speech.sleep = { _ in }
         requested = []
         speech.synthesize = { [unowned self] text in
             self.requested.append(text)
@@ -64,6 +65,25 @@ final class SpeechPlayerTests: XCTestCase {
         XCTAssertEqual(requested, clips.played)
         XCTAssertNil(speech.speakingID)
         XCTAssertEqual(speech.phase, .idle)
+    }
+
+    func testOnlyTheFirstClipOfAReplyWaitsForTheLeadIn() async {
+        var sleeps: [Duration] = []
+        speech.sleep = { sleeps.append($0) }
+        speech.speak("First one. Second one. Third one.", id: UUID())
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played.count, 2)
+        XCTAssertEqual(sleeps, [SpeechPlayer.leadIn])
+    }
+
+    func testAStopDuringTheLeadInPlaysNothing() async {
+        speech.sleep = { _ in try await Task.sleep(for: .seconds(30)) }
+        speech.speak("First one.", id: UUID())
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        speech.stop()
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, [])
     }
 
     func testDoesNothingWhenThereIsNothingToSay() {
