@@ -44,6 +44,8 @@ final class ChatFileLinksUITests: XCTestCase {
             RemoteChatItem(id: "m-3", kind: "assistant", date: Date(), text: "/etc/hosts holds the settings."),
             RemoteChatItem(id: "m-4", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/docs/diagram.png is the chart."),
             RemoteChatItem(id: "m-5", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/blob.bin is the archive."),
+            RemoteChatItem(id: "m-6", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/docs/guide.pdf is the guide."),
+            RemoteChatItem(id: "m-7", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/README.md is the readme."),
         ]
         server.chat.state = "done"
         let size = CGSize(width: 240, height: 120)
@@ -56,6 +58,14 @@ final class ChatFileLinksUITests: XCTestCase {
         server.setFilePreview(png, path: "/Users/dev/demo-app/docs/diagram.png", contentType: "image/png")
         server.setFilePreview(Data([0x50, 0x4B, 0, 3]), path: "/Users/dev/demo-app/blob.bin", contentType: "application/octet-stream")
         server.setFilePreview(Data("export function login(user: string) {\n  return refreshToken(user)\n}\n".utf8), path: "/Users/dev/demo-app/src/auth/login.ts")
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { context in
+            for page in 1...3 {
+                context.beginPage()
+                ("Guide page \(page)" as NSString).draw(at: CGPoint(x: 72, y: 72), withAttributes: [.font: UIFont.systemFont(ofSize: 32)])
+            }
+        }
+        server.setFilePreview(pdf, path: "/Users/dev/demo-app/docs/guide.pdf", contentType: "application/pdf")
+        server.setFilePreview(Data("# Readme title\n\n- first item\n- second item\n\nSee [the site](https://example.com).\n\n```swift\nlet x = 1\n```\n".utf8), path: "/Users/dev/demo-app/README.md")
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
@@ -103,7 +113,37 @@ final class ChatFileLinksUITests: XCTestCase {
         tapPath(in: "m-5", "/Users/dev/demo-app/blob.bin")
         let error = app.staticTexts["file-preview-error"]
         XCTAssertTrue(error.appears(timeout: 10))
-        XCTAssertEqual(error.label, "The phone previews text files and images only.")
+        XCTAssertEqual(error.label, "The phone previews text files, images and PDFs only.")
         app.buttons["file-preview-done"].tap()
+    }
+
+    func testAPDFShowsInAZoomablePageViewWithAShareButton() {
+        openChat()
+        XCTAssertTrue(app.staticTexts["bubble-m-7"].appears(timeout: 20))
+        tapPath(in: "m-6", "/Users/dev/demo-app/docs/guide.pdf")
+        XCTAssertTrue(app.otherElements["file-preview-pdf"].appears(timeout: 10))
+        XCTAssertTrue(app.buttons["file-preview-share"].appears(timeout: 5))
+        attach("file-5-pdf")
+        app.buttons["file-preview-share"].tap()
+        XCTAssertTrue(app.buttons["Save to Files"].appears(timeout: 10) || app.staticTexts["guide.pdf"].appears(timeout: 5), "the share sheet names the file")
+        attach("file-6-pdf-share-sheet")
+    }
+
+    func testMarkdownRendersAndTheToggleShowsTheSourceAndBack() {
+        openChat()
+        XCTAssertTrue(app.staticTexts["bubble-m-7"].appears(timeout: 20))
+        tapPath(in: "m-7", "/Users/dev/demo-app/README.md")
+        XCTAssertTrue(app.otherElements["file-preview-markdown"].appears(timeout: 10) || app.staticTexts["Readme title"].appears(timeout: 5))
+        XCTAssertFalse(app.staticTexts["file-preview-text"].exists)
+        attach("file-7-markdown-rendered")
+        let toggle = app.buttons["file-preview-source-toggle"]
+        XCTAssertTrue(toggle.appears(timeout: 5))
+        toggle.tap()
+        let source = app.staticTexts["file-preview-text"]
+        XCTAssertTrue(source.appears(timeout: 5))
+        XCTAssertTrue(source.label.contains("# Readme title"), source.label)
+        attach("file-8-markdown-source")
+        toggle.tap()
+        XCTAssertTrue(app.staticTexts["Readme title"].appears(timeout: 5))
     }
 }

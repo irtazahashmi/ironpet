@@ -1,4 +1,5 @@
 import IronPetKit
+import PDFKit
 import SwiftUI
 import UIKit
 
@@ -44,10 +45,40 @@ extension AttributedString {
 /// A path the reader tapped, as a sheet item.
 struct FilePreviewTarget: Identifiable, Equatable {
     let path: String
+    /// The thread the path was tapped in. The Mac also opens a file that thread mentions outside the chat's folders.
+    var thread: String?
+    var agentId: String?
     var id: String { path }
 }
 
-/// The Mac's preview of one file: its text, or the image. When the Mac refuses, its reason is the content.
+/// A previewed file written to a temporary folder under its real name, so the share sheet offers Save to Files and AirDrop for that name.
+enum PreviewShareFile {
+    static func write(name: String, data: Data) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("preview-share-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent((name as NSString).lastPathComponent.isEmpty ? "file" : (name as NSString).lastPathComponent)
+        try data.write(to: url)
+        return url
+    }
+}
+
+/// Every page of a PDF, scrolled and pinched like any PDF.
+struct PDFPreview: UIViewRepresentable {
+    let document: PDFDocument
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.document = document
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {}
+}
+
+/// The Mac's preview of one file: its text, rendered markdown, the image or the PDF. When the Mac refuses, its reason is the content.
 struct FilePreviewSheet: View {
     let client: IronPetClient
     let target: FilePreviewTarget
@@ -57,10 +88,14 @@ struct FilePreviewSheet: View {
         case loading
         case text(String, truncated: Bool)
         case image(UIImage)
+        case pdf(PDFDocument)
         case failed(String)
     }
 
     @State private var phase = Phase.loading
+    @State private var shareURL: URL?
+    @State private var isMarkdown = false
+    @State private var showSource = false
 
     var body: some View {
         NavigationStack {
@@ -71,10 +106,14 @@ struct FilePreviewSheet: View {
                 case .text(let text, let truncated):
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(text.isEmpty ? "The file is empty." : text)
-                                .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityIdentifier("file-preview-text")
+                            if isMarkdown, !showSource, !text.isEmpty {
+                                MarkdownBody(text: text).frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("file-preview-markdown")
+                            } else {
+                                Text(text.isEmpty ? "The file is empty." : text)
+                                    .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .accessibilityIdentifier("file-preview-text")
+                            }
                             if truncated {
                                 Text("Showing the start of the file.").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("file-preview-truncated")
                             }
@@ -85,6 +124,8 @@ struct FilePreviewSheet: View {
                     ScrollView([.horizontal, .vertical]) {
                         Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity).accessibilityIdentifier("file-preview-image")
                     }
+                case .pdf(let document):
+                    PDFPreview(document: document).accessibilityIdentifier("file-preview-pdf")
                 case .failed(let reason):
                     ContentUnavailableView {
                         Label("Cannot show this file", systemImage: "doc.questionmark")
@@ -97,6 +138,16 @@ struct FilePreviewSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("file-preview-done") }
+                if let shareURL {
+                    ToolbarItem(placement: .primaryAction) {
+                        ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }.accessibilityIdentifier("file-preview-share")
+                    }
+                }
+                if isMarkdown {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(showSource ? "Rendered" : "Source") { showSource.toggle() }.accessibilityIdentifier("file-preview-source-toggle")
+                    }
+                }
             }
             .safeAreaInset(edge: .bottom) {
                 Text(target.path).font(.caption2).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
@@ -105,18 +156,25 @@ struct FilePreviewSheet: View {
             }
         }
         .task { await load() }
+        // The shared copy lives in its own temporary folder, so closing the sheet removes the folder.
+        .onDisappear { if let shareURL { try? FileManager.default.removeItem(at: shareURL.deletingLastPathComponent()) } }
         .accessibilityIdentifier("file-preview")
     }
 
     private func load() async {
         do {
-            let preview = try await client.filePreview(path: target.path)
-            if preview.isImage {
+            let preview = try await client.filePreview(path: target.path, thread: target.thread, agentId: target.agentId)
+            // A cut text file is not the file, so it is not offered under the file's name.
+            shareURL = preview.truncated ? nil : try? PreviewShareFile.write(name: preview.name, data: preview.data)
+            isMarkdown = preview.isMarkdown && preview.text != nil
+            if preview.isPDF {
+                if let document = PDFDocument(data: preview.data), document.pageCount > 0 { phase = .pdf(document) } else { phase = .failed("The PDF could not be opened.") }
+            } else if preview.isImage {
                 if let image = PastedImage.thumbnail(from: preview.data, longSide: 3000) { phase = .image(image) } else { phase = .failed("The image could not be decoded.") }
             } else if let text = preview.text {
                 phase = .text(text, truncated: preview.truncated)
             } else {
-                phase = .failed("The phone previews text files and images only.")
+                phase = .failed("The phone previews text files, images and PDFs only.")
             }
         } catch ClientError.api(_, _, let message) {
             phase = .failed(message.prefix(1).uppercased() + message.dropFirst())

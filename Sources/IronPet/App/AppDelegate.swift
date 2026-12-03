@@ -7,7 +7,7 @@ import Carbon
 import Combine
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The one set of platform adapters, built here and handed to everything that spawns a process or reads a secret.
     lazy var platform = Platform.mac(meetings: meeting, speech: chat.speech,
                                              presence: MacPresenceSource(ignoredMicApps: { ConfigStore.shared.config.meetings.ignoredMicApps }))
@@ -2024,6 +2024,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.target = self
         }
         main.addItem(submenu("Edit", edit))
+        main.addItem(submenu("View", TextSizeMenu.makeItems(
+            target: self,
+            bigger: #selector(makeTextBigger(_:)),
+            smaller: #selector(makeTextSmaller(_:)),
+            actualSize: #selector(resetTextSize(_:)))))
         let newChat = NSMenuItem(title: "New Chat", action: #selector(newChat(_:)), keyEquivalent: "n")
         newChat.target = self
         main.addItem(submenu("Chat", [newChat]))
@@ -2071,5 +2076,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func newChat(_ sender: Any?) {
         chat.newChat(reason: "menu New chat")
         showChat()
+    }
+
+    @objc func makeTextBigger(_ sender: Any?) {
+        TextSizeMenu.increase()
+    }
+
+    @objc func makeTextSmaller(_ sender: Any?) {
+        TextSizeMenu.decrease()
+    }
+
+    @objc func resetTextSize(_ sender: Any?) {
+        TextSizeMenu.reset()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(makeTextBigger(_:)): return TextSizeMenu.canIncrease()
+        case #selector(makeTextSmaller(_:)): return TextSizeMenu.canDecrease()
+        case #selector(resetTextSize(_:)): return TextSizeMenu.canReset()
+        case #selector(startMeeting), #selector(startRoomMeeting): return !meeting.isBusy
+        case #selector(checkForUpdates(_:)): return updates.canCheck
+        default: return true
+        }
     }
 }

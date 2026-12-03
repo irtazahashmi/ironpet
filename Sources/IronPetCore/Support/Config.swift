@@ -797,10 +797,52 @@ package struct Config: Codable, Equatable {
 
     /// The ironpet window (chat, agents, tasks and the other sections).
     package struct Window: Codable, Equatable {
-        package init(autoHide: Bool = false, keepOnTop: Bool = true, appearance: String = Window.systemAppearance) {
+        /// Preset text sizes for the Mac ironpet window. `medium` keeps the app's baseline sizes.
+        package enum TextSize: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+            case small, medium, large, extraLarge
+
+            package var id: String { rawValue }
+
+            package var label: String {
+                switch self {
+                case .small: return "Small"
+                case .medium: return "Medium"
+                case .large: return "Large"
+                case .extraLarge: return "Extra Large"
+                }
+            }
+
+            package var scale: Double {
+                switch self {
+                case .small: return 0.9
+                case .medium: return 1.0
+                case .large: return 1.15
+                case .extraLarge: return 1.3
+                }
+            }
+
+            package var canIncrease: Bool { self != .extraLarge }
+            package var canDecrease: Bool { self != .small }
+
+            package var larger: TextSize {
+                let all = Self.allCases
+                guard let index = all.firstIndex(of: self), index + 1 < all.count else { return self }
+                return all[index + 1]
+            }
+
+            package var smaller: TextSize {
+                let all = Self.allCases
+                guard let index = all.firstIndex(of: self), index > 0 else { return self }
+                return all[index - 1]
+            }
+        }
+
+        package init(autoHide: Bool = false, keepOnTop: Bool = true, appearance: String = Window.systemAppearance,
+                     textSize: String = Window.defaultTextSize) {
             self.autoHide = autoHide
             self.keepOnTop = keepOnTop
             self.appearance = appearance
+            self.textSize = textSize
         }
 
         /// Hide the window when another app becomes active, and bring it back when ironpet is activated again.
@@ -811,9 +853,15 @@ package struct Config: Codable, Equatable {
         package var keepOnTop = true
         /// `"system"` (follow macOS), `"light"` or `"dark"`. Applied to the whole app, so the pet, its bubbles and the windows follow.
         package var appearance = Window.systemAppearance
+        /// `"small"`, `"medium"`, `"large"` or `"extraLarge"`. Scales text in the Mac ironpet window.
+        package var textSize = Window.defaultTextSize
+
+        package var resolvedTextSize: TextSize { TextSize(rawValue: textSize) ?? .medium }
 
         package static let systemAppearance = "system"
         package static let appearances = [systemAppearance, "light", "dark"]
+        package static let defaultTextSize = TextSize.medium.rawValue
+        package static let textSizes = TextSize.allCases.map(\.rawValue)
     }
 
     package var pet = Pet()
@@ -898,6 +946,7 @@ package struct Config: Codable, Equatable {
         c.chat.sessionRolloverMB = min(Chat.rolloverMBRange.upperBound, max(Chat.rolloverMBRange.lowerBound, c.chat.sessionRolloverMB))
         c.chat.sessionRetentionDays = min(Chat.retentionDaysRange.upperBound, max(Chat.retentionDaysRange.lowerBound, c.chat.sessionRetentionDays))
         if !Window.appearances.contains(c.window.appearance) { c.window.appearance = Window.systemAppearance }
+        if !Window.textSizes.contains(c.window.textSize) { c.window.textSize = Window.defaultTextSize }
         c.openIn = c.openIn.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.openIn.isEmpty { c.openIn = Config().openIn }
         c.editors = c.editors.filter { !$0.name.isEmpty && !$0.bundleId.isEmpty }

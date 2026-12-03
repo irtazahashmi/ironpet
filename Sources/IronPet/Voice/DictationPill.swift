@@ -9,6 +9,11 @@ struct DictationPill: View {
     @ObservedObject var voice: VoiceController
     /// The app's accent. Previews pass others.
     var accent: Color = .accentColor
+    /// Called on every move of a drag that starts on the pill. The close button handles its own clicks, so they never drag.
+    var onDrag: () -> Void = {}
+    var onDragEnd: () -> Void = {}
+    /// The "Reset position" menu item.
+    var onReset: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var transcribing: Bool { voice.phase == .transcribing }
@@ -41,6 +46,10 @@ struct DictationPill: View {
         .background(Color(white: 0.14, opacity: 0.96), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.08)))
         .environment(\.colorScheme, .dark)
+        .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { _ in onDrag() }
+            .onEnded { _ in onDragEnd() })
+        .contextMenu { Button("Reset position", action: onReset) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(transcribing ? "Transcribing dictation" : "Recording dictation")
     }

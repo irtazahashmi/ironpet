@@ -10,7 +10,7 @@ struct BuiltinAgentCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Download the built-in agent", systemImage: "arrow.down.circle")
-                .font(.system(size: 13, weight: .semibold))
+                .scaledFont(13, weight: .semibold)
             BuiltinAgentStatus(setup: setup, idleText: introText)
             HStack {
                 Button { session.installRuntime() } label: {
@@ -54,17 +54,17 @@ struct BuiltinAgentStatus: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let fraction = progress.fraction { ProgressView(value: fraction) } else { ProgressView().controlSize(.small) }
                 Text(progress.detail.isEmpty ? progress.phase : "\(progress.phase), \(progress.detail)")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .scaledFont(12).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Built-in agent download")
             .accessibilityValue(progress.fraction.map { "\(Int($0 * 100)) percent" } ?? progress.phase)
         case .failed(let message):
-            Text(message).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Text(message).scaledFont(12).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
         case .ready(let version):
-            Text(version.isEmpty ? "Downloaded." : "Downloaded, Pi \(version).").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(version.isEmpty ? "Downloaded." : "Downloaded, Pi \(version).").scaledFont(12).foregroundStyle(.secondary)
         case .notInstalled:
-            Text(idleText).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(idleText).scaledFont(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

@@ -10,7 +10,7 @@ struct RecordIDLine: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(ref)
-                .font(.system(size: 11, design: .monospaced))
+                .scaledFont(11, design: .monospaced)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             Button {
@@ -18,7 +18,7 @@ struct RecordIDLine: View {
                 NSPasteboard.general.setString(ref, forType: .string)
                 copied = true
             } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10))
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").scaledFont(10)
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)

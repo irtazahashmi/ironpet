@@ -26,7 +26,7 @@ final class OnDeviceVoiceModels: ObservableObject {
     static let shared = OnDeviceVoiceModels()
 
     /// What each download fetches, rounded. Shown before anything is downloaded; the size on disk replaces it afterwards.
-    static func estimatedBytes(_ kind: Kind) -> Int64 {
+    nonisolated static func estimatedBytes(_ kind: Kind) -> Int64 {
         kind == .transcription ? 500_000_000 : 110_000_000
     }
 
@@ -88,6 +88,19 @@ final class OnDeviceVoiceModels: ObservableObject {
         }
         states = initial
         registerEngineIfReady()
+        if let engine {
+            Task { await engine.setModelFailedHandler { [weak self] message in Task { @MainActor in self?.markSpeechFailed(message) } } }
+        }
+    }
+
+    /// A model that is on disk but cannot run, such as a truncated file. Settings shows it as failed, and Retry downloads it again.
+    /// The ready flag is cleared so the next launch does not trust it, and the files are deleted so Retry fetches them whole.
+    func markSpeechFailed(_ message: String) {
+        guard state(.speech) == .ready else { return }
+        defaults.set(false, forKey: Self.readyKey(.speech))
+        states[.speech] = .failed(message)
+        OnDeviceSpeech.shared.engine = nil
+        try? deleteFiles(.speech)
     }
 
     private static func readyKey(_ kind: Kind) -> String { "onDeviceVoiceReady." + kind.rawValue }
@@ -202,7 +215,9 @@ final class OnDeviceVoiceModels: ObservableObject {
 
     /// Lets `Transcriber` and `Synthesizer` use the models once both are on disk.
     private func registerEngineIfReady() {
-        if isReady, let engine { OnDeviceSpeech.shared.engine = engine }
+        guard isReady, let engine else { return }
+        OnDeviceSpeech.shared.engine = engine
+        WakeWordController.shared.speechModelReady()
     }
 
     // MARK: FluidAudio
@@ -238,6 +253,23 @@ final class OnDeviceVoiceModels: ObservableObject {
 
     nonisolated static func speechFilesPresent() -> Bool {
         speechDirectories.allSatisfy { directoryBytes($0) > 0 }
+    }
+
+    /// Whether the speech files look whole: none is empty, and together they are at least half of `estimatedBytes`. A download cut short
+    /// leaves smaller or empty files, and Core ML then fails in a stage with an error that says nothing about the files.
+    nonisolated static func speechFilesIntact(in directories: [URL]? = nil) -> Bool {
+        let directories = directories ?? speechDirectories
+        var total: Int64 = 0
+        for directory in directories {
+            guard let walker = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return false }
+            for case let file as URL in walker {
+                guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
+                let size = Int64(values.fileSize ?? 0)
+                if size == 0 { return false }
+                total += size
+            }
+        }
+        return total >= estimatedBytes(.speech) / 2
     }
 
     nonisolated static func defaultDelete(_ kind: Kind) throws {

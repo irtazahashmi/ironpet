@@ -18,7 +18,7 @@ enum DictationFocus {
 protocol DictationField {
     /// Puts `text` at the cursor through Accessibility. False when the app did not take it.
     func insert(_ text: String) -> Bool
-    /// The field's frame in screen coordinates with a bottom-left origin, to place the recording bar next to it.
+    /// The field's frame in screen coordinates with a bottom-left origin. The recording bar no longer follows it.
     var frame: CGRect? { get }
 }
 

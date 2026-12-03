@@ -124,6 +124,23 @@ final class MarkdownTextTests: XCTestCase {
         XCTAssertTrue(NSFontManager.shared.traits(of: font("bold")!).contains(.boldFontMask))
     }
 
+    func testHeadingsBodyCodeAndListsScaleProportionallyWithBaseSize() {
+        let scale: CGFloat = 1.3
+        let scaled = MarkdownText.attributed(
+            ChatMarkdown.parse("# Top\n\n## Sub\n\n### Minor\n\nBody with `code`\n\n- item"),
+            size: 13.5 * scale
+        )
+        func font(_ needle: String) -> NSFont? {
+            scaled.attribute(.font, at: (scaled.string as NSString).range(of: needle).location, effectiveRange: nil) as? NSFont
+        }
+        XCTAssertEqual(font("Top")?.pointSize ?? 0, 17 * scale, accuracy: 0.01)
+        XCTAssertEqual(font("Sub")?.pointSize ?? 0, 15.5 * scale, accuracy: 0.01)
+        XCTAssertEqual(font("Minor")?.pointSize ?? 0, 14 * scale, accuracy: 0.01)
+        XCTAssertEqual(font("Body")?.pointSize ?? 0, 13.5 * scale, accuracy: 0.01)
+        XCTAssertEqual(font("code")?.pointSize ?? 0, 13.5 * scale, accuracy: 0.01)
+        XCTAssertEqual(font("item")?.pointSize ?? 0, 13.5 * scale, accuracy: 0.01)
+    }
+
     func testLinksAndFilePathLinksKeepTheirURLs() {
         let cache = PathCache.shared
         cache.prime("/etc/hosts", .file)

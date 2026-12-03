@@ -318,7 +318,7 @@ struct MemorySection: View {
                 .accessibilityLabel("Back")
             Button("Memory") { model.showList() }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
             ForEach(Array(model.trail.enumerated()), id: \.offset) { index, part in
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").scaledFont(9, weight: .semibold).foregroundStyle(.tertiary)
                 if index == model.trail.count - 1 {
                     Text(part.title).fontWeight(.semibold).lineLimit(1)
                 } else {
@@ -326,7 +326,7 @@ struct MemorySection: View {
                 }
             }
         }
-        .font(.system(size: 15, weight: .medium))
+        .scaledFont(15, weight: .medium)
     }
 
     private var controls: some View {
@@ -375,10 +375,10 @@ struct MemorySection: View {
 
     private var emptyState: some View {
         VStack(spacing: 8) {
-            Image(systemName: SharedSymbolsMemory.symbol).font(.system(size: 22)).foregroundStyle(.tertiary)
-            Text("No pages yet").font(.system(size: 12.5, weight: .medium))
+            Image(systemName: SharedSymbolsMemory.symbol).scaledFont(22).foregroundStyle(.tertiary)
+            Text("No pages yet").scaledFont(12.5, weight: .medium)
             Text("Ghost writes a page for each person, project and tool it learns about from your chats and meetings. Pages appear after the first learning pass.")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
+                .scaledFont(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             Button(action: onOpenSettings) { Label("Memory settings", systemImage: "gearshape") }
                 .controlSize(.small)
                 .help("Open Settings > Memory, where learning is turned on")
@@ -391,12 +391,12 @@ struct MemorySection: View {
         let allMatches = list.filter == .all ? 0 : MemoryBrowser.list(model.rows, filter: .all, query: list.query).rows.count
         return ScrollView {
             VStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 22)).foregroundStyle(.tertiary)
+                Image(systemName: "magnifyingglass").scaledFont(22).foregroundStyle(.tertiary)
                 if list.searching {
-                    Text("No \(list.filter.noun) match \"\(list.query)\"").font(.system(size: 12.5, weight: .medium))
+                    Text("No \(list.filter.noun) match \"\(list.query)\"").scaledFont(12.5, weight: .medium)
                     if allMatches > 0 {
                         Text("\(allMatches) page\(allMatches == 1 ? "" : "s") of another type match" + (others.isEmpty ? "." : ": " + others.map { "\($0.count) \($0.filter.noun)" }.joined(separator: ", ") + "."))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .scaledFont(.caption).foregroundStyle(.secondary)
                     }
                     HStack {
                         if list.filter != .all { Button("Show in All") { model.select(list.filter) }.controlSize(.small) }
@@ -404,8 +404,8 @@ struct MemorySection: View {
                     }
                     if let hits = model.textHits { textHits(hits) }
                 } else {
-                    Text("No \(list.filter.noun) yet").font(.system(size: 12.5, weight: .medium))
-                    Text("Pages of this type appear once Ghost learns about one.").font(.caption).foregroundStyle(.secondary)
+                    Text("No \(list.filter.noun) yet").scaledFont(12.5, weight: .medium)
+                    Text("Pages of this type appear once Ghost learns about one.").scaledFont(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(24)
@@ -423,11 +423,11 @@ struct MemorySection: View {
 
     private func textHits(_ hits: [MemoryIndex.Hit]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if hits.isEmpty { Text("Nothing found in chats, meetings or notes.").font(.caption).foregroundStyle(.secondary) }
+            if hits.isEmpty { Text("Nothing found in chats, meetings or notes.").scaledFont(.caption).foregroundStyle(.secondary) }
             ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
                 VStack(alignment: .leading, spacing: 2) {
-                    Label(hit.title, systemImage: Self.symbol(hit.kind)).font(.callout)
-                    Text(hit.snippet).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Label(hit.title, systemImage: Self.symbol(hit.kind)).scaledFont(.callout)
+                    Text(hit.snippet).scaledFont(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -469,7 +469,7 @@ private struct MemoryChip: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+                .scaledFont(11.5, weight: .medium)
                 .lineLimit(1).fixedSize()
                 .padding(.horizontal, 9).padding(.vertical, 3)
                 .foregroundStyle(selected ? Color.white : Color.primary)
@@ -485,7 +485,7 @@ struct MemoryBadge: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .semibold))
+            .scaledFont(10.5, weight: .semibold)
             .foregroundStyle(Color.accentColor)
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Capsule().fill(Color.accentColor.opacity(0.14)))
@@ -537,10 +537,10 @@ private struct MemoryRowView: View {
             ListRowIcon(symbol: row.type.memorySymbol, color: .accentColor)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(MemoryHighlight.text(row.name, needle)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(MemoryHighlight.text(row.name, needle)).scaledFont(13, weight: .semibold).lineLimit(1)
                     MemoryBadge(text: row.type.label)
                 }
-                Text(MemoryHighlight.text(row.summary, needle)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(MemoryHighlight.text(row.summary, needle)).scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             if hovering {
@@ -557,7 +557,7 @@ private struct MemoryRowView: View {
                 Text("\(row.factCount) fact\(row.factCount == 1 ? "" : "s")")
                 Text(row.updated.map { MemoryDay.label($0) } ?? "").foregroundStyle(.tertiary)
             }
-            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            .scaledFont(.caption, monospacedDigit: true).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -681,7 +681,7 @@ private struct MemoryDetailView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Text(detail.title)
-                    .font(.system(size: 16, weight: .semibold))
+                    .scaledFont(16, weight: .semibold)
                     .lineLimit(1)
                 MemoryBadge(text: detail.entity.type.label)
                 Spacer()
@@ -715,7 +715,7 @@ private struct MemoryDetailView: View {
                     HStack(spacing: 8) {
                         TextField("Page name", text: $renameDraft)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 13.5, weight: .medium))
+                            .scaledFont(13.5, weight: .medium)
                             .focused($renameFocused)
                             .onSubmit(saveRename)
                             .padding(.horizontal, 8).padding(.vertical, 5)
@@ -734,10 +734,10 @@ private struct MemoryDetailView: View {
                             .keyboardShortcut(.return, modifiers: .command)
                     }
                     if let renameError {
-                        Text(renameError).font(.caption).foregroundStyle(.red)
+                        Text(renameError).scaledFont(.caption).foregroundStyle(.red)
                     } else {
                         Text("Keeps \"\(detail.entity.name)\" as an alias and updates mentions in this page's facts.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .scaledFont(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
@@ -749,22 +749,22 @@ private struct MemoryDetailView: View {
                     Text(detail.entity.aliases.joined(separator: ", "))
                         .textSelection(.enabled)
                 }
-                .font(.system(size: 13))
+                .scaledFont(13)
             }
             if !detail.entity.identifiers.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(detail.entity.identifiers, id: \.self) { id in
-                        Text(id).font(.system(size: 12, design: .monospaced)).padding(.horizontal, 6).padding(.vertical, 2)
+                        Text(id).scaledFont(12, design: .monospaced).padding(.horizontal, 6).padding(.vertical, 2)
                             .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.07))).textSelection(.enabled)
                     }
                 }
             }
             HStack(spacing: 4) {
                 Text(meta).foregroundStyle(.secondary)
-                Text(detail.entity.ref).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                Text(detail.entity.ref).scaledFont(12, design: .monospaced).textSelection(.enabled)
                     .padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.07)))
             }
-            .font(.system(size: 12.5))
+            .scaledFont(12.5)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -807,7 +807,7 @@ private struct MemoryDetailView: View {
             Button { bannerDismissed = true } label: { Image(systemName: "xmark.circle").frame(width: 24, height: 22) }
                 .buttonStyle(.borderless).help("Dismiss").accessibilityLabel("Dismiss")
         }
-        .font(.system(size: 13))
+        .scaledFont(13)
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.14)))
     }
@@ -830,8 +830,8 @@ private struct MemoryDetailView: View {
 
     private func sectionTitle(_ title: String, count: Int) -> some View {
         HStack(spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 11.5, weight: .semibold)).tracking(0.5)
-            Text("\(count)").font(.system(size: 11.5)).foregroundStyle(.tertiary)
+            Text(title.uppercased()).scaledFont(11.5, weight: .semibold).tracking(0.5)
+            Text("\(count)").scaledFont(11.5).foregroundStyle(.tertiary)
             Spacer()
         }
         .foregroundStyle(.secondary)
@@ -843,8 +843,8 @@ private struct MemoryDetailView: View {
         let shown = showAllFacts ? detail.facts : Array(detail.facts.prefix(Self.collapsedFacts))
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text("FACTS").font(.system(size: 11.5, weight: .semibold)).tracking(0.5)
-                Text("\(detail.facts.count)").font(.system(size: 11.5)).foregroundStyle(.tertiary)
+                Text("FACTS").scaledFont(11.5, weight: .semibold).tracking(0.5)
+                Text("\(detail.facts.count)").scaledFont(11.5).foregroundStyle(.tertiary)
                 Spacer()
                 Button {
                     renamingPage = false
@@ -855,7 +855,7 @@ private struct MemoryDetailView: View {
                     addFactFocused = true
                 } label: {
                     Label("Add fact", systemImage: "plus")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .scaledFont(11.5, weight: .medium)
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.accentColor)
@@ -885,7 +885,7 @@ private struct MemoryDetailView: View {
                     if !detail.facts.isEmpty { Divider() }
                 }
                 if detail.facts.isEmpty && !addingFact {
-                    Text("Nothing on this page yet.").font(.callout).foregroundStyle(.secondary).padding(14)
+                    Text("Nothing on this page yet.").scaledFont(.callout).foregroundStyle(.secondary).padding(14)
                 }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, claim in
                     if index > 0 { Divider() }
@@ -909,11 +909,12 @@ private struct MemoryDetailView: View {
                     Divider()
                     Button { showAllFacts.toggle() } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: showAllFacts ? "chevron.down" : "chevron.right").font(.system(size: 10))
+                            Image(systemName: showAllFacts ? "chevron.down" : "chevron.right").scaledFont(10)
                             Text(showAllFacts ? "Show fewer facts" : "Show \(detail.facts.count - Self.collapsedFacts) more facts")
+                                .scaledFont(13)
                             Spacer()
                         }
-                        .foregroundStyle(.secondary).padding(.horizontal, 14).frame(height: 38).contentShape(Rectangle())
+                        .foregroundStyle(.secondary).padding(.horizontal, 14).frame(minHeight: 38).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -929,7 +930,7 @@ private struct MemoryDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { showEarlier.toggle() } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: showEarlier ? "chevron.down" : "chevron.right").font(.system(size: 10))
+                        Image(systemName: showEarlier ? "chevron.down" : "chevron.right").scaledFont(10)
                         if showEarlier {
                             Text("Replaced facts, newest first")
                         } else {
@@ -938,7 +939,8 @@ private struct MemoryDetailView: View {
                         }
                         Spacer()
                     }
-                    .foregroundStyle(.secondary).padding(.horizontal, 14).frame(height: 38).contentShape(Rectangle())
+                    .scaledFont(13)
+                    .foregroundStyle(.secondary).padding(.horizontal, 14).frame(minHeight: 38).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(showEarlier ? "Hide earlier facts" : "Show earlier facts")
@@ -946,13 +948,13 @@ private struct MemoryDetailView: View {
                     ForEach(detail.earlier) { claim in
                         Divider()
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(claim.text).strikethrough().foregroundStyle(.secondary)
+                            Text(claim.text).scaledFont(13).strikethrough().foregroundStyle(.secondary)
                             HStack(spacing: 6) {
                                 Text(claim.date.isEmpty ? "" : date(claim.date) + (claim.invalidAt != nil ? ", replaced " : ""))
                                     + Text(claim.invalidAt.map { $0.formatted(.dateTime.day().month(.abbreviated)) } ?? "")
                                 ForEach(MemorySource.chips(claim.sources), id: \.kind) { SourceChip(source: $0, action: onOpenSource) }
                             }
-                            .font(.caption).foregroundStyle(.secondary)
+                            .scaledFont(.caption).foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 9)
                     }
@@ -970,19 +972,19 @@ private struct MemoryDetailView: View {
             sectionTitle("Links", count: detail.linkCount)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(detail.linkGroups.enumerated()), id: \.element.id) { index, group in
-                    Text(group.title).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    Text(group.title).scaledFont(13, weight: .medium).foregroundStyle(.secondary)
                         .padding(.horizontal, 14).padding(.top, index == 0 ? 12 : 14).padding(.bottom, 4)
                     ForEach(Array(group.items.enumerated()), id: \.element.id) { itemIndex, item in
                         if itemIndex > 0 { Divider().padding(.horizontal, 14) }
                         Button { model.open(item.page) } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: item.type.memorySymbol).frame(width: 18)
-                                Text(item.name).font(.system(size: 13.5))
+                                Text(item.name).scaledFont(13.5)
                                 MemoryBadge(text: item.type.label)
                                 Spacer(minLength: 8)
                                 Text("\(item.count) mention\(item.count == 1 ? "" : "s") · last seen \(MemoryDay.label(item.lastSeen).lowercased())")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(.tertiary)
+                                    .scaledFont(.caption).foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").scaledFont(10).foregroundStyle(.tertiary)
                             }
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 14).padding(.vertical, 6)
@@ -1031,9 +1033,9 @@ private struct FactRow: View {
         } else {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(claim.text).font(.system(size: 13.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(claim.text).scaledFont(13.5).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 6) {
-                        Text((claim.pinned ? "Pinned · " : "") + dateText).font(.caption).foregroundStyle(.secondary)
+                        Text((claim.pinned ? "Pinned · " : "") + dateText).scaledFont(.caption).foregroundStyle(.secondary)
                         ForEach(MemorySource.chips(claim.sources), id: \.kind) { SourceChip(source: $0, action: onOpenSource) }
                     }
                 }
@@ -1085,14 +1087,14 @@ private struct FactInlineEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             TextField(placeholder, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
+                .scaledFont(13.5)
                 .lineLimit(1...6)
                 .focused(focused)
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor.opacity(0.6), lineWidth: 1))
             if let error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).scaledFont(.caption).foregroundStyle(.red)
             }
             HStack(spacing: 8) {
                 Spacer()
@@ -1117,7 +1119,7 @@ private struct SourceChip: View {
     var body: some View {
         Button { action(source) } label: {
             Label(source.label, systemImage: source.symbol)
-                .font(.system(size: 11.5)).foregroundStyle(Color.accentColor)
+                .scaledFont(11.5).foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(Capsule().fill(Color.accentColor.opacity(0.12)))
         }
@@ -1149,16 +1151,17 @@ private struct MemoryMergeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Merge into \(target.title)").font(.headline)
+                Text("Merge into \(target.title)").scaledFont(.headline)
                 Spacer()
                 Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
             }
             TextField("Filter \(target.entity.type.label.lowercased()) pages…", text: $query)
                 .textFieldStyle(.roundedBorder)
+                .scaledFont(13)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     if filtered.isEmpty {
-                        Text("No matching pages.").font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
+                        Text("No matching pages.").scaledFont(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
                     }
                     ForEach(filtered) { row in
                         let picked = selected.contains(row.id)
@@ -1169,12 +1172,12 @@ private struct MemoryMergeSheet: View {
                                 Image(systemName: picked ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(picked ? Color.accentColor : .secondary)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                                    Text(row.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(row.name).scaledFont(13, weight: .medium).lineLimit(1)
+                                    Text(row.summary).scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer(minLength: 8)
                                 Text("\(row.factCount) fact\(row.factCount == 1 ? "" : "s")")
-                                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                                    .scaledFont(.caption, monospacedDigit: true).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 10).padding(.vertical, 7)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1186,7 +1189,7 @@ private struct MemoryMergeSheet: View {
                 }
             }
             Text("Moves facts and links onto \(target.title), keeps their names as aliases, and deletes the merged pages. This cannot be undone.")
-                .font(.caption).foregroundStyle(.secondary)
+                .scaledFont(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Merge \(selected.count == 1 ? "1 page" : "\(selected.count) pages")") {
@@ -1211,24 +1214,24 @@ private struct MemoryCleanupSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Clean up memory").font(.headline)
+                Text("Clean up memory").scaledFont(.headline)
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.cancelAction)
             }
             if model.cleaning {
                 ProgressView("Looking for notes on the wrong page and duplicate pages").controlSize(.small)
             } else if model.proposals.isEmpty {
-                Text(model.cleanupMessage ?? "Run the cleanup to see what it would change.").font(.caption).foregroundStyle(.secondary)
+                Text(model.cleanupMessage ?? "Run the cleanup to see what it would change.").scaledFont(.caption).foregroundStyle(.secondary)
             }
             if let message = model.cleanupMessage, !model.proposals.isEmpty {
-                Text(message).font(.caption).foregroundStyle(.secondary)
+                Text(message).scaledFont(.caption).foregroundStyle(.secondary)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(model.proposals) { proposal in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(proposal.title).font(.system(size: 12.5, weight: .medium))
-                            Text(proposal.detail).font(.caption).foregroundStyle(.secondary)
+                            Text(proposal.title).scaledFont(12.5, weight: .medium)
+                            Text(proposal.detail).scaledFont(.caption).foregroundStyle(.secondary)
                             HStack {
                                 Button("Approve") { model.approve(proposal) }.controlSize(.small)
                                 Button("Skip") { model.skip(proposal) }.controlSize(.small)

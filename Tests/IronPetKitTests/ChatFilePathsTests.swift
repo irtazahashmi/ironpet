@@ -44,4 +44,13 @@ final class ChatFilePathsTests: XCTestCase {
         XCTAssertNil(image.text)
         XCTAssertNil(RemoteFilePreview(path: "/a/blob.bin", contentType: "application/octet-stream", data: Data([0x50, 0x4B, 0, 3]), truncated: false).text)
     }
+
+    func testPDFAndMarkdownKinds() {
+        let pdf = RemoteFilePreview(path: "/a/Report.PDF", contentType: "application/pdf", data: Data("%PDF-1.4".utf8), truncated: false)
+        XCTAssertTrue(pdf.isPDF)
+        XCTAssertNil(pdf.text)
+        XCTAssertFalse(pdf.isMarkdown)
+        XCTAssertTrue(RemoteFilePreview(path: "/a/README.MD", contentType: "text/plain; charset=utf-8", data: Data("# hi".utf8), truncated: false).isMarkdown)
+        XCTAssertFalse(RemoteFilePreview(path: "/a/notes.txt", contentType: "text/plain; charset=utf-8", data: Data("hi".utf8), truncated: false).isMarkdown)
+    }
 }

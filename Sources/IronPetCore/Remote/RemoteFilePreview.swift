@@ -1,6 +1,7 @@
 import Foundation
+import IronPetKit
 
-/// A file the phone asked to preview: a text file's first bytes, or an image.
+/// A file the phone asked to preview: a text file's first bytes, an image or a PDF.
 package struct FilePreview: Equatable {
     package var data: Data
     package var contentType: String
@@ -9,32 +10,52 @@ package struct FilePreview: Equatable {
     package var truncated: Bool
 }
 
-/// What the phone may read through `GET /v1/files/preview`. A path is allowed only inside the folder the open chat works in. The check runs on the path after `..` and symbolic links are resolved, so a link inside a
-/// folder cannot reach outside it. Key and `.env` files are refused even inside a folder, because they hold secrets and no preview needs them.
+/// What the phone may read through `GET /v1/files/preview`. A path is allowed inside the folders the open chat works in, or when a message of the thread the phone names mentions that exact file.
+/// The check runs on the path after `~`, `..` and symbolic links are resolved, so a link inside a folder cannot reach outside it. A mentioned folder opens nothing below it.
+/// Key and `.env` files are refused even when mentioned, because they hold secrets and no preview needs them.
 package enum RemoteFilePreview {
     /// The most bytes of a text file the route sends. A phone shows a file, it does not edit one.
     package static let maxTextBytes = 256 * 1024
     /// The most bytes of one image, the same limit as an attachment.
     package static let maxImageBytes = RemoteUploads.maxBytes
 
+    /// The most bytes of one PDF, the same limit as an image.
+    package static let maxPDFBytes = RemoteUploads.maxBytes
+
     private static let secretExtensions: Set<String> = ["pem", "key", "p12", "pfx", "keychain", "keychain-db"]
     private static let secretFolders: Set<String> = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".ironpet", "keychains"]
     private static let secretNames: Set<String> = [".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials", "credentials.json"]
     private static let secretPrefixes = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"]
 
-    /// The file `raw` names, if it is inside one of `roots`. Nothing about files outside a root is revealed: a missing file and an
-    /// existing one are both "outside" there.
-    package static func resolve(_ raw: String, roots: [String], home: String = NSHomeDirectory()) throws -> URL {
+    /// The absolute paths the text messages of a thread mention, found with the detection the chat uses to make paths tappable. `~/` is expanded to `home`.
+    package static func mentionedPaths(in items: [ChatItem], home: String = NSHomeDirectory()) -> [String] {
+        var paths: [String] = []
+        for item in items {
+            switch item.kind {
+            case .user(let text), .assistant(let text): paths += ChatFilePaths.detect(in: text, home: home).map(\.path)
+            default: break
+            }
+        }
+        return paths
+    }
+
+    private static func canonical(_ path: String) -> URL {
+        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    /// The file `raw` names, if it is inside one of `roots` or equal to one of `mentioned`. Nothing about other files is revealed: a missing file and an
+    /// existing one are both refused alike.
+    package static func resolve(_ raw: String, roots: [String], mentioned: [String] = [], home: String = NSHomeDirectory()) throws -> URL {
         var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if path.hasPrefix("~/") { path = home + path.dropFirst() }
         guard path.hasPrefix("/"), !path.contains("\0") else { throw RemoteFailure.invalid("a file path must be absolute") }
-        let file = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+        let file = canonical(path)
         let inside = roots.contains { root in
-            let base = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath().path
+            let base = canonical(root).path
             return base != "/" && (file.path == base || file.path.hasPrefix(base + "/"))
         }
-        guard inside else {
-            throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac only previews files inside the folders its chat works in")
+        guard inside || mentioned.contains(where: { canonical($0).path == file.path }) else {
+            throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac only previews files inside the folders its chat works in, or files the chat mentioned")
         }
         // The Mac's volume ignores case, so `.ENV` and `ID_RSA` name the same files as `.env` and `id_rsa`.
         let parts = file.pathComponents.map { $0.lowercased() }
@@ -58,6 +79,13 @@ package enum RemoteFilePreview {
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
         guard let size else { throw RemoteFailure(status: 404, code: "not_found", message: "the Mac cannot read this file") }
 
+        if file.pathExtension.lowercased() == "pdf" {
+            guard size <= maxPDFBytes else { throw RemoteFailure(status: 413, code: "too_large", message: "the PDF is too large to send to the phone") }
+            guard let data = try? Data(contentsOf: file) else { throw RemoteFailure(status: 404, code: "not_found", message: "the Mac cannot read this file") }
+            guard data.starts(with: Data("%PDF".utf8)) else { throw unsupported }
+            return FilePreview(data: data, contentType: "application/pdf", name: file.lastPathComponent, truncated: false)
+        }
+
         if FolderFileIntake.isImageFile(file) {
             guard size <= maxImageBytes else { throw RemoteFailure(status: 413, code: "too_large", message: "the image is too large to send to the phone") }
             guard let data = try? Data(contentsOf: file) else { throw RemoteFailure(status: 404, code: "not_found", message: "the Mac cannot read this file") }
@@ -77,6 +105,6 @@ package enum RemoteFilePreview {
     }
 
     private static var unsupported: RemoteFailure {
-        RemoteFailure(status: 415, code: "unsupported", message: "the phone previews text files and images only")
+        RemoteFailure(status: 415, code: "unsupported", message: "the phone previews text files, images and PDFs only")
     }
 }

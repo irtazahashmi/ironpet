@@ -34,7 +34,7 @@ See [Meetings](/docs/meetings/).
 
 ### Chats and the screen
 
-The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Read screen text** on, it also reads the text of new screen captures, so a commitment typed in a chat app gets in.
+The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Read screen text** on, it also reads the text of new screen captures, so a commitment typed in a chat app gets in. Text you only read, such as a website, an article, docs or someone else's demo, adds nothing.
 
 It's off by default. Under Settings → Inbox (`tasks.inboxScan`) you set:
 

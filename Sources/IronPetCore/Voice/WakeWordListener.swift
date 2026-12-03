@@ -27,7 +27,16 @@ package final class WakeWordListener: ObservableObject {
         case unavailable(String)
     }
 
-    @Published package private(set) var status: Status = .off
+    @Published package private(set) var status: Status = .off {
+        didSet { if status != oldValue { onStatusChange(status) } }
+    }
+    /// The last utterance the speech model heard while waiting, matched or not. Settings shows it when the debug setting is on.
+    @Published package private(set) var lastHeard: String?
+
+    /// Called on every change of `status`. The app logs it.
+    package var onStatusChange: (Status) -> Void = { _ in }
+    /// Called for every transcribed utterance with whether it opened with the phrase. The app logs it, with the text marked private.
+    package var onHeard: (_ text: String, _ matched: Bool) -> Void = { _, _ in }
 
     /// The pet's name now, read for every utterance so a rename applies without a restart.
     package var petName: () -> String = { "" }
@@ -87,6 +96,12 @@ package final class WakeWordListener: ObservableObject {
     package func retry() {
         guard enabled else { return }
         if case .unavailable = status { open() }
+    }
+
+    /// The on-device speech model finished downloading or loading. Starts listening if it was waiting for the model, so the user
+    /// does not have to restart. Does nothing in any other state.
+    package func speechModelReady() {
+        retry()
     }
 
     // MARK: Microphone
@@ -215,7 +230,10 @@ package final class WakeWordListener: ObservableObject {
 
     /// Wakes the pet when `text` opens with the phrase. Returns whether it did.
     private func heard(_ text: String) -> Bool {
-        guard let match = WakePhrase.match(text, petName: petName()) else { return false }
+        let match = WakePhrase.match(text, petName: petName())
+        lastHeard = text
+        onHeard(text, match != nil)
+        guard let match else { return false }
         // A call may have started since the last check. Nothing wakes then, and the next check closes the microphone.
         guard quietReason() == nil else { return false }
         quietWatch?.cancel()

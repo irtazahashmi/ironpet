@@ -304,6 +304,12 @@ private struct GeneralSettings: View {
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
                 }
+                Picker("Text size", selection: Binding(
+                    get: { store.config.window.resolvedTextSize }, set: { value in store.update { $0.window.textSize = value.rawValue } })) {
+                    ForEach(Config.Window.TextSize.allCases) { size in
+                        Text(size.label).tag(size)
+                    }
+                }
                 Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
                 Toggle("Also show macOS notifications", isOn: Binding(get: { model.alsoSystemNotifications },
                                                                       set: { model.alsoSystemNotifications = $0 }))
@@ -669,6 +675,8 @@ private struct SpokenMessageSettings: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var wake = WakeWordController.shared.listener
+    /// A per-Mac switch for finding out why the phrase is not recognized. It is not part of the config file.
+    @AppStorage("wakeWordDebug") private var showLastHeard = false
 
     private var settings: Config.VoiceMode { store.config.voiceMode }
 
@@ -684,6 +692,13 @@ private struct SpokenMessageSettings: View {
                     if wake.status.isUnavailable {
                         Button("Try again") { WakeWordController.shared.listener.retry() }
                     }
+                }
+            }
+            if settings.wakeWord {
+                Toggle("Show what the wake word heard", isOn: $showLastHeard)
+                if showLastHeard {
+                    Text(wake.lastHeard.map { "Last heard: \($0)" } ?? "Nothing heard yet.")
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
             Stepper(value: Binding(get: { settings.endPauseSeconds }, set: { value in store.update { $0.voiceMode.endPauseSeconds = value } }),

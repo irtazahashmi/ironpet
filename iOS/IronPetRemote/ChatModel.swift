@@ -539,6 +539,13 @@ final class ChatModel: SocketModel {
         }
     }
 
+    /// A picture from the camera. It goes through `attachPhotos`, so it is converted, shrunk and counted like a library photo.
+    func attachCapturedPhoto(_ image: UIImage) async {
+        // The camera's own JPEG keeps the orientation as a tag, which `PastedImage` applies.
+        let data = image.jpegData(compressionQuality: 1)
+        await attachPhotos([{ data }])
+    }
+
     private func attachImage(_ raw: Data, name: String) async -> Bool {
         guard attachments.filter(\.isImage).count < Self.maxPendingImages else {
             errorMessage = "You can attach up to \(Self.maxPendingImages) images to one message."

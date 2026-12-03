@@ -23,16 +23,19 @@ struct WordCorrectionSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Correct a word").font(.headline)
+            Text("Correct a word").scaledFont(.headline)
             TextField("Heard as", text: $correction.heard)
+                .scaledFont(13)
                 .accessibilityIdentifier("word-correction-heard")
             TextField("Should be", text: $spelled)
+                .scaledFont(13)
                 .accessibilityIdentifier("word-correction-spelled")
                 .onSubmit(submit)
             Toggle("Add to word list", isOn: $addToWordList)
+                .scaledFont(13)
                 .accessibilityIdentifier("word-correction-add")
             Text("The word list is kept on this Mac and used for every recording from now on.")
-                .font(.caption).foregroundStyle(.secondary)
+                .scaledFont(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

@@ -299,10 +299,15 @@ package struct RemoteChat {
     /// The preview of a file a reply named. It may come only from the folders the open chat's agent works in: its folder, the extra folders
     /// and, for Claude, the directories its settings add. The scratch folder of a general question is not one, and neither are the recent
     /// folders, which can be as wide as a home folder. See `ChatPreviewRoots` and `RemoteFilePreview`.
-    package func filePreview(path: String) async throws -> FilePreview {
+    /// A file the thread named by `thread` mentions is also allowed, by its exact path. A thread that does not exist mentions nothing.
+    package func filePreview(path: String, thread: String? = nil) async throws -> FilePreview {
         let options = await chat.options()
         let roots = ChatPreviewRoots.compute(folder: options.folder, agentId: options.agent.id)
-        let file = try RemoteFilePreview.resolve(path, roots: roots)
+        var items: [ChatItem] = []
+        if let thread, !thread.isEmpty {
+            if await chat.status().threadID == thread { items = await chat.messages() } else { items = (try? await chat.thread(thread).items) ?? [] }
+        }
+        let file = try RemoteFilePreview.resolve(path, roots: roots, mentioned: RemoteFilePreview.mentionedPaths(in: items))
         return try await Task.detached { try RemoteFilePreview.read(file) }.value
     }
 
