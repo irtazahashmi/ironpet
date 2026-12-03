@@ -24,7 +24,11 @@ protocol CaptureClock: AnyObject {
 }
 
 final class DispatchCaptureClock: CaptureClock {
-    private let queue = DispatchQueue(label: "ironpet.capture-clock")
+    private let queue: DispatchQueue
+
+    init(queue: DispatchQueue = DispatchQueue(label: "ironpet.capture-clock")) {
+        self.queue = queue
+    }
 
     var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 

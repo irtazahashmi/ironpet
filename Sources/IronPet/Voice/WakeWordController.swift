@@ -24,6 +24,7 @@ final class WakeWordController {
     var playEndSound: () -> Void = { NSSound(named: "Tink")?.play() }
 
     private weak var spoken: SpokenMessageController?
+    private var inputWatcher: DefaultInputWatcher?
 
     private init() {}
 
@@ -48,6 +49,10 @@ final class WakeWordController {
             Self.logger.notice("status \(Self.describe(status), privacy: .public)")
         }
         listener.onWake = { [weak self] rest in self?.woke(rest: rest) }
+        // A mic that gave up never hears another configuration change. A new default input (a headset reconnecting) is the cue to try again.
+        inputWatcher = DefaultInputWatcher { [weak self] in
+            Task { @MainActor in self?.defaultInputChanged() }
+        }
         spoken.conversationStarted = { [weak self] in self?.listener.conversationStarted() }
         spoken.conversationEnded = { [weak self] in self?.listener.conversationEnded() }
         spoken.conversationFailedToStart = { [weak self] in self?.listener.conversationEnded() }
@@ -81,6 +86,9 @@ final class WakeWordController {
     func apply(_ config: Config) {
         listener.setEnabled(config.voiceMode.wakeWord && config.voice.enabled)
     }
+
+    /// Opens the microphone again if it failed. Does nothing while listening, paused or off.
+    func defaultInputChanged() { listener.retry() }
 
     /// The on-device speech model finished downloading. Starts the listener if it was waiting for the model.
     func speechModelReady() { listener.speechModelReady() }

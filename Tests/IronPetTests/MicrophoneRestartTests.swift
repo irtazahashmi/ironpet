@@ -127,23 +127,76 @@ final class MicrophoneRestartTests: XCTestCase {
         XCTAssertGreaterThan(sampleCount(source.finish()), 5_000)
     }
 
-    func testGivesUpAfterThreeFailedRestarts() throws {
+    func testRetriesWithBackoffThenRecovers() throws {
         let (source, engine, clock) = makeSource()
         let failure = Box()
         source.onFailure = { failure.message = $0 }
         try source.start { _ in }
-        engine.failStarts = 10
+        let before = engine.starts
+        engine.failStarts = 5
         engine.onConfigurationChange?()
-        clock.advance(by: 0.3)
-        XCTAssertNil(failure.message)
+        clock.advance(by: 0.2)
+        XCTAssertEqual(engine.starts, before + 1, "first attempt after the debounce")
+        clock.advance(by: 0.25)
+        XCTAssertEqual(engine.starts, before + 2)
         clock.advance(by: 0.5)
+        XCTAssertEqual(engine.starts, before + 3)
+        clock.advance(by: 1)
+        XCTAssertEqual(engine.starts, before + 4)
+        clock.advance(by: 2)
+        XCTAssertEqual(engine.starts, before + 5)
+        clock.advance(by: 4)
+        XCTAssertEqual(engine.starts, before + 6, "the sixth start succeeds")
         XCTAssertNil(failure.message)
-        clock.advance(by: 0.5)
-        XCTAssertNotNil(failure.message)
+        // Audio flows again, so the silence watchdog stays quiet and any further start would be a stray retry.
+        for _ in 0..<60 {
+            engine.deliver()
+            clock.advance(by: 0.5)
+        }
+        XCTAssertEqual(engine.starts, before + 6, "no attempts after it recovered")
+    }
+
+    func testGivesUpAfterTheRetryWindow() throws {
+        let (source, engine, clock) = makeSource()
+        let failure = Box()
+        source.onFailure = { failure.message = $0 }
+        try source.start { _ in }
+        engine.failStarts = 1_000
+        engine.onConfigurationChange?()
+        clock.advance(by: 25)
+        XCTAssertNil(failure.message, "still inside the window")
+        clock.advance(by: 10)
         XCTAssertTrue(failure.message?.contains("microphone stopped") ?? false)
         let starts = engine.starts
-        clock.advance(by: 10)
+        clock.advance(by: 60)
         XCTAssertEqual(engine.starts, starts, "no further attempts after giving up")
+    }
+
+    func testNewConfigurationChangeReplacesTheRunningRetryCycle() throws {
+        let (source, engine, clock) = makeSource()
+        try source.start { _ in }
+        engine.failStarts = 1_000
+        engine.onConfigurationChange?()
+        clock.advance(by: 0.3)
+        let startsAfterFirstFailure = engine.starts
+        engine.onConfigurationChange?()
+        clock.advance(by: 0.2)
+        XCTAssertEqual(engine.starts, startsAfterFirstFailure + 1, "one new attempt, not two cycles")
+        // The second cycle retries at +0.25 s, +0.75 s and +1.75 s. A surviving first cycle would add attempts.
+        clock.advance(by: 1.8)
+        XCTAssertEqual(engine.starts, startsAfterFirstFailure + 4)
+    }
+
+    func testFinishCancelsPendingRetries() throws {
+        let (source, engine, clock) = makeSource()
+        try source.start { _ in }
+        engine.failStarts = 1_000
+        engine.onConfigurationChange?()
+        clock.advance(by: 0.3)
+        let starts = engine.starts
+        _ = source.finish()
+        clock.advance(by: 60)
+        XCTAssertEqual(engine.starts, starts)
     }
 
     func testWatchdogRestartsOnceWhenNoBuffersArrive() throws {
@@ -204,9 +257,9 @@ final class MicrophoneRestartTests: XCTestCase {
         let failure = Box()
         source.onFailure = { failure.message = $0 }
         try source.start { _ in }
-        engine.raiseOnInstall = 10
+        engine.raiseOnInstall = 1_000
         engine.onConfigurationChange?()
-        clock.advance(by: 2)
+        clock.advance(by: 35)
         XCTAssertTrue(failure.message?.contains("microphone stopped") ?? false)
     }
 

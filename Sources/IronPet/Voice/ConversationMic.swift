@@ -26,15 +26,25 @@ final class ConversationMic: ConversationListening {
         didSet { cutting.setNearMissHandler(onNearMiss) }
     }
     private var observer: NSObjectProtocol?
+    /// A manual switch of the default input (headset to built-in microphone and back) does not always post a configuration change
+    /// for this engine, so the mic also follows the system's default input itself.
+    private var inputWatcher: DefaultInputWatcher?
     private var levelTimer: Timer?
     private var running = false
     /// Voice processing removes echo of the pet's own voice, which a conversation needs. Waiting for the wake phrase plays nothing, and
     /// the processing would hold the Mac's audio route open all day, so that microphone runs without it.
     private let voiceProcessing: Bool
+    private let retry: RestartRetry
+    /// Installs the tap and starts the engine. Tests replace it, since no engine can start without hardware.
+    private let startEngine: (() throws -> Void)?
 
-    init(voiceProcessing: Bool = true, tuning: VoiceActivity.Tuning = VoiceActivity.Tuning()) {
+    /// `clock` runs on the main queue, so a retry can touch the engine and `onEvent` without hopping.
+    init(voiceProcessing: Bool = true, tuning: VoiceActivity.Tuning = VoiceActivity.Tuning(),
+         clock: CaptureClock = DispatchCaptureClock(queue: .main), startEngine: (() throws -> Void)? = nil) {
         self.voiceProcessing = voiceProcessing
         cutting = CuttingState(tuning: tuning)
+        self.retry = RestartRetry(clock: clock)
+        self.startEngine = startEngine
     }
 
     func start() throws {
@@ -53,7 +63,7 @@ final class ConversationMic: ConversationListening {
             engine.connect(playerNode, to: voiceMixer, format: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
             engine.connect(voiceMixer, to: engine.outputNode, format: engine.outputNode.outputFormat(forBus: 0))
         } }
-        try installTapAndStart()
+        try startOrInstall()
         running = true
         levels.reset()
         let timer = Timer(timeInterval: LevelBuffer.tickInterval, repeats: true) { [weak self] _ in
@@ -64,6 +74,14 @@ final class ConversationMic: ConversationListening {
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restart() }
         }
+        inputWatcher = DefaultInputWatcher { [weak self] in
+            // The watcher delivers on the main queue.
+            MainActor.assumeIsolated { self?.defaultInputChanged() }
+        }
+    }
+
+    private func startOrInstall() throws {
+        if let startEngine { try startEngine() } else { try installTapAndStart() }
     }
 
     private func installTapAndStart() throws {
@@ -103,30 +121,43 @@ final class ConversationMic: ConversationListening {
         return copy
     }
 
+    func defaultInputChanged() { restart() }
+
     /// A device change (headphones plugged in, a Bluetooth headset switching profile) stops the engine. Starts it again on
-    /// the new device, dropping the utterance in progress.
-    private func restart() {
+    /// the new device, dropping the utterance in progress. The new device is often not ready on the first try, so a failed
+    /// start is retried for about 30 s before the failure is reported. A change during a cycle replaces that cycle.
+    func restart() {
         guard running else { return }
-        try? catchingObjCException { engine.inputNode.removeTap(onBus: 0) }
-        try? catchingObjCException { engine.stop() }
         // After the reset on the cutter's queue, so no event from before the change arrives after it.
         cutting.reset { [weak self] in
             Task { @MainActor in self?.onEvent?(.discarded) }
         }
-        do {
-            try installTapAndStart()
-            NSLog("ironpet: conversation microphone restarted after a configuration change")
-        } catch {
-            NSLog("ironpet: conversation microphone could not restart: \(error.localizedDescription)")
-            onEvent?(.failed("The microphone stopped and could not be restarted. Check the input device and try again."))
-        }
+        retry.run(attempt: { [weak self] in
+            try MainActor.assumeIsolated { // the clock runs on the main queue
+                guard let self, self.running else { return }
+                try? catchingObjCException { self.engine.inputNode.removeTap(onBus: 0) }
+                try? catchingObjCException { self.engine.stop() }
+                try self.startOrInstall()
+            }
+        }, onFailure: { error, attempt in
+            MicLog.restartFailed(error, attempt: attempt, reason: "conversation microphone")
+        }, onSuccess: { attempt in
+            MicLog.restarted(reason: "conversation microphone", attempt: attempt)
+        }, onGiveUp: { [weak self] error in
+            MicLog.gaveUp(error)
+            MainActor.assumeIsolated { // the clock runs on the main queue
+                self?.onEvent?(.failed("The microphone stopped and could not be restarted. Check the input device and try again."))
+            }
+        })
     }
 
     func stop() {
         guard running else { return }
         running = false
+        retry.cancel()
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
+        inputWatcher = nil
         levelTimer?.invalidate()
         levelTimer = nil
         try? catchingObjCException { engine.inputNode.removeTap(onBus: 0) }
