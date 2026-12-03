@@ -626,6 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             speech.stop()
             return true
         }
+        chat.voiceModeActive = { [weak controller] in controller?.recorder.isActive ?? false }
         controller.spokenTurnRunning = { [weak self] in self?.chat.readsReply ?? false }
         // The microphone stays open while the pet reads. Echo cancellation keeps its voice out, and a loud, steady sound from
         // the user stops the reading with the sentences still queued.

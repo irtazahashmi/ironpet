@@ -5,7 +5,7 @@ section: Features
 order: 7
 ---
 
-You can talk to your pet instead of typing, and it can answer out loud. Wispr Flow works with no setup. Voice notes, dictation in other apps and talking to the chat are off until you turn on voice notes. They run on models that ironpet downloads to your Mac, or on a transcription server you choose. Both are set up in **Settings → Voice**. Replies are read aloud only after a message you said, so no reply text goes to a speech server until you talk to the chat or press a reply's speaker button.
+You can talk to your pet instead of typing, and it can answer out loud. Wispr Flow works with no setup. Voice notes, dictation in other apps and talking to the chat are off until you turn on voice notes. They run on models that ironpet downloads to your Mac, or on a transcription server you choose. Both are set up in **Settings → Voice**. Replies are read aloud only while voice mode is on, so no reply text goes to a speech server until you start voice mode or press a reply's speaker button.
 
 ## Wispr Flow
 
@@ -106,7 +106,7 @@ To fix a word once, right-click one of your messages in the chat, choose Correct
 
 Your pet answers out loud in voice mode, the same on the Mac and the iPhone. There is no setting for it. When you say a message, your pet tells the agent that its reply is read out loud and should be very brief, like a natural conversation. Your pet reads the whole reply, one sentence at a time as the agent writes it, so speech starts after the first sentence. The agent is also asked to narrate in short lines: an acknowledgement right away, a line after each command or lookup about what it found, and a line when you send a message while it works. A message the agent writes between tool calls is read as soon as it is complete, while the tools run. The full reply, links and paths included, stays in the chat.
 
-Replies to messages you type or dictate are not read on their own. Every reply has a speaker button below it (shown on hover) and a **Read Aloud** menu item that reads the whole reply, in or out of voice mode.
+Outside voice mode, replies to messages you type or dictate are not read on their own. In voice mode every reply is read, including the reply to a message you type or paste. A message you say while a typed turn runs turns the reading on for the rest of that turn. Every reply has a speaker button below it (shown on hover) and a **Read Aloud** menu item that reads the whole reply, in or out of voice mode.
 
 Set it up under **Settings → Voice → … talks back** (your pet's name): pick a voice and press **Preview**. Spoken replies use the server, base URL and key from [Voice notes](#voice-notes), with their own model (**Speech model** in the **Server** section) and voice (`POST {baseUrl}/audio/speech`). Voice notes don't have to be on.
 
@@ -117,7 +117,7 @@ Set it up under **Settings → Voice → … talks back** (your pet's name): pic
 | Speed | `speech.speed` | Default `1.0`, from 0.5 to 2.0. Sent with each speech request |
 
 - **Upgrading.** Older config files have `speech.speakReplies`, `speech.enabled` and `voiceMode.enabled`. All three are ignored. Replies are read in voice mode and nowhere else, whatever those keys said.
-- **What is read.** The whole reply, sentence by sentence. A typed or dictated message isn't read, even right after a spoken one, and its prompt doesn't ask for a brief reply. Replies to Telegram messages and automations are never read. Code, tables, bare links and emoji are skipped, and links and lists are read as plain words. An agent that sends its reply only at the end is read once the reply arrives.
+- **What is read.** The whole reply, sentence by sentence. In voice mode a typed or pasted message is read like a spoken one, and its prompt asks for a brief reply. Outside voice mode a typed or dictated message isn't read. Replies to Telegram messages and automations are never read. Code, tables, bare links and emoji are skipped, and links and lists are read as plain words. An agent that sends its reply only at the end is read once the reply arrives.
 - **When it stops.** <kbd>Esc</kbd> in the chat, a new voice note, sending a message, pressing the talk shortcut, speaking over the reply, or the speaker button. What was not read yet is dropped. A reply isn't read on its own during a call (any other app using the microphone) or while a meeting is recording. The speaker button still works then. Apps you list under **Never treat as a call** in [Meetings](/docs/meetings/#settings) don't count as a call.
 - **Where the text goes.** The reply's text goes to the base URL above, a sentence at a time. With a local server it stays on your Mac.
 
