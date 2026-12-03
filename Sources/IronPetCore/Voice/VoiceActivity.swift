@@ -4,7 +4,7 @@ import Foundation
 /// `PCMConverter.level`: 0 at -50 dB and below, 1 at 0 dB. The start threshold sits above the room's noise floor, which
 /// it follows while nobody speaks, so a fan or a busy café does not count as talking.
 package struct VoiceActivity {
-    package init() {}
+    package init(tuning: Tuning = Tuning()) { self.tuning = tuning }
 
     package struct Tuning {
         package init(
@@ -47,6 +47,18 @@ package struct VoiceActivity {
         /// of the pet's own voice in the signal, and it must not interrupt itself.
         package var bargeInLevel: Float = 0.55
         package var bargeInHold: TimeInterval = 0.25
+
+        /// For the wake word, heard from a MacBook's own microphone about 60 cm away. Speech there is around -40 dB,
+        /// which is 0.2 on the level scale and below the conversation's -32 dB minimum. The start threshold is -43 dB
+        /// at lowest and otherwise 0.06 (3 dB) above the noise floor, so a steady fan at -45 dB stays below it.
+        package static let wakeWord = Tuning(minStartLevel: 0.14, startMargin: 0.06)
+    }
+
+    /// A sound that rose above the noise floor but never reached the start threshold, so it was not taken for speech.
+    package struct NearMiss: Equatable {
+        package var peak: Float
+        package var noiseFloor: Float
+        package var startLevel: Float
     }
 
     package enum Event: Equatable {
@@ -65,6 +77,15 @@ package struct VoiceActivity {
     private var above: TimeInterval = 0
     private var length: TimeInterval = 0
     private var pause: TimeInterval = 0
+    private var peak: Float = 0
+    private var quietFor: TimeInterval = 0
+    private var pendingMiss: NearMiss?
+
+    /// The last sound that came close to the start threshold without reaching it. Reading it clears it.
+    package mutating func takeNearMiss() -> NearMiss? {
+        defer { pendingMiss = nil }
+        return pendingMiss
+    }
 
     package var startLevel: Float {
         let normal = max(tuning.minStartLevel, noiseFloor + tuning.startMargin)
@@ -84,12 +105,28 @@ package struct VoiceActivity {
                 return .started
             }
         } else {
+            noteQuietFrame(level: level, duration: duration)
             above = 0
             // A slow average that falls faster than it rises, so one loud moment does not lift the floor for long.
             let rate: Float = level < noiseFloor ? 0.05 : 0.005
             noiseFloor += (level - noiseFloor) * rate
         }
         return nil
+    }
+
+    /// Remembers a rise above the noise floor that stays under the start threshold, and reports it once it dies down.
+    private mutating func noteQuietFrame(level: Float, duration: TimeInterval) {
+        if level >= noiseFloor + tuning.startMargin / 2 {
+            peak = max(peak, level)
+            quietFor = 0
+        } else if peak > 0 {
+            quietFor += duration
+            if quietFor >= 0.2 {
+                pendingMiss = NearMiss(peak: peak, noiseFloor: noiseFloor, startLevel: startLevel)
+                peak = 0
+                quietFor = 0
+            }
+        }
     }
 
     private mutating func continueSpeech(level: Float, duration: TimeInterval) -> Event? {
@@ -101,8 +138,16 @@ package struct VoiceActivity {
         return voiced >= tuning.minSpeech ? .ended(voiced: voiced) : .discarded
     }
 
+    /// Forgets the noise floor, for a new input device whose level differs from the last one. The next sounds set it again.
+    package mutating func resetNoiseFloor() {
+        noiseFloor = 0.1
+        reset()
+    }
+
     /// Forgets the utterance in progress, keeping the noise floor.
     package mutating func reset() {
+        peak = 0
+        quietFor = 0
         isSpeaking = false
         above = 0
         length = 0
@@ -113,7 +158,7 @@ package struct VoiceActivity {
 /// Cuts the microphone's stream into utterances: keeps a short lead-in so the first syllable is not lost, collects the
 /// samples while `VoiceActivity` says someone is speaking, and hands back a WAV when they stop.
 package struct UtteranceCutter {
-    package init() {}
+    package init(tuning: VoiceActivity.Tuning = VoiceActivity.Tuning()) { activity = VoiceActivity(tuning: tuning) }
 
     package enum Cut: Equatable {
         case started
@@ -127,7 +172,7 @@ package struct UtteranceCutter {
     /// Audio kept from before speech was detected: the detector needs `startHold` to be sure.
     package static let leadIn: TimeInterval = 0.35
 
-    package var activity = VoiceActivity()
+    package var activity: VoiceActivity
     private var lead: [Int16] = []
     private var utterance = PieceCutter()
 

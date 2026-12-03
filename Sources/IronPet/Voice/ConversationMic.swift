@@ -20,7 +20,11 @@ final class ConversationMic: ConversationListening {
     /// Nothing plays through it. Voice processing needs an output path to start, and this node and mixer are that path.
     private let playerNode = AVAudioPlayerNode()
     private let voiceMixer = AVAudioMixerNode()
-    private let cutting = CuttingState()
+    private let cutting: CuttingState
+    /// Called on the cutter's queue when a sound came close to the start threshold but stayed under it.
+    var onNearMiss: (@Sendable (VoiceActivity.NearMiss) -> Void)? {
+        didSet { cutting.setNearMissHandler(onNearMiss) }
+    }
     private var observer: NSObjectProtocol?
     private var levelTimer: Timer?
     private var running = false
@@ -28,8 +32,9 @@ final class ConversationMic: ConversationListening {
     /// the processing would hold the Mac's audio route open all day, so that microphone runs without it.
     private let voiceProcessing: Bool
 
-    init(voiceProcessing: Bool = true) {
+    init(voiceProcessing: Bool = true, tuning: VoiceActivity.Tuning = VoiceActivity.Tuning()) {
         self.voiceProcessing = voiceProcessing
+        cutting = CuttingState(tuning: tuning)
     }
 
     func start() throws {
@@ -140,7 +145,14 @@ final class ConversationMic: ConversationListening {
 /// The cutter and its playback flag, used only on their own serial queue.
 private final class CuttingState: @unchecked Sendable {
     private let queue = DispatchQueue(label: "ironpet.conversation-mic")
-    private var cutter = UtteranceCutter()
+    private var cutter: UtteranceCutter
+    private var onNearMiss: (@Sendable (VoiceActivity.NearMiss) -> Void)?
+
+    init(tuning: VoiceActivity.Tuning) { cutter = UtteranceCutter(tuning: tuning) }
+
+    func setNearMissHandler(_ handler: (@Sendable (VoiceActivity.NearMiss) -> Void)?) {
+        queue.async { self.onNearMiss = handler }
+    }
 
     func feed(_ samples: [Int16], level: Float, emit: @escaping @Sendable (ConversationMic.Event) -> Void) {
         queue.async {
@@ -151,6 +163,7 @@ private final class CuttingState: @unchecked Sendable {
             case .discarded: emit(.discarded)
             case nil: break
             }
+            if let miss = self.cutter.activity.takeNearMiss() { self.onNearMiss?(miss) }
         }
     }
 

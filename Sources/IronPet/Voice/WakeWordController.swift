@@ -32,7 +32,7 @@ final class WakeWordController {
         self.spoken = spoken
         listener.petName = { ConfigStore.shared.config.pet.name }
         listener.microphoneAllowed = { await VoiceController.microphoneAllowed() }
-        listener.makeMic = { ConversationMic(voiceProcessing: false) }
+        listener.makeMic = { Self.makeWakeMic() }
         listener.quietReason = { Self.screenLocked() ? "a locked screen" : quietReason() }
         listener.unavailableReason = { Self.speechModelProblem() }
         listener.conversationActive = { [weak spoken] in spoken?.recorder.isActive ?? false }
@@ -55,6 +55,26 @@ final class WakeWordController {
             self?.playEndSound()
             self?.onBackToWaiting()
         }
+    }
+
+    /// A fresh microphone starts with a fresh noise floor, so this is where a device change gets its reset. The mic is built
+    /// again each time the listener reopens it. Logs the starting levels, and each sound that stayed under the threshold.
+    private static func makeWakeMic() -> ConversationMic {
+        let tuning = VoiceActivity.Tuning.wakeWord
+        let mic = ConversationMic(voiceProcessing: false, tuning: tuning)
+        var activity = VoiceActivity(tuning: tuning)
+        activity.resetNoiseFloor()
+        logger.notice("\(describeThresholds(level: 0, noiseFloor: activity.noiseFloor, startLevel: activity.startLevel), privacy: .public)")
+        mic.onNearMiss = { miss in
+            logger.notice("candidate too quiet, \(describeThresholds(level: miss.peak, noiseFloor: miss.noiseFloor, startLevel: miss.startLevel), privacy: .public)")
+        }
+        return mic
+    }
+
+    /// Levels as dB, so the log reads like the room: the level scale has -50 dB at 0 and 0 dB at 1.
+    nonisolated static func describeThresholds(level: Float, noiseFloor: Float, startLevel: Float) -> String {
+        func db(_ value: Float) -> String { String(format: "%.0f dB", value * 50 - 50) }
+        return "level \(db(level)), noise floor \(db(noiseFloor)), start threshold \(db(startLevel))"
     }
 
     /// Follows `Config.voiceMode.wakeWord`. Voice notes must be on too, since the conversation sends and transcribes through them.
