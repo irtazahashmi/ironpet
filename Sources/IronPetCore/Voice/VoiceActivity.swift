@@ -11,6 +11,7 @@ package struct VoiceActivity {
             startHold: TimeInterval = 0.12,
             minStartLevel: Float = 0.36,
             startMargin: Float = 0.18,
+            maxStartLevel: Float = 0.9,
             endDrop: Float = 0.08,
             hangover: TimeInterval = 0.7,
             minSpeech: TimeInterval = 0.3,
@@ -21,6 +22,7 @@ package struct VoiceActivity {
             self.startHold = startHold
             self.minStartLevel = minStartLevel
             self.startMargin = startMargin
+            self.maxStartLevel = maxStartLevel
             self.endDrop = endDrop
             self.hangover = hangover
             self.minSpeech = minSpeech
@@ -35,6 +37,9 @@ package struct VoiceActivity {
         package var minStartLevel: Float = 0.36
         /// How far above the noise floor speech must be to start.
         package var startMargin: Float = 0.18
+        /// The start threshold never rises above this, about -5 dB, however loud the room is. A hot USB microphone
+        /// idles near 0 dB, and a threshold of floor plus margin would then sit above anything the input can reach.
+        package var maxStartLevel: Float = 0.9
         /// Below this, relative to the start threshold, a frame counts as a pause.
         package var endDrop: Float = 0.08
         /// An utterance ends after this much pause. Shorter pauses are a breath between words.
@@ -59,6 +64,8 @@ package struct VoiceActivity {
         package var peak: Float
         package var noiseFloor: Float
         package var startLevel: Float
+        /// The room is so loud that the start threshold sits at its cap, and `peak` is the current level.
+        package var capped = false
     }
 
     package enum Event: Equatable {
@@ -80,6 +87,9 @@ package struct VoiceActivity {
     private var peak: Float = 0
     private var quietFor: TimeInterval = 0
     private var pendingMiss: NearMiss?
+    private var cappedFor: TimeInterval = 0
+    /// How often a capped threshold is reported, so a hot microphone does not fill the log.
+    private static let cappedReportInterval: TimeInterval = 5
 
     /// The last sound that came close to the start threshold without reaching it. Reading it clears it.
     package mutating func takeNearMiss() -> NearMiss? {
@@ -88,7 +98,7 @@ package struct VoiceActivity {
     }
 
     package var startLevel: Float {
-        let normal = max(tuning.minStartLevel, noiseFloor + tuning.startMargin)
+        let normal = max(tuning.minStartLevel, min(noiseFloor + tuning.startMargin, tuning.maxStartLevel))
         return playback ? max(normal, tuning.bargeInLevel) : normal
     }
 
@@ -116,6 +126,15 @@ package struct VoiceActivity {
 
     /// Remembers a rise above the noise floor that stays under the start threshold, and reports it once it dies down.
     private mutating func noteQuietFrame(level: Float, duration: TimeInterval) {
+        if noiseFloor + tuning.startMargin > tuning.maxStartLevel {
+            cappedFor += duration
+            if cappedFor >= Self.cappedReportInterval {
+                pendingMiss = NearMiss(peak: level, noiseFloor: noiseFloor, startLevel: startLevel, capped: true)
+                cappedFor = 0
+            }
+        } else {
+            cappedFor = 0
+        }
         if level >= noiseFloor + tuning.startMargin / 2 {
             peak = max(peak, level)
             quietFor = 0
