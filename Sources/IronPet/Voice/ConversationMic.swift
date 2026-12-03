@@ -16,10 +16,7 @@ final class ConversationMic: ConversationListening {
         didSet { cutting.setPlayback(playback) }
     }
 
-    private let engine = AVAudioEngine()
-    /// Nothing plays through it. Voice processing needs an output path to start, and this node and mixer are that path.
-    private let playerNode = AVAudioPlayerNode()
-    private let voiceMixer = AVAudioMixerNode()
+    private let engine: ConversationEngine
     private let cutting: CuttingState
     /// Called on the cutter's queue when a sound came close to the start threshold but stayed under it.
     var onNearMiss: (@Sendable (VoiceActivity.NearMiss) -> Void)? {
@@ -40,8 +37,10 @@ final class ConversationMic: ConversationListening {
 
     /// `clock` runs on the main queue, so a retry can touch the engine and `onEvent` without hopping.
     init(voiceProcessing: Bool = true, tuning: VoiceActivity.Tuning = VoiceActivity.Tuning(),
-         clock: CaptureClock = DispatchCaptureClock(queue: .main), startEngine: (() throws -> Void)? = nil) {
+         clock: CaptureClock = DispatchCaptureClock(queue: .main), engine: ConversationEngine? = nil,
+         startEngine: (() throws -> Void)? = nil) {
         self.voiceProcessing = voiceProcessing
+        self.engine = engine ?? AVConversationEngine(voiceProcessing: voiceProcessing)
         cutting = CuttingState(tuning: tuning)
         self.retry = RestartRetry(clock: clock)
         self.startEngine = startEngine
@@ -49,20 +48,7 @@ final class ConversationMic: ConversationListening {
 
     func start() throws {
         guard !running else { return }
-        if voiceProcessing { try catchingObjCException {
-            let input = engine.inputNode
-            try input.setVoiceProcessingEnabled(true)
-            // Voice processing ducks other apps' audio by default, which would make music drop whenever the mic opens.
-            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-            // Not through `mainMixerNode`: with voice processing on, the engine then fails to start (-10875). A mixer of
-            // its own straight to the output node works.
-            if playerNode.engine == nil {
-                engine.attach(playerNode)
-                engine.attach(voiceMixer)
-            }
-            engine.connect(playerNode, to: voiceMixer, format: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-            engine.connect(voiceMixer, to: engine.outputNode, format: engine.outputNode.outputFormat(forBus: 0))
-        } }
+        if voiceProcessing, startEngine == nil { try engine.enableVoiceProcessing() }
         try startOrInstall()
         running = true
         levels.reset()
@@ -71,7 +57,7 @@ final class ConversationMic: ConversationListening {
         }
         RunLoop.main.add(timer, forMode: .common)
         levelTimer = timer
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine.notificationSource, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restart() }
         }
         inputWatcher = DefaultInputWatcher { [weak self] in
@@ -84,27 +70,27 @@ final class ConversationMic: ConversationListening {
         if let startEngine { try startEngine() } else { try installTapAndStart() }
     }
 
+    /// Reads the input format from the engine each time, so a restart after a device change builds the tap and the converter
+    /// for the new device's sample rate and not the previous one's.
     private func installTapAndStart() throws {
         let cutting = cutting
         let levels = levels
         let converter = AdaptiveConverter()
-        try catchingObjCException {
-            let input = engine.inputNode
-            // With voice processing on, the input side reads 0 Hz once the graph is built; the node's output is what the
-            // tap gets: the processed microphone on channel 0, then reference channels (9 in all on a MacBook).
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.noInput }
-            input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-                let floats = converter.convert(Self.firstChannel(of: buffer))
-                guard !floats.isEmpty else { return }
-                let level = PCMConverter.level(of: floats[...])
-                levels.record(level)
-                cutting.feed(PCMConverter.int16(floats), level: level) { event in
-                    Task { @MainActor in self?.onEvent?(event) }
-                }
+        try engine.connectOutputPath()
+        _ = try engine.installTap { [weak self] buffer in
+            let floats = converter.convert(Self.firstChannel(of: buffer))
+            guard !floats.isEmpty else { return }
+            let level = PCMConverter.level(of: floats[...])
+            levels.record(level)
+            cutting.feed(PCMConverter.int16(floats), level: level) { event in
+                Task { @MainActor in self?.onEvent?(event) }
             }
-            engine.prepare()
+        }
+        do {
             try engine.start()
+        } catch {
+            engine.removeTap()
+            throw error
         }
     }
 
@@ -135,8 +121,11 @@ final class ConversationMic: ConversationListening {
         retry.run(attempt: { [weak self] in
             try MainActor.assumeIsolated { // the clock runs on the main queue
                 guard let self, self.running else { return }
-                try? catchingObjCException { self.engine.inputNode.removeTap(onBus: 0) }
-                try? catchingObjCException { self.engine.stop() }
+                self.engine.removeTap()
+                self.engine.stop()
+                // The engine keeps the formats of the device it last ran on, and starting it with them fails with -10868
+                // when the new device has another sample rate.
+                self.engine.reset()
                 try self.startOrInstall()
             }
         }, onFailure: { error, attempt in
@@ -160,9 +149,9 @@ final class ConversationMic: ConversationListening {
         inputWatcher = nil
         levelTimer?.invalidate()
         levelTimer = nil
-        try? catchingObjCException { engine.inputNode.removeTap(onBus: 0) }
-        try? catchingObjCException { engine.stop() }
-        if voiceProcessing { try? catchingObjCException { try engine.inputNode.setVoiceProcessingEnabled(false) } }
+        engine.removeTap()
+        engine.stop()
+        if voiceProcessing { engine.disableVoiceProcessing() }
         cutting.reset()
     }
 
