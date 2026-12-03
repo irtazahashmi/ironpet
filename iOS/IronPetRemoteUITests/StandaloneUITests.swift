@@ -13,6 +13,19 @@ final class StandaloneUITests: XCTestCase {
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
 
+    /// Taps Skip and waits for the step named `title`. A tap lost while the step changes is made once more, which is slower CI's
+    /// failure and not the app's: the Simulator on a fresh runner swallowed a tap right after a step appeared.
+    private func skip(_ app: XCUIApplication, to title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let indicator = element(app, "onboarding-indicator")
+        for _ in 0..<2 {
+            let button = element(app, "onboarding-skip")
+            XCTAssertTrue(button.appears(timeout: 10), "a Skip button is on screen", file: file, line: line)
+            button.tap()
+            if indicator.labelContains(title, timeout: 6) { return }
+        }
+        XCTFail("skipping did not reach the \(title) step, the indicator reads \(indicator.label)", file: file, line: line)
+    }
+
     func testAFreshInstallOffersBothWays() {
         let app = launch()
         XCTAssertTrue(element(app, "mode-choice-title").appears(timeout: 15))
@@ -47,11 +60,8 @@ final class StandaloneUITests: XCTestCase {
         next.tap()
 
         // Apps, voice, about you and pet can be skipped, in this order.
-        for title in ["Apps", "Voice", "About you", "Pet"] {
-            XCTAssertTrue(element(app, "onboarding-indicator").labelContains(title, timeout: 10), "the \(title) step comes next")
-            element(app, "onboarding-skip").tap()
-        }
-        XCTAssertTrue(element(app, "onboarding-indicator").labelContains("Ready", timeout: 10))
+        XCTAssertTrue(element(app, "onboarding-indicator").labelContains("Apps", timeout: 10), "the Apps step comes next")
+        for title in ["Voice", "About you", "Pet", "Ready"] { skip(app, to: title) }
         next.tap()
         XCTAssertTrue(element(app, "standalone-chat").appears(timeout: 10))
     }
@@ -68,7 +78,8 @@ extension StandaloneUITests {
         XCTAssertTrue(key.appears(timeout: 10)); key.tap(); key.typeText("sk-ant-ui-test")
         app.buttons["chat-save-key"].tap()
         next.tap()
-        for _ in ["Apps", "Voice", "About you", "Pet"] { element(app, "onboarding-skip").tap() }
+        XCTAssertTrue(element(app, "onboarding-indicator").labelContains("Apps", timeout: 10))
+        for title in ["Voice", "About you", "Pet", "Ready"] { skip(app, to: title) }
         next.tap()
 
         app.buttons["standalone-menu"].firstMatch.tap()
@@ -93,8 +104,8 @@ extension StandaloneUITests {
         XCTAssertTrue(key.appears(timeout: 10)); key.tap(); key.typeText("sk-ant-ui-test")
         app.buttons["chat-save-key"].tap()
         next.tap()
-        for _ in ["Apps", "Voice", "About you"] { element(app, "onboarding-skip").tap() }
-        XCTAssertTrue(element(app, "onboarding-indicator").labelContains("Pet", timeout: 10))
+        XCTAssertTrue(element(app, "onboarding-indicator").labelContains("Apps", timeout: 10))
+        for title in ["Voice", "About you", "Pet"] { skip(app, to: title) }
         XCTAssertTrue(element(app, "pet-mochi").appears(timeout: 10), "the built-in pets are offered")
         element(app, "pet-mochi").tap()
         let name = app.textFields["pet-name"]
