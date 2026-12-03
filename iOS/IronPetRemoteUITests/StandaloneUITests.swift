@@ -85,7 +85,9 @@ extension StandaloneUITests {
         XCTAssertTrue(element(app, "standalone-chat").appears(timeout: 15), "the setup ends in the chat")
         let menu = app.buttons["standalone-menu"].firstMatch
         XCTAssertTrue(menu.appears(timeout: 10), "the chat menu is on screen")
-        menu.tap()
+        // On the CI runner a plain tap() on a toolbar menu fails with "failed to scroll to visible" (kAXErrorCannotComplete), as in
+        // PhaseFourUITests. A tap at the button's centre does not scroll first.
+        menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["standalone-settings-button"].appears(timeout: 10), "the menu lists Settings")
         app.buttons["standalone-settings-button"].tap()
         XCTAssertTrue(element(app, "standalone-settings").appears(timeout: 10))
