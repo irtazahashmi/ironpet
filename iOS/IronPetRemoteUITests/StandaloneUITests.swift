@@ -82,7 +82,11 @@ extension StandaloneUITests {
         for title in ["Voice", "About you", "Pet", "Ready"] { skip(app, to: title) }
         next.tap()
 
-        app.buttons["standalone-menu"].firstMatch.tap()
+        XCTAssertTrue(element(app, "standalone-chat").appears(timeout: 15), "the setup ends in the chat")
+        let menu = app.buttons["standalone-menu"].firstMatch
+        XCTAssertTrue(menu.appears(timeout: 10), "the chat menu is on screen")
+        menu.tap()
+        XCTAssertTrue(app.buttons["standalone-settings-button"].appears(timeout: 10), "the menu lists Settings")
         app.buttons["standalone-settings-button"].tap()
         XCTAssertTrue(element(app, "standalone-settings").appears(timeout: 10))
         XCTAssertTrue(element(app, "settings-chat-provider").exists)
