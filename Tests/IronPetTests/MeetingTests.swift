@@ -112,6 +112,89 @@ final class MeetingTranscriptTests: XCTestCase {
             """)
     }
 
+    private func echoLines(me: [(Double, String)], them: [(Double, String)]) -> [MeetingLine] {
+        me.map { MeetingLine(track: .me, start: $0.0, text: $0.1) } + them.map { MeetingLine(track: .them, start: $0.0, text: $0.1) }
+    }
+
+    func testEchoOfTheRemoteSpeakerIsDroppedFromMe() {
+        // The mic hears the remote line about 0.8 s late, and the transcriber punctuates it a little differently.
+        let lines = echoLines(me: [(10.8, "so we should ship the fix on thursday"), (31.1, "lets meet at nine tomorrow morning")],
+                              them: [(10, "So, we should ship the fix on Thursday."), (30.4, "Let's meet at nine tomorrow morning.")])
+        let kept = MeetingTranscript.droppingEcho(from: lines)
+        XCTAssertEqual(kept.filter { $0.track == .me }.count, 0)
+        XCTAssertEqual(kept.filter { $0.track == .them }.count, 2)
+    }
+
+    func testUsersOwnSpeechStaysUnderMeIncludingDoubleTalk() {
+        // The double-talk line holds a little of the echoed sentence and mostly the user's own words.
+        let mine = [(5.0, "Can you hear me all right"),
+                    (10.8, "yes and I really think that the fix on thursday is risky because the database migration has not run yet"),
+                    (40.0, "Thanks everyone")]
+        let lines = echoLines(me: mine, them: [(10, "So we should ship the fix on Thursday."), (20, "Great, talk soon.")])
+        XCTAssertEqual(MeetingTranscript.droppingEcho(from: lines).filter { $0.track == .me }.map(\.text), mine.map(\.1))
+    }
+
+    // Patterns seen when a speaker echo is transcribed a second time. Each uses synthetic text.
+
+    func testEchoWithMisheardWordsIsDropped() {
+        let lines = echoLines(me: [(10.8, "the delivery went out this mornin and nobody signd")],
+                              them: [(10, "The delivery went out this morning and nobody signed.")])
+        XCTAssertTrue(MeetingTranscript.droppingEcho(from: lines).allSatisfy { $0.track == .them })
+    }
+
+    func testOneThemLineHeardAsTwoMeLinesIsDropped() {
+        let lines = echoLines(me: [(10.7, "we moved the review to friday"), (13.2, "because the room is booked on thursday")],
+                              them: [(10, "We moved the review to Friday because the room is booked on Thursday.")])
+        XCTAssertTrue(MeetingTranscript.droppingEcho(from: lines).allSatisfy { $0.track == .them })
+    }
+
+    func testTwoThemLinesHeardAsOneMeLineIsDropped() {
+        let lines = echoLines(me: [(10.9, "please send the invoice to finance and copy the account owner")],
+                              them: [(10, "Please send the invoice to finance."), (13, "And copy the account owner.")])
+        XCTAssertTrue(MeetingTranscript.droppingEcho(from: lines).allSatisfy { $0.track == .them })
+    }
+
+    func testEchoMissingTheLastWordsIsDropped() {
+        let lines = echoLines(me: [(10.8, "we can start the rollout on monday")],
+                              them: [(10, "We can start the rollout on Monday, I mean if nobody objects.")])
+        XCTAssertTrue(MeetingTranscript.droppingEcho(from: lines).allSatisfy { $0.track == .them })
+    }
+
+    func testUserSpeechNearThemTextWithFewSharedWordsStays() {
+        let lines = echoLines(me: [(11, "I will check the budget numbers tonight and reply")],
+                              them: [(10, "We can start the rollout on Monday if nobody objects.")])
+        XCTAssertEqual(MeetingTranscript.droppingEcho(from: lines), lines)
+    }
+
+    func testShortWordsAreNotMatchedByNearSpelling() {
+        // "ona" is not "ana". With the near spelling 3 of 5 words match (60%, a drop). Without it only "did" and "pay" do.
+        let lines = echoLines(me: [(11, "did ona pay my invoice")], them: [(10, "Ana wants to know, did you pay it.")])
+        XCTAssertEqual(MeetingTranscript.droppingEcho(from: lines), lines)
+    }
+
+    func testMeetingWithoutEchoIsUnchanged() {
+        let lines = echoLines(me: [(1, "Morning everyone, shall we start"), (12, "I will send the notes after")],
+                              them: [(5, "Yes, let's begin with the roadmap."), (20, "Sounds good to me.")])
+        XCTAssertEqual(MeetingTranscript.droppingEcho(from: lines), lines)
+    }
+
+    func testSameWordsFarApartInTimeAreKept() {
+        let lines = echoLines(me: [(60, "we should ship the fix on thursday")], them: [(10, "We should ship the fix on Thursday.")])
+        XCTAssertEqual(MeetingTranscript.droppingEcho(from: lines), lines)
+    }
+
+    func testShortRepeatsAreKeptByDesign() {
+        let lines = echoLines(me: [(11, "Eight o'clock?")], them: [(10, "Eight o'clock?")])
+        XCTAssertEqual(MeetingTranscript.droppingEcho(from: lines), lines)
+    }
+
+    func testRenderDropsTheEcho() {
+        let lines = echoLines(me: [(10.8, "so we should ship the fix on thursday")], them: [(10, "So we should ship the fix on Thursday.")])
+        let text = MeetingTranscript.render(startedAt: start, appName: "Zoom", lines: lines, timeZone: utc)
+        XCTAssertFalse(text.contains("Me:"))
+        XCTAssertTrue(text.contains("Them: So we should ship the fix on Thursday."))
+    }
+
     func testTheExampleFromTheBrief() {
         let lines = [MeetingLine(track: .them, start: 135, text: "Yes, after the review."),
                      MeetingLine(track: .me, start: 130, text: "Can we ship the fix today?")]
