@@ -22,6 +22,7 @@ public final class AgentLoop: Sendable {
         switch provider {
         case .anthropic: return AnthropicAdapter()
         case .openai: return OpenAIAdapter()
+        case .compatible: return ChatCompletionsAdapter()
         }
     }
 

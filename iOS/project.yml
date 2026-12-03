@@ -47,6 +47,18 @@ targets:
             cp "$js" "$dest/mermaid.min.js"
             cp "$SRCROOT/../Resources/mermaid.html" "$dest/mermaid.html"
           fi
+      # The six built-in pets of the Mac, drawn by the same tool, so a phone that runs on its own has a pet without a Mac. If the tool fails
+      # the folder stays empty and the pet screen shows the plain symbol.
+      - name: Draw pets
+        basedOnDependencyAnalysis: false
+        script: |
+          [ -f "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/pets/cat.png" ] && [ "$SRCROOT/../tools/make_pet.swift" -ot "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/pets/cat.png" ] && exit 0
+          dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/pets"
+          mkdir -p "$dest"
+          for pet in ghost mochi hamster panda bunny cat; do
+            # Xcode sets the iOS SDK for this phase, and the tool draws with AppKit on the Mac, so it runs with the Mac's.
+            env -u SDKROOT -u IPHONEOS_DEPLOYMENT_TARGET -u PLATFORM_NAME -u TOOLCHAINS xcrun --sdk macosx swift "$SRCROOT/../tools/make_pet.swift" "$pet" "$dest/$pet.png" >/dev/null 2>&1 || rm -f "$dest/$pet.png"
+          done
     entitlements:
       path: IronPetRemote/IronPetRemote.entitlements
       # Shared with the share extension: audio shared from another app waits here for the app to send it.

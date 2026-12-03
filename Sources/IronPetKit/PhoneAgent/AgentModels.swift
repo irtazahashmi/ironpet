@@ -3,6 +3,8 @@ import Foundation
 /// The API the phone's agent calls.
 public enum AgentProvider: String, Codable, CaseIterable, Sendable, Identifiable {
     case anthropic, openai
+    /// Any server that speaks the Chat Completions format at a base URL the user types, such as a hosted gateway or a model on the home network.
+    case compatible
 
     public var id: String { rawValue }
 
@@ -10,6 +12,7 @@ public enum AgentProvider: String, Codable, CaseIterable, Sendable, Identifiable
         switch self {
         case .anthropic: return "Anthropic (Claude)"
         case .openai: return "OpenAI"
+        case .compatible: return "OpenAI-compatible endpoint"
         }
     }
 
@@ -18,17 +21,21 @@ public enum AgentProvider: String, Codable, CaseIterable, Sendable, Identifiable
         switch self {
         case .anthropic: return "claude-sonnet-5-5"
         case .openai: return "gpt-5"
+        case .compatible: return ""
         }
     }
 }
 
 /// Provider, model and key. The key comes from the Keychain through `AgentKeyProviding`, and is never part of anything written to disk.
-public struct AgentConfig: Equatable, Sendable {
+public struct AgentConfig: Equatable, Codable, Sendable {
     public var provider: AgentProvider
     public var model: String
+    /// The endpoint of a `.compatible` provider, such as `https://example.com/v1`. Ignored by the other providers.
+    public var baseURL: URL?
 
-    public init(provider: AgentProvider = .anthropic, model: String? = nil) {
+    public init(provider: AgentProvider = .anthropic, model: String? = nil, baseURL: URL? = nil) {
         self.provider = provider
+        self.baseURL = baseURL
         let trimmed = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.model = trimmed.isEmpty ? provider.defaultModel : trimmed
     }

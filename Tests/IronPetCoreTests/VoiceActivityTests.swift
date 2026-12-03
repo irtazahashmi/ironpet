@@ -182,4 +182,50 @@ final class VoiceActivityTests: XCTestCase {
         activity.resetNoiseFloor()
         XCTAssertEqual(activity.noiseFloor, 0.1, accuracy: 0.0001)
     }
+
+    func testAHotMicrophoneStillReachesTheStartThreshold() {
+        for tuning in [VoiceActivity.Tuning.wakeWord, VoiceActivity.Tuning()] {
+            var activity = VoiceActivity(tuning: tuning)
+            // Room sound near -6 dB with peaks at 0 dB, as on a USB microphone at input volume 100.
+            // The room gets louder slowly, so the floor follows it up instead of the room counting as speech.
+            for frameIndex in 0..<9000 {
+                let room = min(level(db: -6.5), 0.05 + Float(frameIndex) * 0.0001)
+                _ = activity.feed(level: frameIndex % 10 == 0 ? level(db: -1) : room, duration: frame)
+            }
+            XCTAssertFalse(activity.isSpeaking)
+            XCTAssertLessThanOrEqual(activity.startLevel, tuning.maxStartLevel)
+            XCTAssertLessThan(activity.startLevel, 1)
+            _ = activity.takeNearMiss()
+            XCTAssertEqual(feed(&activity, level: 1, seconds: 0.3), [.started])
+        }
+    }
+
+    func testACappedThresholdIsReportedEveryFewSeconds() {
+        var activity = VoiceActivity(tuning: .wakeWord)
+        for frameIndex in 0..<9000 {
+            let room = min(level(db: -6.5), 0.05 + Float(frameIndex) * 0.0001)
+            _ = activity.feed(level: room, duration: frame)
+            if let miss = activity.takeNearMiss(), miss.capped {
+                XCTAssertEqual(miss.startLevel, VoiceActivity.Tuning.wakeWord.maxStartLevel, accuracy: 0.0001)
+                XCTAssertGreaterThan(miss.noiseFloor, 0.7)
+                return
+            }
+        }
+        XCTFail("a capped threshold was never reported")
+    }
+
+    func testAQuietRoomNeverReportsACappedThreshold() {
+        var activity = VoiceActivity(tuning: .wakeWord)
+        for _ in 0..<2000 {
+            _ = activity.feed(level: level(db: -45), duration: frame)
+            XCTAssertFalse(activity.takeNearMiss()?.capped ?? false)
+        }
+    }
+
+    func testAQuietBuiltInMicrophoneFloorStillTriggers() {
+        var activity = VoiceActivity(tuning: .wakeWord)
+        _ = feed(&activity, level: level(db: -52), seconds: 5)
+        XCTAssertEqual(activity.startLevel, VoiceActivity.Tuning.wakeWord.minStartLevel, accuracy: 0.0001)
+        XCTAssertEqual(feed(&activity, level: level(db: -40), seconds: 0.5), [.started])
+    }
 }

@@ -11,50 +11,57 @@ import FoundationNetworking
 /// Composio Connect's browser sign-in: the standard MCP authorization flow (RFC 9728 and RFC 8414 discovery, RFC 7591 client
 /// registration, PKCE) against `connect.composio.dev/mcp`. IronPet is a public client with a loopback redirect, so it holds no
 /// secret and needs no IronPet server. The network goes through `transport`, so tests answer it.
-package struct ComposioOAuth: Sendable {
-    package typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
+public struct ComposioOAuth: Sendable {
+    public typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
 
-    package struct Failure: LocalizedError, Equatable {
-        package var message: String
-        package var errorDescription: String? { message }
+    public struct Failure: LocalizedError, Equatable {
+        public var message: String
+        public init(message: String) { self.message = message }
+        public var errorDescription: String? { message }
     }
 
-    package struct Endpoints: Equatable, Sendable {
-        package var authorization: URL
-        package var token: URL
-        package var registration: URL?
+    public struct Endpoints: Equatable, Sendable {
+        public var authorization: URL
+        public var token: URL
+        public var registration: URL?
+        public init(authorization: URL, token: URL, registration: URL? = nil) {
+            self.authorization = authorization; self.token = token; self.registration = registration
+        }
     }
 
-    package struct Tokens: Equatable, Sendable {
-        package var access: String
-        package var refresh: String?
-        package var expiresAt: Date?
+    public struct Tokens: Equatable, Sendable {
+        public var access: String
+        public var refresh: String?
+        public var expiresAt: Date?
+        public init(access: String, refresh: String? = nil, expiresAt: Date? = nil) {
+            self.access = access; self.refresh = refresh; self.expiresAt = expiresAt
+        }
     }
 
-    package static let mcpURL = URL(string: "https://connect.composio.dev/mcp")!
-    package static let clientName = "IronPet"
+    public static let mcpURL = URL(string: "https://connect.composio.dev/mcp")!
+    public static let clientName = "IronPet"
 
-    package init(resource: URL = ComposioOAuth.mcpURL, transport: @escaping Transport) {
+    public init(resource: URL = ComposioOAuth.mcpURL, transport: @escaping Transport) {
         self.resource = resource
         self.transport = transport
     }
 
-    package var resource: URL
-    package var transport: Transport
+    public var resource: URL
+    public var transport: Transport
 
     // MARK: PKCE
 
-    package static func verifier() -> String {
+    public static func verifier() -> String {
         var bytes = [UInt8](repeating: 0, count: 48)
         for index in bytes.indices { bytes[index] = UInt8.random(in: 0...255) }
         return base64URL(Data(bytes))
     }
 
-    package static func challenge(for verifier: String) -> String {
+    public static func challenge(for verifier: String) -> String {
         base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
     }
 
-    package static func base64URL(_ data: Data) -> String {
+    public static func base64URL(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
@@ -62,7 +69,7 @@ package struct ComposioOAuth: Sendable {
     // MARK: Discovery and registration
 
     /// The server's authorization endpoints. Follows the protected-resource document to its authorization server when it names one.
-    package func discover() async throws -> Endpoints {
+    public func discover() async throws -> Endpoints {
         var issuer = URL(string: "/", relativeTo: resource)!.absoluteURL
         if let document = try? await json(URL(string: "/.well-known/oauth-protected-resource", relativeTo: resource)!.absoluteURL),
            let first = (document["authorization_servers"] as? [String])?.first, let url = URL(string: first) {
@@ -78,7 +85,7 @@ package struct ComposioOAuth: Sendable {
     }
 
     /// Registers IronPet as a client for `redirect` and returns its id.
-    package func register(at endpoint: URL, redirect: String) async throws -> String {
+    public func register(at endpoint: URL, redirect: String) async throws -> String {
         let body: [String: Any] = ["client_name": Self.clientName, "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"],
                                    "response_types": ["code"], "token_endpoint_auth_method": "none"]
         let object = try await json(endpoint, post: .json(body))
@@ -86,7 +93,7 @@ package struct ComposioOAuth: Sendable {
         return id
     }
 
-    package func authorizationURL(endpoints: Endpoints, clientID: String, redirect: String, challenge: String, state: String) -> URL {
+    public func authorizationURL(endpoints: Endpoints, clientID: String, redirect: String, challenge: String, state: String) -> URL {
         var parts = URLComponents(url: endpoints.authorization, resolvingAgainstBaseURL: false)!
         parts.queryItems = (parts.queryItems ?? []) + [
             URLQueryItem(name: "response_type", value: "code"), URLQueryItem(name: "client_id", value: clientID),
@@ -98,7 +105,7 @@ package struct ComposioOAuth: Sendable {
     }
 
     /// The code from the redirect, after checking `state`. Throws the server's own error text when the user declined.
-    package static func code(from callback: URL, expectedState: String) throws -> String {
+    public static func code(from callback: URL, expectedState: String) throws -> String {
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
         if let error = value("error") { throw Failure(message: value("error_description") ?? "Composio sign-in failed: \(error)") }
@@ -109,13 +116,13 @@ package struct ComposioOAuth: Sendable {
 
     // MARK: Tokens
 
-    package func exchange(code: String, verifier: String, clientID: String, redirect: String, endpoints: Endpoints, now: Date = Date()) async throws -> Tokens {
+    public func exchange(code: String, verifier: String, clientID: String, redirect: String, endpoints: Endpoints, now: Date = Date()) async throws -> Tokens {
         try await tokens(at: endpoints.token, form: ["grant_type": "authorization_code", "code": code, "code_verifier": verifier,
                                                       "client_id": clientID, "redirect_uri": redirect, "resource": resource.absoluteString], now: now)
     }
 
     /// A new access token from the refresh token. A server that sends no new refresh token keeps the old one.
-    package func renew(refreshToken: String, clientID: String, tokenEndpoint: URL, now: Date = Date()) async throws -> Tokens {
+    public func renew(refreshToken: String, clientID: String, tokenEndpoint: URL, now: Date = Date()) async throws -> Tokens {
         var renewed = try await tokens(at: tokenEndpoint, form: ["grant_type": "refresh_token", "refresh_token": refreshToken,
                                                                   "client_id": clientID, "resource": resource.absoluteString], now: now)
         if renewed.refresh == nil { renewed.refresh = refreshToken }

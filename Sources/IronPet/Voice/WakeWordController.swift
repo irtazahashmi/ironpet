@@ -71,7 +71,12 @@ final class WakeWordController {
         activity.resetNoiseFloor()
         logger.notice("\(describeThresholds(level: 0, noiseFloor: activity.noiseFloor, startLevel: activity.startLevel), privacy: .public)")
         mic.onNearMiss = { miss in
-            logger.notice("candidate too quiet, \(describeThresholds(level: miss.peak, noiseFloor: miss.noiseFloor, startLevel: miss.startLevel), privacy: .public)")
+            let detail = describeThresholds(level: miss.peak, noiseFloor: miss.noiseFloor, startLevel: miss.startLevel)
+            if miss.capped {
+                logger.notice("loud input, start threshold capped, \(detail, privacy: .public)")
+            } else {
+                logger.notice("candidate too quiet, \(detail, privacy: .public)")
+            }
         }
         return mic
     }

@@ -14,6 +14,12 @@ struct IronPetRemoteApp: App {
             FileOutboxStore.removeAll()
             // The voice button keeps its mode between launches, so a test that switched it must not leak into the next one.
             UserDefaults.standard.removeObject(forKey: VoiceButtonMode.defaultsKey)
+            // Tests that reset the pairing want the pairing screen. `--reset-mode` brings back the first-launch choice.
+            UserDefaults.standard.removeObject(forKey: UsageModeStore.defaultsKey)
+            if !ProcessInfo.processInfo.arguments.contains("--reset-mode") { UsageModeStore().mode = .remote }
+            // A standalone phone's setup and keys start empty too.
+            for key in [StandaloneSettings.routingKey, StandaloneSettings.progressKey, StandaloneSettings.answersKey, StandaloneSettings.petKey, StandaloneSettings.petNameKey] { UserDefaults.standard.removeObject(forKey: key) }
+            for provider in AgentProvider.allCases { KeychainAgentKeyStore().removeKey(for: provider) }
         }
         #endif
         _model = State(initialValue: AppModel(store: store))
@@ -40,6 +46,10 @@ struct RootView: View {
 
     var body: some View {
         switch model.phase {
+        case .choosing:
+            ModeChoiceView(app: model)
+        case .standalone:
+            StandaloneRoot(model: model)
         case .unpaired:
             PairingView(model: model)
                 .sheet(item: Binding(get: { model.problem }, set: { model.problem = $0 })) { problem in
@@ -189,7 +199,7 @@ struct MainTabs: View {
                 AgentsView(model: agents)
                     .tabItem { Label("Agents", systemImage: AppTab.agents.symbol) }.tag(AppTab.agents)
             }
-            MoreView(dashboards: dashboards, makeDashboard: makeDashboardModel, alerts: alerts, automations: automations, meetings: meetings, uploads: meetingUploads, recorder: meetingRecorder, memory: memory, screen: screen, settings: phoneSettings, phoneAgent: phoneAgent, path: $morePath)
+            MoreView(dashboards: dashboards, makeDashboard: makeDashboardModel, alerts: alerts, automations: automations, meetings: meetings, uploads: meetingUploads, recorder: meetingRecorder, memory: memory, screen: screen, settings: phoneSettings, phoneAgent: phoneAgent, switchToStandalone: { model.choose(.standalone) }, path: $morePath)
                 .tabItem { Label("More", systemImage: AppTab.more.symbol) }.badge(alerts.alerts.count + automations.automations.filter(\.waitsForApproval).count + dashboards.badge)
                 .tag(AppTab.more)
         }

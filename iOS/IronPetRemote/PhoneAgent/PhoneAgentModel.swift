@@ -173,6 +173,9 @@ final class PhoneAgentModel: SocketModel {
         case "calendar_events": return "Reading the calendar"
         case "reminder_add": return "Adding a reminder"
         case "web_fetch": return "Reading a web page"
+        case "composio_search": return "Looking for an app action"
+        case "composio_run": return "Using your apps"
+        case "memory_write": return "Saving to memory"
         case "load_skill": return "Loading a skill"
         default: return "Working"
         }

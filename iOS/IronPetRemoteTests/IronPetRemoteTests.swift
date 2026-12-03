@@ -218,7 +218,7 @@ final class InboxModelTests: XCTestCase {
     /// S7
     func testAnUnauthorizedAnswerDropsTheToken() async {
         let store = MemoryCredentialStore(PairedDevice(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token, deviceID: "d"))
-        let app = AppModel(store: store)
+        let app = AppModel(store: store, modeStore: UsageModeStore(defaults: UserDefaults(suiteName: "app-model-\(UUID().uuidString)")!))
         XCTAssertNotNil(app.device)
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token)
         let model = InboxModel(client: client, events: EventConnection(client: client), onUnauthorized: { app.handleUnauthorized() })
@@ -231,7 +231,7 @@ final class InboxModelTests: XCTestCase {
 
     func testUnpairRevokesOnTheMacAndDeletesTheToken() async {
         let store = MemoryCredentialStore(PairedDevice(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token, deviceID: "d"))
-        let app = AppModel(store: store)
+        let app = AppModel(store: store, modeStore: UsageModeStore(defaults: UserDefaults(suiteName: "app-model-\(UUID().uuidString)")!))
         await app.unpair()
         XCTAssertEqual(server.count("DELETE /v1/devices/me"), 1)
         XCTAssertNil(store.load())
