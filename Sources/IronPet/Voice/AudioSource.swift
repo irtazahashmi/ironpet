@@ -100,7 +100,6 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
     static let restartDelay: TimeInterval = 0.2
     /// A burst of notifications cannot push the restart back by more than this in total.
     static let maxDebounce: TimeInterval = 1
-    static let retryDelay: TimeInterval = 0.5
     static let silenceLimit: TimeInterval = 1.5
     static let watchdogInterval: TimeInterval = 0.5
     static let maxFailedRestarts = 3
@@ -110,6 +109,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
     var onSamples: (@Sendable ([Int16]) -> Void)?
     private let engine: CaptureEngine
     private let clock: CaptureClock
+    private let retry: RestartRetry
     private let lock = NSLock()
     /// Held while the engine is rebuilt or stopped, so a restart never overlaps `finish()`.
     private let engineLock = NSRecursiveLock()
@@ -128,6 +128,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
     init(engine: CaptureEngine = AVCaptureEngine(), clock: CaptureClock = DispatchCaptureClock()) {
         self.engine = engine
         self.clock = clock
+        self.retry = RestartRetry(clock: clock)
     }
 
     func start(level: @escaping @Sendable (Float) -> Void) throws {
@@ -182,13 +183,14 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
         lock.lock()
         guard running else { lock.unlock(); return }
         // A headset can post several notifications in a row while it switches profile. Each one pushes the restart back,
-        // so one restart runs after the burst ends. A retry already scheduled after a failure is left alone.
-        if restartPending && cancelDebounce == nil { lock.unlock(); return }
+        // so one restart runs after the burst ends. A retry cycle that is running is replaced by the new restart.
         // A steady stream of notifications must not postpone the restart forever, so a burst older than maxDebounce
         // keeps its pending timer.
         if cancelDebounce != nil, clock.now - debounceStart >= Self.maxDebounce { lock.unlock(); return }
         if cancelDebounce == nil { debounceStart = clock.now }
         restartPending = true
+        // The running retry cycle is for the old configuration, and must not fire while this burst settles.
+        retry.cancel()
         cancelDebounce?()
         debounceGeneration += 1
         let generation = debounceGeneration
@@ -217,10 +219,33 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
     }
 
     private func restart(reason: String) {
+        lock.lock()
+        restartPending = true
+        lock.unlock()
+        retry.run(attempt: { [weak self] in try self?.rebuild(reason: reason) },
+                  onFailure: { error, attempt in MicLog.restartFailed(error, attempt: attempt, reason: reason) },
+                  onSuccess: { [weak self] attempt in
+                      MicLog.restarted(reason: reason, attempt: attempt)
+                      self?.restartDone()
+                  },
+                  onGiveUp: { [weak self] error in
+                      MicLog.gaveUp(error)
+                      self?.restartDone()
+                      self?.giveUp("restart kept failing: \(error.localizedDescription)")
+                  })
+    }
+
+    private func restartDone() {
+        lock.lock()
+        restartPending = false
+        lock.unlock()
+    }
+
+    /// One restart attempt. Throws when the engine did not start, so `retry` tries again.
+    private func rebuild(reason: String) throws {
         engineLock.lock()
         defer { engineLock.unlock() }
         lock.lock()
-        restartPending = false
         let old = format
         let active = running
         lock.unlock()
@@ -238,18 +263,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
             NSLog("IronPet: microphone restarted (%@), format %@ -> %@", reason, old?.description ?? "none", new.description)
         } catch {
             engine.removeTap()
-            lock.lock()
-            failedRestarts += 1
-            let failures = failedRestarts
-            if failures < Self.maxFailedRestarts { restartPending = true }
-            lock.unlock()
-            NSLog("IronPet: microphone restart failed (%@), attempt %d of %d: %@", reason, failures, Self.maxFailedRestarts,
-                  error.localizedDescription)
-            if failures >= Self.maxFailedRestarts {
-                giveUp("restart failed \(failures) times: \(error.localizedDescription)")
-            } else {
-                _ = clock.after(Self.retryDelay) { [weak self] in self?.restart(reason: "retry after \(reason)") }
-            }
+            throw error
         }
     }
 
@@ -273,6 +287,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
         cancelDebounce = nil
         restartPending = false
         lock.unlock()
+        retry.cancel()
         engine.onConfigurationChange = nil
         guard wasRunning else { return }
         engine.removeTap()
