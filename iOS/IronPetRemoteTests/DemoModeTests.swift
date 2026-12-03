@@ -127,7 +127,9 @@ final class DemoModeTests: XCTestCase {
         let store = CountingCredentialStore()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "DemoModeTests"))
         defaults.removePersistentDomain(forName: "DemoModeTests")
-        let app = AppModel(store: store, resumeDefaults: defaults)
+        let modes = UsageModeStore(defaults: defaults)
+        modes.mode = .remote
+        let app = AppModel(store: store, resumeDefaults: defaults, modeStore: modes)
         XCTAssertEqual(store.loads, 1, "launch reads the pairing once")
 
         app.startDemo()
@@ -153,7 +155,9 @@ final class DemoModeTests: XCTestCase {
 
     func testThePairedPhoneCannotStartTheDemo() throws {
         let device = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://127.0.0.1:47380")!), token: "ipt_x", deviceID: "d")
-        let app = AppModel(store: MemoryCredentialStore(device))
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "DemoModeTestsPaired"))
+        defaults.removePersistentDomain(forName: "DemoModeTestsPaired")
+        let app = AppModel(store: MemoryCredentialStore(device), resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
         app.startDemo()
         XCTAssertEqual(app.phase, .paired(device))
         XCTAssertNil(app.demo)
