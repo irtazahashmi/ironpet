@@ -46,7 +46,9 @@ public final class IronPetClient: @unchecked Sendable {
     let decoder = WireJSON.makeDecoder()
     private let encoder = WireJSON.makeEncoder()
 
-    public init(endpoint: ServerEndpoint, token: String? = nil) {
+    /// `protocolClasses`, when given, replaces the session's protocols, so those classes answer every request and nothing reaches the
+    /// network. The phone's demo mode passes its sample Mac this way. Sockets do not go through them.
+    public init(endpoint: ServerEndpoint, token: String? = nil, protocolClasses: [AnyClass] = []) {
         self.endpoint = endpoint
         self.token = token
         let configuration = URLSessionConfiguration.ephemeral
@@ -57,6 +59,7 @@ public final class IronPetClient: @unchecked Sendable {
         // Nothing the Mac answers is kept, not even in memory: screen text must not sit in a cache.
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        if !protocolClasses.isEmpty { configuration.protocolClasses = protocolClasses }
 #if canImport(Security)
         if endpoint.pinsCertificate, let pin = endpoint.pin {
             session = URLSession(configuration: configuration, delegate: PinnedSessionDelegate(pin: pin), delegateQueue: nil)

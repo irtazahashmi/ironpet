@@ -17,6 +17,12 @@ There's no public cloud involved. The phone talks only to your Mac, over your Wi
 
 Revoke any device from the same Settings page.
 
+## Try the demo
+
+No Mac at hand? **Try the demo** at the bottom of the pairing screen opens every tab with sample data: a pet that needs you, a chat with a command waiting for Allow, an Inbox, agents, alerts, automations, meetings, memory and screen text. Buttons work: Done clears an Inbox item, Allow runs the sample command, and a message you send gets a short canned reply. A **Demo** strip stays at the top of every tab.
+
+The demo runs entirely on the phone. It sends nothing over the network, asks for no Face ID, and leaves no pairing, chat history or files behind. Tap **Exit demo** in the strip, in More → Settings or in the Device sheet to go back to pairing. Closing the app also ends it.
+
 ## What the phone shows
 
 The phone has five tabs: Pet (with Today), Chat, Inbox, Agents and More. More holds Alerts, Automations, Meetings, Screen and Settings, plus your [dashboards](/docs/dashboards/#on-the-iphone) and [Memory](/docs/memory/#the-memory-section).

@@ -21,7 +21,11 @@ targets:
   IronPetRemote:
     type: application
     platform: iOS
-    sources: [IronPetRemote]
+    sources:
+      - IronPetRemote
+      # Ghost's sheet, so the pet animates in demo mode, where there is no Mac to download it from.
+      - path: ../web/public/pet/ghost.webp
+        buildPhase: resources
     dependencies:
       - package: IronPetKit
         product: IronPetKit
