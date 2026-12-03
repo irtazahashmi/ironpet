@@ -1019,8 +1019,12 @@ package final class ChatSession {
     /// A turn is running whose reply is read aloud, so a job it starts has its updates said.
     package var readsReply: Bool { isRunning && turnSpeaks }
 
+    /// Whether voice mode is on. Set by `AppDelegate` from the voice recorder. While it is on, every reply of the chat is read aloud,
+    /// whether the message was spoken, typed or pasted.
+    package var voiceModeActive: () -> Bool = { false }
+
     private func replySpoken(afterSpokenMessage spoken: Bool) -> Bool {
-        spoken && speech.isEnabled()
+        (spoken || voiceModeActive()) && speech.isEnabled()
     }
 
     /// What happened to a message typed on this Mac.
@@ -1279,6 +1283,12 @@ package final class ChatSession {
             // so the rest of the turn is read again. A message from another client never touched this Mac's speech, so an Esc or a stop
             // on the speaker bar before it arrived still holds.
             if message.origin == nil { turnSpeechStops = speech.stopCount }
+            // A message that is read aloud turns the reading on for a turn that was not. Text before it was never queued, so only
+            // text after it is read.
+            if isRunning, !turnSpeaks, turnOrigin == nil, automationRun == nil, message.origin == nil, message.automation == nil,
+               replySpoken(afterSpokenMessage: message.spoken) {
+                turnSpeaks = true
+            }
             items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin) }
             let prompt = Self.displayText(message)
             var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection)
