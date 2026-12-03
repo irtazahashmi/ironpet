@@ -6,11 +6,18 @@ import UIKit
 /// The settings the Mac lets the phone change. Where data goes (voice server, Telegram, hooks) and the approval rules stay on the Mac.
 struct PhoneSettingsView: View {
     let model: PhoneSettingsModel
+    /// Leaves the Mac connection for an agent that runs on this phone. The pairing stays, so switching back needs no new code.
+    var switchToStandalone: () -> Void = {}
     @Environment(VoiceModel.self) private var voice: VoiceModel?
     @AppStorage(ChatTextSize.storageKey) private var chatTextSize = ChatTextSize.default.rawValue
 
     var body: some View {
         Form {
+            Section("Mode") {
+                LabeledContent("This phone", value: "A remote for your Mac")
+                Button("Run on this phone instead", action: switchToStandalone).accessibilityIdentifier("settings-switch-to-standalone")
+                Text("The agent then runs here with your own API keys. The pairing stays, so you can switch back.").font(.footnote).foregroundStyle(.secondary)
+            }
             Group {
                 Section("Chat") {
                     Picker("Chat text size", selection: $chatTextSize) {

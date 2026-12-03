@@ -15,6 +15,7 @@ struct MoreView: View {
     let screen: ScreenModel
     let settings: PhoneSettingsModel
     let phoneAgent: PhoneAgentModel
+    var switchToStandalone: () -> Void = {}
     @Binding var path: [MoreDestination]
 
     var body: some View {
@@ -69,7 +70,7 @@ struct MoreView: View {
                 case .memory: MemoryView(model: memory)
                 case .memoryPage(let id): MemoryPageView(model: memory, id: id)
                 case .screen: ScreenView(model: screen)
-                case .settings: PhoneSettingsView(model: settings)
+                case .settings: PhoneSettingsView(model: settings, switchToStandalone: switchToStandalone)
                 case .phoneAgent: PhoneAgentView(model: phoneAgent)
                 case .dashboard(let id): DashboardDetailView(list: dashboards, id: id, makeModel: makeDashboard)
                 }

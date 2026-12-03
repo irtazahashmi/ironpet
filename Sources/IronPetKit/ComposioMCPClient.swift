@@ -4,15 +4,15 @@ import FoundationNetworking
 #endif
 
 /// A connected or connectable app, as Composio's `COMPOSIO_MANAGE_CONNECTIONS` tool reports it.
-package struct ComposioApp: Codable, Equatable, Identifiable, Sendable {
-    package var id: String { slug }
-    package var slug: String
-    package var name: String
-    package var connected: Bool
+public struct ComposioApp: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { slug }
+    public var slug: String
+    public var name: String
+    public var connected: Bool
     /// Where the user approves the connection, when Composio gave a link for an app that is not connected.
-    package var connectURL: URL?
+    public var connectURL: URL?
 
-    package init(slug: String, name: String, connected: Bool, connectURL: URL? = nil) {
+    public init(slug: String, name: String, connected: Bool, connectURL: URL? = nil) {
         self.slug = slug
         self.name = name
         self.connected = connected
@@ -22,26 +22,27 @@ package struct ComposioApp: Codable, Equatable, Identifiable, Sendable {
 
 /// The small part of MCP over HTTP that Settings needs: call one Composio tool and read its text. The agents talk to Composio
 /// themselves; this exists to list connected apps and to ask for a connect link outside a chat. The network goes through `transport`.
-package struct ComposioMCPClient: Sendable {
-    package typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
+public struct ComposioMCPClient: Sendable {
+    public typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
 
-    package struct Failure: LocalizedError, Equatable {
-        package var message: String
-        package var errorDescription: String? { message }
+    public struct Failure: LocalizedError, Equatable {
+        public var message: String
+        public init(message: String) { self.message = message }
+        public var errorDescription: String? { message }
     }
 
-    package init(url: URL = ComposioOAuth.mcpURL, headers: [String: String], transport: @escaping Transport) {
+    public init(url: URL = ComposioOAuth.mcpURL, headers: [String: String], transport: @escaping Transport) {
         self.url = url
         self.headers = headers
         self.transport = transport
     }
 
-    package var url: URL
-    package var headers: [String: String]
-    package var transport: Transport
+    public var url: URL
+    public var headers: [String: String]
+    public var transport: Transport
 
     /// Calls `tool` and returns the text of its result. Composio's free plan has a monthly limit; its error text is passed on as is.
-    package func call(_ tool: String, _ arguments: [String: Any]) async throws -> String {
+    public func call(_ tool: String, _ arguments: [String: Any]) async throws -> String {
         try await initialize()
         let reply = try await post(["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": tool, "arguments": arguments]])
         if let error = reply["error"] as? [String: Any] { throw Failure(message: error["message"] as? String ?? "Composio refused the request.") }
@@ -53,7 +54,7 @@ package struct ComposioMCPClient: Sendable {
 
     /// The apps IronPet lists in Settings. `COMPOSIO_MANAGE_CONNECTIONS` takes explicit toolkit slugs and has no "list all" form,
     /// so the list is these popular apps. An app outside it connects through a chat, where the agent shows the link.
-    package static let catalog: [(slug: String, name: String)] = [
+    public static let catalog: [(slug: String, name: String)] = [
         ("gmail", "Gmail"), ("googlecalendar", "Google Calendar"), ("googledrive", "Google Drive"), ("slack", "Slack"),
         ("github", "GitHub"), ("notion", "Notion"), ("linear", "Linear"), ("outlook", "Outlook"), ("googlesheets", "Google Sheets"),
         ("jira", "Jira"), ("asana", "Asana"), ("discord", "Discord"),
@@ -62,7 +63,7 @@ package struct ComposioMCPClient: Sendable {
     /// One row per requested app, in the order asked. An app is connected unless Composio answered it with a link to approve it or a
     /// status other than active. Composio starts an approval for each app that is missing, so its link comes back in the same
     /// answer and is kept for the Connect button.
-    package static func apps(in text: String, requested: [(slug: String, name: String)]) -> [ComposioApp] {
+    public static func apps(in text: String, requested: [(slug: String, name: String)]) -> [ComposioApp] {
         guard let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
         let results = ((object["data"] as? [String: Any]) ?? object)["results"]
         var byName: [String: [String: Any]] = [:]
@@ -108,7 +109,7 @@ package struct ComposioMCPClient: Sendable {
     }
 
     /// The JSON-RPC message in a reply that is plain JSON or a server-sent event stream.
-    package static func reply(in data: Data) -> [String: Any]? {
+    public static func reply(in data: Data) -> [String: Any]? {
         if let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { return object }
         let text = String(decoding: data, as: UTF8.self)
         for line in text.split(separator: "\n") where line.hasPrefix("data:") {

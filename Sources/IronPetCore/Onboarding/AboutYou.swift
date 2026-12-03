@@ -1,70 +1,13 @@
 import Foundation
-
-/// The five questions of the About you step, in the order the pet asks them.
-package enum AboutYouQuestion: String, CaseIterable, Codable {
-    case days, hours, nudging, offload, forgetting
-
-    /// What the pet asks. The first question follows a short intro, the others a one-line acknowledgement.
-    package var prompt: String {
-        switch self {
-        case .days: "What fills most of your days?"
-        case .hours: "When do you usually work?"
-        case .nudging: "How should I nudge you?"
-        case .offload: "Got it. What would you love to take off your plate? Pick as many as you like."
-        case .forgetting: "What do you keep forgetting or dropping?"
-        }
-    }
-
-    package var multiple: Bool { self == .offload || self == .forgetting }
-
-    package var chips: [String] {
-        switch self {
-        case .days: ["Meetings and email", "Focused work, like coding or writing", "Calls and talking to people", "A bit of everything"]
-        case .hours: [AboutYou.weekdays9to6, "Weekdays, 8 to 4", "Weekdays, 10 to 7", AboutYou.anyTime]
-        case .nudging: [AboutYou.quietly, AboutYou.proactively]
-        case .offload: ["Staying on top of email", "Remembering follow-ups", "Prepping for meetings", "Tracking tasks across tools", "Writing and replies"]
-        case .forgetting: ["Replying to people", "Follow-ups after meetings", "Small promises I make", "Deadlines"]
-        }
-    }
-
-    /// How the answer reads in memory, ahead of the user's words.
-    var memoryLead: String {
-        switch self {
-        case .days: "Spends most days on"
-        case .hours: "Usually works"
-        case .nudging: "Prefers to be nudged"
-        case .offload: "Would like help with"
-        case .forgetting: "Often forgets or drops"
-        }
-    }
-}
-
-/// One answer: the chips picked and the user's own words from "Something else", kept as typed.
-package struct AboutYouAnswer: Equatable, Codable {
-    package var picks: [String] = []
-    package var other = ""
-
-    /// A longer answer would not fit in one memory fact (`config.memory.noteMaxLength`, 240 by default).
-    package static let maxOther = 80
-
-    package init(picks: [String] = [], other: String = "") {
-        self.picks = picks
-        self.other = String(other.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxOther))
-    }
-
-    /// Picks first, then the free text. Empty when nothing was said.
-    package var values: [String] { picks + (other.isEmpty ? [] : [other]) }
-    package var isEmpty: Bool { values.isEmpty }
-    package var text: String { values.joined(separator: ", ") }
-}
+import IronPetKit
 
 /// The About you chat: which question is up, what was answered, and the summary the pet gives back. It holds no UI and writes
 /// nothing until `save` runs, so a skipped step leaves memory and settings as they were.
 package struct AboutYou: Equatable {
-    package static let weekdays9to6 = "Weekdays, 9 to 6"
-    package static let anyTime = "Any time"
-    package static let quietly = "Quietly, only when it matters"
-    package static let proactively = "Proactively, when I could use a nudge"
+    package static let weekdays9to6 = AboutYouQuestion.weekdays9to6
+    package static let anyTime = AboutYouQuestion.anyTime
+    package static let quietly = AboutYouQuestion.quietly
+    package static let proactively = AboutYouQuestion.proactively
 
     package enum Phase: Equatable {
         case asking(AboutYouQuestion)

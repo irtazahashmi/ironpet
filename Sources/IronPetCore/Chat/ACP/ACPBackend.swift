@@ -1,3 +1,4 @@
+import IronPetKit
 import Foundation
 
 package struct ChatModel: Identifiable, Hashable {
