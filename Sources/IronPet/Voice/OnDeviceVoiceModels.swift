@@ -23,10 +23,14 @@ final class OnDeviceVoiceModels: ObservableObject {
         case failed(String)
     }
 
-    static let shared = OnDeviceVoiceModels()
+    /// Moves Kokoro out of `~/.cache` before the first check of the files, so an existing download counts as downloaded.
+    static let shared: OnDeviceVoiceModels = {
+        migrateLegacySpeechFiles()
+        return OnDeviceVoiceModels()
+    }()
 
     /// What each download fetches, rounded. Shown before anything is downloaded; the size on disk replaces it afterwards.
-    static func estimatedBytes(_ kind: Kind) -> Int64 {
+    nonisolated static func estimatedBytes(_ kind: Kind) -> Int64 {
         kind == .transcription ? 500_000_000 : 110_000_000
     }
 
@@ -88,6 +92,19 @@ final class OnDeviceVoiceModels: ObservableObject {
         }
         states = initial
         registerEngineIfReady()
+        if let engine {
+            Task { await engine.setModelFailedHandler { [weak self] message in Task { @MainActor in self?.markSpeechFailed(message) } } }
+        }
+    }
+
+    /// A model that is on disk but cannot run, such as a truncated file. Settings shows it as failed, and Retry downloads it again.
+    /// The ready flag is cleared so the next launch does not trust it, and the files are deleted so Retry fetches them whole.
+    func markSpeechFailed(_ message: String) {
+        guard state(.speech) == .ready else { return }
+        defaults.set(false, forKey: Self.readyKey(.speech))
+        states[.speech] = .failed(message)
+        OnDeviceSpeech.shared.engine = nil
+        try? deleteFiles(.speech)
     }
 
     private static func readyKey(_ kind: Kind) -> String { "onDeviceVoiceReady." + kind.rawValue }
@@ -202,17 +219,50 @@ final class OnDeviceVoiceModels: ObservableObject {
 
     /// Lets `Transcriber` and `Synthesizer` use the models once both are on disk.
     private func registerEngineIfReady() {
-        if isReady, let engine { OnDeviceSpeech.shared.engine = engine }
+        guard isReady, let engine else { return }
+        OnDeviceSpeech.shared.engine = engine
+        WakeWordController.shared.speechModelReady()
     }
 
     // MARK: FluidAudio
 
     private nonisolated static var transcriptionDirectory: URL { AsrModels.defaultCacheDirectory(for: .v3) }
-    /// FluidAudio keeps the Kokoro files under `~/.cache/fluidaudio/Models`, not next to the Parakeet files: the model folder, and the
-    /// grapheme-to-phoneme folder beside it.
-    private nonisolated static var speechDirectories: [URL] {
-        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/fluidaudio/Models", isDirectory: true)
-        return [root.appendingPathComponent("kokoro-82m-coreml", isDirectory: true), root.appendingPathComponent("kokoro", isDirectory: true)]
+    /// The folder FluidAudio gets for Kokoro: the one Parakeet uses, `~/Library/Application Support/FluidAudio/Models`. FluidAudio adds
+    /// the model folder and the grapheme-to-phoneme folder under it. Without it FluidAudio uses `~/.cache`, which cleanup tools wipe.
+    nonisolated static var speechRoot: URL { MLModelConfigurationUtils.defaultModelsDirectory() }
+
+    /// Where FluidAudio kept the Kokoro files before ironpet passed a folder.
+    nonisolated static var legacySpeechRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/fluidaudio/Models", isDirectory: true)
+    }
+
+    nonisolated static let speechFolderNames = ["kokoro-82m-coreml", "kokoro"]
+
+    /// The model folder, and the grapheme-to-phoneme folder beside it.
+    nonisolated static func speechDirectories(root: URL = speechRoot) -> [URL] {
+        speechFolderNames.map { root.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    private nonisolated static var speechDirectories: [URL] { speechDirectories() }
+
+    /// Moves the Kokoro folders from the old `~/.cache` root to the new one, once. Nothing moves when the new root already has Kokoro
+    /// files or the old folder is missing. A failed move is logged and the app starts anyway; Settings then offers the download.
+    nonisolated static func migrateLegacySpeechFiles(from legacy: URL = legacySpeechRoot, to root: URL = speechRoot) {
+        let fileManager = FileManager.default
+        let target = speechDirectories(root: root)
+        guard !target.contains(where: { directoryBytes($0) > 0 }) else { return }
+        let sources = speechFolderNames.map { legacy.appendingPathComponent($0, isDirectory: true) }.filter { fileManager.fileExists(atPath: $0.path) }
+        guard !sources.isEmpty else { return }
+        do {
+            try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+            for source in sources {
+                let destination = root.appendingPathComponent(source.lastPathComponent, isDirectory: true)
+                if fileManager.fileExists(atPath: destination.path) { try fileManager.removeItem(at: destination) }
+                try fileManager.moveItem(at: source, to: destination)
+            }
+        } catch {
+            NSLog("ironpet: could not move the Kokoro files to Application Support: \(error.localizedDescription)")
+        }
     }
 
     nonisolated static func fluidDownload(_ kind: Kind, progress: @escaping @Sendable (Double) -> Void) async throws {
@@ -220,7 +270,7 @@ final class OnDeviceVoiceModels: ObservableObject {
         case .transcription:
             try await AsrModels.download(version: .v3) { progress($0.fractionCompleted) }
         case .speech:
-            let manager = KokoroAneManager(defaultVoice: "af_heart")
+            let manager = KokoroAneManager(defaultVoice: "af_heart", directory: speechRoot)
             progress(0)
             // The manager has no progress callback, so report by the voice packs it fetches after the model itself.
             try await manager.initialize(preloadVoices: Set(Synthesizer.onDeviceVoices))
@@ -240,8 +290,28 @@ final class OnDeviceVoiceModels: ObservableObject {
         speechDirectories.allSatisfy { directoryBytes($0) > 0 }
     }
 
+    /// Whether the speech files look whole: none is empty, and together they are at least half of `estimatedBytes`. A download cut short
+    /// leaves smaller or empty files, and Core ML then fails in a stage with an error that says nothing about the files.
+    nonisolated static func speechFilesIntact(in directories: [URL]? = nil) -> Bool {
+        let directories = directories ?? speechDirectories
+        var total: Int64 = 0
+        for directory in directories {
+            guard let walker = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return false }
+            for case let file as URL in walker {
+                guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
+                let size = Int64(values.fileSize ?? 0)
+                if size == 0 { return false }
+                total += size
+            }
+        }
+        return total >= estimatedBytes(.speech) / 2
+    }
+
     nonisolated static func defaultDelete(_ kind: Kind) throws {
-        let directories = kind == .transcription ? [transcriptionDirectory] : speechDirectories
+        try removeFolders(kind == .transcription ? [transcriptionDirectory] : speechDirectories)
+    }
+
+    nonisolated static func removeFolders(_ directories: [URL]) throws {
         for directory in directories where FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.removeItem(at: directory)
         }

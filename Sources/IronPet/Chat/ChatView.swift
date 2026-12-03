@@ -278,9 +278,9 @@ struct ChatView: View {
                     projectPicker
                 } else {
                     VStack(spacing: 4) {
-                        Text("What can I help with?").font(.system(size: 17, weight: .semibold))
+                        Text("What can I help with?").scaledFont(17, weight: .semibold)
                         Text("Working in **\(session.workspaceLabel)** with \(session.agent.name)")
-                            .font(.system(size: 12))
+                            .scaledFont(12)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -296,8 +296,8 @@ struct ChatView: View {
     private var projectPicker: some View {
         VStack(spacing: 12) {
             VStack(spacing: 4) {
-                Text("Which project is this about?").font(.system(size: 17, weight: .semibold))
-                Text("Ghost runs the agent in that folder").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Which project is this about?").scaledFont(17, weight: .semibold)
+                Text("Ghost runs the agent in that folder").scaledFont(12).foregroundStyle(.secondary)
             }
             VStack(spacing: 0) {
                 let recents = Array(session.recents.prefix(5))
@@ -329,13 +329,13 @@ struct ChatView: View {
             hint("macwindow", keys: ["⇧⌥⌘G"], "window")
             hint("crop", keys: ["⌃⌥⌘G"], "region")
         }
-        .font(.system(size: 10.5))
+        .scaledFont(10.5)
         .foregroundStyle(.secondary)
     }
 
     private func hint(_ symbol: String, keys: [String], _ text: String) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 9))
+            Image(systemName: symbol).scaledFont(9)
             ForEach(keys, id: \.self) { Keycap(text: $0) }
             Text(text)
         }
@@ -352,7 +352,7 @@ struct ChatView: View {
                         Button("Show earlier messages (\(hiddenItems))") { loadEarlier(proxy) }
                             .buttonStyle(.plain)
                             .pointerCursor()
-                            .font(.system(size: 11.5))
+                            .scaledFont(11.5)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                             .trackVisible("earlier", in: visibleRows) { checkBlank(proxy) }
@@ -393,7 +393,7 @@ struct ChatView: View {
                         scrollToEnd(proxy)
                     } label: {
                         Label("Jump to latest", systemImage: SharedSymbols.jumpToLatest)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .scaledFont(11.5, weight: .medium)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .chromeGlass(in: Capsule())
@@ -803,7 +803,7 @@ struct ChatView: View {
                     askAbout(ask.item)
                 } label: {
                     Label("Ask about this", systemImage: SharedSymbols.reply)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .scaledFont(11.5, weight: .medium)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .chromeGlass(in: Capsule())
@@ -915,7 +915,7 @@ struct ChatView: View {
             case .error(let text):
                 VStack(alignment: .leading, spacing: 8) {
                     Label { ChatFind.text(AttributedString(text), segment: 0, find: highlights[item.id]) } icon: { Image(systemName: SharedSymbols.warning) }
-                        .font(.system(size: 12))
+                        .scaledFont(12)
                         .foregroundStyle(.red)
                     if session.voiceRetryItem == item.id {
                         Button("Retry", action: session.retryVoice)
@@ -934,11 +934,11 @@ struct ChatView: View {
     private func approvalCard(_ approval: ChatApprovalInfo) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(session.approvalHeading(approval), systemImage: SharedSymbols.approval)
-                .font(.system(size: 13, weight: .semibold))
+                .scaledFont(13, weight: .semibold)
                 .foregroundStyle(.orange)
             if !approval.detail.isEmpty {
                 Text(approval.detail)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .scaledFont(11.5, design: .monospaced)
                     .lineLimit(10)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -983,9 +983,9 @@ struct ChatView: View {
     private func runtimeCard(_ agent: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("\(agent) needs a JavaScript runtime", systemImage: "arrow.down.circle")
-                .font(.system(size: 13, weight: .semibold))
+                .scaledFont(13, weight: .semibold)
             Text("ironpet runs \(agent) through a small adapter. It needs Node 22 or newer, which it did not find. It can download Bun \(BunRuntime.version) (\(BunRuntime.sizeDescription)) from github.com/oven-sh/bun, check it against the published SHA-256 and keep it in ~/.ironpet/runtime.")
-                .font(.system(size: 12))
+                .scaledFont(12)
                 .foregroundStyle(.secondary)
             HStack {
                 Button { session.installRuntime() } label: {
@@ -1008,7 +1008,7 @@ struct ChatView: View {
     private var signInCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Sign in to \(session.agent.name)", systemImage: "person.crop.circle.badge.exclamationmark")
-                .font(.system(size: 13, weight: .semibold))
+                .scaledFont(13, weight: .semibold)
             HStack {
                 ForEach(session.signInOptions) { method in
                     Button(method.name) { session.signIn(method) }
@@ -1169,7 +1169,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 6) {
                 TextField(session.isRunning ? "\(session.agentName ?? SettingsAPI.live.config.pet.name) is working. Enter queues your message." : "Ask \(session.agentName ?? SettingsAPI.live.config.pet.name)…", text: $session.input, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13.5))
+                    .scaledFont(13.5)
                     .lineLimit(1...8)
                     .focused($inputFocused)
                     .onSubmit(session.send)
@@ -1218,19 +1218,19 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(session.queue) { message in
                     HStack(spacing: 6) {
-                        Image(systemName: SharedSymbols.sentAt).font(.system(size: 10)).foregroundStyle(.secondary)
+                        Image(systemName: SharedSymbols.sentAt).scaledFont(10).foregroundStyle(.secondary)
                         Text(message.text.isEmpty ? "Screenshot" : (message.text.components(separatedBy: .newlines).first ?? message.text))
-                            .font(.system(size: 12))
+                            .scaledFont(12)
                             .lineLimit(1)
                         if !message.files.isEmpty {
                             Label("\(message.files.count)", systemImage: SharedSymbols.photo)
-                                .font(.system(size: 10))
+                                .scaledFont(10)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                         if message.waitsForAnswer == true {
                             Text("Sent after you answer")
-                                .font(.system(size: 10))
+                                .scaledFont(10)
                                 .foregroundStyle(.secondary)
                         }
                         Button { session.removeQueued(message.id) } label: {
@@ -1353,7 +1353,7 @@ struct ChatView: View {
             .help("Model used when you speak a message: voice mode, a voice note or dictation sent to the chat. A typed message uses the chat model")
         } else {
             Text("Not available for this agent")
-                .font(.system(size: 13))
+                .scaledFont(13)
                 .foregroundStyle(.tertiary)
                 .help(ChatViewModel.voiceModelUnavailableReason)
         }
@@ -1404,7 +1404,7 @@ private struct ReplyButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: SharedSymbols.reply).font(.system(size: 10))
+            Image(systemName: SharedSymbols.reply).scaledFont(10)
         }
         .buttonStyle(.plain)
         .help("Reply")
@@ -1424,10 +1424,10 @@ private struct SelectionContextChip: View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 1.5).fill(Color.accentColor).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
-                Text(selection.sourceLabel).font(.system(size: 11, weight: .semibold))
-                Text(selection.text.prefix(300)).font(.system(size: 11.5)).lineLimit(2).truncationMode(.tail)
+                Text(selection.sourceLabel).scaledFont(11, weight: .semibold)
+                Text(selection.text.prefix(300)).scaledFont(11.5).lineLimit(2).truncationMode(.tail)
                 if selection.trimmed {
-                    Text("Trimmed").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text("Trimmed").scaledFont(10).foregroundStyle(.secondary)
                 }
             }
             .foregroundStyle(Color.primary)
@@ -1457,9 +1457,9 @@ private struct ReplyQuote: View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 1.5).fill(onUser ? Color.white.opacity(0.8) : Color.accentColor).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
-                Text(reply.sender).font(.system(size: 11, weight: .semibold))
+                Text(reply.sender).scaledFont(11, weight: .semibold)
                 // Only the start fits in two lines, and a quoted 60 KB paste should not be laid out in full.
-                Text(reply.text.prefix(300)).font(.system(size: 11.5)).lineLimit(2).truncationMode(.tail)
+                Text(reply.text.prefix(300)).scaledFont(11.5).lineLimit(2).truncationMode(.tail)
             }
             .foregroundStyle(onUser ? Color.white : Color.primary)
             Spacer(minLength: 0)
@@ -1483,11 +1483,11 @@ private struct SentSelectionQuote: View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.8)).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
-                Text(selection.sourceLabel).font(.system(size: 11, weight: .semibold))
-                Text(selection.text.prefix(expanded ? FrontSelection.limit : 300)).font(.system(size: 11.5))
+                Text(selection.sourceLabel).scaledFont(11, weight: .semibold)
+                Text(selection.text.prefix(expanded ? FrontSelection.limit : 300)).scaledFont(11.5)
                     .lineLimit(expanded ? nil : 3).truncationMode(.tail)
                 if selection.trimmed {
-                    Text("Trimmed").font(.system(size: 10)).opacity(0.8)
+                    Text("Trimmed").scaledFont(10).opacity(0.8)
                 }
             }
             .foregroundStyle(Color.white)
@@ -1524,6 +1524,7 @@ private struct UserBubble: View {
     var answeredBy: String?
     var find: ChatFind.RowHighlight?
     @ObservedObject private var paths = PathCache.shared
+    @Environment(\.textScale) private var textScale
     /// Whether the user expanded this message. ChatView owns it, because a lazy row scrolled out of view
     /// loses its own @State and would collapse again. It is not persisted.
     var expanded = false
@@ -1533,14 +1534,15 @@ private struct UserBubble: View {
         let preview = ChatMessageCollapse.preview(of: text)
         // A row with find matches shows the whole text, so the highlighted occurrences exist on screen.
         let showsAll = expanded || find != nil
+        let fontSize = 13.5 * textScale
         VStack(alignment: .trailing, spacing: 3) {
             VStack(alignment: .leading, spacing: 6) {
                 if let selection { SentSelectionQuote(selection: selection) }
                 if let reply { ReplyQuote(reply: reply, onUser: true, tap: onQuoteTap) }
                 let linked = FilePathLinks.link(AttributedString(showsAll ? text : (preview?.text ?? text)), underline: true)
                 ChatFind.text(linked, segment: 0, find: find)
-                    .font(.system(size: 13.5))
-                    .linkCursor(linked, size: 13.5)
+                    .font(.system(size: fontSize))
+                    .linkCursor(linked, size: fontSize)
                     .foregroundStyle(.white)
                     .tint(.white)
                     .environment(\.openURL, OpenURLAction { FilePathLinks.handle($0) })
@@ -1555,7 +1557,7 @@ private struct UserBubble: View {
                     onToggleExpand()
                 } label: {
                     Text(expanded ? "Show less" : "Show more · \(preview.hiddenCharacters.formatted()) characters")
-                        .font(.system(size: 11))
+                        .scaledFont(11)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -1563,31 +1565,31 @@ private struct UserBubble: View {
             HStack(spacing: 4) {
                 ReplyButton(visible: hovering, action: onReply)
                 if source == ChatOrigin.telegramClient {
-                    Image(systemName: SharedSymbols.sourceTelegram).font(.system(size: 9))
-                    Text("Telegram").font(.system(size: 10))
+                    Image(systemName: SharedSymbols.sourceTelegram).scaledFont(9)
+                    Text("Telegram").scaledFont(10)
                 }
                 if source == ChatOrigin.automationClient {
-                    Image(systemName: SharedSymbols.sourceAutomation).font(.system(size: 9))
-                    Text("Automation").font(.system(size: 10))
+                    Image(systemName: SharedSymbols.sourceAutomation).scaledFont(9)
+                    Text("Automation").scaledFont(10)
                 }
                 if source == ChatOrigin.jobClient {
-                    Image(systemName: SharedSymbols.sourceJob).font(.system(size: 9))
-                    Text("Background job").font(.system(size: 10))
+                    Image(systemName: SharedSymbols.sourceJob).scaledFont(9)
+                    Text("Background job").scaledFont(10)
                 }
                 if source == ChatOrigin.voiceClient {
-                    Image(systemName: SharedSymbols.sourceVoice).font(.system(size: 9))
-                    Text("Voice").font(.system(size: 10))
+                    Image(systemName: SharedSymbols.sourceVoice).scaledFont(9)
+                    Text("Voice").scaledFont(10)
                 }
                 if source == ChatOrigin.dashboardClient {
-                    Image(systemName: "square.grid.2x2").font(.system(size: 9))
-                    Text("Dashboard").font(.system(size: 10))
+                    Image(systemName: "square.grid.2x2").scaledFont(9)
+                    Text("Dashboard").scaledFont(10)
                 }
                 if source == ChatOrigin.iosClient {
-                    Image(systemName: SharedSymbols.sourceIPhone).font(.system(size: 9))
-                    Text(ChatOrigin.badge(for: source)?.label ?? "").font(.system(size: 10))
+                    Image(systemName: SharedSymbols.sourceIPhone).scaledFont(9)
+                    Text(ChatOrigin.badge(for: source)?.label ?? "").scaledFont(10)
                 }
-                if let answeredBy { Text("Answered by \(answeredBy)").font(.system(size: 10)) }
-                if let date { Text(timeFormatter.string(from: date)).font(.system(size: 10)) }
+                if let answeredBy { Text("Answered by \(answeredBy)").scaledFont(10) }
+                if let date { Text(timeFormatter.string(from: date)).scaledFont(10) }
             }
             .foregroundStyle(.tertiary)
             .help(source == ChatOrigin.telegramClient ? "Sent from Telegram" : source == ChatOrigin.automationClient ? "Sent by an automation"
@@ -1635,7 +1637,7 @@ private struct SpeakButton: View {
         let visible = hovering || state.speaking
         let label = state.speaking ? "Stop reading" : "Read aloud"
         Button(action: state.toggle) {
-            Image(systemName: state.speaking ? SharedSymbols.stopSpeaking : SharedSymbols.speak).font(.system(size: 10))
+            Image(systemName: state.speaking ? SharedSymbols.stopSpeaking : SharedSymbols.speak).scaledFont(10)
                 .foregroundStyle(state.speaking ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
         }
         .buttonStyle(.plain)
@@ -1666,10 +1668,10 @@ private struct AssistantBubble: View {
             PetAvatar(size: 24)
             VStack(alignment: .leading, spacing: 3) {
                 MarkdownView(text: text, find: find)
-                    .font(.system(size: 13.5))
+                    .scaledFont(13.5)
                     .padding(.top, 3)
                 HStack(spacing: 4) {
-                    if let date { Text(timeFormatter.string(from: date)).font(.system(size: 10)) }
+                    if let date { Text(timeFormatter.string(from: date)).scaledFont(10) }
                     ReplyButton(visible: hovering, action: onReply)
                     if let speech { SpeakButton(state: speech, hovering: hovering) }
                 }
@@ -1691,6 +1693,7 @@ private struct ToolSteps: View {
     /// Highlights for the steps that hold a match, by item id.
     var finds: [(UUID, ChatFind.RowHighlight)] = []
     @State private var expanded = false
+    @Environment(\.textScale) private var textScale
 
     private var steps: [(id: UUID, summary: String, ok: Bool?)] {
         items.compactMap { item in
@@ -1700,7 +1703,7 @@ private struct ToolSteps: View {
     }
 
     var body: some View {
-        ChatSystemRow(expanded: expanded, label: Text(LocalizedStringKey(headerText)),
+        ChatSystemRow(expanded: expanded, scale: textScale, label: Text(LocalizedStringKey(headerText)),
                       toggle: { withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() } },
                       icon: { ChatToolRunIcon(ChatToolSteps.state(steps.map { ($0.summary, $0.ok) })) },
                       detail: {
@@ -1713,7 +1716,7 @@ private struct ToolSteps: View {
                         .textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 11.5))
+                .scaledFont(11.5)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -1948,7 +1951,7 @@ struct Thumbnail: View {
                     .resizable()
                     .frame(width: min(height - 12, 32), height: min(height - 12, 32))
                 Text(url.lastPathComponent)
-                    .font(.system(size: 11.5))
+                    .scaledFont(11.5)
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .frame(maxWidth: 160, alignment: .leading)
@@ -2005,7 +2008,7 @@ private struct Keycap: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+            .scaledFont(9.5, weight: .medium, design: .rounded)
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
@@ -2026,19 +2029,19 @@ private struct PickerRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
+                    .scaledFont(12, weight: .medium)
                     .foregroundStyle(tint)
                     .frame(width: 24, height: 24)
                     .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                    Text(title).scaledFont(13, weight: .medium).foregroundStyle(.primary)
                     if let subtitle {
-                        Text(subtitle).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                        Text(subtitle).scaledFont(10.5).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                     }
                 }
                 Spacer(minLength: 4)
                 Image(systemName: SharedSymbols.chevron)
-                    .font(.system(size: 10, weight: .semibold))
+                    .scaledFont(10, weight: .semibold)
                     .foregroundStyle(.tertiary)
                     .opacity(hovering ? 1 : 0.5)
             }
@@ -2076,7 +2079,7 @@ private struct SettingsRow<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.system(size: 13))
+                Text(title).scaledFont(13)
                 Spacer(minLength: 12)
                 content
             }
@@ -2092,7 +2095,7 @@ private extension View {
     func settingsValueMenu() -> some View {
         self.menuStyle(.borderlessButton)
             .fixedSize()
-            .font(.system(size: 13))
+            .scaledFont(13)
             .foregroundStyle(.secondary)
     }
 }
@@ -2110,11 +2113,11 @@ private struct SlashPopup: View {
                     ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
                         Button { pick(command) } label: {
                             HStack(spacing: 8) {
-                                Text("/\(command.name)").font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                Text("/\(command.name)").scaledFont(12.5, weight: .medium, design: .monospaced)
                                 if let hint = command.hint {
-                                    Text(hint).font(.system(size: 11.5)).foregroundStyle(.tertiary)
+                                    Text(hint).scaledFont(11.5).foregroundStyle(.tertiary)
                                 }
-                                Text(command.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                                Text(command.detail).scaledFont(11.5).foregroundStyle(.secondary).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 10)
@@ -2178,7 +2181,7 @@ private struct ApprovalOptionStyle: ButtonStyle {
         let reject = kind.hasPrefix("reject")
         let allow = kind.hasPrefix("allow")
         configuration.label
-            .font(.system(size: 12.5, weight: first ? .semibold : .regular))
+            .scaledFont(12.5, weight: first ? .semibold : .regular)
             .foregroundStyle(allow && kind == "allow_once" ? Color.white : reject ? Color.red : Color.primary)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

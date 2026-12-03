@@ -22,6 +22,7 @@ private final class ScriptedMic: MicSource {
         return stream
     }
     func stop() { continuation?.finish() }
+    func emit(_ pcm: Data) { continuation?.yield(pcm) }
 }
 
 @MainActor
@@ -40,11 +41,11 @@ final class RoomRecordingIntentTests: XCTestCase {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-intent-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         suite = "ironpet-control-\(UUID().uuidString)"
-        RecordingLaunch.shared.recorder = nil
+        RecordingLaunch.shared.reset()
     }
 
     override func tearDownWithError() throws {
-        RecordingLaunch.shared.recorder = nil
+        RecordingLaunch.shared.reset()
         RecordingLaunch.timeout = .seconds(10)
         try? FileManager.default.removeItem(at: dir)
         UserDefaults().removePersistentDomain(forName: suite)
@@ -115,6 +116,65 @@ final class RoomRecordingIntentTests: XCTestCase {
         _ = await RecordingLaunch.shared.toggle()
         try await wait { recorder.state == .idle }
         XCTAssertEqual(queue.pending.first { $0.id == id }?.stopped, true, "the recording is closed and waits for the upload")
+    }
+
+    // S1, S2: the tabs went away while the recording ran. The press must stop it and not wait for the tabs.
+    @available(iOS 18.0, *)
+    func testThePressStopsARecordingWhoseTabsWentAway() async throws {
+        RecordingLaunch.timeout = .milliseconds(50)
+        let recorder = FakeRecorder()
+        RecordingLaunch.shared.recorder = recorder
+        _ = try await ToggleRoomRecordingIntent().perform()
+        RecordingLaunch.shared.recorder = nil
+        _ = try await ToggleRoomRecordingIntent().perform()
+        XCTAssertEqual(recorder.starts, 1)
+        XCTAssertEqual(recorder.stops, 1)
+        XCTAssertFalse(recorder.isRecording)
+    }
+
+    // S1: new tabs bring a second, idle recorder. The press stops the running one and does not start another.
+    @available(iOS 18.0, *)
+    func testThePressStopsTheRunningRecorderWhenNewTabsRegisterAnother() async throws {
+        let first = FakeRecorder()
+        RecordingLaunch.shared.recorder = first
+        _ = await RecordingLaunch.shared.toggle()
+        let second = FakeRecorder()
+        RecordingLaunch.shared.recorder = second
+        _ = await RecordingLaunch.shared.toggle()
+        XCTAssertEqual(first.stops, 1)
+        XCTAssertEqual(second.starts, 0)
+        _ = await RecordingLaunch.shared.toggle()
+        XCTAssertEqual(second.starts, 1, "once the first one stopped, the new tabs' recorder is used")
+        XCTAssertEqual(first.starts, 1)
+    }
+
+    // S3
+    @available(iOS 18.0, *)
+    func testThePressStartsARecordingWhenNoneRuns() async throws {
+        let recorder = FakeRecorder()
+        RecordingLaunch.shared.recorder = recorder
+        let state = await RecordingLaunch.shared.toggle()
+        XCTAssertEqual(state, true)
+        XCTAssertEqual(recorder.starts, 1)
+    }
+
+    // S4: the audio before the press is closed and kept in full.
+    func testStoppingKeepsTheAudioRecordedBeforeThePress() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let mic = ScriptedMic()
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: FakeActivity(), control: state())
+        RecordingLaunch.shared.recorder = recorder
+        _ = await RecordingLaunch.shared.toggle()
+        try await wait { recorder.state == .recording }
+        let id = try XCTUnwrap(recorder.currentID)
+        let pcm = Data(repeating: 1, count: 3200)
+        mic.emit(pcm)
+        RecordingLaunch.shared.recorder = nil
+        _ = await RecordingLaunch.shared.toggle()
+        try await wait { recorder.state == .idle }
+        let saved = try XCTUnwrap(queue.pending.first { $0.id == id })
+        XCTAssertTrue(saved.stopped)
+        XCTAssertEqual(saved.chunkCount, 1, "the partial last chunk is written on stop")
     }
 
     // S3

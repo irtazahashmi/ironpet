@@ -28,6 +28,7 @@ struct PairingView: View {
                     steps
                     actions
                     status
+                    demo
                 }
                 .padding()
             }
@@ -117,6 +118,26 @@ struct PairingView: View {
                     .disabled(pairing.linkText.trimmingCharacters(in: .whitespaces).isEmpty || pairing.isBusy)
                     .accessibilityIdentifier("pair-button")
             }
+        }
+    }
+
+    /// For someone without a Mac at hand, and for App Review: every tab with sample data, inside the app.
+    private var demo: some View {
+        VStack(spacing: 8) {
+            Divider().padding(.bottom, 8)
+            Button { app.startDemo() } label: {
+                Label("Try the demo", systemImage: "play.circle")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.bordered)
+            .disabled(pairing.isBusy)
+            .accessibilityIdentifier("demo-button")
+            Text("No Mac yet? Look around with sample data. Nothing leaves this phone.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
     }
 

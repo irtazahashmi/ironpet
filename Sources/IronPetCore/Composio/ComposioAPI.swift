@@ -28,6 +28,7 @@ package final class ComposioAPI: ObservableObject {
 
     package var isSignedIn: Bool { account.isSignedIn }
     package var usesAPIKey: Bool { account.usesAPIKey }
+    package var canDisconnectInApp: Bool { account.canDisconnectInApp }
 
     package func signIn(browser: Browser) async { await account.signIn(browser: browser) }
     package func cancelSignIn() { account.cancelSignIn() }
@@ -37,6 +38,7 @@ package final class ComposioAPI: ObservableObject {
     package func scheduleRenewal() { account.scheduleRenewal() }
     package func refreshApps() async { await account.refreshApps() }
     package func connect(_ app: String) async throws -> URL { try await account.connect(app) }
+    package func disconnect(_ app: String) async throws { try await account.disconnect(app) }
 
     /// The Composio MCP server as an ACP `mcpServers` entry, or nil while signed out. Every chat agent, background job and automation
     /// session takes it from here (`ACPBackend.defaultMCPServers`), so they all have the same tools.

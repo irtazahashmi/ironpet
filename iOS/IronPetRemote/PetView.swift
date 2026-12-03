@@ -12,6 +12,8 @@ struct PetView: View {
     let client: IronPetClient
     let open: (TodayTarget) -> Void
     @State private var showDevice = false
+    @State private var voiceFailure: VoiceStartFailure?
+    @Environment(VoiceModel.self) private var voice: VoiceModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -39,6 +41,7 @@ struct PetView: View {
             .sheet(isPresented: $showDevice) { SettingsView(app: app, client: client) }
         }
         .task { model.start(); today.start() }
+        .onChange(of: voice?.voiceModeOn) { voiceFailure = nil }
     }
 
     /// The signature of the tab: the Mac's chat backdrop behind the sprite, mood on glass, tap for a trick.
@@ -54,7 +57,7 @@ struct PetView: View {
                 .accessibilityHidden(true)
 
             VStack(spacing: 12) {
-                Button { Task { await nudge() } } label: {
+                Button { Task { await toggleVoice() } } label: {
                     SpriteView(atlas: model.atlas, row: model.row, followUp: model.followUp, started: model.moodStarted)
                         .frame(height: 220)
                         .frame(maxWidth: .infinity)
@@ -63,8 +66,8 @@ struct PetView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier("pet-sprite")
                 .accessibilityLabel(model.pet?.name ?? "Pet")
-                .accessibilityValue(PetMoodLabel.text(model.mood))
-                .accessibilityHint(model.pet?.tricks.isEmpty == false ? "Performs a trick" : "")
+                .accessibilityValue(statusText)
+                .accessibilityHint(voice?.voiceModeOn == true ? "Ends voice mode" : "Starts voice mode")
                 .accessibilityAddTraits(.isButton)
 
                 moodChip
@@ -79,7 +82,7 @@ struct PetView: View {
 
     private var moodChip: some View {
         HStack(spacing: 8) {
-            Text(PetMoodLabel.text(model.mood)).font(.headline).accessibilityIdentifier("pet-mood")
+            Text(statusText).font(.headline).accessibilityIdentifier("pet-mood")
             if model.badge > 0 {
                 Text("\(model.badge)").font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 2)
                     .background(.red, in: Capsule()).accessibilityIdentifier("pet-badge")
@@ -112,9 +115,19 @@ struct PetView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func nudge() async {
-        guard let trick = model.pet?.tricks.first else { return }
-        await play(trick)
+    /// The label under the pet: the failure of the last tap, "Listening" while the microphone is open, otherwise the pet's mood.
+    private var statusText: String {
+        PetStatusLabel.text(mood: model.mood, voiceOn: voice?.voiceModeOn == true, recording: voice?.state == .recording,
+                            failure: voiceFailure)
+    }
+
+    /// The tap on the pet starts voice mode through `VoiceLaunch`, the path of the Action button, or ends it.
+    private func toggleVoice() async {
+        if !reduceMotion {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        voiceFailure = nil
+        voiceFailure = await VoiceLaunch.shared.toggle()
     }
 
     private func play(_ trick: String) async {
@@ -122,6 +135,17 @@ struct PetView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
         await model.perform(trick: trick)
+    }
+}
+
+/// What the label under the pet says. "Listening" shows only while the microphone records in voice mode, so a tap that failed to start
+/// shows its reason and a pet that waves does not claim to listen.
+enum PetStatusLabel {
+    static func text(mood: String, voiceOn: Bool, recording: Bool, failure: VoiceStartFailure?) -> String {
+        if let failure, !voiceOn { return String(localized: failure.localizedStringResource) }
+        if voiceOn && recording { return "Listening" }
+        // The Mac's "listening" mood (a wave trick sets it for 2 s) is not this phone's microphone.
+        return PetMoodLabel.text(mood == "listening" ? "idle" : mood)
     }
 }
 

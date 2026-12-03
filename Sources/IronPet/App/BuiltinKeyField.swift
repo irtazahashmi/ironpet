@@ -85,7 +85,7 @@ struct BuiltinKeyField: View {
                 field
             }
             if model.refused {
-                Text("The Keychain refused the key.").font(.caption).foregroundStyle(.red)
+                Text("The Keychain refused the key.").scaledFont(.caption).foregroundStyle(.red)
             }
         }
         .onChange(of: provider) { _, new in model.load(new) }
@@ -108,10 +108,10 @@ struct BuiltinKeyField: View {
 
     private func savedRow(_ saved: String) -> some View {
         HStack(spacing: 10) {
-            Text(saved).font(.system(size: 13, design: .monospaced)).textSelection(.disabled)
+            Text(saved).scaledFont(13, design: .monospaced).textSelection(.disabled)
                 .accessibilityLabel("\(provider.displayName) API key, saved, ending \(saved.suffix(4))")
             Label("Saved", systemImage: "checkmark.circle.fill")
-                .font(.system(size: 12)).foregroundStyle(.green)
+                .scaledFont(12).foregroundStyle(.green)
             Spacer(minLength: 8)
             Button("Replace", action: model.beginReplace)
             .buttonStyle(.bordered).pointerCursor()

@@ -1,4 +1,3 @@
-import CryptoKit
 import IronPetKit
 import SwiftUI
 
@@ -58,7 +57,9 @@ struct RootView: View {
                 }
         case .paired(let device):
             // A new token means a new client and a new socket, so the identity follows the token.
-            MainTabs(model: model, device: device).id(device.token)
+            MainTabs(model: model, backend: .paired(device)).id(device.token)
+        case .demo:
+            if let demo = model.demo { MainTabs(model: model, backend: .demo(demo)).id(demo.host) }
         }
     }
 }
@@ -88,34 +89,36 @@ struct MainTabs: View {
     @State private var morePath: [MoreDestination] = []
     private let client: IronPetClient
     private let events: SharedEventSource
+    private let isDemo: Bool
 
-    init(model: AppModel, device: PairedDevice) {
+    init(model: AppModel, backend: TabsBackend) {
         self.model = model
-        let client = IronPetClient(endpoint: device.endpoint, token: device.token)
+        let client = backend.client
         self.client = client
-        // The Mac allows three sockets per device and five screens want events, so they share one.
-        // The last event seq survives a restart of the app, so the first connection after a launch can resume too.
-        let connection = EventConnection(client: client, store: DefaultsResumeStore(key: DefaultsResumeStore.keyPrefix + SHA256.hash(data: Data((client.token ?? "").utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()))
-        let events = SharedEventSource(connection)
+        let events = backend.events
         self.events = events
+        isDemo = backend.isDemo
         let unauthorized: () -> Void = { [weak model] in model?.handleUnauthorized() }
         let network = Self.makeNetwork()
         network.onPathReturned = { [events] in events.reconnectNow() }
         _network = State(initialValue: network)
         _inbox = State(initialValue: InboxModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _pet = State(initialValue: PetModel(client: client, events: events, cache: AssetCache(directory: Self.assetsDirectory), network: network, onUnauthorized: unauthorized))
+        let pet = PetModel(client: client, events: events, cache: AssetCache(directory: backend.assetsDirectory), network: network, onUnauthorized: unauthorized)
+        // The Home Screen widget and the Live Activity show the real pet only.
+        pet.publishesPresence = !backend.isDemo
+        _pet = State(initialValue: pet)
         let chatModel = ChatModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         // Typed messages go over the same socket the events arrive on.
-        chatModel.socket = connection
+        chatModel.socket = backend.socket
         // Messages typed without a connection wait in a file in the app's own container until the Mac is back.
-        chatModel.useOutbox(FileOutboxStore.forToken(client.token))
+        if let outbox = backend.outbox { chatModel.useOutbox(outbox) }
         // The chat the phone saw last shows at once, before the Mac answers.
-        chatModel.useCache(FileChatCache.forToken(client.token))
+        if let cache = backend.chatCache() { chatModel.useCache(cache) }
         _chat = State(initialValue: chatModel)
         // One chat model per other agent, each with its own cache file. Their messages wait in memory, not in the outbox file.
-        let agentChats = AgentChatsModel(client: client, events: events, network: network, main: chatModel, makeChat: { [client] agentId in
+        let agentChats = AgentChatsModel(client: client, events: events, network: network, main: chatModel, makeChat: { agentId in
             let model = ChatModel(client: client, events: events, network: network, agentId: agentId, onUnauthorized: unauthorized)
-            model.useCache(FileChatCache.forToken(client.token, agentId: agentId))
+            if let cache = backend.chatCache(agentId: agentId) { model.useCache(cache) }
             return model
         }, onUnauthorized: unauthorized)
         _chats = State(initialValue: agentChats)
@@ -124,20 +127,19 @@ struct MainTabs: View {
         _memory = State(initialValue: MemoryModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _alerts = State(initialValue: AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _automations = State(initialValue: AutomationsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _meetings = State(initialValue: MeetingsModel(client: client, events: events, gate: TranscriptGate(authenticator: Self.authenticator), network: network, onUnauthorized: unauthorized))
-        let recordings = MeetingUploadsModel.defaultRecordings()
-        let recorder = MeetingRecorder(queue: recordings)
-        let uploads = MeetingUploadsModel(queue: MeetingUploadsModel.defaultQueue(), transport: client, recordings: recordings, recordingTransport: client)
+        _meetings = State(initialValue: MeetingsModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator), network: network, onUnauthorized: unauthorized))
+        let recorder = MeetingRecorder(queue: backend.recordings)
+        let uploads = MeetingUploadsModel(queue: backend.uploads, transport: client, recordings: backend.recordings, recordingTransport: client)
         // Each finished chunk goes to the Mac while the recording runs.
         recorder.onChunk = { [weak uploads] in uploads?.kick() }
         _meetingUploads = State(initialValue: uploads)
         _meetingRecorder = State(initialValue: recorder)
-        _screen = State(initialValue: ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: Self.authenticator, reason: "Show screen text"),
+        _screen = State(initialValue: ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator, reason: "Show screen text"),
                                                   network: network, onUnauthorized: unauthorized))
         _phoneSettings = State(initialValue: PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _phoneAgent = State(initialValue: PhoneAgentModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
+        _phoneAgent = State(initialValue: backend.makePhoneAgent(network: network, onUnauthorized: unauthorized))
         _dashboards = State(initialValue: DashboardsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _voice = State(initialValue: VoiceLaunch.shared.model(for: client))
+        _voice = State(initialValue: backend.makeVoice())
     }
 
     /// Files that wait for the Mac (shared from another app while this one was closed) go out as soon as the tabs show, and again
@@ -171,25 +173,18 @@ struct MainTabs: View {
         return network
     }
 
-    /// Face ID or the passcode. UI tests launch with `--auto-unlock`, because a simulator cannot answer the system prompt.
-    private static var authenticator: any DeviceAuthenticating {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--auto-unlock") { return AlwaysAllow() }
-        #endif
-        return LocalAuthenticator()
-    }
-
-    /// `Application Support/assets`, where files live under their hash.
-    static var assetsDirectory: URL {
-        let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("assets", isDirectory: true)
-    }
-
     /// Whether the Mac tracks coding agents. Off removes the Agents tab. Reads as on until the Mac has answered.
     private var tracksAgents: Bool { phoneSettings.config?.agents.trackAgents ?? true }
 
     var body: some View {
+        // Above the tabs rather than an inset on them, so every tab's navigation bar starts below the strip.
+        VStack(spacing: 0) {
+            if isDemo { DemoBanner { model.exitDemo() } }
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         TabView(selection: $tab) {
             PetView(model: pet, today: today, app: model, client: client, open: open)
                 .tabItem { Label("Pet", systemImage: AppTab.pet.symbol) }.tag(AppTab.pet)
@@ -209,6 +204,7 @@ struct MainTabs: View {
                 .tag(AppTab.more)
         }
         .themedTabBar()
+        .environment(\.exitDemo, isDemo ? { [model] in model.exitDemo() } : nil)
         .networkStatusStrip(network)
         .sheet(item: Binding(get: { network.problem }, set: { network.problem = $0 })) { problem in
             ProblemSheet(problem: problem) { network.problem = nil }
@@ -219,7 +215,8 @@ struct MainTabs: View {
         .tint(pet.accent)
         .environment(\.macAccent, pet.accent ?? .accentColor)
         // The alert count and the waiting approvals are on their tabs before the user opens it.
-        .task { network.startPathMonitor(); phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); phoneAgent.start(); startMeetingUploads(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; chat.isVoiceMode = { [voice] in voice.voiceModeOn }; RecordingLaunch.shared.recorder = meetingRecorder }
+        // The demo has no network to watch, and the Action button's recording control belongs to the real Mac.
+        .task { if !isDemo { network.startPathMonitor(); RecordingLaunch.shared.recorder = meetingRecorder }; phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); phoneAgent.start(); startMeetingUploads(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; chat.isVoiceMode = { [voice] in voice.voiceModeOn } }
         // The five minutes count from the app going to the background, whichever screen is open. Watching only inside the Meetings
         // screen would leave the text unlocked after the person left it and then left the app.
         .onChange(of: scenePhase) { _, phase in
@@ -236,7 +233,7 @@ struct MainTabs: View {
         .onDisappear { [network, inbox, pet, chat, chats, today, agents, alerts, automations, meetings, meetingUploads, memory, screen, phoneSettings, phoneAgent, dashboards, voice] in
             meetingUploads.stop()
             voice.stop()
-            RecordingLaunch.shared.recorder = nil
+            if !isDemo { RecordingLaunch.shared.recorder = nil }
             network.stopPathMonitor()
             inbox.stop(); pet.stop(); chat.stop(); chats.stop(); today.stop(); agents.stop(); alerts.stop(); automations.stop(); meetings.stop(); memory.stop(); screen.stop(); phoneSettings.stop(); phoneAgent.stop(); dashboards.stop()
             meetings.gate.lock()

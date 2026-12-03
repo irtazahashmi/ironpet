@@ -218,6 +218,8 @@ final class PetModel: SocketModel {
     /// The picture the Mac uses as its chat background, when `background` is `custom`.
     private(set) var backgroundImage: UIImage?
     @ObservationIgnored let cache: AssetCache
+    /// False in the demo, so its sample pet never reaches the Home Screen widget or a Live Activity.
+    @ObservationIgnored var publishesPresence = true
     @ObservationIgnored private var spriteHash: String?
     @ObservationIgnored private var backgroundHash: String?
 
@@ -283,7 +285,7 @@ final class PetModel: SocketModel {
 
     /// Keeps the Home Screen widget and Live Activity in sync with the Mac's pet.
     func publishPresence() {
-        guard let pet else { return }
+        guard publishesPresence, let pet else { return }
         let snapshot = PetSnapshot(name: pet.name, mood: mood, badge: pet.badge)
         PetSnapshotStore.save(snapshot)
         PetPresence.update(snapshot)

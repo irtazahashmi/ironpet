@@ -72,15 +72,29 @@ final class ChatSelectionUITests: XCTestCase {
         select.tap()
     }
 
+    /// Taps "Ask about this" and returns whether the reply bar appeared. CI runs 46869290077 and 46911912388 failed here with no
+    /// reply bar after the tap. In the xcresult of 46869290077 the menu was still open with the selection intact after the tap, and
+    /// the recording shows the menu still animating in when the tap arrived. The app never ran the action, so the tap was most
+    /// likely dropped on the slow runner. (The xcresult of 46911912388 was not inspected.) The tap now waits for the item to be
+    /// hittable and repeats while the menu is still open.
+    private func askAboutThis() -> Bool {
+        for _ in 1...3 {
+            let ask = entry("Ask about this")
+            guard ask.exists else { break }
+            ask.becomesHittable(timeout: 5)
+            ask.tap()
+            if replyBar.appears(timeout: 5) { return true }
+        }
+        return replyBar.exists
+    }
+
     // S1, S2
     func testSelectionSpansParagraphsAndAsksAboutIt() {
         openChat()
         selectText()
         attach("selection-1-all-selected")
-        let ask = entry("Ask about this")
-        XCTAssertTrue(ask.appears(timeout: 5), "the menu of the selection offers Ask about this")
-        ask.tap()
-        XCTAssertTrue(replyBar.appears(timeout: 5), "the composer replies to the message")
+        XCTAssertTrue(entry("Ask about this").appears(timeout: 5), "the menu of the selection offers Ask about this")
+        XCTAssertTrue(askAboutThis(), "the composer replies to the message")
         let quoted = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'first paragraph' AND label CONTAINS 'alpha item'")).count
             + replyBar.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'first paragraph' AND label CONTAINS 'alpha item'")).count
         XCTAssertGreaterThan(quoted, 0, "the quote spans the paragraph and the list: \(replyBar.debugDescription)")

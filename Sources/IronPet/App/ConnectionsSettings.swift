@@ -22,6 +22,7 @@ private struct ConnectionsBody: View {
     @State private var apiKey = ""
     @State private var showKey = false
     @State private var connecting: String?
+    @State private var disconnecting: String?
     @State private var notice: String?
 
     var body: some View {
@@ -81,8 +82,9 @@ private struct ConnectionsBody: View {
             ForEach(composio.apps) { app in
                 LabeledContent(app.name) {
                     if app.connected {
-                        Button("Disconnect") { NSWorkspace.shared.open(Self.manageURL) }
-                            .help("Opens Composio, where connected apps are removed.")
+                        Button(disconnecting == app.slug ? "Disconnecting…" : "Disconnect") { disconnect(app) }
+                            .disabled(disconnecting != nil)
+                            .help(composio.canDisconnectInApp ? "Removes this app's connection from Composio." : "Opens Composio, where connected apps are removed.")
                     } else {
                         Button(connecting == app.slug ? "Opening…" : "Connect") { connect(app) }.disabled(connecting != nil)
                     }
@@ -98,6 +100,16 @@ private struct ConnectionsBody: View {
     }
 
     private static let manageURL = URL(string: "https://platform.composio.dev")!
+
+    private func disconnect(_ app: ComposioApp) {
+        guard composio.canDisconnectInApp else { NSWorkspace.shared.open(Self.manageURL); return }
+        disconnecting = app.slug
+        notice = nil
+        Task {
+            defer { disconnecting = nil }
+            do { try await composio.disconnect(app.slug) } catch { notice = error.localizedDescription }
+        }
+    }
 
     private func connect(_ app: ComposioApp) {
         connecting = app.slug

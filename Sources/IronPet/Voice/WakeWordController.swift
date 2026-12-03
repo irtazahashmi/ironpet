@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import IronPetCore
+import os
 
 /// The Mac side of "Hey <pet name>": it gives `WakeWordListener` a plain microphone, the on-device speech model, and the checks
 /// for a call, a meeting recording and a locked screen, and starts a spoken conversation in the primary chat when the phrase is
@@ -12,6 +13,10 @@ final class WakeWordController {
     static let shared = WakeWordController()
 
     let listener = WakeWordListener()
+
+    /// `log stream --predicate 'subsystem == "ironpet" AND category == "wake-word"'`. What the speech model heard is private, since it
+    /// is whatever was said in the room; the match result and the status are public.
+    private static let logger = Logger(subsystem: "ironpet", category: "wake-word")
 
     /// Called when a conversation ended for lack of speech, to show the pet is waiting again.
     var onBackToWaiting: () -> Void = {}
@@ -36,6 +41,12 @@ final class WakeWordController {
             let segments = try await engine.transcribe(samples: WAV.floatSamples(of: wav))
             return segments.map(\.text).joined(separator: " ")
         }
+        listener.onHeard = { text, matched in
+            Self.logger.notice("heard \"\(text, privacy: .private)\" matched=\(matched, privacy: .public)")
+        }
+        listener.onStatusChange = { status in
+            Self.logger.notice("status \(Self.describe(status), privacy: .public)")
+        }
         listener.onWake = { [weak self] rest in self?.woke(rest: rest) }
         spoken.conversationStarted = { [weak self] in self?.listener.conversationStarted() }
         spoken.conversationEnded = { [weak self] in self?.listener.conversationEnded() }
@@ -49,6 +60,20 @@ final class WakeWordController {
     /// Follows `Config.voiceMode.wakeWord`. Voice notes must be on too, since the conversation sends and transcribes through them.
     func apply(_ config: Config) {
         listener.setEnabled(config.voiceMode.wakeWord && config.voice.enabled)
+    }
+
+    /// The on-device speech model finished downloading. Starts the listener if it was waiting for the model.
+    func speechModelReady() { listener.speechModelReady() }
+
+    private static func describe(_ status: WakeWordListener.Status) -> String {
+        switch status {
+        case .off: return "off"
+        case .starting: return "starting"
+        case .waiting: return "waiting"
+        case .paused(let reason): return "paused (\(reason))"
+        case .inConversation: return "in conversation"
+        case .unavailable(let message): return "unavailable (\(message))"
+        }
     }
 
     private func woke(rest: String) {

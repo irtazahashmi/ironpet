@@ -4,7 +4,7 @@ import XCTest
 
 final class ScreenStepTests: XCTestCase {
     func testScreenIsAnImplementedStepBetweenVoiceAndAboutYou() {
-        XCTAssertEqual(OnboardingStep.implemented, [.welcome, .agent, .apps, .voice, .screen, .aboutYou, .pet, .ready])
+        XCTAssertEqual(OnboardingStep.implemented, [.welcome, .agent, .apps, .voice, .screen, .aboutYou, .pet, .openAtLogin, .ready])
         XCTAssertTrue(OnboardingStep.screen.canSkip)
     }
 

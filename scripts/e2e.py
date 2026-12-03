@@ -829,13 +829,13 @@ def scenario_setup():
         if not shown:
             return
 
-        label = ax(win, "value", "AXStaticText", "Welcome · 1 of 8")
+        label = ax(win, "value", "AXStaticText", "Welcome · 1 of 9")
         record("Setup: indicator names the welcome step", label != "missing", f"indicator={label}")
 
         ax(win, "click", "AXButton", "onboarding.start", by_id=True)
         wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.skip", by_id=True) == "ok", 5)
         ax(win, "click", "AXButton", "onboarding.skip", by_id=True)   # the screen step
-        about = wait_for(lambda: ax(win, "value", "AXStaticText", "About you · 6 of 8") != "missing", 5)
+        about = wait_for(lambda: ax(win, "value", "AXStaticText", "About you · 6 of 9") != "missing", 5)
         record("Setup: Skip on the screen step reaches the About you questions", bool(about))
 
         ax(win, "click", "AXButton", "onboarding.skip", by_id=True)   # Skip questions
@@ -843,10 +843,15 @@ def scenario_setup():
         record("Setup: Skip questions reaches the pet step with the pets to pick from", bool(pets))
 
         ax(win, "click", "AXButton", "onboarding.next", by_id=True)
-        ready = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.finish", by_id=True) == "ok", 5)
-        record("Setup: Continue on the pet step reaches the ready screen", bool(ready))
+        login = wait_for(lambda: ax(win, "exists", "AXCheckBox", "onboarding.login.toggle", by_id=True) == "ok", 5)
+        record("Setup: Continue on the pet step reaches the Open at login step", bool(login))
 
-        for _ in range(4):   # ready, pet, About you, screen: back to the welcome
+        ax(win, "click", "AXCheckBox", "onboarding.login.toggle", by_id=True)   # off, so the run registers no login item
+        ax(win, "click", "AXButton", "onboarding.next", by_id=True)
+        ready = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.finish", by_id=True) == "ok", 5)
+        record("Setup: Continue on the Open at login step reaches the ready screen", bool(ready))
+
+        for _ in range(5):   # ready, Open at login, pet, About you, screen: back to the welcome
             ax(win, "click", "AXButton", "onboarding.back", by_id=True)
         back = wait_for(lambda: ax(win, "exists", "AXButton", "onboarding.notNow", by_id=True) == "ok", 5)
         record("Setup: Back returns to the welcome", bool(back))

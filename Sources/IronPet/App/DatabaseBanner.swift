@@ -8,7 +8,7 @@ struct DatabaseBanner: View {
 
     var body: some View {
         Label(DatabaseNotice.bannerText, systemImage: SharedSymbols.warning)
-            .font(.caption.weight(.medium))
+            .scaledFont(.caption, weight: .medium)
             .foregroundStyle(.orange)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)

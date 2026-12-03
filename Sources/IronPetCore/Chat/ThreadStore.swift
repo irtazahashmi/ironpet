@@ -120,8 +120,27 @@ package enum ThreadStore {
         }
     }
 
+    /// How many files `load` and `all` decoded. Tests read it to check that a save does not decode a thread.
+    package nonisolated(unsafe) static var decodeCount = 0
+
     package static func load(_ id: String) -> ChatThread? {
-        (try? Data(contentsOf: file(id))).flatMap { try? decoder.decode(ChatThread.self, from: $0) }
+        decodeCount += 1
+        return (try? Data(contentsOf: file(id))).flatMap { try? decoder.decode(ChatThread.self, from: $0) }
+    }
+
+    /// `list` (a `recent` result) with `thread` in it, without reading any file. `thread` can carry no items: the list
+    /// shows titles only, and `open` reads the file for the items.
+    package static func recent(merging thread: ChatThread, into list: [ChatThread], limit: Int = 15, automationLimit: Int = 5) -> [ChatThread] {
+        var automations = 0
+        return ([thread] + list.filter { $0.id != thread.id })
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .filter { entry in
+                guard entry.isAutomationRun else { return true }
+                automations += 1
+                return automations <= automationLimit
+            }
+            .prefix(limit)
+            .map { $0 }
     }
 
     /// Most recent first. Automation runs are capped at `automationLimit`, so an hourly job does not push the user's own

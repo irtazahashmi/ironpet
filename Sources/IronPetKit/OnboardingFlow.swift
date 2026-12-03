@@ -1,12 +1,12 @@
 import Foundation
 
-/// The eight slots of the onboarding window, in order. The slots are fixed so the indicator always reads "n of 8";
+/// The nine slots of the onboarding window, in order. The slots are fixed so the indicator always reads "n of 9";
 /// `OnboardingStep.implemented` lists the ones that have content yet, and the window only walks those.
 public enum OnboardingStep: String, CaseIterable, Codable, Sendable {
-    case welcome, agent, apps, voice, screen, aboutYou, pet, ready
+    case welcome, agent, apps, voice, screen, aboutYou, pet, openAtLogin, ready
 
     /// Slots that have a screen. A later step adds its case here and its view to `OnboardingWindow`; nothing else changes.
-    public static let implemented: [OnboardingStep] = [.welcome, .agent, .apps, .voice, .screen, .aboutYou, .pet, .ready]
+    public static let implemented: [OnboardingStep] = [.welcome, .agent, .apps, .voice, .screen, .aboutYou, .pet, .openAtLogin, .ready]
 
     /// The steps of the phone's own setup: no screen step, because the phone has no screen to read for the agent. Each other step is the
     /// phone's version of the desktop step of the same name.
@@ -23,14 +23,15 @@ public enum OnboardingStep: String, CaseIterable, Codable, Sendable {
         case .screen: "Screen"
         case .aboutYou: "About you"
         case .pet: "Pet"
+        case .openAtLogin: "Open at login"
         case .ready: "Ready"
         }
     }
 
-    /// Position among all eight slots, starting at 1.
+    /// Position among all nine slots, starting at 1.
     public var number: Int { (Self.allCases.firstIndex(of: self) ?? 0) + 1 }
 
-    /// "Voice · 4 of 8".
+    /// "Voice · 4 of 9".
     public var indicator: String { "\(title) · \(number) of \(Self.total)" }
 
     /// Welcome, Agent and Ready cannot be skipped: the first two need an answer and the last ends the flow.
@@ -46,6 +47,7 @@ public enum OnboardingStep: String, CaseIterable, Codable, Sendable {
         case .screen: "screen"
         case .aboutYou: "memory"
         case .pet: "general"
+        case .openAtLogin: "general"
         }
     }
 }

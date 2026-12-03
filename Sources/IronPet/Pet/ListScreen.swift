@@ -132,17 +132,17 @@ struct ListSearchField: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: SharedSymbols.find)
-                .font(.system(size: 11))
+                .scaledFont(11)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .scaledFont(12)
                 .modifier(OptionalFocus(binding: focus))
                 .accessibilityLabel("Search \(label)")
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: SharedSymbols.removeAttachment).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Image(systemName: SharedSymbols.removeAttachment).scaledFont(11).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -202,12 +202,12 @@ struct ListRow<Leading: View, Extra: View, Trailing: View>: View {
             leading()
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 13, weight: emphasized ? .semibold : .medium))
+                    .scaledFont(13, weight: emphasized ? .semibold : .medium)
                     .foregroundStyle(dimmed ? .secondary : .primary)
                     .lineLimit(1)
                 if let description, !description.isEmpty, description != title {
                     Text(description)
-                        .font(.caption)
+                        .scaledFont(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -242,12 +242,14 @@ extension ListRow where Leading == EmptyView, Extra == EmptyView {
 struct ListRowIcon: View {
     let symbol: String
     var color: Color = .secondary
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
+        let slot = 18 * max(1, textScale)
         Image(systemName: symbol)
-            .font(.system(size: 13))
+            .scaledFont(13)
             .foregroundStyle(color)
-            .frame(width: 18, height: 18)
+            .frame(width: slot, height: slot)
             .padding(.top, 1)
             .accessibilityHidden(true)
     }
@@ -275,6 +277,7 @@ struct ListBackBar: View {
         HStack {
             Button(action: onBack) { Label(section, systemImage: "chevron.left") }
                 .buttonStyle(.borderless)
+                .scaledFont(13)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Back to \(section)")
                 .help("Back to the list (Esc)")
@@ -314,11 +317,11 @@ struct DetailField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label.uppercased())
-                .font(.system(size: 10, weight: .semibold))
+                .scaledFont(10, weight: .semibold)
                 .tracking(0.6)
                 .foregroundStyle(.tertiary)
             Text(value)
-                .font(.system(size: 13))
+                .scaledFont(13)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

@@ -79,7 +79,7 @@ final class OnboardingFlowTests: XCTestCase {
 
     func testWelcomeAgentAndReadyCannotBeSkipped() {
         for step in [OnboardingStep.welcome, .agent, .ready] { XCTAssertFalse(step.canSkip) }
-        for step in [OnboardingStep.apps, .voice, .screen, .aboutYou, .pet] { XCTAssertTrue(step.canSkip) }
+        for step in [OnboardingStep.apps, .voice, .screen, .aboutYou, .pet, .openAtLogin] { XCTAssertTrue(step.canSkip) }
         var flow = OnboardingFlow(steps: all)
         flow.skip()
         XCTAssertEqual(flow.current, .welcome)
@@ -129,9 +129,9 @@ final class OnboardingFlowTests: XCTestCase {
 
     // MARK: S7 indicator
 
-    func testIndicatorNamesEveryStepAndItsNumberOfEight() {
-        let expected = ["Welcome · 1 of 8", "Agent · 2 of 8", "Apps · 3 of 8", "Voice · 4 of 8", "Screen · 5 of 8",
-                        "About you · 6 of 8", "Pet · 7 of 8", "Ready · 8 of 8"]
+    func testIndicatorNamesEveryStepAndItsNumberOfNine() {
+        let expected = ["Welcome · 1 of 9", "Agent · 2 of 9", "Apps · 3 of 9", "Voice · 4 of 9", "Screen · 5 of 9",
+                        "About you · 6 of 9", "Pet · 7 of 9", "Open at login · 8 of 9", "Ready · 9 of 9"]
         XCTAssertEqual(all.map(\.indicator), expected)
     }
 
@@ -140,12 +140,26 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(flow.steps, [.welcome, .aboutYou, .ready])
         flow.next()
         XCTAssertEqual(flow.current, .aboutYou)
-        XCTAssertEqual(flow.current.indicator, "About you · 6 of 8")
+        XCTAssertEqual(flow.current.indicator, "About you · 6 of 9")
         flow.next()
         XCTAssertEqual(flow.current, .ready)
-        XCTAssertEqual(flow.current.indicator, "Ready · 8 of 8")
+        XCTAssertEqual(flow.current.indicator, "Ready · 9 of 9")
         XCTAssertTrue(flow.isLast)
         XCTAssertEqual(flow.summary.map(\.step), [.aboutYou])
+    }
+
+    // MARK: S4 Open at login slot
+
+    func testOpenAtLoginSitsBeforeReadyAndBackFromReadyReturnsToIt() {
+        let steps = OnboardingStep.implemented
+        XCTAssertEqual(steps.count, OnboardingStep.total)
+        XCTAssertEqual(steps.suffix(2), [.openAtLogin, .ready])
+        var flow = OnboardingFlow(steps: steps)
+        while flow.current != .ready { flow.next() }
+        flow.back()
+        XCTAssertEqual(flow.current, .openAtLogin)
+        XCTAssertEqual(OnboardingStep.openAtLogin.settingsPage, "general")
+        XCTAssertEqual(flow.summary.last?.step, .openAtLogin)
     }
 
     // MARK: Apps step

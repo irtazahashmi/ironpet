@@ -18,11 +18,11 @@ SHARDS = [
     # Shard 1 (about 12 minutes of test time on CI)
     ["ChatFileLinksUITests", "ChatFindUITests", "ChatSendStatesUITests", "ChatStreamingUITests", "IronPetRemoteUITests", "PhaseFiveUITests"],
     # Shard 2 (about 12 minutes of test time on CI)
-    ["BackgroundUITests", "BackgroundWorkUITests", "ChatMenuKeyboardUITests", "PasteUITests", "PhaseThreeUITests", "StandaloneUITests", "VoiceRecordingUITests"],
+    ["BackgroundUITests", "BackgroundWorkUITests", "CameraUITests", "ChatMenuKeyboardUITests", "PasteUITests", "PhaseThreeUITests", "StandaloneUITests", "VoiceRecordingUITests"],
     # Shard 3 (about 12 minutes of test time on CI)
     ["AttachPhotoUITests", "ChatCacheUITests", "ChatPagingUITests", "ChatParityUITests", "ChatSwipeReplyUITests", "NetworkStatesUITests", "PhaseFourUITests"],
     # Shard 4 (about 12 minutes of test time on CI)
-    ["ChatFormPagesUITests", "ChatMermaidUITests", "ChatModeUITests", "ChatOutboxUITests", "ChatSelectionUITests", "ChatTextSizeUITests", "MemoryUITests"],
+    ["ChatFormPagesUITests", "ChatMermaidUITests", "ChatModeUITests", "ChatOutboxUITests", "ChatSelectionUITests", "ChatTextSizeUITests", "DemoModeUITests", "MemoryUITests"],
 ]
 
 TARGET = "IronPetRemoteUITests"

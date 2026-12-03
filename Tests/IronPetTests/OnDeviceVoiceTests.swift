@@ -55,6 +55,100 @@ final class OnDeviceVoiceModelsTests: XCTestCase {
 
     private struct Boom: LocalizedError { var errorDescription: String? { "network down" } }
 
+    private func tempRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-kokoro-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    private func writeKokoro(in root: URL) throws {
+        for name in OnDeviceVoiceModels.speechFolderNames {
+            let folder = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(count: 100).write(to: folder.appendingPathComponent("file.bin"))
+        }
+    }
+
+    func testSpeechFoldersAreUnderApplicationSupportNotCache() {
+        let paths = OnDeviceVoiceModels.speechDirectories(root: OnDeviceVoiceModels.speechRoot).map(\.path)
+        XCTAssertEqual(paths.count, 2)
+        for path in paths {
+            XCTAssertTrue(path.contains("/Library/Application Support/FluidAudio/Models/"), path)
+            XCTAssertFalse(path.contains("/.cache/"), path)
+        }
+        XCTAssertEqual(paths.map { ($0 as NSString).lastPathComponent }, ["kokoro-82m-coreml", "kokoro"])
+    }
+
+    func testLegacyKokoroFilesMoveWhenTheNewFolderIsEmpty() throws {
+        let legacy = try tempRoot(), root = try tempRoot().appendingPathComponent("new")
+        try writeKokoro(in: legacy)
+        OnDeviceVoiceModels.migrateLegacySpeechFiles(from: legacy, to: root)
+        for name in OnDeviceVoiceModels.speechFolderNames {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(name + "/file.bin").path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.appendingPathComponent(name).path))
+        }
+        XCTAssertTrue(OnDeviceVoiceModels.speechDirectories(root: root).allSatisfy { OnDeviceVoiceModels.directoryBytes($0) > 0 })
+    }
+
+    func testLegacyKokoroFilesStayWhenTheNewFolderAlreadyHasFiles() throws {
+        let legacy = try tempRoot(), root = try tempRoot()
+        try writeKokoro(in: legacy)
+        try writeKokoro(in: root)
+        try Data(count: 5).write(to: root.appendingPathComponent("kokoro/marker.bin"))
+        OnDeviceVoiceModels.migrateLegacySpeechFiles(from: legacy, to: root)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacy.appendingPathComponent("kokoro/file.bin").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("kokoro/marker.bin").path))
+    }
+
+    func testMovingWithoutAnOldFolderDoesNothing() throws {
+        let legacy = try tempRoot().appendingPathComponent("missing"), root = try tempRoot().appendingPathComponent("new")
+        OnDeviceVoiceModels.migrateLegacySpeechFiles(from: legacy, to: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    func testSizeIntactCheckAndRemoveUseTheGivenFolder() throws {
+        let root = try tempRoot()
+        try writeKokoro(in: root)
+        let folders = OnDeviceVoiceModels.speechDirectories(root: root)
+        XCTAssertTrue(folders.reduce(0) { $0 + OnDeviceVoiceModels.directoryBytes($1) } > 0)
+        XCTAssertFalse(OnDeviceVoiceModels.speechFilesIntact(in: folders), "too small")
+        try Data(count: Int(OnDeviceVoiceModels.estimatedBytes(.speech) / 2)).write(to: folders[0].appendingPathComponent("big.bin"))
+        XCTAssertTrue(OnDeviceVoiceModels.speechFilesIntact(in: folders))
+        try OnDeviceVoiceModels.removeFolders(folders)
+        XCTAssertTrue(folders.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        XCTAssertEqual(folders.reduce(0) { $0 + OnDeviceVoiceModels.directoryBytes($1) }, 0)
+    }
+
+    func testSpeechFilesThatAreEmptyOrFarTooSmallAreNotIntact() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-kokoro-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("model.bin")
+        try Data().write(to: file)
+        XCTAssertFalse(OnDeviceVoiceModels.speechFilesIntact(in: [directory]), "an empty file")
+        try Data(count: 1_000).write(to: file)
+        XCTAssertFalse(OnDeviceVoiceModels.speechFilesIntact(in: [directory]), "far below the model size")
+        try Data(count: Int(OnDeviceVoiceModels.estimatedBytes(.speech) / 2)).write(to: file)
+        XCTAssertTrue(OnDeviceVoiceModels.speechFilesIntact(in: [directory]))
+    }
+
+    func testSpeechModelThatCannotRunIsShownAsFailedAndItsFilesAreRemoved() async {
+        let files = Box()
+        let models = models(files: files)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertTrue(models.isReady)
+        models.markSpeechFailed("postAlbert failed")
+        XCTAssertEqual(models.state(.speech), .failed("postAlbert failed"))
+        XCTAssertEqual(models.state(.transcription), .ready)
+        XCTAssertFalse(files.present.contains(.speech))
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.speech), .ready, "Retry downloads it again")
+    }
+
     func testRecordedReadyWithoutFilesStartsAsNotDownloaded() {
         let defaults = defaults()
         defaults.set(true, forKey: "onDeviceVoiceReady.speech")

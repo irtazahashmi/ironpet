@@ -172,7 +172,15 @@ final class IronPetPanel: NSPanel {
             return true
         }
         if isKeyWindow, runSidebarShortcut(flags: flags, characters: event.charactersIgnoringModifiers) { return true }
+        if isKeyWindow, runTextSizeShortcut(flags: flags, characters: event.charactersIgnoringModifiers) { return true }
         return super.performKeyEquivalent(with: event)
+    }
+
+    /// Unshifted ⌘= also increases text size on US keyboards so users don't have to hold Shift for ⌘+.
+    func runTextSizeShortcut(flags: NSEvent.ModifierFlags, characters: String?, settings: SettingsAPI? = nil) -> Bool {
+        guard flags == .command, characters == "=" else { return false }
+        TextSizeMenu.increase(settings)
+        return true
     }
 
     /// Attaches what the general pasteboard holds when it must not reach the text field. Also used by Edit > Paste.

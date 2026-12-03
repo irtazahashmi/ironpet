@@ -828,7 +828,7 @@ final class RemoteChatTests: XCTestCase {
         try Data([0x50, 0x4B, 0, 3, 4]).write(to: binary)
         let notText = try await preview(binary.path)
         XCTAssertEqual(notText.status, 415)
-        XCTAssertTrue(message(notText).contains("text files and images"))
+        XCTAssertTrue(message(notText).contains("text files, images and PDFs"))
 
         let folder = try await preview(project.appendingPathComponent("src").path)
         XCTAssertEqual(folder.status, 400)
@@ -843,6 +843,44 @@ final class RemoteChatTests: XCTestCase {
         XCTAssertTrue(message(relative).contains("absolute"))
         let empty = try await preview("")
         XCTAssertEqual(empty.status, 400)
+    }
+
+    func testAThreadThatDoesNotExistMentionsNothingSoAnOutsideFileStaysRefused() async throws {
+        let (_, outside) = try previewFolders()
+        let pdf = outside.appendingPathComponent("report.pdf")
+        try Data("%PDF-1.4".utf8).write(to: pdf)
+        chat.items = [ChatItem(kind: .assistant("Saved it at \(pdf.path)"))]
+        let encoded = pdf.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pdf.path
+        let withoutThread = try await h.request("GET", "/v1/files/preview?path=\(encoded)", token: token)
+        XCTAssertEqual(withoutThread.status, 403)
+        let wrongThread = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=no-such-thread", token: token)
+        XCTAssertEqual(wrongThread.status, 403)
+        let missing = try await h.request("GET", "/v1/files/preview?path=\(outside.path)/gone.pdf&thread=no-such-thread", token: token)
+        XCTAssertEqual(missing.status, 403)
+        XCTAssertEqual(message(missing), message(wrongThread))
+    }
+
+    func testAPDFMentionedInTheNamedThreadOpensAndAnotherThreadsMentionDoesNot() async throws {
+        let (_, outside) = try previewFolders()
+        let pdf = outside.appendingPathComponent("report.pdf")
+        try Data("%PDF-1.4 body".utf8).write(to: pdf)
+        ThreadStore.save(ChatThread(id: "t-a", title: "A", workspace: "/tmp/web-app", updatedAt: Date(), items: [ChatItem(kind: .assistant("The report is \(pdf.path)"))], agent: chat.agent.id))
+        ThreadStore.save(ChatThread(id: "t-b", title: "B", workspace: "/tmp/web-app", updatedAt: Date(), items: [ChatItem(kind: .user("hello"))], agent: chat.agent.id))
+        let encoded = pdf.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pdf.path
+        // Not the open chat: the saved thread is read.
+        let saved = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=t-a", token: token)
+        XCTAssertEqual(saved.status, 200)
+        XCTAssertEqual(saved.headers["content-type"], "application/pdf")
+        XCTAssertEqual(saved.data, Data("%PDF-1.4 body".utf8))
+        let other = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=t-b", token: token)
+        XCTAssertEqual(other.status, 403, "a mention in thread A does not open the file for thread B")
+        // The open chat: its live messages are read.
+        let opened = try await post("/v1/chat/open/t-a")
+        XCTAssertEqual(opened.status, 200)
+        let live = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=t-a", token: token)
+        XCTAssertEqual(live.status, 200)
+        let wrong = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=t-b", token: token)
+        XCTAssertEqual(wrong.status, 403)
     }
 
     func testPreviewSendsTheStartOfALongFileAndSaysSo() async throws {

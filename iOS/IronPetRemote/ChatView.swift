@@ -19,11 +19,20 @@ struct ChatView: View {
     @State private var showSettings = false
     @State private var showFiles = false
     @State private var showPhotos = false
+    @State private var showCamera = false
+    @State private var showCameraDenied = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var focused = false
     @State private var find = ChatFindState()
     @State private var preview: FilePreviewTarget?
     @State private var record: RecordLink?
+
+    /// Opens the camera, asking for access the first time. When access is refused, the alert says how to allow it.
+    private func takePhoto() {
+        Task {
+            if await CameraAccess.current.canOpen() { showCamera = true } else { showCameraDenied = true }
+        }
+    }
 
     /// Changes when the query or the transcript does, so the matches are found again.
     private var findKey: String {
@@ -47,7 +56,7 @@ struct ChatView: View {
                 // The composer floats over the transcript, so the background shows through the glass.
                 Transcript(model: model, find: find, avatar: avatar, showsAgentNames: agents?.showsAgents ?? false)
                     .fullPageLoadError(model)
-                    .environment(\.openFilePath, { preview = FilePreviewTarget(path: $0) })
+                    .environment(\.openFilePath, { preview = FilePreviewTarget(path: $0, thread: model.snapshot?.threadID, agentId: model.agentId) })
                     .environment(\.openRecord, { record = RecordLink(id: $0) })
                     .glassBottomBar {
                         VStack(spacing: 6) {
@@ -58,7 +67,7 @@ struct ChatView: View {
                             }
                             if let voice { VoiceNotice(voice: voice) }
                             BackgroundCapsuleRow(model: model)
-                            Composer(model: model, showFiles: $showFiles, showPhotos: $showPhotos, focused: $focused)
+                            Composer(model: model, showFiles: $showFiles, showPhotos: $showPhotos, takePhoto: takePhoto, focused: $focused)
                         }
                     }
             }
@@ -114,6 +123,19 @@ struct ChatView: View {
                     let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
                     model.attach(data: data, fileName: url.lastPathComponent, contentType: type)
                 }
+            }
+            .fullScreenCover(isPresented: $showCamera) {
+                CameraPicker(onCapture: { image in
+                    showCamera = false
+                    Task { await model.attachCapturedPhoto(image) }
+                }, onCancel: { showCamera = false })
+                .ignoresSafeArea()
+            }
+            .alert("Camera access is off", isPresented: $showCameraDenied) {
+                Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("To take a photo, open Settings, tap IronPet and turn on Camera.")
             }
             .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: ChatModel.maxPendingImages, matching: .images)
             .onChange(of: photos) { _, picked in
@@ -804,6 +826,21 @@ private struct FormCard: View {
 
 // MARK: Composer
 
+/// The one button inside the composer field. Kept apart from the view so the guards can be tested.
+enum ComposerAction: Equatable {
+    case stop, send, startVoiceMode, endVoiceMode, stopAndEndVoiceMode, voiceModeBusy, sendDisabled
+
+    /// `canSend` already excludes a send in progress and whitespace-only text. `voiceIdle` is false while a recording or upload runs.
+    static func current(canSend: Bool, running: Bool, voiceAvailable: Bool, voiceModeOn: Bool, voiceIdle: Bool) -> ComposerAction {
+        if canSend { return .send }
+        // A spoken message starts a turn, so voice mode and a running turn overlap. Both stay reachable, as with the two buttons before.
+        if voiceAvailable, voiceModeOn { return running ? .stopAndEndVoiceMode : .endVoiceMode }
+        if running { return .stop }
+        guard voiceAvailable else { return .sendDisabled }
+        return voiceIdle ? .startVoiceMode : .voiceModeBusy
+    }
+}
+
 private struct Composer: View {
     @Environment(\.macAccent) private var macAccent
     @ChatScale(.body) private var bodyScale
@@ -811,6 +848,7 @@ private struct Composer: View {
     @Environment(VoiceModel.self) private var voice: VoiceModel?
     @Binding var showFiles: Bool
     @Binding var showPhotos: Bool
+    let takePhoto: () -> Void
     @Binding var focused: Bool
 
     /// Gap between the send capsule and the field's top, bottom and trailing edges.
@@ -836,11 +874,15 @@ private struct Composer: View {
                     Button { showPhotos = true } label: { Label("Photo", systemImage: SharedSymbols.photo) }
                         .accessibilityIdentifier("attach-photo")
                     Button { showFiles = true } label: { Label("File", systemImage: SharedSymbols.file) }
+                    if CameraAccess.current.isAvailable() {
+                        Button(action: takePhoto) { Label("Take Photo", systemImage: SharedSymbols.camera) }
+                            .accessibilityIdentifier("attach-take-photo")
+                    }
                 } label: { Image(systemName: SharedSymbols.attach).glassCircle() }
                     .accessibilityLabel("Attach").accessibilityIdentifier("attach-button")
                 field
                 if let voice {
-                    VoiceButton(voice: voice)
+                    MicButton(voice: voice)
                 }
             }
         }
@@ -878,7 +920,7 @@ private struct Composer: View {
                     Text("Message").font(.system(size: ChatMetrics.macBody * bodyScale)).foregroundStyle(.placeholder).padding(.leading, 6).padding(.vertical, ComposerTextView.verticalInset).allowsHitTesting(false).accessibilityHidden(true)
                 }
                 ComposerTextView(text: Bindable(model).draft, isFocused: $focused) { data in Task { await model.attachPastedImage(data) } }
-                    .padding(.trailing, Self.inlineSendWidth - 4)
+                    .padding(.trailing, Self.inlineSendWidth - 4 + (showsTwoCapsules ? Self.capsuleWidth + 4 : 0))
             }
         }
         .padding(.horizontal, 4)
@@ -893,16 +935,44 @@ private struct Composer: View {
         .onTapGesture { focused = true }
     }
 
-    /// Stop while a turn runs and nothing is typed, otherwise Send (grey when empty).
+    private var showsTwoCapsules: Bool { currentAction == .stopAndEndVoiceMode }
+
+    private var currentAction: ComposerAction {
+        ComposerAction.current(canSend: model.canSend, running: model.running, voiceAvailable: voice != nil,
+                               voiceModeOn: voice?.voiceModeOn ?? false, voiceIdle: voice?.state == .idle)
+    }
+
+    /// What the one in-field button does now. Stop while a turn runs and nothing is typed, Send once there is something to send,
+    /// otherwise voice mode (or a disabled Send when this phone has no voice model).
     @ViewBuilder
     private var capsuleButton: some View {
-        if model.running, !model.canSend {
+        switch currentAction {
+        case .stop:
             capsule(SharedSymbols.stop, fill: .red, foreground: .white) { Task { await model.stopTurn() } }
                 .accessibilityLabel("Stop").accessibilityIdentifier("stop-button")
-        } else {
-            capsule(SharedSymbols.send, fill: model.canSend ? macAccent : Color(.tertiarySystemFill),
-                    foreground: model.canSend ? .white : Color.secondary) { Task { await model.send() } }
-                .disabled(!model.canSend)
+        case .send:
+            capsule(SharedSymbols.send, fill: macAccent, foreground: .white) { Task { await model.send() } }
+                .accessibilityLabel("Send").accessibilityIdentifier("send-button")
+        case .startVoiceMode:
+            capsule("waveform", fill: Color(.tertiarySystemFill), foreground: .primary) { Task { await voice?.voiceModeTapped() } }
+                .accessibilityLabel("Voice mode").accessibilityIdentifier("voice-mode-button")
+        case .endVoiceMode:
+            capsule(SharedSymbols.stop, fill: .red, foreground: .white) { Task { await voice?.voiceModeTapped() } }
+                .accessibilityLabel("End voice mode").accessibilityIdentifier("voice-mode-button")
+        case .stopAndEndVoiceMode:
+            HStack(spacing: 4) {
+                capsule(SharedSymbols.stop, fill: .red, foreground: .white) { Task { await model.stopTurn() } }
+                    .accessibilityLabel("Stop").accessibilityIdentifier("stop-button")
+                capsule("waveform", fill: .red, foreground: .white) { Task { await voice?.voiceModeTapped() } }
+                    .accessibilityLabel("End voice mode").accessibilityIdentifier("voice-mode-button")
+            }
+        case .voiceModeBusy:
+            capsule("waveform", fill: Color(.tertiarySystemFill), foreground: .secondary) {}
+                .disabled(true)
+                .accessibilityLabel("Voice mode").accessibilityIdentifier("voice-mode-button")
+        case .sendDisabled:
+            capsule(SharedSymbols.send, fill: Color(.tertiarySystemFill), foreground: .secondary) {}
+                .disabled(true)
                 .accessibilityLabel("Send").accessibilityIdentifier("send-button")
         }
     }

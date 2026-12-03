@@ -423,6 +423,7 @@ struct IronPetWindowView: View {
         } message: { _ in
             Text("Its icon and its saved data are removed. Automations that post to it stop working.")
         }
+        .environment(\.textScale, CGFloat(config.config.window.resolvedTextSize.scale))
     }
 
     /// Every sidebar row in order: the built-in sections, then the dashboards.
@@ -499,6 +500,7 @@ struct IronPetWindowView: View {
             Button(action: actions.onSettings) {
                 Label("Settings", systemImage: SharedSymbols.settings)
                     .labelStyle(.ironPetSidebar)
+                    .scaledFont(13)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -581,6 +583,7 @@ struct IronPetWindowView: View {
             Image(systemName: row.symbol).foregroundStyle(row.tint.map(DashboardColors.color) ?? Color.primary)
         }
         .labelStyle(.ironPetSidebar)
+        .scaledFont(13)
         .badge(row.count)
         .tag(row.id)
         .help(row.section == .dashboard ? row.title : shortcutHint(row.section))
@@ -695,7 +698,7 @@ struct PageHeader<Leading: View, Trailing: View>: View {
         HStack(spacing: 8) {
             leading()
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .scaledFont(15, weight: .semibold)
                 .lineLimit(1)
                 .background(FrameReader(role: .title))
             Spacer(minLength: 8)
@@ -805,9 +808,9 @@ struct RailLabel: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(tip.name).font(.system(size: 13, weight: .medium))
+            Text(tip.name).scaledFont(13, weight: .medium)
             if let shortcut = tip.shortcut {
-                Text(shortcut).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(shortcut).scaledFont(12).foregroundStyle(.secondary)
             }
         }
         .lineLimit(1)
