@@ -6,6 +6,9 @@ import Observation
 @MainActor @Observable
 final class AppModel {
     enum Phase: Equatable {
+        /// A fresh install: the user has not yet chosen between a remote for a Mac and running on the phone.
+        case choosing
+        case standalone
         case unpaired
         case paired(PairedDevice)
         /// The tabs run against `demo`, a sample Mac inside the app. It lives in memory only, so a relaunch shows pairing again.
@@ -23,10 +26,38 @@ final class AppModel {
     /// Where the event socket keeps the last event it applied. Pairing or unpairing forgets it.
     @ObservationIgnored private let resumeDefaults: UserDefaults
 
-    init(store: CredentialStore, resumeDefaults: UserDefaults = .standard) {
+    @ObservationIgnored let modeStore: UsageModeStore
+
+    init(store: CredentialStore, resumeDefaults: UserDefaults = .standard, modeStore: UsageModeStore = UsageModeStore()) {
         self.store = store
         self.resumeDefaults = resumeDefaults
-        if let device = store.load() { phase = .paired(device) } else { phase = .unpaired }
+        self.modeStore = modeStore
+        let device = store.load()
+        switch modeStore.startingMode(hasPairedDevice: device != nil) {
+        case .none: phase = .choosing
+        case .standalone: phase = .standalone
+        case .remote: phase = device.map(Phase.paired) ?? .unpaired
+        }
+        // A phone paired before the choice existed counts as a remote from now on.
+        if modeStore.mode == nil, device != nil { modeStore.mode = .remote }
+    }
+
+    var mode: UsageMode? {
+        switch phase {
+        case .choosing: return nil
+        case .standalone: return .standalone
+        case .unpaired, .paired, .demo: return .remote
+        }
+    }
+
+    /// Saves the choice and shows its first screen. Credentials, chats, memory and connections are never deleted by a switch, so going
+    /// back later finds them.
+    func choose(_ mode: UsageMode) {
+        modeStore.mode = mode
+        switch mode {
+        case .standalone: phase = .standalone
+        case .remote: phase = store.load().map(Phase.paired) ?? .unpaired
+        }
     }
 
     var device: PairedDevice? {

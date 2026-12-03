@@ -55,7 +55,7 @@ struct PhoneAgentView: View {
     }
 }
 
-private struct PhoneAgentRow: View {
+struct PhoneAgentRow: View {
     let message: PhoneAgentModel.Message
 
     var body: some View {
@@ -85,7 +85,7 @@ struct PhoneAgentSettingsView: View {
     var body: some View {
         Form {
             Section("Provider") {
-                Picker("Provider", selection: $provider) { ForEach(AgentProvider.allCases) { Text($0.label).tag($0) } }.accessibilityIdentifier("phone-agent-provider")
+                Picker("Provider", selection: $provider) { ForEach(AgentProvider.allCases.filter { $0 != .compatible }) { Text($0.label).tag($0) } }.accessibilityIdentifier("phone-agent-provider")
                 TextField("Model", text: $modelName, prompt: Text(provider.defaultModel)).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("phone-agent-model")
             }

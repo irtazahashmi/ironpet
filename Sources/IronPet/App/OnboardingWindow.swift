@@ -1,3 +1,4 @@
+import IronPetKit
 import AppKit
 import Combine
 import IronPetCore

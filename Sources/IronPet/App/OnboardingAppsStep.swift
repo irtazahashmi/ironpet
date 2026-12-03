@@ -1,3 +1,4 @@
+import IronPetKit
 import AppKit
 import enum IronPetKit.SharedSymbols
 import IronPetCore

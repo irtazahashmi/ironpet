@@ -191,7 +191,7 @@ final class ResumeTests: XCTestCase {
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
         DefaultsResumeStore(defaults: defaults, key: DefaultsResumeStore.keyPrefix + "aaaa").save(seq: 42, epoch: "old-launch")
         defaults.set("kept", forKey: "unrelated.key")
-        return (AppModel(store: MemoryCredentialStore(device), resumeDefaults: defaults), defaults)
+        return (AppModel(store: MemoryCredentialStore(device), resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults)), defaults)
     }
 
     private func device(_ token: String) -> PairedDevice {

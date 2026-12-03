@@ -52,6 +52,19 @@ It can add and read Inbox items, read memory, read your calendar, add reminders,
 
 Once a key is set, the phone agent appears in the Mac's agent list (`agents_list`) as an agent of that device, with no pet and no chat on the Mac. Details are in [SPEC.md](https://github.com/irtazahashmi/ironpet/blob/main/SPEC.md#phone-agent).
 
+## Running on the phone alone
+
+On a fresh install the app asks **Connect to a computer** or **Run on this phone**. A phone that already paired with a Mac stays a remote.
+
+**Run on this phone** needs no Mac. The setup walks through Welcome, Agent, Apps, Voice, About you, Pet and Ready, and ends in a chat with your pet.
+
+- **Agent.** Add an API key for Anthropic, OpenAI or any server that speaks the Chat Completions format at a base URL you type, and pick a model. Meeting summaries can use a different provider and model from the chat. Keys stay in the phone's Keychain and go only to their provider.
+- **Apps.** Sign in to Composio, or paste a Composio API key, then connect Gmail, Calendar, Slack and more. Ask "what did Anna email me today?" and the agent reads your mail. Sending, posting, deleting or paying asks first.
+- **About you and Pet.** Your answers become memory pages on the phone. Pick one of the built-in pets and give it a name.
+- **Settings.** Open the chat menu, then **Settings**, to change providers, models and app connections, or to switch to a computer. A remote phone switches the other way in **More → Settings → Mode**. Your memory, inbox and connections stay on the phone when you switch. The conversation itself is not saved when you close the app.
+
+Coding agents, repositories, the Mac's screen and desktop apps need a computer. Voice without a Mac, and meeting recording with a transcript, speaker labels and a summary on the phone, are not available yet.
+
 ## Network and security
 
 | Setting | Key | Notes |
