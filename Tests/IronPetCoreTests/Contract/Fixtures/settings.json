@@ -44,6 +44,7 @@
             "copyVersion" : "",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
+            "replyDraft" : "ctrl+opt+r",
             "voice" : "cmd+opt+v",
             "voiceMode" : "ctrl+shift+v"
           },
@@ -238,6 +239,7 @@
             "copyVersion" : "",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
+            "replyDraft" : "ctrl+opt+r",
             "voice" : "cmd+opt+v",
             "voiceMode" : "ctrl+shift+v"
           },
@@ -429,6 +431,7 @@
             "copyVersion" : "",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
+            "replyDraft" : "ctrl+opt+r",
             "voice" : "cmd+opt+v",
             "voiceMode" : "ctrl+shift+v"
           },

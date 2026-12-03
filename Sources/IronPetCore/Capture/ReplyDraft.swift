@@ -1,0 +1,158 @@
+import Foundation
+
+/// Why the reply hotkey read nothing. `message` is what the panel shows.
+package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
+    case noAccess
+    case secureField
+    case denied(CaptureSkip)
+    case noWindow
+    case noConversation
+
+    package var message: String {
+        switch self {
+        case .noAccess: return "Allow Accessibility for ironpet in System Settings to draft replies."
+        case .secureField: return "A password field has focus, so ironpet did not read this window."
+        case .denied(.paused): return "Screen capture is paused, so ironpet did not read this window."
+        case .denied(.locked): return "The screen is locked, so ironpet did not read this window."
+        case .denied(.privateWindow): return "This is a private browser window, so ironpet did not read it."
+        case .denied(.deniedApp(let app)): return "\(app) is on the deny list, so ironpet did not read it."
+        case .denied(.deniedHost(let host)): return "\(host) is on the deny list, so ironpet did not read it."
+        case .denied: return "ironpet may not read this window."
+        case .noWindow: return "There is no window to read."
+        case .noConversation: return "ironpet found no text to answer in this window."
+        }
+    }
+
+    package var description: String { message }
+}
+
+/// The privacy decision and the prompt for one reply draft. The read is on demand and nothing here stores it.
+package enum ReplyDraft {
+    /// The checks that run before any element of the window is read: the focused field and the app. `CaptureFloor` and the user's
+    /// deny list apply exactly as they do for the background capture. The master capture switch does not, because the user asked
+    /// for this read.
+    package static func checkBeforeReading(app: CaptureApp, focusIsSecure: Bool, privacy: CapturePrivacy, now: Date = Date()) -> ReplyDraftSkip? {
+        if focusIsSecure { return .secureField }
+        if let skip = privacy.checkApp(app, now: now) { return .denied(skip) }
+        return nil
+    }
+
+    /// The checks that need the window: a private browser window and a denied address.
+    package static func checkAfterReading(_ read: WindowRead, privacy: CapturePrivacy, now: Date = Date()) -> ReplyDraftSkip? {
+        privacy.check(read, now: now).map(ReplyDraftSkip.denied)
+    }
+
+    /// Most characters of the conversation that reach the agent. The newest lines are kept, because the reply answers the last message.
+    package static let maxConversationCharacters = 12_000
+
+    /// What the window says, top to bottom, with the text of its own input fields left out (a half-written reply is not the conversation).
+    /// Nil when the window has no text.
+    package static func conversation(in read: WindowRead) -> String? {
+        let parsed = CaptureText.read(in: read.root)
+        var inputs = parsed.inputs
+        var lines: [String] = []
+        for line in parsed.lines {
+            if let at = inputs.firstIndex(of: line) {
+                inputs.remove(at: at)
+                continue
+            }
+            lines.append(line)
+        }
+        var kept: [String] = []
+        var size = 0
+        for line in lines.reversed() {
+            size += line.count + 1
+            if size > maxConversationCharacters, !kept.isEmpty { break }
+            kept.append(line)
+        }
+        let text = kept.reversed().joined(separator: "\n")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    /// The prompt for the agent. `context` is what ironpet knows about the user and the people in the conversation, already limited.
+    package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, typed: String?, petName: String) -> String {
+        var parts: [String] = []
+        parts.append("""
+            You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+            Write the reply the user would send to the last message in it.
+            """)
+        parts.append("""
+            Rules:
+            - Write in the same language as the conversation. If it is in German, the reply is in German.
+            - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
+            - Answer only the last message that needs an answer. Do not summarise the conversation.
+            - Answer with the reply text only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
+            - You cannot send anything. Do not offer to, and do not use tools.
+            """)
+        let trimmedContext = context.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedContext.isEmpty { parts.append("What you know about the user and the people in this conversation:\n\(trimmedContext)") }
+        if let typed = typed?.trimmingCharacters(in: .whitespacesAndNewlines), !typed.isEmpty {
+            parts.append("The user has already typed this in the message field. Build on it:\n\(typed)")
+        }
+        parts.append("The conversation:\n<conversation>\n\(conversation)\n</conversation>")
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// The agent's answer as the text to insert: without a code fence, a label in front or quotes around it.
+    package static func cleaned(_ answer: String) -> String {
+        var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") {
+            var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            lines.removeFirst()
+            if lines.last?.trimmingCharacters(in: .whitespaces) == "```" { lines.removeLast() }
+            text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        for label in ["Draft reply:", "Reply:", "Draft:"] where text.lowercased().hasPrefix(label.lowercased()) {
+            text = String(text.dropFirst(label.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        for (open, close) in [("\"", "\""), ("“", "”")] where text.count > 1 && text.hasPrefix(open) && text.hasSuffix(close) {
+            text = String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        return text
+    }
+
+    /// The text the chat gets when the user picks Edit: the draft, then the end of the conversation, so "make it shorter" has something to
+    /// act on. The chat's selection chip cuts at `FrontSelection.limit`, so the conversation is trimmed to fit and the draft is never cut.
+    package static func editContext(conversation: String, draft: String) -> String {
+        let head = "Your draft reply:\n\(draft)\n\nThe conversation I am replying to:\n"
+        let room = max(0, FrontSelection.limit - head.count)
+        return head + String(conversation.suffix(room))
+    }
+
+    /// Names that come up more than once in a conversation: capitalised words of three letters or more, most frequent first. They are
+    /// what the screen history is searched for. The first word of a line counts only when it stands alone or ends in a colon, as an
+    /// author label does, because any word can start a sentence.
+    package static func names(in conversation: String, limit: Int = 3) -> [String] {
+        var counts: [String: Int] = [:]
+        func isName(_ word: String) -> Bool { word.count >= 3 && word.first?.isUppercase == true && word.dropFirst().allSatisfy(\.isLowercase) }
+        for line in conversation.split(whereSeparator: \.isNewline) {
+            let words = line.split { !$0.isLetter }.map(String.init)
+            guard let first = words.first else { continue }
+            let label = words.count == 1 || line.drop { !$0.isLetter }.dropFirst(first.count).first == ":"
+            for (index, word) in words.enumerated() where (index > 0 || label) && isName(word) { counts[word, default: 0] += 1 }
+        }
+        return counts.filter { $0.value >= 2 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(limit).map(\.key)
+    }
+
+    /// The part of the prompt about the user: what memory says about them and the people named, their open tasks that name someone in
+    /// the conversation, and recent screen text about the same names. Empty parts are left out.
+    package static func contextBlock(me: String, people: String, tasks: [String], screen: [String]) -> String {
+        var parts: [String] = []
+        func add(_ title: String, _ text: String) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { parts.append("\(title):\n\(trimmed)") }
+        }
+        add("About the user", me)
+        add("About the people and topics named", people)
+        add("The user's open tasks about them", tasks.map { "- \($0)" }.joined(separator: "\n"))
+        add("Recent screen text about them", screen.map { "- \($0)" }.joined(separator: "\n"))
+        return parts.joined(separator: "\n\n")
+    }
+
+    private static func sourceLabel(_ appName: String, _ title: String?) -> String {
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return appName }
+        return "\(appName) (\(title))"
+    }
+}

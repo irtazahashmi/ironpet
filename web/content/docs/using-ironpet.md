@@ -13,6 +13,7 @@ Almost everything in ironpet is one click or one shortcut away. Click your pet (
 | --- | --- |
 | Chat with your pet | Click your pet or press <kbd>⌥⌘G</kbd>. (If Accessibility is already allowed, any text you highlighted in another app attaches automatically.) |
 | Ask about your front window or a region | <kbd>⇧⌥⌘G</kbd> (front window) or <kbd>⌃⌥⌘G</kbd> (drag a box around anything on screen) |
+| Draft a reply to the conversation on screen | <kbd>⌃⌥R</kbd>. See [Draft a reply](#draft-a-reply) |
 | Check your Inbox, alerts or active agents | Click your pet when it taps you, or open the ironpet window |
 | Approve an action | Click **Allow** or press <kbd>⌘↩</kbd> on the bubble card |
 | Move your pet | Drag it anywhere on your screen — it stays right where you leave it |
@@ -23,6 +24,18 @@ Almost everything in ironpet is one click or one shortcut away. Click your pet (
 | Make your pet do tricks | Right-click your pet → **Actions** (wave, dance, zoomies, nap…) |
 
 When you open chat from an everyday app (like Mail, Slack or a browser), you can pick a specific project or choose **No project** for a general question.
+
+## Draft a reply
+
+Press <kbd>⌃⌥R</kbd> in any app that shows a conversation: Slack, Mail, Messages, a browser. ironpet reads the text of the front window through Accessibility, asks your active agent for a reply, and shows it in a small panel next to the message field. The agent writes in the language of the conversation and in your voice, using what memory, your tasks and recent screen text say about you and the people involved.
+
+- **Insert** puts the draft in the message field and sends nothing. When no field has focus, ironpet pastes it the way dictation does and puts your clipboard back.
+- **Edit** opens the active agent's chat with the draft and the conversation attached. Type what to change, such as "make it shorter".
+- **Discard** closes the panel and leaves the field as it was.
+
+The read happens only when you press the shortcut and is not saved to screen memory. It works with screen capture off. Password fields are never read, and neither are windows of the apps on the never-capture list or password managers. A private browser window is skipped, and so is everything while capture is paused. The panel says why when it reads nothing.
+
+Change or clear the shortcut in **Settings → General → Shortcuts → Draft a reply**. It needs Accessibility access.
 
 ## Inside the ironpet window
 

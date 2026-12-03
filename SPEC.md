@@ -414,6 +414,20 @@ One conversation: a message said with the talk shortcut is an ordinary user mess
 - **Old voice threads.** Conversations from the former voice mode are `voice` threads (`ChatThread.voice`, `ThreadStore`) and stay in Chat's Previous chats menu with a microphone.
 - **Test mode.** `/test/voice-mode/start` swaps in `SilentMic` and treats an utterance's bytes as its transcript and starts listening; `/test/voice-mode/utterance` (`text`) sends it to the chat as a spoken message, `/test/voice-mode/end` discards it and `GET /test/voice-mode/state` reads the state.
 
+## Reply drafts
+
+`hotkeys.replyDraft` (default `ctrl+opt+r`, Carbon hot key id 14, re-registered with the other hotkeys when the config changes, empty registers nothing) starts `ReplyDraftController` (`ReplyDraft/`). One press runs these steps:
+
+1. Accessibility must be trusted and the front app must not be ironpet. `AXFocusReader` reads the focused element. A secure field ends the press with a message before any other element is read.
+2. `ReplyDraft.checkBeforeReading` runs `CapturePrivacy.checkApp`: the `CaptureFloor` app list, the user's `screenCapture.excludedApps`, pause and the lock screen. It does not check `screenCapture.enabled`. The press is the user's request, so the read works with capture off. `capture?.privacy` is the same instance the background capture uses, so pause and lock state are shared.
+3. `AXCaptureSource.readFocusedWindow` reads the window off the main thread within 20,000 nodes or one second, and `ReplyDraft.checkAfterReading` applies the private-window and denied-host checks. The `WindowRead` is never given to `CapturePipeline` or `CaptureStore`, so nothing is stored.
+4. `ReplyDraft.conversation` turns the tree into lines with `CaptureText`, drops the window's own input text, and keeps the newest 12,000 characters. Text typed in the field goes into the prompt separately as a draft to build on.
+5. `ReplyDraft.prompt` states the rules: same language as the conversation, the user's voice, an answer to the last message only, the reply text and nothing else. Context comes from `AppDelegate.replyDraftContext`: `recall(.me)`, `recall(.people, naming:)`, open tasks that name a person from the conversation, and stored capture snippets for those names when capture is on. `ReplyDraft.names` picks the names.
+6. `ReflectionAgent.run` asks the active agent (cheap model when it has one, usage feature `replyDraft`, 60 s timeout). It has no tools and refuses every permission request.
+7. `ReplyDraftPanel` is a non-activating `NSPanel`, so the app keeps focus. It sits above the message field (`AXField.frame`), else below it, else by the pointer.
+
+Insert calls `DictationDelivery.deliver` as dictation does, so the rules in "Dictation in other apps" apply: no text into a secure field, Accessibility else Cmd-V with the clipboard restored, and the text stays on the clipboard when the app did not read the paste (the panel says so). Edit calls `ChatViewModel.beginReplyEdit`, which attaches `ReplyDraft.editContext` (the draft, then the end of the conversation, within `FrontSelection.limit`) to the active agent's chat as its selection chip. Discard closes the panel and touches nothing.
+
 ## Screen capture
 
 Opt-in (`screenCapture.enabled`, off by default). `CaptureService` is the master switch: with it off no source, timer, event monitor or permission request exists. With it on, in order:
