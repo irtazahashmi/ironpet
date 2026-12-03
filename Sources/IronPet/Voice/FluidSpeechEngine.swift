@@ -84,7 +84,7 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
         guard OnDeviceVoiceModels.speechFilesPresent() else { throw OnDeviceSpeechError.notSetUp }
         guard OnDeviceVoiceModels.speechFilesIntact() else { throw OnDeviceSpeechError.modelFailed("The model files are incomplete.") }
         do {
-            let manager = KokoroAneManager(defaultVoice: "af_heart")
+            let manager = KokoroAneManager(defaultVoice: "af_heart", directory: OnDeviceVoiceModels.speechRoot)
             try await manager.initialize()
             kokoro = manager
             return manager
