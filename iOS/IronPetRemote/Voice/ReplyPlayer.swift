@@ -26,12 +26,6 @@ final class AudioPlayerEngine: NSObject, ClipEngine, AVAudioPlayerDelegate {
     private var starting: Task<Void, Never>?
 
     func play(_ wav: Data, leadIn: TimeInterval, onFinish: @escaping @MainActor () -> Void) throws {
-        let session = AVAudioSession.sharedInstance()
-        // The microphone may have set the voice chat mode, which cancels echo. Setting the category again would reset the mode.
-        if session.category != .playAndRecord {
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-        }
-        try session.setActive(true)
         let next = try AVAudioPlayer(data: wav)
         next.delegate = self
         // Loads the buffers now, so `play()` does not spend its first milliseconds on that.
@@ -55,11 +49,21 @@ final class AudioPlayerEngine: NSObject, ClipEngine, AVAudioPlayerDelegate {
                 }
             }
         }
-        guard leadIn > 0 else { return try start(next) }
-        // The output route needs a moment after the session activates or the route changes, and a clip that starts at once loses its
-        // first word. Starting later costs the user that moment of silence instead.
+        // The session activates off the main thread (`setActive` on it is an "AVAudioSession Hang Risk"), so the clip starts after that
+        // and after the lead-in. The output route needs a moment after the session activates or the route changes, and a clip that
+        // starts at once loses its first word. Starting later costs the user that moment of silence instead.
         starting = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(leadIn * 1_000_000_000))
+            do {
+                try await SystemMicSession.activateForPlayback()
+            } catch {
+                guard !Task.isCancelled, let self, player === next else { return }
+                starting = nil
+                player = nil
+                finished = nil
+                onFailure?(error.localizedDescription)
+                return
+            }
+            if leadIn > 0 { try? await Task.sleep(nanoseconds: UInt64(leadIn * 1_000_000_000)) }
             guard !Task.isCancelled, let self, player === next else { return }
             starting = nil
             do {
