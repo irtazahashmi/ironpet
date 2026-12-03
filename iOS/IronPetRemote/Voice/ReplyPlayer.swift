@@ -4,9 +4,12 @@ import Foundation
 /// Plays one WAV clip. `AVAudioPlayer` in the app, a recording fake in tests.
 @MainActor
 protocol ClipEngine: AnyObject {
-    /// Starts the clip and calls `onFinish` when it ends. A clip cut by `stop()` does not call it.
-    func play(_ wav: Data, onFinish: @escaping @MainActor () -> Void) throws
+    /// Starts the clip after `leadIn` seconds and calls `onFinish` when it ends. A clip cut by `stop()`, also during the lead-in, does not
+    /// call it.
+    func play(_ wav: Data, leadIn: TimeInterval, onFinish: @escaping @MainActor () -> Void) throws
     func stop()
+    /// Called when the output route changed or the session was activated again, so the next clip needs a lead-in.
+    var onRouteChange: (@MainActor () -> Void)? { get set }
     /// Called when a clip that plays dies on its own: it cannot be decoded, or a call or another app interrupts it. `onFinish` is not
     /// called for that clip. The string says what happened and is shown to the user.
     var onFailure: (@MainActor (String) -> Void)? { get set }
@@ -17,9 +20,12 @@ final class AudioPlayerEngine: NSObject, ClipEngine, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var finished: (@MainActor () -> Void)?
     var onFailure: (@MainActor (String) -> Void)?
+    var onRouteChange: (@MainActor () -> Void)?
     private var interruption: NSObjectProtocol?
+    private var routeChange: NSObjectProtocol?
+    private var starting: Task<Void, Never>?
 
-    func play(_ wav: Data, onFinish: @escaping @MainActor () -> Void) throws {
+    func play(_ wav: Data, leadIn: TimeInterval, onFinish: @escaping @MainActor () -> Void) throws {
         let session = AVAudioSession.sharedInstance()
         // The microphone may have set the voice chat mode, which cancels echo. Setting the category again would reset the mode.
         if session.category != .playAndRecord {
@@ -28,15 +34,44 @@ final class AudioPlayerEngine: NSObject, ClipEngine, AVAudioPlayerDelegate {
         try session.setActive(true)
         let next = try AVAudioPlayer(data: wav)
         next.delegate = self
+        // Loads the buffers now, so `play()` does not spend its first milliseconds on that.
+        next.prepareToPlay()
+        starting?.cancel()
         finished = onFinish
         player = next
+        if routeChange == nil {
+            routeChange = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.onRouteChange?() }
+            }
+        }
         if interruption == nil {
             interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
                 let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
                 guard raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began else { return }
-                MainActor.assumeIsolated { self?.died("Another app or a call interrupted the reply.") }
+                // The system deactivates the session for an interruption, so the next clip reactivates it and needs the lead-in again.
+                MainActor.assumeIsolated {
+                    self?.onRouteChange?()
+                    self?.died("Another app or a call interrupted the reply.")
+                }
             }
         }
+        guard leadIn > 0 else { return try start(next) }
+        // The output route needs a moment after the session activates or the route changes, and a clip that starts at once loses its
+        // first word. Starting later costs the user that moment of silence instead.
+        starting = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(leadIn * 1_000_000_000))
+            guard !Task.isCancelled, let self, player === next else { return }
+            starting = nil
+            do {
+                try start(next)
+            } catch {
+                // `start` already dropped the clip, so `died` would return early and the reply would hang.
+                onFailure?(error.localizedDescription)
+            }
+        }
+    }
+
+    private func start(_ next: AVAudioPlayer) throws {
         guard next.play() else {
             player = nil
             finished = nil
@@ -45,6 +80,10 @@ final class AudioPlayerEngine: NSObject, ClipEngine, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        // A clip cut during its lead-in never played, so the next clip is still the first one.
+        if starting != nil { onRouteChange?() }
+        starting?.cancel()
+        starting = nil
         finished = nil
         player?.delegate = nil
         player?.stop()
@@ -54,6 +93,10 @@ final class AudioPlayerEngine: NSObject, ClipEngine, AVAudioPlayerDelegate {
     /// The clip ended without finishing: drop it and tell the player why.
     private func died(_ reason: String) {
         guard player != nil else { return }
+        // A clip that died during its lead-in never played, so the next clip is still the first one.
+        if starting != nil { onRouteChange?() }
+        starting?.cancel()
+        starting = nil
         finished = nil
         player?.delegate = nil
         player?.stop()
@@ -86,6 +129,11 @@ final class ReplyPlayer {
     /// The reply the Mac is still sending.
     private var receiving: String?
     private var dropped: Set<String> = []
+    /// Seconds of silence before the first clip after the session activated or the route changed. The value is a guess until measured
+    /// on a phone and a Bluetooth headset.
+    static let leadIn: TimeInterval = 0.25
+    /// The next clip is the first since the session activated or the route changed.
+    private var needsLeadIn = true
 
     /// Called after the state changed, so the screen can show it.
     var onChange: () -> Void = {}
@@ -94,6 +142,7 @@ final class ReplyPlayer {
     init(engine: any ClipEngine) {
         self.engine = engine
         self.engine.onFailure = { [weak self] reason in self?.clipFailed(reason) }
+        self.engine.onRouteChange = { [weak self] in self?.needsLeadIn = true }
     }
 
     /// The clip that plays died. The rest of its reply is dropped, so the button returns to Speak and the user sees why.
@@ -159,8 +208,10 @@ final class ReplyPlayer {
         }
         let clip = queue.removeFirst()
         playing = clip.reply
+        let leadIn = needsLeadIn ? Self.leadIn : 0
+        needsLeadIn = false
         do {
-            try engine.play(clip.wav) { [weak self] in
+            try engine.play(clip.wav, leadIn: leadIn) { [weak self] in
                 guard let self else { return }
                 playing = nil
                 playNext()

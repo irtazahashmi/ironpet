@@ -55,9 +55,13 @@ private final class FakeEngine: ClipEngine {
     let log: Log
     var finishCurrent: (@MainActor () -> Void)?
     var onFailure: (@MainActor (String) -> Void)?
+    var onRouteChange: (@MainActor () -> Void)?
+    /// The lead-in of each clip played, in order.
+    var leadIns: [TimeInterval] = []
     init(log: Log) { self.log = log }
 
-    func play(_ wav: Data, onFinish: @escaping @MainActor () -> Void) throws {
+    func play(_ wav: Data, leadIn: TimeInterval, onFinish: @escaping @MainActor () -> Void) throws {
+        leadIns.append(leadIn)
         log.entries.append("engine.play \(wav.count)")
         finishCurrent = onFinish
     }
@@ -294,6 +298,42 @@ final class PhaseSixTests: XCTestCase {
         await settle { model.state == .idle }
         XCTAssertEqual(model.state, .idle)
         XCTAssertEqual(model.errorMessage, "The Mac did not send the text back. Try again.")
+    }
+
+    // MARK: Lead-in before the first clip
+
+    private func play(_ player: ReplyPlayer, reply: String, clips: Int) {
+        for _ in 0..<clips { player.add(reply: reply, wav: Data([1])) }
+    }
+
+    func testTheFirstClipStartsAfterTheLeadInAndLaterClipsDoNot() {
+        let engine = FakeEngine(log: Log())
+        let player = ReplyPlayer(engine: engine)
+        play(player, reply: "r1", clips: 3)
+        engine.finishCurrent?()
+        engine.finishCurrent?()
+        XCTAssertEqual(engine.leadIns, [ReplyPlayer.leadIn, 0, 0])
+        XCTAssertTrue((0.2...0.3).contains(ReplyPlayer.leadIn))
+    }
+
+    func testTheNextReplyOnTheSameRouteHasNoLeadIn() {
+        let engine = FakeEngine(log: Log())
+        let player = ReplyPlayer(engine: engine)
+        play(player, reply: "r1", clips: 1)
+        engine.finishCurrent?()
+        play(player, reply: "r2", clips: 1)
+        XCTAssertEqual(engine.leadIns, [ReplyPlayer.leadIn, 0])
+    }
+
+    func testARouteChangeMakesTheNextClipAFirstClipAgain() {
+        let engine = FakeEngine(log: Log())
+        let player = ReplyPlayer(engine: engine)
+        play(player, reply: "r1", clips: 2)
+        engine.finishCurrent?()
+        engine.onRouteChange?()
+        engine.finishCurrent?()
+        play(player, reply: "r2", clips: 1)
+        XCTAssertEqual(engine.leadIns, [ReplyPlayer.leadIn, 0, ReplyPlayer.leadIn])
     }
 
     // MARK: Read Aloud

@@ -32,6 +32,13 @@ final class SpeechPlayer: ObservableObject {
     private var queued: [(id: UUID, audio: Task<Data, Error>)] = []
     private var draining: Task<Void, Never>?
     private(set) var stopCount = 0
+    /// Silence before the first clip after the output went quiet, so a Bluetooth headset or a sleeping output device is awake by the
+    /// time speech starts. The value is a guess until measured on a Mac with a Bluetooth headset.
+    static let leadIn: Duration = .milliseconds(250)
+    /// How long the output must be quiet before the next clip needs the lead-in again.
+    static let quietAfter: Duration = .seconds(2)
+    var sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    private var lastClipEnded: ContinuousClock.Instant?
 
     init(player: ClipPlaying? = nil) {
         self.player = player ?? ClipPlayer()
@@ -79,6 +86,18 @@ final class SpeechPlayer: ObservableObject {
         draining = Task { [weak self] in await self?.drain() }
     }
 
+    /// Plays one clip, after the lead-in when nothing played during the last `quietAfter`. A stop during the lead-in throws
+    /// `CancellationError` before the clip starts.
+    private func playClip(_ audio: Data) async throws {
+        let now = ContinuousClock.now
+        if lastClipEnded.map({ now - $0 > Self.quietAfter }) ?? true {
+            try await sleep(Self.leadIn)
+            try Task.checkCancellation()
+        }
+        defer { lastClipEnded = .now }
+        try await player.play(audio)
+    }
+
     private func drain() async {
         while !queued.isEmpty {
             let piece = queued.removeFirst()
@@ -87,7 +106,7 @@ final class SpeechPlayer: ObservableObject {
                 let audio = try await piece.audio.value
                 try Task.checkCancellation()
                 phase = .playing
-                try await player.play(audio)
+                try await playClip(audio)
             } catch is CancellationError {
                 // A stop ends the loop. A piece whose synthesis was cut short is skipped.
                 if Task.isCancelled { return }
@@ -128,12 +147,11 @@ final class SpeechPlayer: ObservableObject {
     func preview(_ text: String, using synthesizer: Synthesizer) async throws {
         stop()
         phase = .preparing
-        let player = player
         let task = Task { [weak self] in
             let audio = try await synthesizer.speak(text)
             try Task.checkCancellation()
             self?.phase = .playing
-            try await player.play(audio)
+            try await self?.playClip(audio)
         }
         previewing = task
         defer {
@@ -175,7 +193,7 @@ final class SpeechPlayer: ObservableObject {
             guard let audio = try await reader.next() else { return }
             try Task.checkCancellation()
             phase = .playing
-            try await player.play(audio)
+            try await playClip(audio)
         }
     }
 
