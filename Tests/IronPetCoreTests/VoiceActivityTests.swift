@@ -123,4 +123,63 @@ final class VoiceActivityTests: XCTestCase {
         XCTAssertEqual(duration, 1 + UtteranceCutter.leadIn - 0.12 + 0.12 + 0.7, accuracy: 0.15)
         XCTAssertEqual(feed(0.05, seconds: 1), [])
     }
+
+    // MARK: Far field wake word
+
+    /// The level for a dB value on the level scale: -50 dB is 0, 0 dB is 1.
+    private func level(db: Float) -> Float { max(0, min(1, (db + 50) / 50)) }
+
+    func testFarFieldSpeechStartsWithTheWakeWordTuning() {
+        var activity = VoiceActivity(tuning: .wakeWord)
+        XCTAssertEqual(feed(&activity, level: level(db: -55), seconds: 3), [])
+        XCTAssertEqual(feed(&activity, level: level(db: -40), seconds: 0.5), [.started])
+    }
+
+    func testFarFieldSpeechIsMissedWithTheConversationTuning() {
+        var activity = VoiceActivity()
+        XCTAssertEqual(feed(&activity, level: level(db: -55), seconds: 3), [])
+        XCTAssertEqual(feed(&activity, level: level(db: -40), seconds: 0.5), [])
+    }
+
+    func testAFanDoesNotStartTheWakeWordInAMinute() {
+        var activity = VoiceActivity(tuning: .wakeWord)
+        var events: [VoiceActivity.Event] = []
+        for frameIndex in 0..<3000 {
+            let jitter = Float(frameIndex % 5) - 2  // -1...+1 dB around -45 dB
+            events += feed(&activity, level: level(db: -45 + jitter * 0.5), seconds: frame)
+        }
+        XCTAssertEqual(events, [])
+        XCTAssertFalse(activity.isSpeaking)
+    }
+
+    func testCloseMicLevelsBehaveTheSameWithEitherTuning() {
+        func run(_ tuning: VoiceActivity.Tuning) -> [VoiceActivity.Event] {
+            var activity = VoiceActivity(tuning: tuning)
+            var events = feed(&activity, level: level(db: -50), seconds: 2)
+            events += feed(&activity, level: level(db: -20), seconds: 1)
+            events += feed(&activity, level: level(db: -50), seconds: 1)
+            return events
+        }
+        XCTAssertEqual(run(.wakeWord), run(VoiceActivity.Tuning()))
+        XCTAssertEqual(run(VoiceActivity.Tuning()).first, .started)
+    }
+
+    func testASoundUnderTheThresholdIsReportedAsANearMiss() {
+        var activity = VoiceActivity(tuning: .wakeWord)
+        _ = feed(&activity, level: level(db: -55), seconds: 2)
+        _ = feed(&activity, level: level(db: -46), seconds: 0.3)
+        XCTAssertNil(activity.takeNearMiss(), "still going")
+        _ = feed(&activity, level: level(db: -55), seconds: 0.3)
+        let miss = activity.takeNearMiss()
+        XCTAssertEqual(miss?.peak ?? 0, level(db: -46), accuracy: 0.001)
+        XCTAssertNil(activity.takeNearMiss(), "reading clears it")
+    }
+
+    func testResettingTheNoiseFloorForgetsAnOldRoom() {
+        var activity = VoiceActivity(tuning: .wakeWord)
+        _ = feed(&activity, level: 0.13, seconds: 60)
+        XCTAssertGreaterThan(activity.noiseFloor, 0.12)
+        activity.resetNoiseFloor()
+        XCTAssertEqual(activity.noiseFloor, 0.1, accuracy: 0.0001)
+    }
 }
