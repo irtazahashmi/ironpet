@@ -93,13 +93,17 @@ public struct ChatStepIcon: View {
 
 /// A small rotating arc for a running step. An indeterminate `ProgressView` starts a threaded AppKit animation that parks a
 /// global dispatch worker for as long as it is on screen, so a transcript with many running steps used up the shared pool.
-/// This one is drawn by SwiftUI on the main thread.
+/// On the Mac the arc turns in Core Animation: a per-frame `TimelineView` re-ran layout of the whole transcript on every
+/// tick, so a long chat kept the main thread busy, and typing lagged, for as long as a step ran.
 public struct ChatStepSpinner: View {
     let size: CGFloat
 
     public init(size: CGFloat = 10) { self.size = size }
 
     public var body: some View {
+        #if canImport(AppKit)
+        ArcSpinner().frame(width: size, height: size)
+        #else
         TimelineView(.animation) { context in
             let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
             Circle()
@@ -108,8 +112,105 @@ public struct ChatStepSpinner: View {
                 .rotationEffect(.degrees(turn * 360))
         }
         .frame(width: size, height: size)
+        #endif
     }
 }
+
+#if canImport(AppKit)
+/// The Mac spinner: a stroked arc in a shape layer, turned by a repeating Core Animation rotation.
+public struct ArcSpinner: NSViewRepresentable {
+    public init() {}
+
+    public func makeNSView(context: Context) -> ArcView { ArcView() }
+    public func updateNSView(_ view: ArcView, context: Context) {}
+
+    public final class ArcView: NSView {
+        public static let cycle: CFTimeInterval = 0.9
+        public static let reducedMotionCycle: CFTimeInterval = 1.8
+        public static let animationKey = "spin"
+        static let lineWidth: CGFloat = 1.5
+
+        private let arc = CAShapeLayer()
+        private var occlusionObserver: NSObjectProtocol?
+        /// Tests set this to exercise the Reduce Motion path.
+        public var reduceMotionOverride: Bool?
+
+        override public init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            arc.fillColor = nil
+            arc.lineWidth = Self.lineWidth
+            arc.lineCap = .round
+            arc.strokeEnd = 0.7
+            arc.strokeColor = NSColor.secondaryLabelColor.cgColor
+            layer?.addSublayer(arc)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        deinit { if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) } }
+
+        var reduceMotion: Bool { reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+        /// One full turn, clockwise on screen. The view is not flipped, so clockwise is a negative angle.
+        public static func animation(reduceMotion: Bool) -> CABasicAnimation {
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = -2 * Double.pi
+            spin.duration = reduceMotion ? reducedMotionCycle : cycle
+            spin.repeatCount = .infinity
+            spin.isRemovedOnCompletion = false
+            return spin
+        }
+
+        /// Replaces any old rotation, so a re-hosted view never runs two at once.
+        func installAnimation() {
+            arc.removeAnimation(forKey: Self.animationKey)
+            arc.add(Self.animation(reduceMotion: reduceMotion), forKey: Self.animationKey)
+        }
+
+        override public func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let occlusionObserver {
+                NotificationCenter.default.removeObserver(occlusionObserver)
+                self.occlusionObserver = nil
+            }
+            guard let window else { arc.removeAnimation(forKey: Self.animationKey); return }
+            installAnimation()
+            occlusionObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                // Safe: the observer was registered with queue: .main, so this closure already runs on the main thread.
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window, window.occlusionState.contains(.visible) else { return }
+                    self.installAnimation()
+                }
+            }
+        }
+
+        override public func layout() {
+            super.layout()
+            // The layer turns around its position, so it fills the view and the circle is drawn inside it.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            arc.bounds = bounds
+            arc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            let inset = Self.lineWidth / 2
+            arc.path = CGPath(ellipseIn: bounds.insetBy(dx: inset, dy: inset), transform: nil)
+            CATransaction.commit()
+        }
+
+        override public func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                arc.strokeColor = NSColor.secondaryLabelColor.cgColor
+            }
+        }
+
+        public var spinAnimation: CAAnimation? { arc.animation(forKey: Self.animationKey) }
+    }
+}
+#endif
 
 /// The mark on the folded tool line: a spinner while a step runs, an orange warning when one failed, a check otherwise.
 public struct ChatToolRunIcon: View {
