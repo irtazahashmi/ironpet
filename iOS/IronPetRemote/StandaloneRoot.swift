@@ -139,8 +139,8 @@ struct StandaloneOnboardingView: View {
             }
         case .pet:
             StandalonePetStep(petID: $petID, petName: $petName, pets: pets)
-        case .screen:
-            // The phone has no screen to read for the agent, so `OnboardingStep.phone` leaves this step out.
+        case .screen, .openAtLogin:
+            // The phone has no screen to read and no login to open at, so `OnboardingStep.phone` leaves these steps out.
             EmptyView()
         case .ready:
             Section("Ready") {

@@ -16,7 +16,10 @@ package final class ComposioAPI: ObservableObject {
 
     package init(store: ComposioCredentialStore, transport: @escaping ComposioOAuth.Transport, now: @escaping () -> Date = Date.init) {
         account = ComposioAccount(store: store, transport: transport, now: now)
+        // Linux has no Combine, and nothing there observes the account.
+        #if canImport(Combine)
         account.onChange = { [weak self] in self?.objectWillChange.send() }
+        #endif
     }
 
     package var state: State { account.state }

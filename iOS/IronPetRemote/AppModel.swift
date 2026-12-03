@@ -46,7 +46,7 @@ final class AppModel {
         switch phase {
         case .choosing: return nil
         case .standalone: return .standalone
-        case .unpaired, .paired: return .remote
+        case .unpaired, .paired, .demo: return .remote
         }
     }
 
