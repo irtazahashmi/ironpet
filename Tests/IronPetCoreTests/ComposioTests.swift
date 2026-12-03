@@ -141,6 +141,7 @@ final class ComposioTests: XCTestCase {
         // A week later, as after a restart: a new object reads the stored credential.
         clock = clock.addingTimeInterval(7 * 24 * 3600)
         let restarted = api()
+        await restarted.loadCredential()
         XCTAssertEqual(restarted.state, .signedIn(account: "your Composio account"))
         let renewed = await restarted.renewIfNeeded()
         XCTAssertTrue(renewed)
@@ -356,6 +357,7 @@ final class ComposioTests: XCTestCase {
 
     func testDisconnectDeletesTheConnectedAccountWithTheAPIKeyAndRefreshesTheList() async throws {
         let composio = restServer()
+        await composio.loadCredential()
         await composio.refreshApps()
         XCTAssertEqual(composio.apps.first { $0.slug == "gmail" }?.connected, true)
         try await composio.disconnect("gmail")
@@ -378,6 +380,7 @@ final class ComposioTests: XCTestCase {
 
     func testAFailedDeleteKeepsTheAppConnectedAndShowsAnError() async throws {
         let composio = restServer(deleteStatus: 500)
+        await composio.loadCredential()
         await composio.refreshApps()
         do { try await composio.disconnect("gmail"); XCTFail("should throw") } catch {
             XCTAssertFalse(error.localizedDescription.contains("ck"), "the key is not in the message")
@@ -388,9 +391,61 @@ final class ComposioTests: XCTestCase {
 
     func testANetworkErrorWhileDisconnectingThrowsInsteadOfCrashing() async {
         let composio = restServer(fail: true)
+        await composio.loadCredential()
         do { try await composio.disconnect("gmail"); XCTFail("should throw") } catch {
             XCTAssertTrue(error.localizedDescription.hasPrefix("Could not reach Composio"))
         }
+    }
+
+    // MARK: Keychain access at launch
+
+    /// Records the thread of every read, and answers "needs the user" when a read does not allow a prompt.
+    private final class LaunchStore: SecretStore, @unchecked Sendable { // `reads` is touched only under `lock`.
+        private let lock = NSLock()
+        private var reads: [(onMain: Bool, allowingPrompt: Bool)] = []
+        var needsUser = false
+        var onMainThreadReads: Int { lock.withLock { reads.filter(\.onMain).count } }
+        var count: Int { lock.withLock { reads.count } }
+        func get(service: String, account: String) throws -> Data? { try get(service: service, account: account, allowingPrompt: true) }
+        func get(service: String, account: String, allowingPrompt: Bool) throws -> Data? {
+            lock.withLock { reads.append((Thread.isMainThread, allowingPrompt)) }
+            if needsUser, !allowingPrompt { throw SecretStoreError.interactionNeeded }
+            return Data("stored".utf8)
+        }
+        func set(_ value: Data, service: String, account: String) throws {}
+        func delete(service: String, account: String) throws {}
+    }
+
+    func testCreatingTheAPIReadsNoSecret() {
+        let recording = LaunchStore()
+        _ = ComposioAPI(store: ComposioCredentialStore(store: recording), transport: { _ in (Data(), 404) })
+        XCTAssertEqual(recording.count, 0)
+    }
+
+    func testTheCredentialIsReadOffTheMainThread() async {
+        store.save(ComposioCredential(kind: .apiKey, secret: "ck"))
+        let recording = RecordingMainStore(wrapping: secrets)
+        let composio = ComposioAPI(store: ComposioCredentialStore(store: recording), transport: { _ in (Data(), 404) })
+        await composio.loadCredential()
+        XCTAssertEqual(composio.state, .signedIn(account: "your API key"))
+        XCTAssertEqual(recording.mainThreadReads, 0)
+        XCTAssertGreaterThan(recording.reads, 0)
+    }
+
+    private final class RecordingMainStore: SecretStore, @unchecked Sendable { // The counters are touched only under `lock`.
+        private let lock = NSLock()
+        private let inner: SecretStore
+        private var main = 0
+        private var all = 0
+        init(wrapping inner: SecretStore) { self.inner = inner }
+        var mainThreadReads: Int { lock.withLock { main } }
+        var reads: Int { lock.withLock { all } }
+        func get(service: String, account: String) throws -> Data? {
+            lock.withLock { all += 1; if Thread.isMainThread { main += 1 } }
+            return try inner.get(service: service, account: account)
+        }
+        func set(_ value: Data, service: String, account: String) throws { try inner.set(value, service: service, account: account) }
+        func delete(service: String, account: String) throws { try inner.delete(service: service, account: account) }
     }
 
     // MARK: Apps step of the onboarding

@@ -15,7 +15,7 @@ package final class ComposioAPI: ObservableObject {
     private let account: ComposioAccount
 
     package init(store: ComposioCredentialStore, transport: @escaping ComposioOAuth.Transport, now: @escaping () -> Date = Date.init) {
-        account = ComposioAccount(store: store, transport: transport, now: now)
+        account = ComposioAccount(store: store, transport: transport, now: now, deferringLoad: true)
         // Linux has no Combine, and nothing there observes the account.
         #if canImport(Combine)
         account.onChange = { [weak self] in self?.objectWillChange.send() }
@@ -37,6 +37,8 @@ package final class ComposioAPI: ObservableObject {
     package func cancelSignIn() { account.cancelSignIn() }
     package func saveAPIKey(_ key: String) { account.saveAPIKey(key) }
     package func signOut() { account.signOut() }
+    /// Reads the saved credential off the main thread. See `ComposioAccount.loadCredential()`.
+    package func loadCredential() async { await account.loadCredential() }
     @discardableResult package func renewIfNeeded() async -> Bool { await account.renewIfNeeded() }
     package func scheduleRenewal() { account.scheduleRenewal() }
     package func refreshApps() async { await account.refreshApps() }

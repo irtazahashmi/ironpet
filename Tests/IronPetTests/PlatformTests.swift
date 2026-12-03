@@ -239,6 +239,38 @@ final class AdapterBoundaryTests: XCTestCase {
     }
 }
 
+/// Scenario S3 of the Keychain launch brief: wiring the secret consumers at launch reads no secret. Each one reads when it is used.
+@MainActor
+final class LaunchSecretReadTests: XCTestCase {
+    func testWiringTheSecretConsumersReadsNothing() {
+        let secrets = RecordingSecretStore()
+        let voiceKey = VoiceKey(store: secrets)
+        let previousKeys = BuiltinAgent.keys
+        defer { BuiltinAgent.keys = previousKeys }
+        BuiltinAgent.keys = BuiltinAgentKeys(store: secrets)
+        _ = MeetingKeyCache(voiceKey: voiceKey)
+        _ = VoiceStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("launch-\(UUID().uuidString)"),
+                       key: { VoiceStoreKey(store: secrets).load() })
+        _ = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: { _ in (Data(), 404) })
+        let bridge = TelegramBridge(client: TelegramAPI(token: { TelegramToken(secrets: secrets).load() }), host: ChatAPI(session: ChatSession(restore: false)),
+                                    tokens: TelegramToken(secrets: secrets),
+                                    storage: .init(users: { [] }, add: { _ in }, remove: { _ in }, offset: { 0 }, setOffset: { _ in }))
+        _ = bridge
+        XCTAssertEqual(secrets.calls, [])
+    }
+
+    /// The launch code may name a secret reader only inside a closure that runs later. These two lines are the closures.
+    func testAppDelegateReadsSecretsOnlyInsideClosures() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/IronPet/App/AppDelegate.swift"), encoding: .utf8)
+        let reads = source.split(separator: "\n").filter {
+            $0.range(of: #"(voiceKey|telegramTokens|keys)\.(load|isSet|read|maskedKey)\b|VoiceStoreKey\("#, options: .regularExpression) != nil
+        }
+        XCTAssertEqual(reads.count, 2, "\(reads)")
+        XCTAssertTrue(reads.allSatisfy { $0.contains("{") }, "a secret read outside a closure: \(reads)")
+    }
+}
+
 final class LogSinkTests: XCTestCase {
     final class Capture: LogSink, @unchecked Sendable {
         var lines: [String] = []

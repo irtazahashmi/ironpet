@@ -17,11 +17,12 @@ struct TelegramIntegration: View {
     var body: some View {
         IntegrationAccordion(
             title: "Telegram",
-            status: Self.status(bridge.status, enabled: telegram.enabled, hasToken: bridge.hasToken),
+            status: Self.status(bridge.status, enabled: telegram.enabled, hasToken: bridge.hasToken, keychainAccessNeeded: bridge.keychainAccessNeeded),
             isOn: Binding(get: { telegram.enabled }, set: { on in store.update { $0.telegram.enabled = on } })
         ) {
             Text("Off by default. When on, ironpet asks Telegram for new messages every few seconds through your own bot. A message from an allowed user goes into the chat that is open on this Mac, and the answer comes back to Telegram. Turns you start on the Mac stay on the Mac.")
                 .font(.caption).foregroundStyle(.secondary)
+            if bridge.keychainAccessNeeded { KeychainAccessRow { Task { await bridge.grantKeychainAccess() } } }
             HStack {
                 SecureField(bridge.hasToken ? "Saved in Keychain" : "Bot token from BotFather", text: $token)
                     .onSubmit(saveToken)
@@ -117,10 +118,13 @@ struct TelegramIntegration: View {
 
     /// The header badge: Connected, Failed, Off, or Connecting while it starts. A failure carries its error for the info
     /// icon.
-    static func status(_ status: TelegramBridge.Status, enabled: Bool, hasToken: Bool) -> IntegrationStatus {
+    static func status(_ status: TelegramBridge.Status, enabled: Bool, hasToken: Bool, keychainAccessNeeded: Bool = false) -> IntegrationStatus {
         switch status {
         case .off:
             if !enabled { return .init(label: "Off", color: .secondary) }
+            if keychainAccessNeeded {
+                return .init(label: "Keychain access needed", color: .orange, detail: "Press Allow Keychain access to let ironpet read the saved bot token.")
+            }
             if !hasToken { return .init(label: "Failed", color: .red, detail: "No bot token saved. Paste the token from BotFather.") }
             return .init(label: "Connecting", color: .secondary)
         case .connecting:
@@ -130,6 +134,23 @@ struct TelegramIntegration: View {
         case .error(let message, let date):
             let time = date.formatted(date: .omitted, time: .standard)
             return .init(label: "Failed", color: .red, detail: "\(message)\n\nLast try \(time). ironpet keeps retrying, waiting longer after each failure.")
+        }
+    }
+}
+
+/// Shown when the Keychain would ask the user before it hands over the saved bot token. The button reads the token, and the prompt appears then.
+struct KeychainAccessRow: View {
+    var allow: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Label("Keychain access needed", systemImage: "key.fill").foregroundStyle(.orange)
+                Spacer()
+                Button("Allow Keychain access", action: allow)
+            }
+            Text("macOS asks again after an update. ironpet waits to read the saved bot token until you press the button, so the pet starts without the prompt.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

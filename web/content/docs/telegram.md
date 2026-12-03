@@ -12,7 +12,7 @@ ironpet long-polls Telegram's Bot API (`api.telegram.org`) for your own bot, so 
 ## Setting it up
 
 1. In Telegram, message @BotFather, send `/newbot` and copy the token.
-2. In **Settings → Integrations**, paste the token, press **Save**, then **Test**. The token goes to the Keychain (`ironpet.telegram`), never to `~/.ironpet`.
+2. In **Settings → Integrations**, paste the token, press **Save**, then **Test**. The token goes to the Keychain (`ironpet.telegram`), never to `~/.ironpet`. After an update macOS may ask before it hands the token to the new build. ironpet does not wait for that prompt at launch. Settings shows **Keychain access needed** with an **Allow Keychain access** button, and the prompt appears when you press it.
 3. Turn on **Chat from Telegram**.
 4. Message your bot `/start`. A bubble next to your pet asks **Allow** or **Deny**. While nobody is allowed yet, that's the only way anyone can ask. You can also add a user id by hand in Settings.
 

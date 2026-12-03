@@ -27,12 +27,32 @@ public final class ComposioAccount {
         }
     }
 
-    public init(store: any ComposioCredentialStoring, transport: @escaping ComposioOAuth.Transport, now: @escaping () -> Date = Date.init) {
+    /// With `deferringLoad` the saved credential is not read here. The Mac app uses that, because the Keychain may ask the user and
+    /// `init` runs on the main thread at launch. Call `loadCredential()` instead.
+    public init(store: any ComposioCredentialStoring, transport: @escaping ComposioOAuth.Transport, now: @escaping () -> Date = Date.init,
+                deferringLoad: Bool = false) {
         self.store = store
         self.transport = transport
         self.now = now
-        credential = store.load()
-        state = Self.state(for: credential)
+        if !deferringLoad {
+            credential = store.load()
+            state = Self.state(for: credential)
+        }
+    }
+
+    /// Reads the saved credential on a background thread, so a Keychain prompt cannot freeze the app. `renewIfNeeded` waits for it,
+    /// so an agent never starts before the credential is known.
+    public func loadCredential() async {
+        if loading == nil {
+            let store = store
+            loading = Task { [weak self] in
+                let loaded = await Task.detached { store.load() }.value
+                guard let self, !touched else { return }
+                credential = loaded
+                state = Self.state(for: loaded)
+            }
+        }
+        await loading?.value
     }
 
     public private(set) var state: State = .signedOut { didSet { onChange() } }
@@ -52,6 +72,9 @@ public final class ComposioAccount {
     private var renewalTimer: Task<Void, Never>?
     /// Counts sign-in attempts, so one the user cancelled finishes without touching the state of the next.
     private var signInAttempt = 0
+    private var loading: Task<Void, Never>?
+    /// True once a sign-in, a saved key or a sign-out set the credential, so a slower read of the old one is dropped.
+    private var touched = false
 
     public var isSignedIn: Bool { credential != nil }
     public var usesAPIKey: Bool { credential?.kind == .apiKey }
@@ -92,6 +115,7 @@ public final class ComposioAccount {
             let saved = ComposioCredential(kind: .signIn, secret: tokens.access, refreshToken: tokens.refresh, expiresAt: tokens.expiresAt,
                                            clientID: clientID, tokenEndpoint: endpoints.token)
             guard store.save(saved) else { throw ComposioOAuth.Failure(message: "IronPet could not save the sign-in to the Keychain.") }
+            touched = true
             credential = saved
             state = Self.state(for: saved)
             scheduleRenewal()
@@ -122,6 +146,7 @@ public final class ComposioAccount {
             return
         }
         error = nil
+        touched = true
         credential = saved
         state = Self.state(for: saved)
         apps = []
@@ -133,6 +158,7 @@ public final class ComposioAccount {
         renewalTimer?.cancel()
         renewal?.cancel()
         store.delete()
+        touched = true
         credential = nil
         apps = []
         error = nil
@@ -145,6 +171,7 @@ public final class ComposioAccount {
     /// Waits for a renewal already under way, so two sessions starting together renew once.
     @discardableResult
     public func renewIfNeeded() async -> Bool {
+        await loadCredential()
         guard let credential, credential.needsRenewal(now: now()) else { return true }
         if let renewal { return await renewal.value }
         let task = Task { [transport, now] () -> Bool in

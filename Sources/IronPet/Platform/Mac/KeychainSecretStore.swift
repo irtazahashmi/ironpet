@@ -17,11 +17,20 @@ struct KeychainSecretStore: SecretStore {
     }
 
     func get(service: String, account: String) throws -> Data? {
+        try get(service: service, account: account, allowingPrompt: true)
+    }
+
+    /// With `allowingPrompt` false the query fails with `errSecInteractionNotAllowed` where the Keychain would ask the user, which is
+    /// what an item saved by an earlier code signature does. `kSecUseAuthenticationUISkip` would hide such an item as not found, and
+    /// the caller would take the secret for missing.
+    func get(service: String, account: String, allowingPrompt: Bool) throws -> Data? {
         var query = match(service, account)
         query[kSecReturnData as String] = true
+        if !allowingPrompt { query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail }
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
+        if status == errSecInteractionNotAllowed, !allowingPrompt { throw SecretStoreError.interactionNeeded }
         guard status == errSecSuccess else { throw Failure(status: status) }
         return result as? Data
     }
