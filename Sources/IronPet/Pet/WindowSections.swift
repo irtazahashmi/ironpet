@@ -13,7 +13,7 @@ struct ActionsSection: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Make \(SettingsAPI.live.config.pet.name) do something")
-                        .font(.caption)
+                        .scaledFont(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
@@ -123,7 +123,7 @@ struct AgentsSection: View {
             ListDetailPage(section: "Agents", onBack: { nav.close() }) {
                 HStack(spacing: 8) {
                     StatusIcon(status: session.status).frame(width: 20, height: 20)
-                    Text(session.workspaceName).font(.system(size: 24, weight: .bold)).textSelection(.enabled)
+                    Text(session.workspaceName).scaledFont(24, weight: .bold).textSelection(.enabled)
                     SourceTag(source: session.source)
                 }
                 HStack(spacing: 8) {
@@ -169,7 +169,7 @@ struct AlertsSection: View {
             if !alerts.alerts.isEmpty {
                 Button("Clear all") { alerts.dismissAll() }
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .scaledFont(.caption)
             }
         }) {
             if let id = nav.opened {
@@ -209,9 +209,9 @@ struct AlertsSection: View {
         if let signal = alerts.alerts.first(where: { $0.id == id }) {
             ListDetailPage(section: "Alerts", onBack: { nav.close() }) {
                 Label(signal.label, systemImage: signal.symbol)
-                    .font(.caption.weight(.semibold))
+                    .scaledFont(.caption, weight: .semibold)
                     .foregroundStyle(SignalRow.color(signal))
-                Text(signal.title).font(.system(size: 24, weight: .bold)).textSelection(.enabled)
+                Text(signal.title).scaledFont(24, weight: .bold).textSelection(.enabled)
                 HStack(spacing: 8) {
                     if signal.url != nil { Button("Open") { open(signal); nav.close() } }
                     if let prompt = signal.ask {
@@ -249,7 +249,7 @@ private struct TrickTile: View {
                     .foregroundStyle(Color.accentColor)
                     .frame(height: 26)
                 Text(trick.rawValue)
-                    .font(.system(size: 12, weight: .medium))
+                    .scaledFont(12, weight: .medium)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -329,12 +329,12 @@ private struct SignalRow: View {
                 },
                 trailing: { hovering in
                     HStack(spacing: 6) {
-                        Text(signal.label).font(.caption.weight(.semibold)).foregroundStyle(Self.color(signal))
+                        Text(signal.label).scaledFont(.caption, weight: .semibold).foregroundStyle(Self.color(signal))
                         if hovering {
                             IconButton(symbol: SharedSymbols.deny, help: "Dismiss", action: onDismiss)
                         } else {
                             Text(signal.date, style: .relative)
-                                .font(.caption2.monospacedDigit())
+                                .scaledFont(.caption2, monospacedDigit: true)
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -376,7 +376,7 @@ private struct SourceTag: View {
 
     var body: some View {
         Text(source.displayName)
-            .font(.system(size: 10, weight: .medium))
+            .scaledFont(10, weight: .medium)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
@@ -393,7 +393,7 @@ private struct Elapsed: View {
             let running = session.status == .running || session.status == .needsInput
             let since = running ? session.turnStartedAt : session.updatedAt
             Text(Self.format(context.date.timeIntervalSince(since)) + (running ? "" : " ago"))
-                .font(.caption.monospacedDigit())
+                .scaledFont(.caption, monospacedDigit: true)
                 .foregroundStyle(running ? session.status.tint : Color.secondary)
         }
     }
@@ -417,7 +417,7 @@ private struct ActivityLabel: View {
         } icon: {
             Image(systemName: status == .needsInput ? "questionmark.bubble" : Self.symbol(for: detail))
         }
-        .font(.caption)
+        .scaledFont(.caption)
         .foregroundStyle(status == .needsInput ? AnyShapeStyle(status.tint) : AnyShapeStyle(.secondary))
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
@@ -444,7 +444,7 @@ private struct CountChip: View {
 
     var body: some View {
         Text("\(count)")
-            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+            .scaledFont(10.5, weight: .semibold, monospacedDigit: true)
             .foregroundStyle(color)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
@@ -458,7 +458,7 @@ struct SectionTitle: View {
 
     var body: some View {
         Text(text.uppercased())
-            .font(.system(size: 10, weight: .semibold))
+            .scaledFont(10, weight: .semibold)
             .tracking(0.6)
             .foregroundStyle(.tertiary)
             .padding(.horizontal, 10)
@@ -487,7 +487,7 @@ struct SectionHeader: View {
             Spacer()
             Button(action, action: perform)
                 .buttonStyle(.borderless)
-                .font(.caption)
+                .scaledFont(.caption)
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
                 .help(help ?? action)
@@ -521,9 +521,9 @@ struct EmptyState: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(.tertiary)
-            Text(title).font(.system(size: 12.5, weight: .medium))
-            Text(detail).font(.caption).foregroundStyle(.secondary)
+            Image(systemName: symbol).scaledFont(22).foregroundStyle(.tertiary)
+            Text(title).scaledFont(12.5, weight: .medium)
+            Text(detail).scaledFont(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

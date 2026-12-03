@@ -25,6 +25,7 @@ struct TranscriptsView: View {
     @State private var suggestions = MeetingSuggestions()
     @State private var titleDraft = ""
     @State private var speakerDrafts: [String: String] = [:]
+    @Environment(\.textScale) private var textScale
 
     enum Page: String, CaseIterable { case summary = "Summary", transcript = "Transcript" }
 
@@ -33,7 +34,7 @@ struct TranscriptsView: View {
             HStack(spacing: 8) {
                 if let label = meetings.regenerationProgress?.label ?? meetings.importStage {
                     ProgressView().controlSize(.small)
-                    Text(label).font(.caption).foregroundStyle(.secondary)
+                    Text(label).scaledFont(.caption).foregroundStyle(.secondary)
                 }
                 Button { chooseAudio() } label: { Label("Import", systemImage: "square.and.arrow.down") }
                     .controlSize(.small)
@@ -43,7 +44,7 @@ struct TranscriptsView: View {
         }) {
             VStack(spacing: 0) {
                 if let message = meetings.importError {
-                    Text(message).font(.caption).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    Text(message).scaledFont(.caption).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }
                 if meetings.meetings.isEmpty {
                     EmptyState(symbol: SharedSymbols.meetings, title: "No meetings yet",
@@ -134,7 +135,7 @@ struct TranscriptsView: View {
                                 if meetings.regenerationID == meeting.id, let progress = meetings.regenerationProgress {
                                     HStack(spacing: 5) {
                                         ProgressView().controlSize(.mini)
-                                        Text(progress.label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(progress.label).scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                 }
                             },
@@ -151,9 +152,9 @@ struct TranscriptsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(Self.heading(meeting)).font(.system(size: 20, weight: .bold)).textSelection(.enabled)
+                            Text(Self.heading(meeting)).scaledFont(20, weight: .bold).textSelection(.enabled)
                             if meeting.title != nil {
-                                Text(meeting.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                                Text(meeting.date.formatted(date: .abbreviated, time: .shortened)).scaledFont(.caption).foregroundStyle(.secondary)
                             }
                             if let ref = meetings.ref(meeting) { RecordIDLine(ref: ref) }
                             // At the narrowest window the Ask label would be cut, so it falls back to its icon.
@@ -174,7 +175,7 @@ struct TranscriptsView: View {
                     .listColumn()
                 }
                 if let message = error ?? meetings.regenerationErrors[meeting.id] {
-                    Text(message).font(.caption).foregroundStyle(.red).padding(8)
+                    Text(message).scaledFont(.caption).foregroundStyle(.red).padding(8)
                 }
             }
             .onExitCommand { selection = nil }
@@ -192,16 +193,18 @@ struct TranscriptsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     TextField("Title", text: $titleDraft).textFieldStyle(.roundedBorder)
+                        .scaledFont(13)
                         .accessibilityLabel("Meeting title")
                     Button(meeting.title == nil ? "Use" : "Save") { acceptTitle(meeting) }
                         .disabled(titleDraft.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 ForEach(suggestions.speakers.keys.sorted(), id: \.self) { label in
                     HStack {
-                        Text(label).font(.callout).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+                        Text(label).scaledFont(.callout).foregroundStyle(.secondary).frame(width: 80 * max(1, textScale), alignment: .leading)
                         TextField("Name", text: Binding(get: { speakerDrafts[label] ?? suggestions.speakers[label] ?? "" },
                                                         set: { speakerDrafts[label] = $0 }))
                             .textFieldStyle(.roundedBorder)
+                            .scaledFont(13)
                             .accessibilityLabel("Name for \(label)")
                         Button("Use") { acceptSpeaker(meeting, label) }
                             .disabled((speakerDrafts[label] ?? suggestions.speakers[label] ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
@@ -331,7 +334,7 @@ struct TranscriptTextCard: View {
                 if let text, !text.isEmpty {
                     MarkdownView(text: text, size: 13)
                 } else {
-                    Text("No \(title.lowercased()) for this meeting.").foregroundStyle(.secondary)
+                    Text("No \(title.lowercased()) for this meeting.").scaledFont(13).foregroundStyle(.secondary)
                 }
             }
             .padding(14)

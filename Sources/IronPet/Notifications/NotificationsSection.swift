@@ -115,7 +115,7 @@ struct NotificationsSection: View {
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .font(.caption)
+                .scaledFont(.caption)
                 .help("Mark all as read")
                 .accessibilityLabel("Mark all as read")
                 .disabled(model.unread == 0)
@@ -175,7 +175,7 @@ struct NotificationsSection: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .font(.caption)
+        .scaledFont(.caption)
         .accessibilityLabel("Filter by type")
     }
 
@@ -191,7 +191,7 @@ struct NotificationsSection: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .font(.caption)
+        .scaledFont(.caption)
         .accessibilityLabel("Filter by source")
     }
 }
@@ -221,9 +221,9 @@ struct NotificationDetail: View {
                     Chip(text: item.type.title, tint: .purple)
                     Chip(text: NotificationsModel.sourceTitle(item.source), tint: .gray)
                 }
-                Text(item.title).font(.system(size: 24, weight: .bold)).textSelection(.enabled)
+                Text(item.title).scaledFont(24, weight: .bold).textSelection(.enabled)
                 Label(item.created.formatted(date: .abbreviated, time: .shortened), systemImage: item.type.symbol)
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .scaledFont(12).foregroundStyle(.secondary)
                 if let ref { RecordIDLine(ref: ref) }
             }
             .padding(14)
@@ -231,14 +231,14 @@ struct NotificationDetail: View {
             .cardMaterial()
             if sections.contains("Summary") {
                 CardSection(title: "Summary") {
-                    Text(item.summary).font(.system(size: 13)).textSelection(.enabled)
+                    Text(item.summary).scaledFont(13).textSelection(.enabled)
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if sections.contains("Details") {
                 CardSection(title: "Details") {
                     Text(NotificationText.markdown(item.description))
-                        .font(.system(size: 13))
+                        .scaledFont(13)
                         .textSelection(.enabled)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -250,7 +250,7 @@ struct NotificationDetail: View {
                         if index > 0 { Divider() }
                         Button { opener.open(link) } label: {
                             Label(link.title, systemImage: NotificationText.symbol(link.kind))
-                                .font(.system(size: 12.5))
+                                .scaledFont(12.5)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -280,12 +280,12 @@ private struct NotificationRow: View {
                 },
                 extra: {
                     Text(NotificationsModel.sourceTitle(item.source) + " · " + item.type.title)
-                        .font(.caption2)
+                        .scaledFont(.caption2)
                         .foregroundStyle(.tertiary)
                 },
                 trailing: { _ in
                     Text(item.created, format: .relative(presentation: .named, unitsStyle: .abbreviated))
-                        .font(.caption)
+                        .scaledFont(.caption)
                         .foregroundStyle(.secondary)
                 })
         .accessibilityLabel(item.isUnread ? "Unread: \(item.title)" : item.title)

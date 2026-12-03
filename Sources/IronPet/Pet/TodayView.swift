@@ -45,7 +45,7 @@ struct TodayView: View {
             } else {
                 ListScroll {
                     Text(Self.dateLine(kind, kind == .recap ? brief.window.start : brief.window.end))
-                        .font(.system(size: 12))
+                        .scaledFont(12)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 2)
                     ForEach(sections) { section in

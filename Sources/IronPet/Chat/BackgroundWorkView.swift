@@ -15,9 +15,9 @@ struct BackgroundCapsuleButton: View {
     var body: some View {
         Button { open.toggle() } label: {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-                Text(label).font(.system(size: 12, weight: .medium))
-                Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 180 : 0))
+                Image(systemName: symbol).scaledFont(11, weight: .semibold)
+                Text(label).scaledFont(12, weight: .medium)
+                Image(systemName: "chevron.up").scaledFont(9, weight: .bold).rotationEffect(.degrees(open ? 180 : 0))
             }
             .foregroundStyle(open ? Color.white : tint)
             .padding(.horizontal, 10)
@@ -94,13 +94,13 @@ struct BackgroundPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Background work").font(.system(size: 13, weight: .semibold))
-                if !summary.isEmpty { Text(summary).font(.system(size: 12)).foregroundStyle(.secondary) }
+                Text("Background work").scaledFont(13, weight: .semibold)
+                if !summary.isEmpty { Text(summary).scaledFont(12).foregroundStyle(.secondary) }
                 Spacer()
                 if hasFinished {
                     Button("Clear finished") { session.clearFinishedBackground() }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12))
+                        .scaledFont(12)
                         .foregroundStyle(Color.accentColor)
                         .pointerCursor()
                 }
@@ -110,7 +110,7 @@ struct BackgroundPopover: View {
             Divider()
             if session.background.isEmpty {
                 Text(session.backgroundIdleSummary)
-                    .font(.system(size: 12))
+                    .scaledFont(12)
                     .foregroundStyle(.secondary)
                     .padding(14)
             } else {
@@ -158,23 +158,23 @@ private struct BackgroundRow: View {
             Button(action: toggle) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: BackgroundWorkStyle.kindSymbol(item.kind.rawValue))
-                        .font(.system(size: 12))
+                        .scaledFont(12)
                         .frame(width: 26, height: 26)
                         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Text(item.title).scaledFont(13, weight: .medium).lineLimit(1)
                         if let subtitle {
-                            Text(subtitle).font(.system(size: 11)).foregroundStyle(subtitleColor).lineLimit(1)
+                            Text(subtitle).scaledFont(11).foregroundStyle(subtitleColor).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 4)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(BackgroundWorkStyle.elapsed(item.elapsed(at: context.date)))
-                            .font(.system(size: 11).monospacedDigit())
+                            .scaledFont(11, monospacedDigit: true)
                             .foregroundStyle(.secondary)
                     }
                     stateGlyph
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").scaledFont(9, weight: .semibold).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -193,23 +193,23 @@ private struct BackgroundRow: View {
     private var stateGlyph: some View {
         switch item.state {
         case .running: ProgressView().controlSize(.mini)
-        case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(.orange).font(.system(size: 11))
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.system(size: 12))
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).font(.system(size: 12))
-        case .stopped, .ended: Image(systemName: "stop.circle").foregroundStyle(.secondary).font(.system(size: 12))
+        case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(.orange).scaledFont(11)
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).scaledFont(12)
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red).scaledFont(12)
+        case .stopped, .ended: Image(systemName: "stop.circle").foregroundStyle(.secondary).scaledFont(12)
         }
     }
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let waiting = item.waitingFor {
-                Text("Waiting for: \(waiting)").font(.system(size: 11)).foregroundStyle(.orange)
+                Text("Waiting for: \(waiting)").scaledFont(11).foregroundStyle(.orange)
             }
             if !item.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(item.lines.suffix(8).enumerated()), id: \.offset) { _, line in
                         Text(line)
-                            .font(.system(size: 11, design: item.kind == .shell || item.kind == .monitor ? .monospaced : .default))
+                            .scaledFont(11, design: item.kind == .shell || item.kind == .monitor ? .monospaced : .default)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .padding(.horizontal, 8)
@@ -222,14 +222,14 @@ private struct BackgroundRow: View {
             HStack {
                 if let path = item.outputFile {
                     Button("Open output file") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-                        .buttonStyle(.plain).foregroundStyle(Color.accentColor).font(.system(size: 11)).pointerCursor()
+                        .buttonStyle(.plain).foregroundStyle(Color.accentColor).scaledFont(11).pointerCursor()
                 }
                 Spacer()
                 if item.stoppable {
-                    Button(action: stop) { Label("Stop", systemImage: "stop.fill").font(.system(size: 11)) }
+                    Button(action: stop) { Label("Stop", systemImage: "stop.fill").scaledFont(11) }
                         .buttonStyle(.bordered).controlSize(.small).tint(.red).pointerCursor()
                 } else if !item.state.isFinished, let hint = item.stopHint {
-                    Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(hint).scaledFont(11).foregroundStyle(.secondary)
                 }
             }
         }

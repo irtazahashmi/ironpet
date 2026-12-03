@@ -31,10 +31,12 @@ enum MarkdownText {
             return converted
         }
 
+        let scale = size / 13.5
+
         for block in blocks {
             switch block {
             case .heading(let level, let text):
-                let heading: CGFloat = level == 1 ? 17 : level == 2 ? 15.5 : 14
+                let heading: CGFloat = (level == 1 ? 17 : level == 2 ? 15.5 : 14) * scale
                 let body = piece(ChatMarkdown.inlineWithPathLinks(text), weight: level <= 2 ? .bold : .semibold, fontSize: heading)
                 result.append(paragraphs(body, style: style(before: 2), last: style(before: 2, after: blockSpacing)))
             case .paragraph(let text):
@@ -122,7 +124,7 @@ enum MarkdownText {
             image.isTemplate = true
             attachment.image = image
             // Sits on the baseline like the text beside it.
-            attachment.bounds = CGRect(x: 0, y: -2, width: image.size.width, height: image.size.height)
+            attachment.bounds = CGRect(x: 0, y: -2 * (size / 13.5), width: image.size.width, height: image.size.height)
         }
         checkboxes[key] = attachment
         return attachment

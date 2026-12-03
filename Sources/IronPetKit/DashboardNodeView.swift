@@ -34,10 +34,12 @@ public extension DashboardColors {
 /// looks the same in both. `onAction` gets the id of the handler a click should run.
 public struct DashboardNodeView: View {
     public let node: DashboardNode
+    public let scale: CGFloat
     public let onAction: (String) -> Void
 
-    public init(node: DashboardNode, onAction: @escaping (String) -> Void) {
+    public init(node: DashboardNode, scale: CGFloat = 1, onAction: @escaping (String) -> Void) {
         self.node = node
+        self.scale = scale
         self.onAction = onAction
     }
 
@@ -75,12 +77,12 @@ public struct DashboardNodeView: View {
     private var kids: [DashboardNode] { node.children ?? [] }
 
     private var children: some View {
-        ForEach(Array(kids.enumerated()), id: \.offset) { _, child in DashboardNodeView(node: child, onAction: onAction) }
+        ForEach(Array(kids.enumerated()), id: \.offset) { _, child in DashboardNodeView(node: child, scale: scale, onAction: onAction) }
     }
 
     private var equalChildren: some View {
         ForEach(Array(kids.enumerated()), id: \.offset) { _, child in
-            DashboardNodeView(node: child, onAction: onAction).frame(maxWidth: .infinity, alignment: .topLeading)
+            DashboardNodeView(node: child, scale: scale, onAction: onAction).frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
 
@@ -98,12 +100,12 @@ public struct DashboardNodeView: View {
         tap(node.action, VStack(alignment: .leading, spacing: 8) {
             if node.text != nil || node.badge != nil {
                 HStack(spacing: 6) {
-                    if let title = node.text { Text(title).font(.system(size: 13, weight: .semibold)) }
+                    if let title = node.text { Text(title).font(.system(size: 13 * scale, weight: .semibold)) }
                     Spacer(minLength: 6)
-                    if let badge = node.badge { DashboardBadge(text: badge, tone: node.tone) }
+                    if let badge = node.badge { DashboardBadge(text: badge, tone: node.tone, scale: scale) }
                 }
             }
-            if let caption = node.caption { Text(caption).font(.system(size: 11)).foregroundStyle(.secondary) }
+            if let caption = node.caption { Text(caption).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
             children
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -115,19 +117,19 @@ public struct DashboardNodeView: View {
     @ViewBuilder private var text: some View {
         let value = node.text ?? ""
         switch node.style {
-        case "title": Text(value).font(.system(size: 22, weight: .bold)).foregroundStyle(DashboardColors.tone(node.tone))
-        case "heading": Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(DashboardColors.tone(node.tone))
-        case "caption": Text(value).font(.system(size: 11)).foregroundStyle(node.tone == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(DashboardColors.tone(node.tone)))
-        case "code": Text(value).font(.system(size: 12, design: .monospaced)).foregroundStyle(DashboardColors.tone(node.tone)).textSelection(.enabled)
-        default: Text(value).font(.system(size: 13)).foregroundStyle(DashboardColors.tone(node.tone))
+        case "title": Text(value).font(.system(size: 22 * scale, weight: .bold)).foregroundStyle(DashboardColors.tone(node.tone))
+        case "heading": Text(value).font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(DashboardColors.tone(node.tone))
+        case "caption": Text(value).font(.system(size: 11 * scale)).foregroundStyle(node.tone == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(DashboardColors.tone(node.tone)))
+        case "code": Text(value).font(.system(size: 12 * scale, design: .monospaced)).foregroundStyle(DashboardColors.tone(node.tone)).textSelection(.enabled)
+        default: Text(value).font(.system(size: 13 * scale)).foregroundStyle(DashboardColors.tone(node.tone))
         }
     }
 
     private var stat: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let label = node.label { Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary) }
-            Text(node.value ?? "").font(.system(size: 26, weight: .bold)).foregroundStyle(DashboardColors.tone(node.tone))
-            if let caption = node.caption { Text(caption).font(.system(size: 11)).foregroundStyle(.secondary) }
+            if let label = node.label { Text(label).font(.system(size: 11 * scale, weight: .medium)).foregroundStyle(.secondary) }
+            Text(node.value ?? "").font(.system(size: 26 * scale, weight: .bold)).foregroundStyle(DashboardColors.tone(node.tone))
+            if let caption = node.caption { Text(caption).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -141,13 +143,13 @@ public struct DashboardNodeView: View {
             ForEach(Array(kids.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Divider() }
                 tap(item.action, HStack(alignment: .top, spacing: 8) {
-                    if let symbol = item.symbol { Image(systemName: symbol).foregroundStyle(DashboardColors.tone(item.tone)).frame(width: 18) }
+                    if let symbol = item.symbol { Image(systemName: symbol).font(.system(size: 13 * scale)).foregroundStyle(DashboardColors.tone(item.tone)).frame(width: 18 * scale) }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.text ?? "").font(.system(size: 13, weight: .medium))
-                        if let caption = item.caption { Text(caption).font(.system(size: 11)).foregroundStyle(.secondary) }
+                        Text(item.text ?? "").font(.system(size: 13 * scale, weight: .medium))
+                        if let caption = item.caption { Text(caption).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 6)
-                    if let badge = item.badge { DashboardBadge(text: badge, tone: item.tone) }
+                    if let badge = item.badge { DashboardBadge(text: badge, tone: item.tone, scale: scale) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
@@ -164,11 +166,11 @@ public struct DashboardNodeView: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                 if !columns.isEmpty {
-                    GridRow { ForEach(Array(columns.enumerated()), id: \.offset) { _, name in Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary) } }
+                    GridRow { ForEach(Array(columns.enumerated()), id: \.offset) { _, name in Text(name).font(.system(size: 11 * scale, weight: .semibold)).foregroundStyle(.secondary) } }
                     Divider()
                 }
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(cell).font(.system(size: 12)) } }
+                    GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(cell).font(.system(size: 12 * scale)) } }
                 }
             }
             .padding(10)
@@ -178,12 +180,12 @@ public struct DashboardNodeView: View {
 
     private var chart: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let title = node.text { Text(title).font(.system(size: 12, weight: .semibold)) }
+            if let title = node.text { Text(title).font(.system(size: 12 * scale, weight: .semibold)) }
             DashboardChartShape(points: node.points ?? [], bars: node.chart == "bar")
                 .frame(height: 90)
                 .foregroundStyle(DashboardColors.tone(node.tone ?? "info"))
             if let labels = node.labels, !labels.isEmpty {
-                HStack { ForEach(Array(labels.enumerated()), id: \.offset) { _, label in Text(label).font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity) } }
+                HStack { ForEach(Array(labels.enumerated()), id: \.offset) { _, label in Text(label).font(.system(size: 10 * scale)).foregroundStyle(.secondary).frame(maxWidth: .infinity) } }
             }
         }
         .padding(12)
@@ -198,7 +200,7 @@ public struct DashboardNodeView: View {
                     if let symbol = node.symbol { Image(systemName: symbol) }
                     Text(node.label ?? "")
                 }
-                .font(.system(size: 12))
+                .font(.system(size: 12 * scale))
             }
             .buttonStyle(.bordered)
             .tint(node.tone == nil ? nil : DashboardColors.tone(node.tone))
@@ -210,15 +212,17 @@ public struct DashboardNodeView: View {
 public struct DashboardBadge: View {
     let text: String
     let tone: String?
+    let scale: CGFloat
 
-    public init(text: String, tone: String?) {
+    public init(text: String, tone: String?, scale: CGFloat = 1) {
         self.text = text
         self.tone = tone
+        self.scale = scale
     }
 
     public var body: some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 10 * scale, weight: .semibold))
             .foregroundStyle(DashboardColors.tone(tone))
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Capsule().fill(DashboardColors.tone(tone).opacity(0.15)))

@@ -19,6 +19,7 @@ struct MarkdownView: View {
     var find: ChatFind.RowHighlight?
     /// Redraws when a background check finds that a path in the text exists, so it turns into a link.
     @ObservedObject private var paths = PathCache.shared
+    @Environment(\.textScale) private var textScale
 
     private enum Piece {
         case text([ChatMarkdown.Block], segment: Int)
@@ -26,6 +27,7 @@ struct MarkdownView: View {
     }
 
     var body: some View {
+        let scaledSize = size * textScale
         let blocks = ChatMarkdown.parse(text)
         // Only a row with a match needs the segment numbers, so streaming without find parses nothing extra.
         let starts = find == nil ? [] : blocks.reduce(into: [0]) { $0.append($0.last! + ChatMarkdown.segments(of: $1).count) }
@@ -34,9 +36,9 @@ struct MarkdownView: View {
             ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
                 switch piece {
                 case .text(let blocks, let segment):
-                    MarkdownTextView(content: MarkdownText.attributed(blocks, size: size, firstSegment: segment, find: find))
+                    MarkdownTextView(content: MarkdownText.attributed(blocks, size: scaledSize, firstSegment: segment, find: find))
                 case .block(let block, let segment):
-                    view(for: block, segment: segment)
+                    view(for: block, segment: segment, scaledSize: scaledSize)
                         .textSelection(.enabled)
                         .environment(\.openURL, OpenURLAction { FilePathLinks.handle($0) })
                 }
@@ -62,16 +64,16 @@ struct MarkdownView: View {
     }
 
     @ViewBuilder
-    private func view(for block: ChatMarkdown.Block, segment: Int) -> some View {
+    private func view(for block: ChatMarkdown.Block, segment: Int, scaledSize: CGFloat) -> some View {
         switch block {
         case .code(let language, let text, _):
             if let diagram = ChatMarkdown.mermaidSource(of: block) {
-                MermaidBlock(code: diagram)
+                MermaidBlock(code: diagram, scale: textScale)
             } else {
-                CodeBlock(language: language, code: text, segment: segment, find: find)
+                CodeBlock(language: language, code: text, scale: textScale, segment: segment, find: find)
             }
         case .table(let header, let rows):
-            TableBlock(header: header, rows: rows, segment: segment, find: find)
+            TableBlock(header: header, rows: rows, size: scaledSize, segment: segment, find: find)
         case .rule:
             Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.vertical, 2)
         case .heading, .paragraph, .list, .quote:
@@ -83,6 +85,7 @@ struct MarkdownView: View {
 private struct CodeBlock: View {
     let language: String?
     let code: String
+    let scale: CGFloat
     let segment: Int
     let find: ChatFind.RowHighlight?
     @State private var copied = false
@@ -90,7 +93,7 @@ private struct CodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language ?? "code").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+                Text(language ?? "code").font(.system(size: 10.5 * scale, weight: .medium)).foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
@@ -99,7 +102,7 @@ private struct CodeBlock: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 } label: {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? SharedSymbols.allow : SharedSymbols.copy)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 10.5 * scale))
                 }
                 .buttonStyle(.borderless)
                 .pointerCursor()
@@ -109,7 +112,7 @@ private struct CodeBlock: View {
             .padding(.top, 6)
             ScrollView(.horizontal, showsIndicators: false) {
                 ChatFind.text(AttributedString(code), segment: segment, find: find)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 12 * scale, design: .monospaced))
                     .fixedSize()
                     .padding(.horizontal, 10)
                     .padding(.top, 4)
@@ -125,6 +128,7 @@ private struct CodeBlock: View {
 private struct TableBlock: View {
     let header: [String]
     let rows: [[String]]
+    let size: CGFloat
     let segment: Int
     let find: ChatFind.RowHighlight?
     @ObservedObject private var paths = PathCache.shared
@@ -147,6 +151,7 @@ private struct TableBlock: View {
                     }
                 }
             }
+            .font(.system(size: size))
             .padding(10)
         }
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
@@ -164,6 +169,7 @@ enum MermaidAssets {
 
 private struct MermaidBlock: View {
     let code: String
+    let scale: CGFloat
     @State private var height: CGFloat = 80
     @Environment(\.colorScheme) private var colorScheme
 
@@ -176,7 +182,7 @@ private struct MermaidBlock: View {
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08)))
         } else {
-            CodeBlock(language: "mermaid", code: code, segment: 0, find: nil)
+            CodeBlock(language: "mermaid", code: code, scale: scale, segment: 0, find: nil)
         }
     }
 }

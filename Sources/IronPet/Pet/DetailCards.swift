@@ -27,7 +27,7 @@ struct CardSection<Trailing: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(title.uppercased()).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary).tracking(0.5)
+                Text(title.uppercased()).scaledFont(11.5, weight: .semibold).foregroundStyle(.secondary).tracking(0.5)
                 Spacer()
                 trailing().controlSize(.small)
             }
@@ -46,16 +46,17 @@ struct SummaryRow<Value: View>: View {
     /// Wider than the task page's labels where a row's name is longer, such as "Reset after being away".
     var labelWidth: CGFloat = 140
     @ViewBuilder let value: () -> Value
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
         HStack(spacing: 8) {
             Label { Text(label) } icon: { Image(systemName: symbol).frame(width: 16) }
                 .foregroundStyle(.secondary)
-                .frame(width: labelWidth, alignment: .leading)
+                .frame(width: labelWidth * max(1, textScale), alignment: .leading)
             Spacer(minLength: 8)
             value()
         }
-        .font(.system(size: 13.5))
+        .scaledFont(13.5)
         .padding(.horizontal, 14)
         .frame(minHeight: 40)
     }
@@ -68,7 +69,7 @@ struct Chip: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .semibold))
+            .scaledFont(11.5, weight: .semibold)
             .padding(.horizontal, 9).padding(.vertical, 3)
             .background(Capsule().fill(tint.opacity(0.18)))
     }

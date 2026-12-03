@@ -304,6 +304,12 @@ private struct GeneralSettings: View {
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
                 }
+                Picker("Text size", selection: Binding(
+                    get: { store.config.window.resolvedTextSize }, set: { value in store.update { $0.window.textSize = value.rawValue } })) {
+                    ForEach(Config.Window.TextSize.allCases) { size in
+                        Text(size.label).tag(size)
+                    }
+                }
                 Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
                 Toggle("Also show macOS notifications", isOn: Binding(get: { model.alsoSystemNotifications },
                                                                       set: { model.alsoSystemNotifications = $0 }))
