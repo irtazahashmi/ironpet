@@ -24,14 +24,17 @@ extension MicSource {
 
 enum MicError: LocalizedError {
     case denied
-    /// A call holds the microphone.
+    /// A call or another app holds the microphone.
     case busy
+    /// The system interrupted the audio session or restarted the audio system.
+    case interrupted
     case unavailable(String)
 
     var errorDescription: String? {
         switch self {
         case .denied: return "IronPet Remote has no access to the microphone. Allow it in Settings."
-        case .busy: return "The microphone is busy because of a phone call."
+        case .busy: return "Another app or a call is using the microphone. Try again when it is done."
+        case .interrupted: return "The microphone was interrupted by the system, for example by a call or Siri. Try again."
         case .unavailable(let reason): return "The microphone is not available: \(reason)"
         }
     }
@@ -70,124 +73,326 @@ final class PCMConverter {
 
 /// The phone's microphone through `AVAudioEngine`. With `voiceProcessing` the system removes the phone's own speaker from what the
 /// microphone hears (echo cancellation and noise suppression), so voice mode can listen while a reply plays.
-final class EngineMicSource: MicSource {
-    private static let logger = Logger(subsystem: "com.ironpet.remote", category: "mic")
-
-    /// Maps the error of `setActive(true)` to what the user needs to know. `insufficientPriority` is what a call returns while it
-    /// holds the microphone. Every other code stays in the message, so a report says which one iOS gave.
+///
+/// After an interruption, a configuration change or a media services reset the source tears the engine down and builds the session
+/// and the engine again, once per failure burst. The stream it returned stays open across that.
+final class EngineMicSource: MicSource, @unchecked Sendable {
+    /// Maps an error of session activation or engine start to what the user needs to know. The raw code goes to the log only.
+    /// `insufficientPriority` is what a call returns while it holds the microphone, `cannotInterruptOthers` what another app does.
     static func micError(forActivation error: NSError) -> MicError {
-        if error.code == AVAudioSession.ErrorCode.insufficientPriority.rawValue { return .busy }
-        return .unavailable("\(error.localizedDescription) (code \(error.code))")
+        switch error.code {
+        case AVAudioSession.ErrorCode.insufficientPriority.rawValue,
+             AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue,
+             AVAudioSession.ErrorCode.isBusy.rawValue:
+            return .busy
+        case Self.hardwareUnspecified,
+             AVAudioSession.ErrorCode.mediaServicesFailed.rawValue,
+             AVAudioSession.ErrorCode.resourceNotAvailable.rawValue:
+            return .interrupted
+        default:
+            return .unavailable("the audio system did not start")
+        }
     }
+
+    /// 'what' (kAudioHardwareUnspecifiedError): the answer of the audio system after a media services reset or an interruption.
+    static let hardwareUnspecified = 2_003_329_396
 
     /// iOS refuses to activate a session that interrupts other audio from the background (`cannotInterruptOthers`, OSStatus 560557684,
     /// "!int"), which is how an Action button intent starts. `mixWithOthers` makes the session mixable, so activation succeeds.
     static let sessionOptions: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
 
-    /// A background launch can hand out an input with a 0 Hz format while the session is not ready. Installing a tap on it traps.
+    /// A background launch can hand out an input with a 0 Hz format while the session is not ready. Installing a tap on it traps, and
+    /// starting the engine on it fails.
     static func requireUsable(_ format: AVAudioFormat) throws {
         guard format.sampleRate > 0, format.channelCount > 0 else { throw MicError.unavailable("the microphone reports no input format") }
     }
 
-    private let engine = AVAudioEngine()
+    /// A rebuild that fails this often inside `rebuildWindow` ends the recording instead of looping.
+    static let maxRebuilds = 3
+    static let rebuildWindow: Duration = .seconds(10)
+
+    private enum State { case idle, running, interrupted, rebuilding }
+
     private let voiceProcessing: Bool
-    /// The route for a reply that plays. `AVAudioPlayer` leaves the mode alone when the category already allows recording, so the
-    /// voice processing mode survives its clips.
-    init(voiceProcessing: Bool = false) { self.voiceProcessing = voiceProcessing }
-    private var running = false
+    private let session: MicAudioSession
+    private let makeEngine: () -> MicEngine
+    private let requestPermission: () async -> Bool
+    private let center: NotificationCenter
+    /// How long a rebuild waits after a configuration change, so a burst of them causes one rebuild.
+    private let rebuildDelay: Duration
+    /// How long a running engine may deliver no buffer before the source rebuilds it. A render failure of the voice processing
+    /// unit posts no notification, but the tap stops delivering.
+    private let silenceTimeout: Duration
+    private let lock = NSLock()
+    private var state = State.idle
+    private var engine: MicEngine?
+    private var continuation: AsyncStream<Data>.Continuation?
     private var observers: [NSObjectProtocol] = []
+    private var rebuildTask: Task<Void, Never>?
+    private var rebuilds: [ContinuousClock.Instant] = []
+    private var lastBuffer = ContinuousClock.now
+    private var watchdog: Task<Void, Never>?
     var onFailure: (@Sendable (String) -> Void)?
     var onInterrupted: (@Sendable (String) -> Void)?
 
+    init(
+        voiceProcessing: Bool = false,
+        session: MicAudioSession = SystemMicSession(),
+        makeEngine: @escaping () -> MicEngine = { SystemMicEngine() },
+        requestPermission: @escaping () async -> Bool = { await AVAudioApplication.requestRecordPermission() },
+        center: NotificationCenter = .default,
+        rebuildDelay: Duration = .milliseconds(300),
+        silenceTimeout: Duration = .seconds(2)
+    ) {
+        self.voiceProcessing = voiceProcessing
+        self.session = session
+        self.makeEngine = makeEngine
+        self.requestPermission = requestPermission
+        self.center = center
+        self.rebuildDelay = rebuildDelay
+        self.silenceTimeout = silenceTimeout
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
     func start() async throws -> AsyncStream<Data> {
-        guard await AVAudioApplication.requestRecordPermission() else { throw MicError.denied }
-        let session = AVAudioSession.sharedInstance()
+        guard await requestPermission() else { throw MicError.denied }
         do {
-            try session.setCategory(.playAndRecord, mode: voiceProcessing ? .voiceChat : .default, options: Self.sessionOptions)
-            try session.setActive(true)
+            try await session.activate(voiceProcessing: voiceProcessing)
+            MicLog.activation(nil, voiceProcessing: voiceProcessing)
         } catch {
             let nsError = error as NSError
-            Self.logger.error("session activation failed: \(nsError.domain, privacy: .public) \(nsError.code)")
+            MicLog.activation(nsError, voiceProcessing: voiceProcessing)
             throw Self.micError(forActivation: nsError)
         }
-        let input = engine.inputNode
-        if voiceProcessing {
-            do { try input.setVoiceProcessingEnabled(true) } catch {
-                // Without it the pet's own voice reaches the microphone: the louder barge-in level is the only guard left.
-                NSLog("ironpet: voice processing is not available on this microphone: \(error.localizedDescription)")
-            }
-        }
-        // Voice processing changes the input format. A tap with a format that differs from the node's raises an Objective-C
-        // exception, which Swift cannot catch and which kills the app. So the tap takes the node's own format (nil), and the
-        // converter reads the format of each buffer.
-        try Self.requireUsable(input.outputFormat(forBus: 0))
-        let converter = PCMConverter()
         let (stream, continuation) = AsyncStream<Data>.makeStream()
-        input.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in
-            if let pcm = converter.convert(buffer) { continuation.yield(pcm) }
-        }
+        locked { self.continuation = continuation }
         continuation.onTermination = { [weak self] _ in self?.teardown() }
         do {
-            try engine.start()
+            try startEngine()
         } catch {
-            // `running` is still false here, so `teardown()` would do nothing and leave the tap installed.
-            input.removeTap(onBus: 0)
-            throw MicError.unavailable(error.localizedDescription)
+            locked { self.continuation = nil }
+            throw Self.micError(forStart: error)
         }
-        running = true
-        finish = { continuation.finish() }
+        locked { state = .running }
         observeFailures()
+        startWatchdog()
         return stream
     }
 
-    /// The engine stops itself on a route or format change, and the session ends under a call or Siri. Without these observers the
-    /// recording would stall with the button still on Stop.
+    /// The error of an engine start as the user reads it. A 0 Hz input means the session was not active or had no input route.
+    private static func micError(forStart error: Error) -> MicError {
+        if let mic = error as? MicError { return mic }
+        return micError(forActivation: error as NSError)
+    }
+
+    /// Builds an engine, checks that its input has a format and starts it. Nothing starts on a 0 Hz input.
+    private func startEngine() throws {
+        let engine = makeEngine()
+        let format: AVAudioFormat
+        do { format = try engine.prepareInput(voiceProcessing: voiceProcessing) } catch {
+            MicLog.engineStartFailed(error as NSError)
+            throw error
+        }
+        do { try Self.requireUsable(format) } catch {
+            MicLog.engine.error("engine not started, input format \(format.sampleRate) Hz \(format.channelCount) ch")
+            throw error
+        }
+        let converter = PCMConverter()
+        let continuation = locked { () -> AsyncStream<Data>.Continuation? in
+            lastBuffer = ContinuousClock.now
+            return self.continuation
+        }
+        do {
+            try engine.start { [weak self] buffer in
+                self?.locked { self?.lastBuffer = ContinuousClock.now }
+                if let pcm = converter.convert(buffer) { continuation?.yield(pcm) }
+            }
+        } catch {
+            MicLog.engineStartFailed(error as NSError)
+            throw error
+        }
+        locked { self.engine = engine }
+    }
+
+    /// Checks four times per timeout that a running engine still delivers buffers. An engine that went quiet goes through the same
+    /// rebuild as any other failure, so it counts against `maxRebuilds`.
+    private func startWatchdog() {
+        let interval = silenceTimeout / 4
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard let self, !Task.isCancelled else { return }
+                self.checkSilence()
+            }
+        }
+        locked { watchdog = task }
+    }
+
+    private func checkSilence() {
+        let quiet = locked { () -> Duration? in
+            guard state == .running else { return nil }
+            let silent = ContinuousClock.now - lastBuffer
+            return silent > silenceTimeout ? silent : nil
+        }
+        guard let quiet else { return }
+        MicLog.engine.error("no audio for \(quiet.formatted(), privacy: .public), rebuilding the engine")
+        scheduleRebuild(after: .zero)
+    }
+
+    private func stopEngine() {
+        let engine = locked { () -> MicEngine? in
+            defer { self.engine = nil }
+            return self.engine
+        }
+        engine?.stop()
+    }
+
+    /// The engine stops itself on a route or format change, and the session ends under a call or Siri. Each of these ends in a rebuild,
+    /// or in a notice when the rebuild fails, so the recording never stalls with the button still on Stop.
     private func observeFailures() {
-        let center = NotificationCenter.default
-        observers = [
-            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-                self?.captureDied("The audio route changed, so the microphone stopped.")
+        let observe = { [weak self] (name: Notification.Name, handler: @escaping (EngineMicSource, Notification) -> Void) in
+            self?.center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let self else { return }
+                handler(self, note)
+            }
+        }
+        let added = [
+            observe(.AVAudioEngineConfigurationChange) { source, note in
+                let current = source.locked { source.engine?.configurationChangeSource }
+                // Each engine posts for itself, so a note of an engine that was replaced is stale.
+                if let sender = note.object as AnyObject?, let current, sender !== current { return }
+                MicLog.engine.info("configuration change")
+                source.scheduleRebuild(after: source.rebuildDelay)
             },
-            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            observe(AVAudioSession.interruptionNotification) { source, note in
+                MicLog.interruption(note)
                 let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-                guard raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began else { return }
-                self?.captureInterrupted("Another app or a call took over the microphone.")
+                switch raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) {
+                case .began: source.interruptionBegan()
+                case .ended: source.interruptionEnded()
+                default: break
+                }
             },
-            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.captureDied("The audio system restarted, so the microphone stopped.")
+            observe(AVAudioSession.mediaServicesWereResetNotification) { source, _ in
+                MicLog.session.error("media services were reset")
+                source.scheduleRebuild(after: source.rebuildDelay)
             },
-        ]
+            observe(AVAudioSession.routeChangeNotification) { _, note in MicLog.routeChange(note) },
+        ].compactMap { $0 }
+        locked { observers = added }
     }
 
-    private func captureDied(_ reason: String) {
-        guard running else { return }
-        finish()
+    /// A call or Siri took the session. The engine stops and the stream stays open until the interruption ends.
+    private func interruptionBegan() {
+        let wasActive = locked { () -> Bool in
+            guard state == .running || state == .rebuilding else { return false }
+            state = .interrupted
+            rebuildTask?.cancel()
+            rebuildTask = nil
+            return true
+        }
+        guard wasActive else { return }
+        stopEngine()
+    }
+
+    private func interruptionEnded() {
+        let resume = locked { state == .interrupted }
+        guard resume else { return }
+        scheduleRebuild(after: .zero, resumingInterruption: true)
+    }
+
+    /// Rebuilds the session and the engine once. A rebuild already under way, or an interruption that has not ended, absorbs the call.
+    /// A configuration change or a reset during an interruption is dropped, because the session cannot activate while a call holds it
+    /// and the end of the interruption rebuilds anyway.
+    private func scheduleRebuild(after delay: Duration, resumingInterruption: Bool = false) {
+        let go = locked { () -> Bool in
+            guard state == .running || (resumingInterruption && state == .interrupted) else { return false }
+            state = .rebuilding
+            return true
+        }
+        guard go else { return }
+        stopEngine()
+        let task = Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+            await self?.rebuild()
+        }
+        locked { rebuildTask = task }
+    }
+
+    private func rebuild() async {
+        let allowed = locked { () -> Bool in
+            let now = ContinuousClock.now
+            rebuilds.removeAll { now - $0 > Self.rebuildWindow }
+            rebuilds.append(now)
+            return rebuilds.count <= Self.maxRebuilds
+        }
+        guard allowed else {
+            MicLog.engine.error("too many rebuilds, giving up")
+            return die(MicError.interrupted)
+        }
+        do {
+            try await session.activate(voiceProcessing: voiceProcessing)
+            MicLog.activation(nil, voiceProcessing: voiceProcessing)
+        } catch {
+            MicLog.activation(error as NSError, voiceProcessing: voiceProcessing)
+            return die(Self.micError(forActivation: error as NSError))
+        }
+        // An interruption that began during the activation cancelled this task, and its end may have started a newer rebuild.
+        guard !Task.isCancelled, locked({ state == .rebuilding }) else { return }
+        do {
+            try startEngine()
+        } catch {
+            return die(Self.micError(forStart: error))
+        }
+        let stillWanted = locked { () -> Bool in
+            guard state == .rebuilding else { return false }
+            state = .running
+            return true
+        }
+        if stillWanted {
+            MicLog.engine.info("engine rebuilt")
+        } else {
+            stopEngine()
+        }
+    }
+
+    /// The rebuild failed. The stream ends with what was captured and the user sees why.
+    private func die(_ error: MicError) {
+        let wasLive = locked { state != .idle }
+        guard wasLive else { return }
+        let finish = locked { continuation }
         teardown()
-        onFailure?(reason)
+        finish?.finish()
+        onFailure?(error.errorDescription ?? "The microphone stopped.")
     }
-
-    /// A call or Siri took the microphone. The stream ends with what was captured, and the model sends that.
-    private func captureInterrupted(_ reason: String) {
-        guard running else { return }
-        finish()
-        teardown()
-        (onInterrupted ?? onFailure)?(reason)
-    }
-
-    private var finish: () -> Void = {}
 
     func stop() {
-        finish()
+        let finish = locked { continuation }
         teardown()
+        finish?.finish()
     }
 
     private func teardown() {
-        guard running else { return }
-        running = false
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        let (task, old) = locked { () -> (Task<Void, Never>?, [NSObjectProtocol]) in
+            watchdog?.cancel()
+            defer {
+                state = .idle
+                watchdog = nil
+                rebuildTask = nil
+                observers = []
+                continuation = nil
+            }
+            return (rebuildTask, observers)
+        }
+        task?.cancel()
+        old.forEach(center.removeObserver)
+        stopEngine()
     }
 }
 

@@ -157,17 +157,31 @@ final class StartVoiceModeIntentTests: XCTestCase {
         let failure = await VoiceLaunch.shared.start()
         XCTAssertEqual(failure, .microphoneBusy)
         let text = String(localized: VoiceStartFailure.microphoneBusy.localizedStringResource)
-        XCTAssertTrue(text.contains("phone call"))
+        XCTAssertTrue(text.contains("another app"))
         XCTAssertEqual(text.components(separatedBy: "microphone is busy").count, 2)
     }
 
-    // S3
-    func testAnActivationErrorFromACallMapsToBusy() {
-        let call = NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.insufficientPriority.rawValue)
-        guard case .busy = EngineMicSource.micError(forActivation: call) else { return XCTFail("a call is not reported as busy") }
+    // S4
+    func testAnActivationErrorFromACallOrAnotherAppMapsToBusy() {
+        for code in [AVAudioSession.ErrorCode.insufficientPriority, .cannotInterruptOthers, .isBusy] {
+            let error = NSError(domain: NSOSStatusErrorDomain, code: code.rawValue)
+            guard case .busy = EngineMicSource.micError(forActivation: error) else { return XCTFail("\(code) is not reported as busy") }
+        }
+    }
+
+    // S4
+    func testTheHardwareErrorAfterAResetMapsToInterruptedWithoutTheCode() {
+        let what = NSError(domain: NSOSStatusErrorDomain, code: 2_003_329_396)
+        guard case .interrupted = EngineMicSource.micError(forActivation: what) else { return XCTFail("expected interrupted") }
+        let text = EngineMicSource.micError(forActivation: what).errorDescription ?? ""
+        XCTAssertFalse(text.contains("2003329396"), text)
+    }
+
+    // S4
+    func testAnUnknownActivationErrorKeepsItsCodeOutOfTheNotice() {
         let other = NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.cannotStartRecording.rawValue)
         guard case .unavailable(let reason) = EngineMicSource.micError(forActivation: other) else { return XCTFail("expected unavailable") }
-        XCTAssertTrue(reason.contains("code \(other.code)"))
+        XCTAssertFalse(reason.contains("\(other.code)"), reason)
     }
 
     // S4
@@ -191,18 +205,6 @@ final class StartVoiceModeIntentTests: XCTestCase {
     // S4
     func testTheSessionIsMixableSoABackgroundIntentCanActivateIt() {
         XCTAssertTrue(EngineMicSource.sessionOptions.contains(.mixWithOthers), "without it iOS answers cannotInterruptOthers from the background")
-    }
-
-    // S4
-    func testCannotInterruptOthersKeepsItsCodeInTheNotice() async {
-        let refused = NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue)
-        guard case .unavailable(let reason) = EngineMicSource.micError(forActivation: refused) else { return XCTFail("expected unavailable") }
-        XCTAssertTrue(reason.contains("code \(refused.code)"))
-        useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.unavailable(reason)))
-        let failure = await VoiceLaunch.shared.start()
-        let text = String(localized: (failure ?? .notPaired).localizedStringResource)
-        XCTAssertTrue(text.hasSuffix(reason), text)
-        XCTAssertEqual(text.components(separatedBy: "The microphone is not available:").count, 2, text)
     }
 
     // S2
@@ -249,7 +251,7 @@ final class StartVoiceModeIntentTests: XCTestCase {
 
     // S4
     func testEachReasonHasItsOwnMessage() {
-        let reasons: [VoiceStartFailure] = [.notPaired, .macUnreachable, .microphoneDenied, .microphoneBusy, .microphoneUnavailable("x")]
+        let reasons: [VoiceStartFailure] = [.notPaired, .macUnreachable, .microphoneDenied, .microphoneBusy, .microphoneInterrupted, .microphoneUnavailable("x")]
         let texts = Set(reasons.map { String(localized: $0.localizedStringResource) })
         XCTAssertEqual(texts.count, reasons.count)
     }

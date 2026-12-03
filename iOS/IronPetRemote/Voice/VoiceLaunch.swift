@@ -8,6 +8,7 @@ enum VoiceStartFailure: Error, Equatable, CustomLocalizedStringResourceConvertib
     case macUnreachable
     case microphoneDenied
     case microphoneBusy
+    case microphoneInterrupted
     case microphoneUnavailable(String)
 
     var localizedStringResource: LocalizedStringResource {
@@ -15,7 +16,8 @@ enum VoiceStartFailure: Error, Equatable, CustomLocalizedStringResourceConvertib
         case .notPaired: "IronPet is not paired with a Mac. Open the app and scan the code your Mac shows."
         case .macUnreachable: "IronPet could not reach your Mac. Check that it is awake and on the same network."
         case .microphoneDenied: "IronPet has no access to the microphone. Allow it in Settings > IronPet > Microphone."
-        case .microphoneBusy: "The microphone is busy because of a phone call. Try again when the call ends."
+        case .microphoneBusy: "The microphone is busy because a call or another app is using it. Try again when that ends."
+        case .microphoneInterrupted: "The microphone was interrupted by the system, for example by a call or Siri. Try again."
         case .microphoneUnavailable(let reason): "The microphone is not available: \(reason)"
         }
     }

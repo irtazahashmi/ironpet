@@ -314,6 +314,7 @@ final class VoiceModel {
             switch error {
             case MicError.denied: startFailure = .microphoneDenied
             case MicError.busy: startFailure = .microphoneBusy
+            case MicError.interrupted: startFailure = .microphoneInterrupted
             case MicError.unavailable(let reason): startFailure = .microphoneUnavailable(reason)
             default: startFailure = .microphoneUnavailable(error.localizedDescription)
             }
