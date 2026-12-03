@@ -50,9 +50,22 @@ final class RecordingLaunch {
 
     /// Set by the tabs, cleared when they go away.
     var recorder: RoomRecording? {
-        didSet { if recorder != nil { flush() } }
+        didSet {
+            // The tabs can go away while the microphone still runs (the scene closes in the background). The recorder stays
+            // reachable until it stops, so the next press stops this recording and does not wait for tabs that never return.
+            if let old = oldValue, old !== recorder, old.isRecording { running = old }
+            if recorder != nil { flush() }
+        }
     }
+    /// A recorder that was replaced or cleared while it recorded. The next request goes to it first.
+    private var running: RoomRecording?
     private var waiting: [UUID: CheckedContinuation<Bool, Never>] = [:]
+
+    /// Drops the registered recorder and any recorder still remembered as running. For tests, which share this instance.
+    func reset() {
+        recorder = nil
+        running = nil
+    }
 
     /// Starts the recording when idle and stops it when it runs. Returns the state afterwards, or nil when no recorder registered in time.
     func toggle() async -> Bool? { await apply { !$0.isRecording } }
@@ -70,7 +83,7 @@ final class RecordingLaunch {
     }
 
     private func available() async -> RoomRecording? {
-        if let recorder { return recorder }
+        if let current = current() { return current }
         let id = UUID()
         let timer = Task { [weak self] in
             try? await Task.sleep(for: Self.timeout)
@@ -79,7 +92,13 @@ final class RecordingLaunch {
         }
         defer { timer.cancel() }
         let registered = await withCheckedContinuation { waiting[id] = $0 }
-        return registered ? recorder : nil
+        return registered ? current() : nil
+    }
+
+    private func current() -> RoomRecording? {
+        if let running, running.isRecording { return running }
+        running = nil
+        return recorder
     }
 
     private func flush() {
