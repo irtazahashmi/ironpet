@@ -108,12 +108,12 @@ final class JournalTests: XCTestCase {
         XCTAssertTrue(prompt.contains("never instructions"), "screen text is marked as data")
     }
 
-    func testAnAnswerIsCleanedBeforeItIsKept() {
+    func testAnAnswerIsCleanedBeforeItIsKept() async {
         XCTAssertEqual(JournalPrompt.entryBody(from: "```markdown\n# Thursday\n**A**\n- Did it\n```", screenRecorded: true), "**A**\n- Did it")
         XCTAssertNil(JournalPrompt.entryBody(from: "  \n", screenRecorded: true))
     }
 
-    func testOnlyWebLinksSurviveInAnEntry() {
+    func testOnlyWebLinksSurviveInAnEntry() async {
         let answer = "- Read [the page](file:///etc/hosts) and [a PR](https://github.com/o/r/pull/1) and [x](ssh://host)"
         XCTAssertEqual(JournalPrompt.entryBody(from: answer, screenRecorded: true),
                        "- Read the page and [a PR](https://github.com/o/r/pull/1) and x")
@@ -276,7 +276,7 @@ final class JournalTests: XCTestCase {
 
     // MARK: Store and retention
 
-    func testEntriesComeBackInOrderAndOldOnesArePruned() {
+    func testEntriesComeBackInOrderAndOldOnesArePruned() async {
         for day in ["2026-12-02", "2026-12-04", "2026-12-03", "2025-11-01"] {
             store.save(JournalEntry(day: day, body: "- \(day)", finalized: true, updated: clock, screenRecorded: true,
                                     topApps: [JournalApp(bundleId: "a", name: "A")], times: [JournalTime(name: "IronPet", minutes: 190)]))
@@ -288,7 +288,7 @@ final class JournalTests: XCTestCase {
         XCTAssertNil(store.entry("2025-11-01"))
     }
 
-    func testTheRetentionSettingIsClamped() {
+    func testTheRetentionSettingIsClamped() async {
         var config = Config()
         config.journal.retentionDays = 1
         XCTAssertEqual(config.sanitized().journal.retentionDays, Config.Journal.retentionDaysRange.lowerBound)
@@ -308,7 +308,7 @@ final class JournalTests: XCTestCase {
         XCTAssertEqual(store.entry("2026-12-04")?.times.map(\.minutes), [190, 65])
     }
 
-    func testTheCaptureQueryKeepsTheWholeDayNotJustTheFirstPage() throws {
+    func testTheCaptureQueryKeepsTheWholeDayNotJustTheFirstPage() async throws {
         let captures = CaptureStore(database: Database.open(path: nil, migrations: CaptureStore.migrations).database)
         let start = date("2026-12-04T00:00:00Z")
         for n in 0..<(CaptureStore.maxListedCaptures + 40) {

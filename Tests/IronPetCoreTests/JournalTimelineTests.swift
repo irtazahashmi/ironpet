@@ -39,7 +39,7 @@ final class JournalTimelineTests: XCTestCase {
 
     // The view model needs Combine, which Linux does not have.
     #if canImport(Combine)
-    func testTheTimelineListsDaysNewestFirstWithThreeRenderedBullets() {
+    func testTheTimelineListsDaysNewestFirstWithThreeRenderedBullets() async {
         let safari = JournalApp(bundleId: "com.apple.Safari", name: "Safari")
         let model = JournalTimelineModel(entries: [entry("2026-12-02", "- Read mail."), entry("2026-12-04", long, apps: [safari], finalized: false),
                                                    entry("2026-12-03", "- Wrote docs.")], now: now, calendar: calendar)
@@ -58,13 +58,13 @@ final class JournalTimelineTests: XCTestCase {
     }
 
     #if canImport(Darwin)
-    func testARenderedBulletKeepsItsLinkClickable() {
+    func testARenderedBulletKeepsItsLinkClickable() async {
         let attributed = JournalMarkdown.rendered("Filed [#629](https://github.com/acme/ironpet/issues/629)")
         XCTAssertEqual(attributed.runs.compactMap(\.link).map(\.absoluteString), ["https://github.com/acme/ironpet/issues/629"])
     }
     #endif
 
-    func testJumpToADayOpensItAndSaysWhenThereIsNoEntry() {
+    func testJumpToADayOpensItAndSaysWhenThereIsNoEntry() async {
         let model = JournalTimelineModel(entries: [entry("2026-12-02", long), entry("2026-12-04", "- Now.")], now: now, calendar: calendar)
         model.jump(to: ISO8601DateFormatter().date(from: "2026-12-02T08:00:00Z")!)
         XCTAssertEqual(model.open?.day, "2026-12-02")
@@ -77,7 +77,7 @@ final class JournalTimelineTests: XCTestCase {
         XCTAssertNil(model.open)
     }
 
-    func testTheOpenDayHoldsTheWholeEntryWithItsLinksAndTime() {
+    func testTheOpenDayHoldsTheWholeEntryWithItsLinksAndTime() async {
         var full = entry("2026-12-04", long)
         full.times = [JournalTime(name: "IronPet", minutes: 190)]
         let model = JournalTimelineModel(entries: [full], now: now, calendar: calendar)
@@ -90,7 +90,7 @@ final class JournalTimelineTests: XCTestCase {
         XCTAssertEqual(detail.times.first?.label, "3 h 10 m")
     }
 
-    func testTheModelFollowsTheAPI() {
+    func testTheModelFollowsTheAPI() async {
         store.save(entry("2026-12-03", "- Wrote docs."))
         store.save(entry("2026-12-04", "- Now."))
         let model = JournalTimelineModel(api: api)
@@ -106,7 +106,7 @@ final class JournalTimelineTests: XCTestCase {
 
     #endif
 
-    func testSummariseThisWeekIsBuiltFromThatWeeksEntries() throws {
+    func testSummariseThisWeekIsBuiltFromThatWeeksEntries() async throws {
         store.save(entry("2026-11-27", "- Last week's work."))
         store.save(entry("2026-11-30", "- Monday work."))
         store.save(entry("2026-12-04", "- Friday work."))
@@ -119,7 +119,7 @@ final class JournalTimelineTests: XCTestCase {
         XCTAssertNil(api.summaryRequest(.day("2026-01-01")))
     }
 
-    func testSummariseLastMonthCoversThePreviousCalendarMonth() throws {
+    func testSummariseLastMonthCoversThePreviousCalendarMonth() async throws {
         store.save(entry("2026-10-31", "- Halloween."))
         store.save(entry("2026-11-02", "- Early November."))
         store.save(entry("2026-12-01", "- This month."))
@@ -137,7 +137,7 @@ final class JournalTimelineTests: XCTestCase {
         }
     }
 
-    func testJournalGetReturnsThatDaysEntry() throws {
+    func testJournalGetReturnsThatDaysEntry() async throws {
         store.save(entry("2026-12-02", "**Mail**\n- Replied to Ana."))
         store.save(entry("2026-12-03", "- Other day."))
         let result = try tool(["date": "2026-12-02"])
@@ -149,7 +149,7 @@ final class JournalTimelineTests: XCTestCase {
         XCTAssertEqual(entries[0]["title"] as? String, "Wednesday, December 2")
     }
 
-    func testJournalGetReturnsARangeInOrder() throws {
+    func testJournalGetReturnsARangeInOrder() async throws {
         for day in ["2026-12-04", "2026-12-02", "2026-12-03", "2026-11-20"] { store.save(entry(day, "- \(day)")) }
         let result = try tool(["since": "2026-12-02", "until": "today"])
         XCTAssertEqual((result["entries"] as? [[String: Any]])?.compactMap { $0["date"] as? String }, ["2026-12-02", "2026-12-03", "2026-12-04"])
@@ -158,7 +158,7 @@ final class JournalTimelineTests: XCTestCase {
         XCTAssertEqual((yesterday["entries"] as? [[String: Any]])?.first?["date"] as? String, "2026-12-03")
     }
 
-    func testJournalGetSaysWhenThereIsNothingAndRefusesBadInput() throws {
+    func testJournalGetSaysWhenThereIsNothingAndRefusesBadInput() async throws {
         let none = try tool(["date": "2026-12-01"])
         XCTAssertEqual(none["count"] as? Int, 0)
         XCTAssertTrue((none["note"] as? String ?? "").contains("screen_search"))
@@ -178,7 +178,7 @@ final class JournalTimelineTests: XCTestCase {
         XCTAssertTrue(String(decoding: off.body, as: UTF8.self).contains("not available"))
     }
 
-    func testDayKeysHandleTheTimezone() {
+    func testDayKeysHandleTheTimezone() async {
         var berlin = Calendar(identifier: .gregorian)
         berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!
         let lateEvening = ISO8601DateFormatter().date(from: "2026-12-04T23:30:00Z")!
