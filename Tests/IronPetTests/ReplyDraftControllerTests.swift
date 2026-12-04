@@ -1,11 +1,46 @@
 import AppKit
-import SwiftUI
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
 
 @MainActor
 final class ReplyDraftControllerTests: XCTestCase {
+    /// A field with text and a selection. `accepts` says whether Accessibility takes a write.
+    private final class Field: DictationField {
+        var text: String?
+        var selectedText: String?
+        var accepts = true
+        var canSelectAll = true
+        private(set) var inserted: [String] = []
+        private(set) var replaced: [String] = []
+        private(set) var selectedAll = 0
+        var frame: CGRect? { CGRect(x: 100, y: 100, width: 300, height: 40) }
+
+        init(text: String? = "", selection: String? = "") {
+            self.text = text
+            selectedText = selection
+        }
+
+        func insert(_ text: String) -> Bool {
+            guard accepts else { return false }
+            inserted.append(text)
+            if let selected = selectedText, !selected.isEmpty, let range = self.text?.range(of: selected) { self.text?.replaceSubrange(range, with: text) }
+            return true
+        }
+
+        func replaceAll(_ text: String) -> Bool {
+            guard accepts else { return false }
+            replaced.append(text)
+            self.text = text
+            return true
+        }
+
+        func selectAll() -> Bool {
+            selectedAll += 1
+            return canSelectAll
+        }
+    }
+
     private struct FakeFocus: DictationFocusReader {
         var focus: DictationFocus
         func current() -> DictationFocus { focus }
@@ -14,8 +49,7 @@ final class ReplyDraftControllerTests: XCTestCase {
     private final class Spy: @unchecked Sendable {
         var reads = 0
         var prompts: [String] = []
-        var delivered: [String] = []
-        var chats: [FrontSelection] = []
+        var delivered: [(text: String, target: DictationDelivery.Target)] = []
     }
 
     private let slack = CaptureApp(bundleId: "com.tinyspeck.slackmacgap", name: "Slack", pid: 10)
@@ -28,14 +62,14 @@ final class ReplyDraftControllerTests: XCTestCase {
         ]))
     }
 
-    private func controller(app: CaptureApp? = nil, focus: DictationFocus = .none, privacy: CapturePrivacy = CapturePrivacy(), spy: Spy,
-                            lines: [String] = ["Ana", "Kannst du morgen die Folien schicken?"], answer: String = "Ja, mache ich.",
+    private func controller(app: CaptureApp? = nil, focus: DictationFocus? = nil, field: Field = Field(), privacy: CapturePrivacy = CapturePrivacy(),
+                            spy: Spy, lines: [String] = ["Ana", "Kannst du morgen die Folien schicken?"], answer: String = "Ja, mache ich.",
                             outcome: DictationOutcome = .inserted, trusted: Bool = true) -> ReplyDraftController {
         let app = app ?? slack
         var dependencies = ReplyDraftController.Dependencies()
         dependencies.isTrusted = { trusted }
         dependencies.frontmost = { app }
-        dependencies.focus = FakeFocus(focus: focus)
+        dependencies.focus = FakeFocus(focus: focus ?? .field(field))
         dependencies.read = { _ in
             spy.reads += 1
             return Self.window(app, lines)
@@ -47,39 +81,256 @@ final class ReplyDraftControllerTests: XCTestCase {
             spy.prompts.append(prompt)
             return .success(answer)
         }
-        dependencies.deliver = { text in
-            spy.delivered.append(text)
+        dependencies.deliver = { text, target in
+            spy.delivered.append((text, target))
             return outcome
         }
-        dependencies.openChat = { spy.chats.append($0) }
-        dependencies.anchor = { _ in nil }
         return ReplyDraftController(privacy: { privacy }, dependencies: dependencies)
     }
 
-    // MARK: S1, S5, S6
+    // MARK: S1
 
-    func testThePressReadsTheWindowAndShowsADraftThatAnswersTheLastMessage() async {
+    func testAnEmptyFieldGetsAReplyToTheLastMessageWithNoPanel() async {
         let spy = Spy()
         let drafts = controller(spy: spy)
         await drafts.run()
-        XCTAssertEqual(drafts.state, .ready("Ja, mache ich."))
+        XCTAssertEqual(spy.delivered.map(\.text), ["Ja, mache ich."])
+        XCTAssertEqual(spy.delivered.first?.target, .wholeField)
+        XCTAssertEqual(drafts.state, .idle, "nothing stays on screen after the write")
         XCTAssertEqual(spy.reads, 1)
         let prompt = spy.prompts.first ?? ""
-        XCTAssertTrue(prompt.contains("Kannst du morgen die Folien schicken?"), "the conversation is in the prompt")
-        XCTAssertTrue(prompt.contains("Writes short messages."), "the user's context is in the prompt")
-        XCTAssertTrue(prompt.contains("same language as the conversation"), "the draft follows the conversation's language")
+        XCTAssertTrue(prompt.contains("Kannst du morgen die Folien schicken?"))
+        XCTAssertTrue(prompt.contains("Writes short messages."))
+        XCTAssertTrue(prompt.contains("same language as the conversation"))
+        XCTAssertFalse(prompt.contains("<instruction>"), "an empty field has no instruction")
+    }
+
+    func testTheAnimationShowsWhileTheAgentWorksAndTheFieldIsUntouchedUntilTheResultIsReady() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        var states: [ReplyDraftController.State] = []
+        let watch = drafts.$state.sink { states.append($0) }
+        defer { watch.cancel() }
+        var duringWork: ReplyDraftController.State?
+        var deliveredBeforeResult = -1
+        drafts.setDependencies {
+            $0.draft = { _ in
+                duringWork = drafts.state
+                deliveredBeforeResult = spy.delivered.count
+                return .success("Done.")
+            }
+        }
+        await drafts.run()
+        XCTAssertEqual(duringWork, .working)
+        XCTAssertEqual(deliveredBeforeResult, 0, "nothing is written before the agent answers")
+        XCTAssertTrue(states.contains(.working))
+        XCTAssertEqual(drafts.anchorFrame, nil, "the anchor is dropped when the work ends")
+    }
+
+    func testTheOverlaySitsOnTheFieldFrame() async {
+        let spy = Spy()
+        let field = Field()
+        let drafts = controller(field: field, spy: spy)
+        var anchor: CGRect?
+        drafts.setDependencies { $0.draft = { _ in anchor = drafts.anchorFrame; return .success("x") } }
+        await drafts.run()
+        XCTAssertEqual(anchor, field.frame)
+        let frame = ReplyDraftOverlay.progressFrame(for: field.frame)
+        XCTAssertEqual(frame, field.frame?.insetBy(dx: -ReplyDraftOverlay.outset, dy: -ReplyDraftOverlay.outset))
+        let mark = ReplyDraftOverlay.progressFrame(for: nil, pointer: CGPoint(x: 50, y: 500))
+        XCTAssertEqual(mark.size, CGSize(width: ReplyDraftOverlay.markSize, height: ReplyDraftOverlay.markSize), "no frame means a small mark")
     }
 
     func testAnyAppWorksWithoutSetup() async {
         let spy = Spy()
         let drafts = controller(app: mail, spy: spy, lines: ["Subject: Invoice 42", "Please confirm the amount."])
         await drafts.run()
-        XCTAssertEqual(drafts.state, .ready("Ja, mache ich."))
+        XCTAssertEqual(spy.delivered.map(\.text), ["Ja, mache ich."])
         XCTAssertTrue(spy.prompts.first?.contains("Please confirm the amount.") == true)
         XCTAssertTrue(spy.prompts.first?.contains("Mail") == true)
     }
 
-    func testAFailedAgentShowsTheReasonAndNothingIsInserted() async {
+    // MARK: S2
+
+    func testTypedTextWithoutASelectionIsAnInstructionAndTheWholeFieldIsReplaced() async {
+        let spy = Spy()
+        let field = Field(text: "tell him yes but Friday is better", selection: "")
+        let drafts = controller(field: field, spy: spy, answer: "Yes, but Friday works better for me.")
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.first?.contains("<instruction>\ntell him yes but Friday is better\n</instruction>") == true)
+        XCTAssertEqual(spy.delivered.first?.text, "Yes, but Friday works better for me.")
+        XCTAssertEqual(spy.delivered.first?.target, .wholeField)
+    }
+
+    func testWholeFieldDeliveryReplacesTheTextAndLeavesTheClipboardAlone() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let field = Field(text: "tell him yes", selection: "")
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: { true }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.", replacing: .wholeField)
+        XCTAssertEqual(outcome, .inserted)
+        XCTAssertEqual(field.text, "Yes, Friday.", "the instruction text is gone")
+        XCTAssertEqual(board.string(forType: .string), "before")
+    }
+
+    func testWholeFieldDeliveryFallsBackToSelectAllAndPaste() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let field = Field(text: "tell him yes", selection: "")
+        field.accepts = false
+        var pasted = 0
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: {
+            pasted += 1
+            _ = board.string(forType: .string) // the app reads the clipboard
+            return true
+        }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.", replacing: .wholeField)
+        XCTAssertEqual(outcome, .pasted)
+        XCTAssertEqual(field.selectedAll, 1, "everything is selected first so the paste replaces all of it")
+        XCTAssertEqual(pasted, 1)
+        XCTAssertEqual(board.string(forType: .string), "before", "the clipboard comes back")
+    }
+
+    func testWholeFieldDeliveryThatCannotSelectPastesNothing() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let field = Field(text: "tell him yes", selection: "")
+        field.accepts = false
+        field.canSelectAll = false
+        var pasted = 0
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: { pasted += 1; return true }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.", replacing: .wholeField)
+        XCTAssertEqual(outcome, .copied(.pasteBlocked))
+        XCTAssertEqual(pasted, 0, "a paste without a selection would add to the text, so none is sent")
+        XCTAssertEqual(field.text, "tell him yes")
+    }
+
+    // MARK: S3
+
+    func testASelectionIsRewrittenInPlaceWithTheRestOfTheFieldAsContext() async {
+        let spy = Spy()
+        let field = Field(text: "Hi Ana. Send me the deck. Thanks.", selection: "Send me the deck.")
+        let drafts = controller(field: field, spy: spy, answer: "Could you send me the deck?")
+        await drafts.run()
+        XCTAssertEqual(spy.delivered.first?.text, "Could you send me the deck?")
+        XCTAssertEqual(spy.delivered.first?.target, .selection)
+        let prompt = spy.prompts.first ?? ""
+        XCTAssertTrue(prompt.contains("<selection>\nSend me the deck.\n</selection>"))
+        XCTAssertTrue(prompt.contains("<field>\nHi Ana. Send me the deck. Thanks.\n</field>"))
+    }
+
+    func testSelectionDeliveryChangesOnlyTheSelectedSentence() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let field = Field(text: "Hi Ana. Send me the deck. Thanks.", selection: "Send me the deck.")
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: { true }, settle: {})
+        let outcome = await delivery.deliver("Could you send me the deck?", replacing: .selection)
+        XCTAssertEqual(outcome, .inserted)
+        XCTAssertEqual(field.text, "Hi Ana. Could you send me the deck? Thanks.")
+        XCTAssertTrue(field.replaced.isEmpty, "the rest of the field is not rewritten")
+    }
+
+    func testSelectionDeliveryPastesOverTheSelectionAndRestoresTheClipboard() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let field = Field(text: "Hi Ana. Send me the deck.", selection: "Send me the deck.")
+        field.accepts = false
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: {
+            _ = board.string(forType: .string)
+            return true
+        }, settle: {})
+        let outcome = await delivery.deliver("Could you send it?", replacing: .selection)
+        XCTAssertEqual(outcome, .pasted)
+        XCTAssertEqual(field.selectedAll, 0, "the selection is kept, not widened")
+        XCTAssertEqual(board.string(forType: .string), "before")
+    }
+
+    // MARK: S6
+
+    func testTheHotkeyAgainCancelsAndWritesNothing() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        var release: CheckedContinuation<Void, Never>?
+        drafts.setDependencies {
+            $0.draft = { _ in
+                await withCheckedContinuation { release = $0 }
+                return .success("Too late.")
+            }
+        }
+        drafts.press()
+        await Self.waitUntil { release != nil }
+        XCTAssertEqual(drafts.state, .working)
+        drafts.press()
+        XCTAssertEqual(drafts.state, .idle, "the second press stops the work and the animation")
+        release?.resume()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(spy.delivered.isEmpty, "the field is exactly as before")
+        XCTAssertEqual(drafts.state, .idle)
+    }
+
+    func testEscapeCancelsWhileWorkingAndDoesNothingOtherwise() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        drafts.cancel()
+        XCTAssertEqual(drafts.state, .idle)
+        var release: CheckedContinuation<Void, Never>?
+        drafts.setDependencies {
+            $0.draft = { _ in
+                await withCheckedContinuation { release = $0 }
+                return .success("Too late.")
+            }
+        }
+        drafts.press()
+        await Self.waitUntil { release != nil }
+        drafts.cancel()
+        XCTAssertEqual(drafts.state, .idle)
+        release?.resume()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(spy.delivered.isEmpty)
+        XCTAssertEqual(drafts.state, .idle)
+    }
+
+    func testAFieldThatChangedWhileWorkingIsNotOverwritten() async {
+        let spy = Spy()
+        let field = Field(text: "tell him yes", selection: "")
+        let drafts = controller(field: field, spy: spy)
+        drafts.setDependencies {
+            $0.draft = { _ in
+                field.text = "tell him yes, and more"
+                return .success("Yes.")
+            }
+        }
+        await drafts.run()
+        XCTAssertTrue(spy.delivered.isEmpty)
+        guard case .message(let text) = drafts.state else { return XCTFail("expected a message") }
+        XCTAssertTrue(text.contains("nothing was written"))
+    }
+
+    func testAnotherAppInFrontWhenTheResultIsReadyIsNotWrittenTo() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        var front = slack
+        drafts.setDependencies {
+            $0.frontmost = { front }
+            $0.draft = { _ in
+                front = self.mail
+                return .success("Yes.")
+            }
+        }
+        await drafts.run()
+        XCTAssertTrue(spy.delivered.isEmpty)
+        guard case .message = drafts.state else { return XCTFail("expected a message") }
+    }
+
+    // MARK: Errors
+
+    func testAFailedAgentShowsTheReasonAndNothingIsWritten() async {
         let spy = Spy()
         let drafts = controller(spy: spy)
         drafts.setDependencies { $0.draft = { _ in .failure(ReflectionError("the agent did not answer within 60 seconds")) } }
@@ -88,88 +339,60 @@ final class ReplyDraftControllerTests: XCTestCase {
         XCTAssertTrue(spy.delivered.isEmpty)
     }
 
-    // MARK: S2
-
-    func testInsertPutsTheDraftInTheFieldAndClosesThePanel() async {
+    func testAnEmptyAnswerWritesNothing() async {
         let spy = Spy()
-        let drafts = controller(spy: spy)
+        let drafts = controller(spy: spy, answer: "  \n ")
         await drafts.run()
-        drafts.insert()
-        await Task.yield()
-        for _ in 0..<20 where drafts.state != .idle { await Task.yield() }
-        XCTAssertEqual(spy.delivered, ["Ja, mache ich."])
-        XCTAssertEqual(drafts.state, .idle)
+        XCTAssertEqual(drafts.state, .message("The agent returned an empty draft."))
+        XCTAssertTrue(spy.delivered.isEmpty)
     }
 
-    func testInsertThatOnlyReachedTheClipboardSaysSo() async {
+    func testAResultThatOnlyReachedTheClipboardSaysSo() async {
         let spy = Spy()
-        let drafts = controller(spy: spy, outcome: .copied(.noField))
+        let drafts = controller(spy: spy, outcome: .copied(.pasteBlocked))
         await drafts.run()
-        drafts.insert()
-        for _ in 0..<20 where drafts.state == .ready("Ja, mache ich.") { await Task.yield() }
         guard case .message(let text) = drafts.state else { return XCTFail("expected a message, got \(drafts.state)") }
         XCTAssertTrue(text.contains("Cmd+V"))
     }
 
-    // MARK: S3
-
-    func testEditOpensTheChatWithTheDraftAndTheConversation() async {
+    func testNoFieldInFocusShowsAMessageAndReadsNothing() async {
         let spy = Spy()
-        let drafts = controller(spy: spy)
+        let drafts = controller(focus: DictationFocus.none, spy: spy)
         await drafts.run()
-        drafts.edit()
-        let selection = spy.chats.first
-        XCTAssertEqual(spy.chats.count, 1)
-        XCTAssertTrue(selection?.text.contains("Ja, mache ich.") == true)
-        XCTAssertTrue(selection?.text.contains("Kannst du morgen die Folien schicken?") == true)
-        XCTAssertEqual(selection?.appName, "Slack")
-        XCTAssertEqual(drafts.state, .idle)
-        XCTAssertTrue(spy.delivered.isEmpty, "Edit inserts nothing")
+        XCTAssertEqual(spy.reads, 0)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noField.message))
     }
 
-    func testTheChatKeepsTheContextForTheNextMessage() {
-        let model = ChatHarness().model
-        let context = FrontSelection(text: "Your draft reply:\nJa.", appName: "Slack")
-        model.beginReplyEdit(context)
-        XCTAssertEqual(model.attachedSelection, context)
-        XCTAssertEqual(model.input, "", "the user says what to change")
-    }
-
-    // MARK: S4
-
-    func testDiscardClosesThePanelAndTouchesNoField() async {
+    func testWithoutAccessibilityThePressExplainsWhy() async {
         let spy = Spy()
-        let drafts = controller(spy: spy)
+        let drafts = controller(spy: spy, trusted: false)
         await drafts.run()
-        drafts.discard()
-        XCTAssertEqual(drafts.state, .idle)
-        XCTAssertTrue(spy.delivered.isEmpty)
-        XCTAssertTrue(spy.chats.isEmpty)
+        XCTAssertEqual(spy.reads, 0)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noAccess.message))
     }
 
-    func testThePanelReportsWhenItShouldShowAndHide() async {
-        let spy = Spy()
-        let drafts = controller(spy: spy)
-        var shown: [Bool] = []
-        drafts.onVisibility = { shown.append($0) }
-        await drafts.run()
-        drafts.discard()
-        XCTAssertEqual(shown.first, true)
-        XCTAssertEqual(shown.last, false)
+    func testTheMessageSitsBelowTheFieldAndAboveItWhenThereIsNoRoom() {
+        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = CGSize(width: 200, height: 30)
+        let high = CGRect(x: screen.minX + 100, y: screen.midY, width: 300, height: 40)
+        XCTAssertLessThan(ReplyDraftOverlay.messageOrigin(for: size, anchor: high).y, high.minY, "below the field")
+        let low = CGRect(x: screen.minX + 100, y: screen.minY, width: 300, height: 40)
+        XCTAssertGreaterThan(ReplyDraftOverlay.messageOrigin(for: size, anchor: low).y, low.maxY - 1, "above the field")
     }
 
-    // MARK: S7
+    // MARK: S9
 
-    func testASecureFieldMeansNothingIsRead() async {
+    func testASecureFieldMeansNothingIsReadOrWritten() async {
         let spy = Spy()
         let drafts = controller(focus: .secure, spy: spy)
         await drafts.run()
         XCTAssertEqual(spy.reads, 0)
         XCTAssertTrue(spy.prompts.isEmpty)
+        XCTAssertTrue(spy.delivered.isEmpty)
         XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.secureField.message))
     }
 
-    func testADeniedAppMeansNothingIsRead() async {
+    func testADeniedAppMeansNothingIsReadOrWritten() async {
         let spy = Spy()
         let vault = CaptureApp(bundleId: "com.1password.1password", name: "1Password", pid: 12)
         let floor = controller(app: vault, spy: spy)
@@ -184,9 +407,10 @@ final class ReplyDraftControllerTests: XCTestCase {
         await user.run()
         XCTAssertEqual(spy.reads, 0, "the user's deny list holds")
         XCTAssertTrue(spy.prompts.isEmpty)
+        XCTAssertTrue(spy.delivered.isEmpty)
     }
 
-    func testAPrivateBrowserWindowIsReadForNothing() async {
+    func testAPrivateBrowserWindowIsReadForNothingAndWrittenNothing() async {
         let spy = Spy()
         let safari = CaptureApp(bundleId: "com.apple.Safari", name: "Safari", pid: 13)
         let drafts = controller(app: safari, spy: spy)
@@ -195,7 +419,25 @@ final class ReplyDraftControllerTests: XCTestCase {
         }
         await drafts.run()
         XCTAssertTrue(spy.prompts.isEmpty, "a private window never reaches the agent")
+        XCTAssertTrue(spy.delivered.isEmpty)
         XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.privateWindow).message))
+    }
+
+    func testADeniedHostIsNotWrittenTo() async {
+        let spy = Spy()
+        let chrome = CaptureApp(bundleId: "com.google.Chrome", name: "Google Chrome", pid: 14)
+        let drafts = controller(app: chrome, spy: spy)
+        drafts.setDependencies {
+            $0.read = { app in
+                WindowRead(app: app, title: "Bank", url: nil, root: AXNode(role: "Window", children: [
+                    AXNode(role: "WebArea", url: "https://login.microsoftonline.com/x", children: [AXNode(role: "StaticText", value: "hi")]),
+                ]))
+            }
+        }
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.isEmpty)
+        XCTAssertTrue(spy.delivered.isEmpty)
+        guard case .message = drafts.state else { return XCTFail("expected a message") }
     }
 
     func testABrowserPageWhoseAddressIsInItsWebAreaIsDrafted() async {
@@ -213,7 +455,7 @@ final class ReplyDraftControllerTests: XCTestCase {
             }
         }
         await drafts.run()
-        XCTAssertEqual(drafts.state, .ready("Ja, mache ich."))
+        XCTAssertEqual(spy.delivered.map(\.text), ["Ja, mache ich."])
         XCTAssertTrue(spy.prompts.first?.contains("Kannst du morgen die Folien schicken?") == true)
     }
 
@@ -229,122 +471,31 @@ final class ReplyDraftControllerTests: XCTestCase {
         XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.unsafeURL).message))
     }
 
-    func testChoosingATonewritesTheDraftAgainFromTheSameReadInThatTone() async {
+    // MARK: Tone seam
+
+    func testTheKindDependencyPicksTheTonePrompt() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        drafts.setDependencies {
+            $0.tone = { "TONE-\($0.rawValue)" }
+            $0.kind = { _, _ in .email }
+        }
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.first?.contains("TONE-email") == true)
+    }
+
+    func testTheDefaultKindIsStandard() async {
         let spy = Spy()
         let drafts = controller(spy: spy)
         drafts.setDependencies { $0.tone = { "TONE-\($0.rawValue)" } }
         await drafts.run()
-        XCTAssertTrue(spy.prompts.first?.contains("TONE-standard") == true, "a press starts at the default tone")
-        drafts.choose(.email)
-        await Self.waitUntil { spy.prompts.count == 2 && drafts.state == .ready("Ja, mache ich.") }
-        XCTAssertEqual(drafts.kind, .email)
-        XCTAssertTrue(spy.prompts.last?.contains("TONE-email") == true)
-        XCTAssertTrue(spy.prompts.last?.contains("Kannst du morgen die Folien schicken?") == true, "the same conversation is used")
-        XCTAssertEqual(spy.reads, 1, "the window is not read again")
-    }
-
-    func testChoosingTheSameToneOrNothingToDraftDoesNotAskTheAgain() async {
-        let spy = Spy()
-        let drafts = controller(spy: spy)
-        drafts.choose(.slack)
-        XCTAssertEqual(drafts.kind, .slack, "the tone is kept for the next draft")
-        XCTAssertTrue(spy.prompts.isEmpty, "with no conversation read there is nothing to draft")
-        await drafts.run()
-        XCTAssertEqual(spy.prompts.count, 1, "a new press reads and drafts once")
-        XCTAssertEqual(drafts.kind, .standard, "a new press starts at the default tone")
-        drafts.choose(.standard)
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(spy.prompts.count, 1, "the tone already in use is not drafted again")
+        XCTAssertTrue(spy.prompts.first?.contains("TONE-standard") == true)
     }
 
     private static func waitUntil(_ condition: () -> Bool) async {
         for _ in 0..<200 where !condition() {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-    }
-
-    func testWithoutAccessibilityThePressExplainsWhy() async {
-        let spy = Spy()
-        let drafts = controller(spy: spy, trusted: false)
-        await drafts.run()
-        XCTAssertEqual(spy.reads, 0)
-        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noAccess.message))
-    }
-
-    func testTheReadIsNotStored() async {
-        // The controller has no store: the only places a read goes are the prompt and the Edit context, both in memory.
-        let spy = Spy()
-        let drafts = controller(spy: spy)
-        await drafts.run()
-        drafts.discard()
-        XCTAssertEqual(drafts.state, .idle)
-        XCTAssertNil(drafts.anchorFrame)
-    }
-
-    // MARK: S8
-
-    func testInlineEditDeliversTheEditedTextWithoutRelayoutAndRefocusesFirst() async {
-        let spy = Spy()
-        let drafts = controller(spy: spy)
-        var order: [String] = []
-        drafts.setDependencies {
-            $0.refocus = { app in order.append("refocus:\(app.bundleId)") }
-            $0.deliver = { text in
-                order.append("deliver:\(text)")
-                spy.delivered.append(text)
-                return .inserted
-            }
-        }
-        await drafts.run()
-        let tickBefore = drafts.layoutTick
-        drafts.updateDraft("Ja, schicke ich um 10 Uhr.")
-        XCTAssertEqual(drafts.state, .ready("Ja, schicke ich um 10 Uhr."))
-        XCTAssertEqual(drafts.layoutTick, tickBefore, "typing inside the draft box does not trigger a panel resize")
-        drafts.insert()
-        await Self.waitUntil { drafts.state == .idle }
-        XCTAssertEqual(order, ["refocus:com.tinyspeck.slackmacgap", "deliver:Ja, schicke ich um 10 Uhr."])
-    }
-
-    func testTypingInMiddleOfDraftKeepsCursorInPlace() throws {
-        let drafts = controller(spy: Spy())
-        drafts.loadPreview(.ready("Awesome, thanks for cleaning that up!"))
-        let host = NSHostingView(rootView: ReplyDraftView(controller: drafts))
-        host.frame = CGRect(x: 0, y: 0, width: ReplyDraftView.defaultWidth, height: 180)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        let textView = try XCTUnwrap(Self.findTextView(in: host), "ReplyDraftView should host an NSTextView")
-        window.makeFirstResponder(textView)
-        textView.setSelectedRange(NSRange(location: 8, length: 0))
-        for (offset, char) in " really".enumerated() {
-            textView.insertText(String(char), replacementRange: textView.selectedRange())
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-            XCTAssertEqual(textView.selectedRange(), NSRange(location: 8 + offset + 1, length: 0),
-                           "caret must advance one character at a time instead of jumping to the end")
-        }
-        XCTAssertEqual(drafts.draftText, "Awesome, really thanks for cleaning that up!")
-        XCTAssertEqual(drafts.state, .ready("Awesome, really thanks for cleaning that up!"))
-    }
-
-    private static func findTextView(in view: NSView) -> NSTextView? {
-        if let tv = view as? NSTextView { return tv }
-        for sub in view.subviews {
-            if let tv = findTextView(in: sub) { return tv }
-        }
-        return nil
-    }
-
-    func testIdealHeightGrowsWithDraftLengthAndCapsForScrolling() {
-        let reading = ReplyDraftPanel.idealHeight(for: .reading, width: ReplyDraftView.defaultWidth)
-        let drafting = ReplyDraftPanel.idealHeight(for: .drafting, width: ReplyDraftView.defaultWidth)
-        let short = ReplyDraftPanel.idealHeight(for: .ready("Sounds good!"), width: ReplyDraftView.defaultWidth)
-        let long = ReplyDraftPanel.idealHeight(for: .ready(Array(repeating: "A paragraph of a detailed reply to review.", count: 25).joined(separator: "\n\n")),
-                                               width: ReplyDraftView.defaultWidth)
-        XCTAssertLessThan(reading, drafting)
-        XCTAssertLessThan(drafting, short)
-        XCTAssertLessThan(short, long)
-        XCTAssertEqual(long, ReplyDraftPanel.maxAutoHeight, "very long drafts cap and scroll instead of overflowing the screen")
     }
 
     func testTheShortcutRegistersOnlyWhenSet() {

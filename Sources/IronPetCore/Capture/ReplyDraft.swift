@@ -1,9 +1,10 @@
 import Foundation
 
-/// Why the reply hotkey read nothing. `message` is what the panel shows.
+/// Why the reply hotkey read nothing. `message` is what shows near the field.
 package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
     case noAccess
     case secureField
+    case noField
     case denied(CaptureSkip)
     case noWindow
     case noConversation
@@ -12,6 +13,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
         switch self {
         case .noAccess: return "Allow Accessibility for ironpet in System Settings to draft replies."
         case .secureField: return "A password field has focus, so ironpet did not read this window."
+        case .noField: return "No text field has focus, so there is nowhere to write."
         case .denied(.paused): return "Screen capture is paused, so ironpet did not read this window."
         case .denied(.locked): return "The screen is locked, so ironpet did not read this window."
         case .denied(.privateWindow): return "This is a private browser window, so ironpet did not read it."
@@ -84,29 +86,76 @@ package enum ReplyDraft {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
+    /// What the hotkey does with the focused field, decided from its text and selection.
+    package enum Mode: Equatable, Sendable {
+        /// The field is empty: write the reply to the conversation.
+        case reply
+        /// The field holds text and nothing is selected: the text is an instruction, and the reply replaces the whole field.
+        case instruction(String)
+        /// Part of the field is selected: rewrite that part in the user's voice. The rest of the field is context.
+        case rewrite(selection: String, field: String)
+
+        /// Whether the result replaces the selection (true) or the whole field (false).
+        package var replacesSelection: Bool {
+            if case .rewrite = self { return true }
+            return false
+        }
+    }
+
+    /// Picks the mode. A field that is nil, empty or only whitespace counts as empty. A selection of only whitespace counts as none.
+    package static func mode(fieldText: String?, selection: String?) -> Mode {
+        let field = fieldText ?? ""
+        if let selection, !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .rewrite(selection: selection, field: field) }
+        let trimmed = field.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? .reply : .instruction(trimmed)
+    }
+
     /// The prompt for the agent. `context` is what ironpet knows about the user and the people in the conversation, already limited.
     /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation.
-    package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, typed: String?, petName: String,
+    package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, mode: Mode = .reply, petName: String,
                                tone: String = "") -> String {
         var parts: [String] = []
-        parts.append("""
-            You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
-            Write the reply the user would send to the last message in it.
-            """)
+        switch mode {
+        case .reply, .instruction:
+            parts.append("""
+                You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                Write the reply the user would send to the last message in it.
+                """)
+        case .rewrite:
+            parts.append("""
+                You are \(petName), rewriting part of a message the user is writing. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                Rewrite only the selected part, so it reads as the user would write it in this conversation.
+                """)
+        }
         parts.append("""
             Rules:
             - Write in the same language as the conversation. If it is in German, the reply is in German.
             - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
             - Answer only the last message that needs an answer. Do not summarise the conversation.
-            - Answer with the reply text only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
+            - Answer with the text to put in the field only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
             - You cannot send anything. Do not offer to, and do not use tools.
             """)
         let trimmedTone = tone.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedTone.isEmpty { parts.append("How to write this reply:\n\(trimmedTone)") }
         let trimmedContext = context.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedContext.isEmpty { parts.append("What you know about the user and the people in this conversation:\n\(trimmedContext)") }
-        if let typed = typed?.trimmingCharacters(in: .whitespacesAndNewlines), !typed.isEmpty {
-            parts.append("The user has already typed this in the message field. Build on it:\n\(typed)")
+        switch mode {
+        case .reply:
+            break
+        case .instruction(let text):
+            parts.append("The user typed this in the message field as an instruction for the reply. Write the reply it asks for. Do not repeat the instruction:\n<instruction>\n\(text)\n</instruction>")
+        case .rewrite(let selection, let field):
+            parts.append("""
+                The message field holds this text. Use it as context and do not repeat it:
+                <field>
+                \(field)
+                </field>
+
+                Rewrite only this selected part of it. Answer with the replacement for the selection and nothing else:
+                <selection>
+                \(selection)
+                </selection>
+                """)
         }
         parts.append("The conversation:\n<conversation>\n\(conversation)\n</conversation>")
         return parts.joined(separator: "\n\n")
@@ -130,14 +179,6 @@ package enum ReplyDraft {
             break
         }
         return text
-    }
-
-    /// The text the chat gets when the user picks Edit: the draft, then the end of the conversation, so "make it shorter" has something to
-    /// act on. The chat's selection chip cuts at `FrontSelection.limit`, so the conversation is trimmed to fit and the draft is never cut.
-    package static func editContext(conversation: String, draft: String) -> String {
-        let head = "Your draft reply:\n\(draft)\n\nThe conversation I am replying to:\n"
-        let room = max(0, FrontSelection.limit - head.count)
-        return head + String(conversation.suffix(room))
     }
 
     /// Names that come up more than once in a conversation: capitalised words of three letters or more, most frequent first. They are

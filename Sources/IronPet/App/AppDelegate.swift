@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         return controller
     }()
-    /// The reply hotkey: reads the window in front on demand and drafts a reply for the user to insert or edit.
+    /// The reply hotkey: reads the window in front on demand and writes the reply into the focused field.
     private lazy var replyDraft: ReplyDraftController = {
         var dependencies = ReplyDraftController.Dependencies()
         dependencies.context = { [weak self] in self?.replyDraftContext(for: $0) ?? "" }
@@ -54,15 +54,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let self else { return .failure(ReflectionError("ironpet is closing")) }
             return await self.draftReply(prompt)
         }
-        dependencies.deliver = { text in
-            await DictationDelivery(focus: AXFocusReader(), board: .general, sendPaste: PasteKeystroke.send).deliver(text)
+        dependencies.deliver = { text, target in
+            await DictationDelivery(focus: AXFocusReader(), board: .general, sendPaste: PasteKeystroke.send).deliver(text, replacing: target)
         }
-        dependencies.openChat = { [weak self] in self?.openReplyEdit($0) }
         let controller = ReplyDraftController(privacy: { [weak self] in self?.replyDraftPrivacy() ?? CapturePrivacy() }, dependencies: dependencies)
-        replyDraftPanel = ReplyDraftPanel(controller: controller, toneWindow: ReplyTonePromptWindow(prompts: { [weak self] in self?.api?.prompts }))
+        replyDraftOverlay = ReplyDraftOverlay(controller: controller)
         return controller
     }()
-    private var replyDraftPanel: ReplyDraftPanel?
+    private var replyDraftOverlay: ReplyDraftOverlay?
     private let replyDraftFallbackPrivacy = CapturePrivacy()
     private lazy var dictationKeys = RecordingKeys(voice: dictation.voice)
     /// Fn hold-to-talk for dictation. Installs its event tap only while the dictation shortcut is "fn".
@@ -1140,14 +1139,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let reader = ReflectionReader(agent: kind, model: Config.Memory.cheapModels[kind])
         return await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: platform.processes, scratch: "reply-draft", feature: .replyDraft,
                                          refusal: "Ghost's reply draft only answers", settings: "Agents", timeout: 60)
-    }
-
-    /// Edit: the active agent's chat opens with the draft and the conversation attached, and the cursor in the input.
-    private func openReplyEdit(_ selection: FrontSelection) {
-        showActiveChat()
-        let id = api.chats.activeAgentID
-        let model = id == AgentOwner.defaultID ? chatModel : agentPets?.pets[id]?.chat
-        (model ?? chatModel).beginReplyEdit(selection)
     }
 
     private func unregisterHotKeys() {

@@ -1018,48 +1018,28 @@ enum PreviewRenderer {
         print("wrote \(file.path)")
     }
 
-    /// Reply draft panel states (reading, drafting, ready short/long, message) and the tone editor window, in both appearances.
+    /// The reply hotkey's overlay: the animation on a message field (and the mark without a frame) and a message, in both appearances.
     private static func renderReplyDraft(to dir: URL) {
-        let shortDraft = "Thanks, I'll take a look at the new commits and re-review before lunch."
-        let longDraft = """
-            Hi Anna,
-
-            Thanks for sending the updated deck over. I walked through the rollout numbers and everything looks solid except slide 6, where the Q4 target still lists the earlier estimate.
-
-            I'll leave two quick comments in the doc this afternoon so we can lock it before Thursday's review. Let me know if you want to sync for five minutes beforehand.
-
-            Best regards,
-            """
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
-            let backdrop = scheme == .dark ? Color(white: 0.08) : Color(white: 0.92)
-            func card(_ state: ReplyDraftController.State, kind: ReplyKind = .standard, width: CGFloat = ReplyDraftView.defaultWidth) -> some View {
-                let controller = ReplyDraftController(privacy: { CapturePrivacy() }, dependencies: ReplyDraftController.Dependencies())
-                controller.loadPreview(state, kind: kind)
-                let height = ReplyDraftPanel.idealHeight(for: state, width: width)
-                return ReplyDraftView(controller: controller)
-                    .frame(width: width, height: height)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.16), radius: 14, y: 6)
-                    .padding(24)
-                    .background(backdrop)
-            }
-            render(card(.reading), to: dir, "reply-draft-reading-\(suffix)", scheme: scheme)
-            render(card(.drafting, kind: .slack), to: dir, "reply-draft-drafting-\(suffix)", scheme: scheme)
-            render(card(.ready(shortDraft), kind: .standard), to: dir, "reply-draft-ready-\(suffix)", scheme: scheme)
-            render(card(.ready(longDraft), kind: .email), to: dir, "reply-draft-ready-long-\(suffix)", scheme: scheme)
-            render(card(.message("Copied. Paste it with Cmd+V; ironpet could not type it here.")), to: dir, "reply-draft-message-\(suffix)", scheme: scheme)
-
-            let toneModel = ReplyTonePromptModel(prompts: { nil })
-            toneModel.loadPreview(kind: .email, text: Prompts.defaultText(ReplyKind.email.promptId) ?? "", edited: false)
-            let toneView = ReplyTonePromptView(model: toneModel)
-                .frame(width: ReplyTonePromptWindow.defaultSize.width, height: ReplyTonePromptWindow.defaultSize.height)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
-                .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.16), radius: 14, y: 6)
+            let backdrop = scheme == .dark ? Color(white: 0.12) : Color(white: 0.94)
+            let fieldFill = scheme == .dark ? Color(white: 0.2) : Color.white
+            func field<Content: View>(_ text: String, @ViewBuilder _ overlay: () -> Content) -> some View {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fieldFill)
+                        .frame(width: 420, height: 56)
+                        .overlay(alignment: .leading) { Text(text).font(.system(size: 13)).foregroundStyle(.secondary).padding(.leading, 12) }
+                        .padding(ReplyDraftOverlay.outset)
+                    overlay()
+                }
                 .padding(24)
                 .background(backdrop)
-            render(toneView, to: dir, "reply-tone-editor-\(suffix)", scheme: scheme)
+            }
+            let size = CGSize(width: 420 + 2 * ReplyDraftOverlay.outset, height: 56 + 2 * ReplyDraftOverlay.outset)
+            render(field("Message Ana") { ReplyProgressView(size: size) }, to: dir, "reply-draft-working-\(suffix)", scheme: scheme)
+            render(field("tell him yes but Friday is better") { ReplyProgressView(size: size) }, to: dir, "reply-draft-working-instruction-\(suffix)", scheme: scheme)
+            render(field("Message Ana") { ReplyProgressView(size: CGSize(width: ReplyDraftOverlay.markSize, height: ReplyDraftOverlay.markSize), isMark: true) },
+                   to: dir, "reply-draft-working-mark-\(suffix)", scheme: scheme)
+            render(ReplyMessageView(text: ReplyDraftSkip.secureField.message).padding(24).background(backdrop), to: dir, "reply-draft-message-\(suffix)", scheme: scheme)
         }
     }
 

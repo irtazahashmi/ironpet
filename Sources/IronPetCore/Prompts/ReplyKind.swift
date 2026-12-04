@@ -1,6 +1,6 @@
 import Foundation
 
-/// The kind of conversation a reply is for. The user picks it in the panel; each kind has its own tone prompt in Settings → Prompts.
+/// The kind of conversation a reply is for. Each kind has its own tone prompt in Settings → Prompts.
 package enum ReplyKind: String, CaseIterable, Equatable, Sendable {
     case standard
     case slack
