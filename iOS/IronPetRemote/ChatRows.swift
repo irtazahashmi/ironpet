@@ -360,7 +360,7 @@ struct OutgoingLook: Equatable {
         return nil
     }
 
-    var canDelete: Bool { state == .waiting || (isFailed && queued) }
+    var canDelete: Bool { state == .waiting || (state == .sending && queued && !transcribing) || (isFailed && queued) }
 
     /// Read after the message text by VoiceOver. Empty for a message in flight that has a visible "Transcribing…".
     var accessibilityValue: String {

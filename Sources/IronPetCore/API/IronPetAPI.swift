@@ -110,6 +110,8 @@ package final class IronPetAPI {
     package let prompts: PromptsAPI
     package let voice: VoiceAPI
     package let today: TodayAPI
+    /// The weekly review and the Time view.
+    package let review = ReviewAPI()
     package private(set) var usage: UsageAPI?
     /// Set once screen capture, desktop control and the assistant tools exist. Until then a client gets `unavailable`.
     package private(set) var screen: ScreenAPI?

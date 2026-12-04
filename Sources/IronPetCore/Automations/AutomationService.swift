@@ -134,6 +134,11 @@ package final class AutomationService {
     /// final reply. Without it (tests), those prompts run in the restricted background session.
     /// `fork` is the main chat's agent session to start from, for `session: fork`; nil for the other sessions.
     package var runSession: ((_ automation: Automation, _ prompt: String, _ fork: String?) async -> Result<String, AutomationError>)?
+    /// Asked before an agent starts for an automation. `skip` records why and posts the optional note instead of running. Used by
+    /// the weekly review so it never runs on empty data.
+    package var runGate: ((_ automation: Automation) -> AutomationRunGate)?
+    /// Changes an agent's final answer before it is posted: the weekly review keeps its report and strips the routines block.
+    package var transformAnswer: ((_ automation: Automation, _ answer: String) -> String)?
     /// The main chat's agent session id for a `fork` run, or nil when the chat has none or uses another agent than the automation.
     package var forkSource: (_ automation: Automation) -> String? = { _ in nil }
     /// Posts a system notice to the main chat: kind, title (the visible line), text (what the agent reads), whether it starts a turn.
@@ -449,10 +454,16 @@ package final class AutomationService {
                 }
             }
             let toChat = a.action.effectiveReport == "chat" && chat(for: a)?.postNotice != nil
+            if case .skip(let reason, let note)? = runGate?(a) {
+                record(a.id, "skipped", reason)
+                if let note { chat(for: a)?.postNotice?("automation:\(a.id)", Self.noticeTitle(a), note, false) }
+                afterRun(a)
+                return false
+            }
             return runInBackground(a, done: fire.finished) { [self] in
                 switch await runSession?(a, prompt, fork) ?? .failure(.init(message: "no agent")) {
                 case .success(let answer):
-                    let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let trimmed = (transformAnswer?(a, answer) ?? answer).trimmingCharacters(in: .whitespacesAndNewlines)
                     // The reply that means nothing happened: no bubble or notice, but the run and its thread stay recorded.
                     if a.action.quietReplies.contains(trimmed) || (toChat && trimmed.isEmpty) {
                         record(a.id, "ok", "no changes")

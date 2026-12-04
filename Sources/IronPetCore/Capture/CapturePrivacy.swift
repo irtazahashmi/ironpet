@@ -90,11 +90,15 @@ package final class CapturePrivacy {
     private var excludedApps: Set<String> = []
     /// Set by the service from the lock screen and screensaver state.
     private var screenLocked = false
+    /// Called after a pause, a resume or a lock change, so the time ledger stops or resumes at that moment and not at the next capture.
+    /// Runs on the thread that made the change.
+    package var onBlockedChange: (() -> Void)?
 
     package func pause(for seconds: TimeInterval, now: Date = Date()) {
         lock.lock()
         pausedUntil = now.addingTimeInterval(seconds)
         lock.unlock()
+        onBlockedChange?()
     }
 
     /// Pauses until 06:00 the next local morning.
@@ -103,18 +107,21 @@ package final class CapturePrivacy {
         lock.lock()
         pausedUntil = tomorrow.addingTimeInterval(6 * 3600)
         lock.unlock()
+        onBlockedChange?()
     }
 
     package func resume() {
         lock.lock()
         pausedUntil = nil
         lock.unlock()
+        onBlockedChange?()
     }
 
     package func setScreenLocked(_ locked: Bool) {
         lock.lock()
         screenLocked = locked
         lock.unlock()
+        onBlockedChange?()
     }
 
     package func setExcluded(_ apps: [String]) {
@@ -128,6 +135,14 @@ package final class CapturePrivacy {
         defer { lock.unlock() }
         if let until = pausedUntil, until <= now { pausedUntil = nil }
         return pausedUntil != nil
+    }
+
+    /// True while capture is paused or the screen is locked.
+    package func isBlocked(now: Date = Date()) -> Bool {
+        lock.lock()
+        let locked = screenLocked
+        lock.unlock()
+        return locked || isPaused(now: now)
     }
 
     package var pausedUntilDate: Date? {

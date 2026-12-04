@@ -133,6 +133,15 @@
             "machineName" : "",
             "port" : 47380
           },
+          "review" : {
+            "enabled" : true,
+            "hour" : 16,
+            "minute" : 0,
+            "projectRules" : [
+
+            ],
+            "weekday" : 6
+          },
           "screenCapture" : {
             "enabled" : false,
             "excludedApps" : [
@@ -328,6 +337,15 @@
             "machineName" : "",
             "port" : 47380
           },
+          "review" : {
+            "enabled" : true,
+            "hour" : 16,
+            "minute" : 0,
+            "projectRules" : [
+
+            ],
+            "weekday" : 6
+          },
           "screenCapture" : {
             "enabled" : false,
             "excludedApps" : [
@@ -519,6 +537,15 @@
             "enabled" : false,
             "machineName" : "",
             "port" : 47380
+          },
+          "review" : {
+            "enabled" : true,
+            "hour" : 16,
+            "minute" : 0,
+            "projectRules" : [
+
+            ],
+            "weekday" : 6
           },
           "screenCapture" : {
             "enabled" : false,

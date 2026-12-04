@@ -372,6 +372,10 @@ The morning brief and the evening recap.
 
 `kind` is `brief` or `recap`. `weekdays` and `day` are optional.
 
+### `review`
+
+The weekly review and the Time view. These are in-process calls for the Mac app and have no RPC methods yet: `timeToday`, `timeThisWeek`, `reviews`, `automate` and `unavailableReason`.
+
 ### `session`
 
 The handshake, and the clients connected to the host.
