@@ -17,7 +17,7 @@ final class MigrationOrderTests: XCTestCase {
     /// Every list that `AppMigrations.all` joins, by name. A new store's list goes here too.
     private var lists: [(name: String, migrations: [Database.Migration])] {
         [("AutomationState", AutomationState.migrations), ("UsageStore", UsageStore.migrations), ("TaskStore", TaskStore.migrations),
-         ("CaptureStore", CaptureStore.migrations), ("ActivityLog", ActivityLog.migrations), ("JobService", JobService.migrations),
+         ("CaptureStore", CaptureStore.migrations), ("TimeLedger", TimeLedger.migrations), ("ReviewStore", ReviewStore.migrations), ("ActivityLog", ActivityLog.migrations), ("JobService", JobService.migrations),
          ("MemoryIndex", MemoryIndex.migrations), ("NotificationStore", NotificationStore.migrations), ("RemoteStore", RemoteStore.migrations),
          ("RecordRefs", RecordRefs.migrations), ("NodeIdentity", NodeIdentity.migrations), ("AgentRegistry", AgentRegistry.migrations), ("JournalStore", JournalStore.migrations)]
     }

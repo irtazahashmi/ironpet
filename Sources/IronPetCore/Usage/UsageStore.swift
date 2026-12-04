@@ -283,7 +283,7 @@ package final class UsageStore: @unchecked Sendable {
 /// the highest one in any list (`latestVersion`), never a free number in the middle: a database already at a higher version skips it.
 /// `MigrationOrderTests` fails on a duplicate or an out-of-order list.
 package enum AppMigrations {
-    package static let all = AutomationState.migrations + UsageStore.migrations + TaskStore.migrations + CaptureStore.migrations + ActivityLog.migrations
+    package static let all = AutomationState.migrations + UsageStore.migrations + TaskStore.migrations + CaptureStore.migrations + TimeLedger.migrations + ReviewStore.migrations + ActivityLog.migrations
         + JobService.migrations + MemoryIndex.migrations + NotificationStore.migrations + RemoteStore.migrations + RecordRefs.migrations + NodeIdentity.migrations + AgentRegistry.migrations + JournalStore.migrations
 
     /// The schema version a database reaches once every migration ran. A release records it in Info.plist (`IronPetSchemaVersion`),

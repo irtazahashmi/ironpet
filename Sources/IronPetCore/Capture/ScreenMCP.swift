@@ -14,7 +14,7 @@ package enum ScreenMCP {
 
     package static var tools: [[String: Any]] {
         let time = { (what: String) -> [String: Any] in ["type": "string", "description": what] }
-        return [
+        return timeTools + [
             ["name": "screen_search",
              "description": "Search the user's screen captures. Every word of query must appear in the capture's text, labels, window title, app name or page address. "
                 + "Returns hits with capture id, time, app, window title and a short snippet around the match, best match first. "

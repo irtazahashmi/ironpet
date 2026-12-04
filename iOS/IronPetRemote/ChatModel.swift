@@ -697,6 +697,8 @@ final class ChatModel: SocketModel {
             }
             if let index = outbox.firstIndex(where: { $0.id == id }) { outbox[index].uploadIDs = uploadIDs }
         }
+        // The user may have deleted the message while its attachments uploaded.
+        guard outbox.contains(where: { $0.id == id }) else { return .failed }
         // The id is the message's own, so a Retry sends the same id and the Mac creates the message once.
         let clientID = id.uuidString.lowercased()
         do {
@@ -833,9 +835,13 @@ final class ChatModel: SocketModel {
         persistOutbox()
     }
 
-    /// Removes a message that waits or failed before the Mac got it. A message already on its way cannot be taken back.
+    /// Removes a message that waits or failed before the Mac got it. A waiting message is also tried again at every reconnect, and
+    /// it shows as sending while the try lasts, so a queued message can be deleted then too: `deliver` finds it gone and stops
+    /// before the next step. A first send, which has not waited yet, cannot be taken back.
     func deleteQueued(_ id: UUID) {
-        guard let index = outbox.firstIndex(where: { $0.id == id }), outbox[index].isWaiting || outbox[index].isFailed else { return }
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return }
+        let message = outbox[index]
+        guard message.isWaiting || message.isFailed || (message.state == .sending && message.queuedAt != nil) else { return }
         outbox.remove(at: index)
         persistOutbox()
     }
@@ -878,7 +884,10 @@ final class ChatModel: SocketModel {
             let result = message.isTranscribing && message.audio != nil ? await sendSavedVoice(message.id) : await deliver(message.id)
             switch result {
             case .delivered, .refused: continue
-            case .offline, .failed, .uploadFailed: return
+            case .offline, .failed, .uploadFailed:
+                // The user deleted this message during the try. Nothing went wrong with the Mac, so the messages behind it still go out.
+                if !outbox.contains(where: { $0.id == message.id }) { continue }
+                return
             }
         }
     }

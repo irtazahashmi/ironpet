@@ -29,6 +29,7 @@ package struct Config: Codable, Equatable {
         meetings: Meetings = Meetings(),
         telegram: Telegram = Telegram(),
         screenCapture: ScreenCapture = ScreenCapture(),
+        review: Review = Review(),
         desktopControl: DesktopControl = DesktopControl(),
         memory: Memory = Memory(),
         journal: Journal = Journal(),
@@ -55,6 +56,7 @@ package struct Config: Codable, Equatable {
         self.meetings = meetings
         self.telegram = telegram
         self.screenCapture = screenCapture
+        self.review = review
         self.desktopControl = desktopControl
         self.memory = memory
         self.journal = journal
@@ -305,6 +307,56 @@ package struct Config: Codable, Equatable {
         package var enabled = true
         /// Entries older than this are deleted. It is separate from `screenCapture.retentionDays`, because an entry is a few lines.
         package var retentionDays = Journal.defaultRetentionDays
+    }
+
+    /// The weekly review of where the time went, and the rules that name projects in the time ledger. The review reads the ledger, so it
+    /// runs only while screen capture is on.
+    package struct Review: Codable, Equatable {
+        package init(enabled: Bool = true, weekday: Int = 6, hour: Int = 16, minute: Int = 0, projectRules: [ProjectRule] = []) {
+            self.enabled = enabled
+            self.weekday = weekday
+            self.hour = hour
+            self.minute = minute
+            self.projectRules = projectRules
+        }
+
+        /// A rule that files time under a project: a page address pattern such as `github.com/acme/*` (`*` matches any text), or an app
+        /// name or bundle id.
+        package struct ProjectRule: Codable, Equatable, Identifiable {
+            package init(pattern: String, project: String) {
+                self.pattern = pattern
+                self.project = project
+            }
+
+            package var pattern: String
+            package var project: String
+            package var id: String { pattern + "\u{1F}" + project }
+        }
+
+        /// Off skips the weekly review. The ledger keeps counting while capture is on.
+        package var enabled = true
+        /// 1 is Sunday and 7 is Saturday, as `Calendar` counts. The default is Friday.
+        package var weekday = 6
+        package var hour = 16
+        package var minute = 0
+        package var projectRules: [ProjectRule] = []
+
+        package static let maxRules = 50
+
+        package func normalized() -> Review {
+            var r = self
+            r.weekday = min(7, max(1, weekday))
+            r.hour = min(23, max(0, hour))
+            r.minute = min(59, max(0, minute))
+            var seen = Set<String>()
+            r.projectRules = projectRules.compactMap { rule in
+                let pattern = rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+                let project = rule.project.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !pattern.isEmpty, !project.isEmpty, seen.insert(pattern.lowercased()).inserted else { return nil }
+                return ProjectRule(pattern: pattern, project: project)
+            }.prefix(Self.maxRules).map { $0 }
+            return r
+        }
     }
 
     /// Desktop control: agents you run in ironpet read and operate other apps through Accessibility (the `desktop_*` MCP tools). Off by
@@ -909,6 +961,7 @@ package struct Config: Codable, Equatable {
     package var meetings = Meetings()
     package var telegram = Telegram()
     package var screenCapture = ScreenCapture()
+    package var review = Review()
     package var desktopControl = DesktopControl()
     package var memory = Memory()
     package var journal = Journal()
@@ -1014,6 +1067,7 @@ package struct Config: Codable, Equatable {
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))
         c.journal.retentionDays = min(Journal.retentionDaysRange.upperBound, max(Journal.retentionDaysRange.lowerBound, c.journal.retentionDays))
+        c.review = c.review.normalized()
         c.memory.reflectAgent = c.memory.reflectAgent?.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.memory.reflectAgent?.isEmpty == true { c.memory.reflectAgent = nil }
         c.memory.reflectModel = c.memory.reflectModel?.trimmingCharacters(in: .whitespacesAndNewlines)

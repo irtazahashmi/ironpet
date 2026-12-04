@@ -13,7 +13,7 @@ An entry has a few sections, one per project or area, with a handful of bullets 
 
 The **Timeline** row in the sidebar lists your days, newest first. Each card shows the weekday and date, the first three bullets with their formatting, and the icons of the apps you used most that day.
 
-- **Open a day.** Click a card to read the whole entry. If time per project is available for that day it is shown under the entry.
+- **Open a day.** Click a card to read the whole entry. While screen capture is on, the time per project from the active-time ledger is shown under the entry, with the project rules from the weekly review settings.
 - **Jump to a day.** Pick a date in "Jump to a day". If that day has no entry, the page says so.
 - **Summarise.** The Summarise menu sends the entries of a day, this week, last week, this month or last month to your active agent's chat, with a request for a short summary.
 - **Write again.** On an open day, the regenerate button writes that day's entry again, also when the day is finished.

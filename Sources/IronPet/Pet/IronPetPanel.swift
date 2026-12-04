@@ -131,7 +131,7 @@ final class IronPetPanel: NSPanel {
     /// The rows the sidebar shows; ⌘1 to ⌘9 index into this list.
     private var sidebarSections: [IronPetSection] {
         model.sidebarRows(IronPetSection.shown(chat: session != nil, transcripts: true, automations: true,
-                                               today: model.todayShown, agents: model.agentsTracked))
+                                               today: model.todayShown, agents: model.agentsTracked, time: model.timeShown))
     }
 
     private var onChat: Bool { session != nil && model.section == .chat }

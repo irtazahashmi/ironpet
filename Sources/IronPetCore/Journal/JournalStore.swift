@@ -3,7 +3,7 @@ import Foundation
 /// The journal entries in `ironpet.db` (`journal_entry`), one row per local day. Nothing here leaves the Mac.
 package final class JournalStore {
     package static let migrations: [Database.Migration] = [
-        .init(606, "journal: one entry per day", sql: """
+        .init(608, "journal: one entry per day", sql: """
             CREATE TABLE journal_entry(day TEXT PRIMARY KEY, body TEXT NOT NULL, finalized INTEGER NOT NULL, updated REAL NOT NULL,
                                        screen INTEGER NOT NULL, apps TEXT NOT NULL, times TEXT NOT NULL, stamp TEXT NOT NULL) WITHOUT ROWID;
             """),

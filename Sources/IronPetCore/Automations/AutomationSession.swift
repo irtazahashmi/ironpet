@@ -79,7 +79,8 @@ package enum AutomationSession {
                                   permissions: runtime.permissions) {
                 case .answer(let decision): respond(decision)
                 case .ask:
-                    guard let permissions else { return respond(.deny("This automation runs without anyone to ask")) }
+                    // The weekly review reads only: whatever its allow and deny lists leave open is refused, never put to the user.
+                    guard let permissions, !ReviewJob.refusesUnlisted(automation) else { return respond(.deny("This automation runs without anyone to ask")) }
                     permissions.ask(owner: owner, source: "Automation \"\(automation.name)\"", call: call, respond: respond,
                                     timedOut: { onNote?($0) })
                 }

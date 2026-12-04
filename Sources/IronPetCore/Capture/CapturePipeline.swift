@@ -14,6 +14,9 @@ package final class CapturePipeline {
     package let privacy: CapturePrivacy
     package let store: CaptureStore
     package var budget = CaptureReadBudget()
+    /// Told which window the user is in once the privacy gates let it through, or nil when they did not. The time ledger counts only
+    /// what this reports, so it can never count a window that capture would skip.
+    package var onWindow: ((ActiveWindow?, Date) -> Void)?
 
     package init(privacy: CapturePrivacy, store: CaptureStore) {
         self.privacy = privacy
@@ -21,10 +24,20 @@ package final class CapturePipeline {
     }
 
     package func capture(app: CaptureApp, trigger: CaptureTrigger, source: CaptureSource, ocr: Bool, now: Date = Date()) -> Outcome {
-        if let skip = privacy.checkApp(app, now: now) { return .skipped(skip) }
-        guard var read = source.readFocusedWindow(of: app, budget: budget) else { return .skipped(.noWindow) }
+        if let skip = privacy.checkApp(app, now: now) {
+            onWindow?(nil, now)
+            return .skipped(skip)
+        }
+        guard var read = source.readFocusedWindow(of: app, budget: budget) else {
+            onWindow?(nil, now)
+            return .skipped(.noWindow)
+        }
         read.url = read.url ?? CaptureText.pageURL(in: read.root)
-        if let skip = privacy.check(read, now: now) { return .skipped(skip) }
+        if let skip = privacy.check(read, now: now) {
+            onWindow?(nil, now)
+            return .skipped(skip)
+        }
+        onWindow?(ActiveWindow(app: read.app.bundleId, appName: read.app.name, title: read.title ?? "", url: read.url), now)
         var (lines, inputs) = CaptureText.read(in: read.root)
         var tree: AXNode? = read.root
         if lines.isEmpty {

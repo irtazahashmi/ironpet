@@ -22,8 +22,11 @@ extension CaptureService: CaptureControl {
         refreshModel()
     }
 
+    var timeLedger: TimeLedger? { ledger }
+
     func clearCaptures() throws {
         store.clear()
+        ledger.clear()
         refreshModel()
     }
 
@@ -40,7 +43,7 @@ extension CaptureService: CaptureControl {
     func seenApps() -> [(bundleId: String, name: String, captures: Int)] { store.seenApps() }
 
     func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure> {
-        ScreenMCP.call(name, args, store: store)
+        ScreenMCP.call(name, args, store: store, projectRules: projectRules())
     }
 
     /// Captures another client took and redacted. They pass the same privacy gate as a capture taken here, then the store, which

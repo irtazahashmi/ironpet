@@ -31,10 +31,15 @@ enum PreviewRenderer {
             renderReplyDraft(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
+            renderWeeklyReview(to: dir, config: config)
+            return
+        }
 
         let spriteB = arguments.firstIndex(of: "--sprite-b").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
         renderSeveralAgents(to: dir, spriteA: sprite, spriteB: spriteB)
         renderReplyDraft(to: dir)
+        renderWeeklyReview(to: dir, config: config)
         for (file, preview) in [("chat", ChatSession.Preview.done), ("chat-approval", .approval), ("chat-markdown", .markdown), ("chat-form", .form), ("chat-rows", .rows)] {
             let session = ChatSession(restore: false)
             session.loadPreview(preview)
@@ -242,7 +247,7 @@ enum PreviewRenderer {
         settingsModel.capture = ScreenAPI(service: CaptureService(store: capturesStore, config: { ConfigStore.shared.config.screenCapture }))
         ConfigStore.shared.usePreview(patterned)
         renderDashboards(to: dir, chat: chat, sessions: sessions, signals: signals, tasks: tasks, meetings: meetings, settings: settingsModel, brief: brief)
-        for section in IronPetSection.allCases where section != .dashboard {
+        for section in IronPetSection.allCases where section != .dashboard && section != .time {
             for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
                 for collapsed in [false, true] {
                     // A throwaway suite, so rendering never changes the user's saved sidebar state.
@@ -1032,6 +1037,113 @@ enum PreviewRenderer {
         let file = dir.appendingPathComponent("\(name).png")
         try? rep.representation(using: .png, properties: [:])?.write(to: file)
         print("wrote \(file.path)")
+    }
+
+    /// The Time section (today and this week, and the capture-off state), the Reviews list and one review in full, the weekly review
+    /// settings with capture on and off, and an inbox item with "Automate this". All from made-up data.
+    private static func renderWeeklyReview(to dir: URL, config: Config) {
+        let calendar = Calendar.current
+        // Thursday 3 December 2026, 15:00, so "this week" has four days in it whatever day the previews are rendered.
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 15)) ?? Date()
+        let database = Database.open(path: nil, migrations: AppMigrations.all).database
+        let ledger = TimeLedger(database: database)
+        let day = { (offset: Int, hour: Double) in calendar.startOfDay(for: now).addingTimeInterval(Double(offset) * 86_400 + hour * 3600) }
+        var serial = 0
+        func span(_ offset: Int, _ hour: Double, _ minutes: Double, _ app: String, _ title: String, url: String? = nil) {
+            serial += 1
+            ledger.record(ActiveSpan(id: "s\(serial)", start: day(offset, hour), end: day(offset, hour).addingTimeInterval(minutes * 60), app: "app.\(app.lowercased())",
+                                     appName: app, title: title, url: url))
+        }
+        for offset in -3...0 {
+            span(offset, 9, 95, "Cursor", "ironpet")
+            span(offset, 11, 70, "Safari", "Pull request", url: "https://github.com/acme/checkout-web/pull/412")
+            span(offset, 13.5, 40, "Slack", "Team")
+            span(offset, 14.5, offset == 0 ? 30 : 60, "Terminal", "claude")
+            if offset < 0 { span(offset, 16, 35, "Mail", "Inbox"); span(offset, 17, 25, "Zoom", "Standup") }
+        }
+        let week = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+        var monday = calendar
+        monday.firstWeekday = 2
+        let thisMonday = monday.dateInterval(of: .weekOfYear, for: now)?.start ?? week
+        _ = thisMonday
+        let routines = [
+            ReviewRoutine(key: "review-prs", title: "Reviewing pull requests across three projects", minutes: 370,
+                          evidence: ["Tuesday: 48 minutes on PR #412, switching between the diff, the ticket and a team thread 31 times",
+                                     "23 PRs opened in the browser across checkout-web, mobile-app and infra"],
+                          why: "The ticket, the diff, CI and the discussion live in four places, and you come back to check CI by hand.",
+                          improvement: "A review queue that lists open review requests with ticket summary, CI state and new comments. Saves about 2 h a week (estimate).",
+                          suggestionID: nil),
+            ReviewRoutine(key: "agent-polling", title: "Checking on coding agents", minutes: 270,
+                          evidence: ["The agent list was opened 62 times, 41 of them when nothing had changed",
+                                     "Three agents waited on you for more than an hour (Wednesday 10:12, Thursday 14:40, Friday 09:05)"],
+                          why: "You poll for progress instead of being told when an agent needs you.",
+                          improvement: "An automation that tells you only when an agent finishes, fails or asks something. Saves about 1.5 h a week (estimate)."),
+        ]
+        let reviews = [
+            WeeklyReviewRecord(id: "2026-11-23", weekStart: day(-10, 0), postedAt: day(-6, 16), activeMinutes: 31 * 60 + 40, previousMinutes: 29 * 60 + 10,
+                               report: "**Your week, 23 to 27 November**\n\n31 h 40 m active (last week 29 h 10 m). Code review and CI 9 h 15 m, chatting with agents 7 h 50 m, mail and chat 5 h 30 m.\n\n**1. Reviewing pull requests across three projects: 6 h 10 m**\nSeen: 23 PRs opened in the browser. On Tuesday you spent 48 minutes on PR #412.\nTry: a review queue dashboard. *Saves about 2 h a week (estimate).*\n\n**2. Checking on coding agents: 4 h 30 m**\nSeen: you opened the agent list 62 times, 41 of them when nothing had changed.\nTry: an automation that tells you when an agent needs you.\n\nTwo suggestions are in your inbox with \"Automate this\".",
+                               routines: routines),
+            WeeklyReviewRecord(id: "2026-11-16", weekStart: day(-17, 0), postedAt: day(-13, 16), activeMinutes: 29 * 60 + 10, previousMinutes: nil,
+                               report: "**Your week, 16 to 20 November**\n\n29 h 10 m active.", routines: [routines[0]]),
+        ]
+        func api(captureOn: Bool, reviews: [WeeklyReviewRecord]) -> ReviewAPI {
+            let review = ReviewAPI()
+            review.ledger = ledger
+            review.now = { now }
+            review.captureEnabled = { captureOn }
+            review.loadReviews = { reviews }
+            return review
+        }
+        // The inbox: two items from the weekly review beside one from a watcher.
+        let store = TaskStore(database: database, now: { now })
+        store.suggest([TaskSuggestion.Draft(key: "routine:review-prs", title: "Reviewing pull requests across three projects: 6 h 10 m",
+                                            notes: "Seen: Tuesday, 48 minutes on PR #412, switching 31 times between the diff, the ticket and a team thread.\n\nTry: a review queue dashboard with CI state. Saves about 2 h a week (estimate)."),
+                       TaskSuggestion.Draft(key: "routine:agent-polling", title: "Checking on coding agents: 4 h 30 m",
+                                            notes: "Seen: the agent list opened 62 times, 41 with nothing changed.\n\nTry: an automation that tells you when an agent needs you.")],
+                      automation: ReviewAPI.automationID, name: "Weekly review")
+        store.suggest([TaskSuggestion.Draft(key: "msg-1", title: "Reply to Sam about the Q4 budget")], automation: "gmail-watch", name: "Gmail watcher")
+        let tasks = TasksAPI(store: store)
+
+        let sessions = SessionStore()
+        sessions.loadPreview(sampleSessions)
+        let signals = SignalStore()
+        let chat = ChatSession(restore: false)
+        chat.loadPreview(.done)
+        func window(_ review: ReviewAPI, section: IronPetSection, page: TimeFormat.Page = .time, open: String? = nil) -> (IronPetWindowModel, IronPetWindowView) {
+            let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
+            model.timeShown = true
+            model.section = section
+            model.timePage = page
+            model.timeReview = open
+            let view = IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(chat),
+                                         review: review, actions: .none)
+            return (model, view)
+        }
+        var on = config
+        on.screenCapture.enabled = true
+        var off = config
+        off.screenCapture.enabled = false
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            ConfigStore.shared.usePreview(on)
+            let live = api(captureOn: true, reviews: reviews)
+            for (name, section, page, open) in [("time", IronPetSection.time, TimeFormat.Page.time, String?.none), ("time-reviews", .time, .reviews, nil),
+                                                ("time-review-detail", .time, .reviews, "2026-11-23"), ("inbox", .inbox, .time, nil)] {
+                let (model, view) = window(live, section: section, page: page, open: open)
+                renderWindow(model: model, session: chat, content: view, to: dir, "real-weekly-\(name)-\(suffix)", scheme: scheme)
+            }
+            ConfigStore.shared.usePreview(off)
+            let (model, view) = window(api(captureOn: false, reviews: []), section: .time)
+            renderWindow(model: model, session: chat, content: view, to: dir, "real-weekly-time-off-\(suffix)", scheme: scheme)
+            let (emptyModel, emptyView) = window(api(captureOn: true, reviews: []), section: .time, page: .reviews)
+            ConfigStore.shared.usePreview(on)
+            renderWindow(model: emptyModel, session: chat, content: emptyView, to: dir, "real-weekly-reviews-empty-\(suffix)", scheme: scheme)
+            for (name, captureConfig) in [("on", on), ("off", off)] {
+                ConfigStore.shared.usePreview(captureConfig)
+                render(Form { WeeklyReviewSections() }.formStyle(.grouped).frame(width: 560, height: 640).panel(), to: dir,
+                       "settings-weekly-review-\(name)-\(suffix)", scheme: scheme)
+            }
+        }
+        ConfigStore.shared.usePreview(config)
     }
 
     /// Reply draft panel states (reading, drafting, ready short/long, message) and the tone editor window, in both appearances.
