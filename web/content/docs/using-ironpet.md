@@ -35,7 +35,7 @@ What the press does depends on what is in the field:
 - **Text, nothing selected.** The text is an instruction, such as "tell him yes but Friday is better". The reply replaces everything in the field, including the instruction.
 - **A selection.** Only the selected part is rewritten in your voice. The rest of the field and the conversation are context, and the text around the selection stays as it was.
 
-Press <kbd>Esc</kbd> or <kbd>⌃⌥R</kbd> again while the border shows to cancel. The field stays exactly as it was. The field is not touched until the answer is ready, and ironpet never presses send. If you type in the field or switch apps while it works, ironpet writes nothing and says so. When no field has focus, or ironpet could not type into the app, it pastes the text the way dictation does and puts your clipboard back, or leaves the text on the clipboard.
+Press <kbd>Esc</kbd> or <kbd>⌃⌥R</kbd> again while the border shows to cancel. The field stays exactly as it was. The field is not touched until the answer is ready, and ironpet never presses send. If you type in the field or switch apps while it works, ironpet writes nothing and says so. When ironpet cannot set the text through Accessibility, it pastes it over the selection the way dictation does and puts your clipboard back, or leaves the text on the clipboard and says so. When no field has focus, it writes nothing and says so.
 
 The tone of the reply comes from three prompts in **Settings → Prompts**: Reply drafts: default tone, Slack tone and email tone. Edit or reset them there.
 

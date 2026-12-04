@@ -429,15 +429,15 @@ final class ReplyDraftControllerTests: XCTestCase {
         let drafts = controller(app: chrome, spy: spy)
         drafts.setDependencies {
             $0.read = { app in
-                WindowRead(app: app, title: "Bank", url: nil, root: AXNode(role: "Window", children: [
-                    AXNode(role: "WebArea", url: "https://login.microsoftonline.com/x", children: [AXNode(role: "StaticText", value: "hi")]),
+                WindowRead(app: app, title: "Vault", url: nil, root: AXNode(role: "Window", children: [
+                    AXNode(role: "WebArea", url: "https://vault.bitwarden.com/x", children: [AXNode(role: "StaticText", value: "hi")]),
                 ]))
             }
         }
         await drafts.run()
         XCTAssertTrue(spy.prompts.isEmpty)
         XCTAssertTrue(spy.delivered.isEmpty)
-        guard case .message = drafts.state else { return XCTFail("expected a message") }
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.deniedHost("vault.bitwarden.com")).message))
     }
 
     func testABrowserPageWhoseAddressIsInItsWebAreaIsDrafted() async {
