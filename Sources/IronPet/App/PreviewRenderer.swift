@@ -1032,7 +1032,7 @@ enum PreviewRenderer {
             """
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let backdrop = scheme == .dark ? Color(white: 0.08) : Color(white: 0.92)
-            func card(_ state: ReplyDraftController.State, kind: ReplyKind = .standard, width: CGFloat = ReplyDraftView.defaultWidth) -> some View {
+            func card(_ state: ReplyDraftController.State, kind: ReplyKind = .other, width: CGFloat = ReplyDraftView.defaultWidth) -> some View {
                 let controller = ReplyDraftController(privacy: { CapturePrivacy() }, dependencies: ReplyDraftController.Dependencies())
                 controller.loadPreview(state, kind: kind)
                 let height = ReplyDraftPanel.idealHeight(for: state, width: width)
@@ -1045,8 +1045,8 @@ enum PreviewRenderer {
                     .background(backdrop)
             }
             render(card(.reading), to: dir, "reply-draft-reading-\(suffix)", scheme: scheme)
-            render(card(.drafting, kind: .slack), to: dir, "reply-draft-drafting-\(suffix)", scheme: scheme)
-            render(card(.ready(shortDraft), kind: .standard), to: dir, "reply-draft-ready-\(suffix)", scheme: scheme)
+            render(card(.drafting, kind: .chat), to: dir, "reply-draft-drafting-\(suffix)", scheme: scheme)
+            render(card(.ready(shortDraft), kind: .other), to: dir, "reply-draft-ready-\(suffix)", scheme: scheme)
             render(card(.ready(longDraft), kind: .email), to: dir, "reply-draft-ready-long-\(suffix)", scheme: scheme)
             render(card(.message("Copied. Paste it with Cmd+V; ironpet could not type it here.")), to: dir, "reply-draft-message-\(suffix)", scheme: scheme)
 

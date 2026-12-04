@@ -246,13 +246,13 @@ final class ReplyDraftControllerTests: XCTestCase {
     func testChoosingTheSameToneOrNothingToDraftDoesNotAskTheAgain() async {
         let spy = Spy()
         let drafts = controller(spy: spy)
-        drafts.choose(.slack)
-        XCTAssertEqual(drafts.kind, .slack, "the tone is kept for the next draft")
+        drafts.choose(.chat)
+        XCTAssertEqual(drafts.kind, .chat, "the tone is kept for the next draft")
         XCTAssertTrue(spy.prompts.isEmpty, "with no conversation read there is nothing to draft")
         await drafts.run()
         XCTAssertEqual(spy.prompts.count, 1, "a new press reads and drafts once")
-        XCTAssertEqual(drafts.kind, .standard, "a new press starts at the default tone")
-        drafts.choose(.standard)
+        XCTAssertEqual(drafts.kind, .other, "a new press starts at the default tone")
+        drafts.choose(.other)
         try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(spy.prompts.count, 1, "the tone already in use is not drafted again")
     }

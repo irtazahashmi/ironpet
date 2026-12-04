@@ -87,20 +87,34 @@ package enum ReplyDraft {
     /// The prompt for the agent. `context` is what ironpet knows about the user and the people in the conversation, already limited.
     /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation.
     package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, typed: String?, petName: String,
-                               tone: String = "") -> String {
+                               tone: String = "", kind: ReplyKind = .other) -> String {
         var parts: [String] = []
-        parts.append("""
-            You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
-            Write the reply the user would send to the last message in it.
-            """)
-        parts.append("""
-            Rules:
-            - Write in the same language as the conversation. If it is in German, the reply is in German.
-            - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
-            - Answer only the last message that needs an answer. Do not summarise the conversation.
-            - Answer with the reply text only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
-            - You cannot send anything. Do not offer to, and do not use tools.
-            """)
+        if kind == .document {
+            parts.append("""
+                You are \(petName), writing text for the user in a document. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                Rewrite the text the user selected, or continue the text where they stopped. Do not answer a message.
+                """)
+            parts.append("""
+                Rules:
+                - Write in the same language as the document.
+                - Write in the user's own voice and keep the style of the surrounding text.
+                - Answer with the text to insert only. No quotes, no explanation, no markdown fences.
+                - You cannot change anything. Do not offer to, and do not use tools.
+                """)
+        } else {
+            parts.append("""
+                You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                Write the reply the user would send to the last message in it.
+                """)
+            parts.append("""
+                Rules:
+                - Write in the same language as the conversation. If it is in German, the reply is in German.
+                - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
+                - Answer only the last message that needs an answer. Do not summarise the conversation.
+                - Answer with the reply text only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
+                - You cannot send anything. Do not offer to, and do not use tools.
+                """)
+        }
         let trimmedTone = tone.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedTone.isEmpty { parts.append("How to write this reply:\n\(trimmedTone)") }
         let trimmedContext = context.trimmingCharacters(in: .whitespacesAndNewlines)

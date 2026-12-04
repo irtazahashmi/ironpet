@@ -64,7 +64,7 @@ final class ReplyDraftController: ObservableObject {
     /// Bumped on every state transition (not on inline text edits), so the panel only re-measures when a phase or draft arrives.
     @Published private(set) var layoutTick = 0
     /// The tone the next draft is written in. Every press starts at the default.
-    @Published private(set) var kind: ReplyKind = .standard
+    @Published private(set) var kind: ReplyKind = .other
     /// The frame of the message field in screen coordinates, when known. The panel sits next to it.
     private(set) var anchorFrame: CGRect?
     /// Called when the panel should appear or close.
@@ -88,7 +88,7 @@ final class ReplyDraftController: ObservableObject {
     func setDependencies(_ change: (inout Dependencies) -> Void) { change(&deps) }
 
     /// `--render-previews` only: puts the controller in a fixed state without reading a window or calling an agent.
-    func loadPreview(_ state: State, kind: ReplyKind = .standard) {
+    func loadPreview(_ state: State, kind: ReplyKind = .other) {
         self.kind = kind
         syncDraftText(for: state)
         self.state = state
@@ -106,7 +106,7 @@ final class ReplyDraftController: ObservableObject {
 
     /// One press, start to finish. Exposed so a test can await it.
     func run() async {
-        kind = .standard
+        kind = .other
         draftInputs = nil
         guard deps.isTrusted() else { return show(.message(ReplyDraftSkip.noAccess.message)) }
         guard let app = deps.frontmost() else { return show(.message(ReplyDraftSkip.noWindow.message)) }
@@ -140,7 +140,7 @@ final class ReplyDraftController: ObservableObject {
         guard let inputs = draftInputs else { return }
         show(.drafting)
         let prompt = ReplyDraft.prompt(conversation: inputs.conversation, appName: inputs.appName, windowTitle: inputs.windowTitle,
-                                       context: inputs.context, typed: inputs.typed, petName: deps.petName(), tone: deps.tone(kind))
+                                       context: inputs.context, typed: inputs.typed, petName: deps.petName(), tone: deps.tone(kind), kind: kind)
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
         switch answer {

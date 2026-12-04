@@ -147,14 +147,17 @@ or {"moves":[]} when every note is on the right page.
 {notes}
 </notes>
 """#),
+        ("reply-tone-document", #"""
+Write as part of the document, not as a reply to anyone. If the user selected text, rewrite or continue that text in the same voice and keep its meaning, format and length unless asked to change them. Do not answer or address the last message on screen. Use the headings, lists and register of the surrounding text. No greeting or sign-off.
+"""#),
         ("reply-tone-email", #"""
-More formal than chat. Start with a greeting that fits the conversation, such as "Hi Anna," for a colleague or "Dear Dr. Lee," for someone senior. Write complete sentences in a polite, clear tone. Answer each question in the message and say what happens next. Close with a short sign-off such as "Best regards," and no name unless the conversation shows the user's name.
+This is an email. Start with a greeting in the style of the thread, such as "Hi Anna," for a colleague or "Dear Dr. Lee," for someone senior, and use the same form of address the other messages use. Write complete sentences in a polite, clear tone. Answer each question in the message and say what happens next. Close with a sign-off in the style of the thread, such as "Best regards,", and no name unless the conversation shows the user's name.
 """#),
         ("reply-tone-slack", #"""
-Short and to the point, the way people write in Slack. One to three sentences. No greeting, sign-off or subject line unless the conversation uses one. Plain and friendly wording, with no formal phrasing.
+This is a chat. Short and to the point. One to three sentences. No greeting, sign-off or subject line unless the conversation uses one. Plain and friendly wording, with no formal phrasing.
 """#),
         ("reply-tone-standard", #"""
-Friendly, nice and concise. Warm and natural, but get to the point in a sentence or two. No filler and no over-thanking.
+Friendly, nice and concise. Warm and natural, but get to the point in a sentence or two. No filler and no over-thanking. Decide from the window text whether this is a chat, an email or a document, and write the way people do there.
 """#),
         ("session-handoff", #"""
 This conversation is moving to a fresh session because this one has grown too large. Write a handoff summary for the next session, at most 400 words, in plain text: the goal, what was decided, the current state of the work, open questions and the next step. Do not use any tools and do not start new work.

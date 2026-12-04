@@ -146,9 +146,10 @@ struct ReplyDraftView: View {
 
     private var draftingTitle: String {
         switch controller.kind {
-        case .standard: return "Writing a reply…"
-        case .slack: return "Writing a Slack reply…"
+        case .other: return "Writing a reply…"
+        case .chat: return "Writing a chat reply…"
         case .email: return "Writing an email reply…"
+        case .document: return "Writing text…"
         }
     }
 
@@ -202,9 +203,10 @@ struct ReplyDraftView: View {
 
     static func toneSymbol(_ kind: ReplyKind) -> String {
         switch kind {
-        case .standard: return "sparkles"
-        case .slack: return "number"
+        case .other: return "sparkles"
+        case .chat: return "number"
         case .email: return "envelope"
+        case .document: return "doc.text"
         }
     }
 }

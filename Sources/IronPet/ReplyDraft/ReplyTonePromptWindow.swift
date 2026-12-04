@@ -48,7 +48,7 @@ final class ReplyTonePromptWindow {
 @MainActor
 final class ReplyTonePromptModel: ObservableObject {
     private let prompts: () -> PromptsAPI?
-    @Published var kind: ReplyKind = .standard
+    @Published var kind: ReplyKind = .other
     @Published private(set) var savedText = ""
     @Published private(set) var defaultText = ""
     @Published var draft = ""

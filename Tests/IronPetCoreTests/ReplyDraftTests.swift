@@ -52,12 +52,65 @@ final class ReplyDraftTests: XCTestCase {
     }
 
     func testEachKindHasItsOwnTonePromptInSettings() {
-        XCTAssertEqual(ReplyKind.allCases.map(\.promptId), ["reply-tone-standard", "reply-tone-slack", "reply-tone-email"])
+        XCTAssertEqual(ReplyKind.allCases.map(\.promptId), ["reply-tone-standard", "reply-tone-slack", "reply-tone-email", "reply-tone-document"])
         for kind in ReplyKind.allCases {
             XCTAssertNotNil(Prompts.info(kind.promptId), "\(kind) is on the Prompts page")
             XCTAssertFalse(Prompts.defaultText(kind.promptId)?.isEmpty ?? true, "\(kind) has a default tone")
         }
-        XCTAssertEqual(ReplyKind.allCases.map(\.label), ["Default", "Slack", "Email"])
+        XCTAssertEqual(ReplyKind.allCases.map(\.label), ["Other", "Chat", "Email", "Document"])
+    }
+
+    // MARK: Kind detection
+
+    private func kind(_ bundle: String, title: String? = nil, url: String? = nil, selection: String? = nil) -> ReplyKind {
+        ReplyKind.detect(bundleId: bundle, title: title, url: url, selection: selection)
+    }
+
+    func testMailAppsAndWebmailAreEmail() {
+        XCTAssertEqual(kind("com.apple.mail"), .email)
+        XCTAssertEqual(kind("com.microsoft.Outlook"), .email)
+        XCTAssertEqual(kind("com.apple.Safari", title: "Re: Offer", url: "https://mail.google.com/mail/u/0/#inbox"), .email)
+        XCTAssertEqual(kind("com.google.Chrome", url: "https://outlook.office.com/mail/inbox"), .email)
+        XCTAssertEqual(kind("com.google.Chrome", title: "Inbox (3) - Gmail", url: nil), .email)
+    }
+
+    func testChatAppsAndTheirWebAddressesAreChat() {
+        for bundle in ["com.tinyspeck.slackmacgap", "com.microsoft.teams2", "ru.keepcoder.Telegram", "net.whatsapp.WhatsApp", "com.apple.MobileSMS"] {
+            XCTAssertEqual(kind(bundle), .chat, bundle)
+        }
+        XCTAssertEqual(kind("com.apple.Safari", url: "https://app.slack.com/client/T1/C1"), .chat)
+        XCTAssertEqual(kind("com.apple.Safari", url: "https://web.whatsapp.com/"), .chat)
+        XCTAssertEqual(kind("com.apple.Safari", url: "https://teams.microsoft.com/v2/"), .chat)
+    }
+
+    func testDocumentEditorsAndLongSelectionsAreDocument() {
+                XCTAssertEqual(kind("com.apple.Pages"), .document)
+        XCTAssertEqual(kind("com.microsoft.Word"), .document)
+        XCTAssertEqual(kind("notion.id"), .document)
+        XCTAssertEqual(kind("com.google.Chrome", url: "https://docs.google.com/document/d/1/edit"), .document)
+        XCTAssertEqual(kind("com.google.Chrome", url: "https://www.notion.so/page"), .document)
+        XCTAssertEqual(kind("com.example.Editor", selection: String(repeating: "word ", count: 60)), .document)
+    }
+
+    func testAnythingElseIsOther() {
+        XCTAssertEqual(kind("com.example.Editor"), .other)
+        XCTAssertEqual(kind("com.google.Chrome", title: "Weather", url: "https://example.com/"), .other)
+        XCTAssertEqual(kind("com.example.Editor", selection: "short"), .other)
+    }
+
+    func testTheAppBeatsTheSelection() {
+        XCTAssertEqual(kind("com.tinyspeck.slackmacgap", selection: String(repeating: "word ", count: 60)), .chat)
+    }
+
+    func testTheDocumentPromptRewritesInsteadOfAnswering() {
+        let prompt = ReplyDraft.prompt(conversation: "A paragraph.", appName: "Pages", windowTitle: nil, context: "", typed: nil, petName: "Ghost",
+                                       tone: Prompts.defaultText(ReplyKind.document.promptId) ?? "", kind: .document)
+        XCTAssertTrue(prompt.contains("Rewrite the text the user selected, or continue"))
+        XCTAssertFalse(prompt.contains("last message"), "a document is not a message to answer")
+        let mail = ReplyDraft.prompt(conversation: "hi", appName: "Mail", windowTitle: nil, context: "", typed: nil, petName: "Ghost",
+                                     tone: Prompts.defaultText(ReplyKind.email.promptId) ?? "", kind: .email)
+        XCTAssertTrue(mail.contains("greeting in the style of the thread"))
+        XCTAssertTrue(mail.contains("sign-off in the style of the thread"))
     }
 
     func testThePromptLeavesOutEmptyContextAndTypedText() {
