@@ -43,6 +43,23 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Klar"))
     }
 
+    func testThePromptCarriesTheToneOfTheChosenKind() {
+        let prompt = ReplyDraft.prompt(conversation: "hi", appName: "Slack", windowTitle: nil, context: "", typed: nil, petName: "Ghost",
+                                       tone: "Short and to the point.")
+        XCTAssertTrue(prompt.contains("How to write this reply:\nShort and to the point."))
+        let bare = ReplyDraft.prompt(conversation: "hi", appName: "Slack", windowTitle: nil, context: "", typed: nil, petName: "Ghost", tone: "  ")
+        XCTAssertFalse(bare.contains("How to write this reply"), "an empty tone adds no section")
+    }
+
+    func testEachKindHasItsOwnTonePromptInSettings() {
+        XCTAssertEqual(ReplyKind.allCases.map(\.promptId), ["reply-tone-standard", "reply-tone-slack", "reply-tone-email"])
+        for kind in ReplyKind.allCases {
+            XCTAssertNotNil(Prompts.info(kind.promptId), "\(kind) is on the Prompts page")
+            XCTAssertFalse(Prompts.defaultText(kind.promptId)?.isEmpty ?? true, "\(kind) has a default tone")
+        }
+        XCTAssertEqual(ReplyKind.allCases.map(\.label), ["Default", "Slack", "Email"])
+    }
+
     func testThePromptLeavesOutEmptyContextAndTypedText() {
         let prompt = ReplyDraft.prompt(conversation: "hi", appName: "Mail", windowTitle: nil, context: "  ", typed: nil, petName: "Ghost")
         XCTAssertFalse(prompt.contains("What you know about the user"))
@@ -117,6 +134,18 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertEqual(ReplyDraft.checkAfterReading(privateWindow, privacy: CapturePrivacy()), .denied(.privateWindow))
         let bank = WindowRead(app: safari, title: "Vault", url: "https://my.1password.com/", root: AXNode(role: "Window"))
         XCTAssertEqual(ReplyDraft.checkAfterReading(bank, privacy: CapturePrivacy()), .denied(.deniedHost("my.1password.com")))
+        let localInBrowser = WindowRead(app: safari, title: "secret.txt", url: "file:///Users/me/secret.txt", root: AXNode(role: "Window"))
+        XCTAssertEqual(ReplyDraft.checkAfterReading(localInBrowser, privacy: CapturePrivacy()), .denied(.unsafeURL))
+    }
+
+    func testNonBrowserElectronWebViewsAreAllowedUnlessOnADeniedHost() {
+        let cursor = CaptureApp(bundleId: "com.todesktop.230313mzl4w4u92", name: "Cursor", pid: 4)
+        let fileURL = WindowRead(app: cursor, title: "ironpet", url: "file:///Applications/Cursor.app/index.html", root: AXNode(role: "Window"))
+        XCTAssertNil(ReplyDraft.checkAfterReading(fileURL, privacy: CapturePrivacy()))
+        let blankURL = WindowRead(app: cursor, title: "ironpet", url: "about:blank", root: AXNode(role: "Window"))
+        XCTAssertNil(ReplyDraft.checkAfterReading(blankURL, privacy: CapturePrivacy()))
+        let deniedHost = WindowRead(app: cursor, title: "Vault", url: "https://vault.bitwarden.com/", root: AXNode(role: "Window"))
+        XCTAssertEqual(ReplyDraft.checkAfterReading(deniedHost, privacy: CapturePrivacy()), .denied(.deniedHost("vault.bitwarden.com")))
     }
 
     // MARK: Config

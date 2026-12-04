@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
@@ -41,6 +42,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         }
         dependencies.context = { _ in "About the user:\nWrites short messages." }
         dependencies.petName = { "Ghost" }
+        dependencies.tone = { _ in "" }
         dependencies.draft = { prompt in
             spy.prompts.append(prompt)
             return .success(answer)
@@ -196,6 +198,71 @@ final class ReplyDraftControllerTests: XCTestCase {
         XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.privateWindow).message))
     }
 
+    func testABrowserPageWhoseAddressIsInItsWebAreaIsDrafted() async {
+        // A browser does not put the address on the window; it is on the page's web area, as in Gmail.
+        let spy = Spy()
+        let chrome = CaptureApp(bundleId: "com.google.Chrome", name: "Google Chrome", pid: 14)
+        let drafts = controller(app: chrome, spy: spy)
+        drafts.setDependencies {
+            $0.read = { app in
+                WindowRead(app: app, title: "Inbox - Gmail", url: nil, root: AXNode(role: "Window", children: [
+                    AXNode(role: "WebArea", url: "https://mail.google.com/mail/u/0/#inbox", children: [
+                        AXNode(role: "StaticText", value: "Kannst du morgen die Folien schicken?"),
+                    ]),
+                ]))
+            }
+        }
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .ready("Ja, mache ich."))
+        XCTAssertTrue(spy.prompts.first?.contains("Kannst du morgen die Folien schicken?") == true)
+    }
+
+    func testABrowserWindowWithNoAddressStillFailsClosed() async {
+        let spy = Spy()
+        let chrome = CaptureApp(bundleId: "com.google.Chrome", name: "Google Chrome", pid: 14)
+        let drafts = controller(app: chrome, spy: spy)
+        drafts.setDependencies {
+            $0.read = { app in WindowRead(app: app, title: "Inbox", url: nil, root: AXNode(role: "Window", children: [AXNode(role: "StaticText", value: "hi")])) }
+        }
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.isEmpty, "an address that cannot be read is treated as unsafe")
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.unsafeURL).message))
+    }
+
+    func testChoosingATonewritesTheDraftAgainFromTheSameReadInThatTone() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        drafts.setDependencies { $0.tone = { "TONE-\($0.rawValue)" } }
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.first?.contains("TONE-standard") == true, "a press starts at the default tone")
+        drafts.choose(.email)
+        await Self.waitUntil { spy.prompts.count == 2 && drafts.state == .ready("Ja, mache ich.") }
+        XCTAssertEqual(drafts.kind, .email)
+        XCTAssertTrue(spy.prompts.last?.contains("TONE-email") == true)
+        XCTAssertTrue(spy.prompts.last?.contains("Kannst du morgen die Folien schicken?") == true, "the same conversation is used")
+        XCTAssertEqual(spy.reads, 1, "the window is not read again")
+    }
+
+    func testChoosingTheSameToneOrNothingToDraftDoesNotAskTheAgain() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        drafts.choose(.slack)
+        XCTAssertEqual(drafts.kind, .slack, "the tone is kept for the next draft")
+        XCTAssertTrue(spy.prompts.isEmpty, "with no conversation read there is nothing to draft")
+        await drafts.run()
+        XCTAssertEqual(spy.prompts.count, 1, "a new press reads and drafts once")
+        XCTAssertEqual(drafts.kind, .standard, "a new press starts at the default tone")
+        drafts.choose(.standard)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(spy.prompts.count, 1, "the tone already in use is not drafted again")
+    }
+
+    private static func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
     func testWithoutAccessibilityThePressExplainsWhy() async {
         let spy = Spy()
         let drafts = controller(spy: spy, trusted: false)
@@ -215,6 +282,70 @@ final class ReplyDraftControllerTests: XCTestCase {
     }
 
     // MARK: S8
+
+    func testInlineEditDeliversTheEditedTextWithoutRelayoutAndRefocusesFirst() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        var order: [String] = []
+        drafts.setDependencies {
+            $0.refocus = { app in order.append("refocus:\(app.bundleId)") }
+            $0.deliver = { text in
+                order.append("deliver:\(text)")
+                spy.delivered.append(text)
+                return .inserted
+            }
+        }
+        await drafts.run()
+        let tickBefore = drafts.layoutTick
+        drafts.updateDraft("Ja, schicke ich um 10 Uhr.")
+        XCTAssertEqual(drafts.state, .ready("Ja, schicke ich um 10 Uhr."))
+        XCTAssertEqual(drafts.layoutTick, tickBefore, "typing inside the draft box does not trigger a panel resize")
+        drafts.insert()
+        await Self.waitUntil { drafts.state == .idle }
+        XCTAssertEqual(order, ["refocus:com.tinyspeck.slackmacgap", "deliver:Ja, schicke ich um 10 Uhr."])
+    }
+
+    func testTypingInMiddleOfDraftKeepsCursorInPlace() throws {
+        let drafts = controller(spy: Spy())
+        drafts.loadPreview(.ready("Awesome, thanks for cleaning that up!"))
+        let host = NSHostingView(rootView: ReplyDraftView(controller: drafts))
+        host.frame = CGRect(x: 0, y: 0, width: ReplyDraftView.defaultWidth, height: 180)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let textView = try XCTUnwrap(Self.findTextView(in: host), "ReplyDraftView should host an NSTextView")
+        window.makeFirstResponder(textView)
+        textView.setSelectedRange(NSRange(location: 8, length: 0))
+        for (offset, char) in " really".enumerated() {
+            textView.insertText(String(char), replacementRange: textView.selectedRange())
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            XCTAssertEqual(textView.selectedRange(), NSRange(location: 8 + offset + 1, length: 0),
+                           "caret must advance one character at a time instead of jumping to the end")
+        }
+        XCTAssertEqual(drafts.draftText, "Awesome, really thanks for cleaning that up!")
+        XCTAssertEqual(drafts.state, .ready("Awesome, really thanks for cleaning that up!"))
+    }
+
+    private static func findTextView(in view: NSView) -> NSTextView? {
+        if let tv = view as? NSTextView { return tv }
+        for sub in view.subviews {
+            if let tv = findTextView(in: sub) { return tv }
+        }
+        return nil
+    }
+
+    func testIdealHeightGrowsWithDraftLengthAndCapsForScrolling() {
+        let reading = ReplyDraftPanel.idealHeight(for: .reading, width: ReplyDraftView.defaultWidth)
+        let drafting = ReplyDraftPanel.idealHeight(for: .drafting, width: ReplyDraftView.defaultWidth)
+        let short = ReplyDraftPanel.idealHeight(for: .ready("Sounds good!"), width: ReplyDraftView.defaultWidth)
+        let long = ReplyDraftPanel.idealHeight(for: .ready(Array(repeating: "A paragraph of a detailed reply to review.", count: 25).joined(separator: "\n\n")),
+                                               width: ReplyDraftView.defaultWidth)
+        XCTAssertLessThan(reading, drafting)
+        XCTAssertLessThan(drafting, short)
+        XCTAssertLessThan(short, long)
+        XCTAssertEqual(long, ReplyDraftPanel.maxAutoHeight, "very long drafts cap and scroll instead of overflowing the screen")
+    }
 
     func testTheShortcutRegistersOnlyWhenSet() {
         let hotkeys = Config.Hotkeys()

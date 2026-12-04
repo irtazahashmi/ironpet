@@ -1,0 +1,1 @@
+More formal than chat. Start with a greeting that fits the conversation, such as "Hi Anna," for a colleague or "Dear Dr. Lee," for someone senior. Write complete sentences in a polite, clear tone. Answer each question in the message and say what happens next. Close with a short sign-off such as "Best regards," and no name unless the conversation shows the user's name.

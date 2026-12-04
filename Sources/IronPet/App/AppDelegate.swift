@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var replyDraft: ReplyDraftController = {
         var dependencies = ReplyDraftController.Dependencies()
         dependencies.context = { [weak self] in self?.replyDraftContext(for: $0) ?? "" }
+        dependencies.tone = { [weak self] kind in (try? self?.api?.prompts.get(kind.promptId))?.text ?? "" }
         dependencies.draft = { [weak self] prompt in
             guard let self else { return .failure(ReflectionError("ironpet is closing")) }
             return await self.draftReply(prompt)
@@ -58,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         dependencies.openChat = { [weak self] in self?.openReplyEdit($0) }
         let controller = ReplyDraftController(privacy: { [weak self] in self?.replyDraftPrivacy() ?? CapturePrivacy() }, dependencies: dependencies)
-        replyDraftPanel = ReplyDraftPanel(controller: controller)
+        replyDraftPanel = ReplyDraftPanel(controller: controller, toneWindow: ReplyTonePromptWindow(prompts: { [weak self] in self?.api?.prompts }))
         return controller
     }()
     private var replyDraftPanel: ReplyDraftPanel?

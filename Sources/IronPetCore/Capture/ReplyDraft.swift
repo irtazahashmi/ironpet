@@ -37,9 +37,24 @@ package enum ReplyDraft {
         return nil
     }
 
-    /// The checks that need the window: a private browser window and a denied address.
+    /// The checks that need the window: a private browser window and a denied address. Browsers fail closed on missing or non-web
+    /// addresses; non-browser apps (such as Electron editors) often expose internal `file://` or `about:` web areas, so only a denied
+    /// web host blocks them here (nothing is stored).
     package static func checkAfterReading(_ read: WindowRead, privacy: CapturePrivacy, now: Date = Date()) -> ReplyDraftSkip? {
-        privacy.check(read, now: now).map(ReplyDraftSkip.denied)
+        if CaptureFloor.isBrowser(read.app.bundleId) {
+            return privacy.check(read, now: now).map(ReplyDraftSkip.denied)
+        }
+        if let skip = privacy.checkApp(read.app, now: now) { return .denied(skip) }
+        if privacy.isPrivateWindow(app: read.app, title: read.title) { return .denied(.privateWindow) }
+        if let raw = read.url,
+           let components = URLComponents(string: raw),
+           let scheme = components.scheme?.lowercased(),
+           scheme == "http" || scheme == "https",
+           let host = components.host, !host.isEmpty,
+           CaptureFloor.deniesHost(host) {
+            return .denied(.deniedHost(host.lowercased()))
+        }
+        return nil
     }
 
     /// Most characters of the conversation that reach the agent. The newest lines are kept, because the reply answers the last message.
@@ -70,7 +85,9 @@ package enum ReplyDraft {
     }
 
     /// The prompt for the agent. `context` is what ironpet knows about the user and the people in the conversation, already limited.
-    package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, typed: String?, petName: String) -> String {
+    /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation.
+    package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, typed: String?, petName: String,
+                               tone: String = "") -> String {
         var parts: [String] = []
         parts.append("""
             You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
@@ -84,6 +101,8 @@ package enum ReplyDraft {
             - Answer with the reply text only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
             - You cannot send anything. Do not offer to, and do not use tools.
             """)
+        let trimmedTone = tone.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTone.isEmpty { parts.append("How to write this reply:\n\(trimmedTone)") }
         let trimmedContext = context.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedContext.isEmpty { parts.append("What you know about the user and the people in this conversation:\n\(trimmedContext)") }
         if let typed = typed?.trimmingCharacters(in: .whitespacesAndNewlines), !typed.isEmpty {

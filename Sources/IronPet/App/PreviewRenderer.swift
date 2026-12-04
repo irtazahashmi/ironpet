@@ -26,8 +26,15 @@ enum PreviewRenderer {
         let atlas = Atlas.loadDefault(sprite: sprite)
         let name = config.pet.name
 
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1,
+           arguments[onlyIndex + 1] == "reply-draft" {
+            renderReplyDraft(to: dir)
+            return
+        }
+
         let spriteB = arguments.firstIndex(of: "--sprite-b").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
         renderSeveralAgents(to: dir, spriteA: sprite, spriteB: spriteB)
+        renderReplyDraft(to: dir)
         for (file, preview) in [("chat", ChatSession.Preview.done), ("chat-approval", .approval), ("chat-markdown", .markdown), ("chat-form", .form), ("chat-rows", .rows)] {
             let session = ChatSession(restore: false)
             session.loadPreview(preview)
@@ -1009,6 +1016,51 @@ enum PreviewRenderer {
         let file = dir.appendingPathComponent("\(name).png")
         try? rep.representation(using: .png, properties: [:])?.write(to: file)
         print("wrote \(file.path)")
+    }
+
+    /// Reply draft panel states (reading, drafting, ready short/long, message) and the tone editor window, in both appearances.
+    private static func renderReplyDraft(to dir: URL) {
+        let shortDraft = "Thanks, I'll take a look at the new commits and re-review before lunch."
+        let longDraft = """
+            Hi Anna,
+
+            Thanks for sending the updated deck over. I walked through the rollout numbers and everything looks solid except slide 6, where the Q4 target still lists the earlier estimate.
+
+            I'll leave two quick comments in the doc this afternoon so we can lock it before Thursday's review. Let me know if you want to sync for five minutes beforehand.
+
+            Best regards,
+            """
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            let backdrop = scheme == .dark ? Color(white: 0.08) : Color(white: 0.92)
+            func card(_ state: ReplyDraftController.State, kind: ReplyKind = .standard, width: CGFloat = ReplyDraftView.defaultWidth) -> some View {
+                let controller = ReplyDraftController(privacy: { CapturePrivacy() }, dependencies: ReplyDraftController.Dependencies())
+                controller.loadPreview(state, kind: kind)
+                let height = ReplyDraftPanel.idealHeight(for: state, width: width)
+                return ReplyDraftView(controller: controller)
+                    .frame(width: width, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.16), radius: 14, y: 6)
+                    .padding(24)
+                    .background(backdrop)
+            }
+            render(card(.reading), to: dir, "reply-draft-reading-\(suffix)", scheme: scheme)
+            render(card(.drafting, kind: .slack), to: dir, "reply-draft-drafting-\(suffix)", scheme: scheme)
+            render(card(.ready(shortDraft), kind: .standard), to: dir, "reply-draft-ready-\(suffix)", scheme: scheme)
+            render(card(.ready(longDraft), kind: .email), to: dir, "reply-draft-ready-long-\(suffix)", scheme: scheme)
+            render(card(.message("Copied. Paste it with Cmd+V; ironpet could not type it here.")), to: dir, "reply-draft-message-\(suffix)", scheme: scheme)
+
+            let toneModel = ReplyTonePromptModel(prompts: { nil })
+            toneModel.loadPreview(kind: .email, text: Prompts.defaultText(ReplyKind.email.promptId) ?? "", edited: false)
+            let toneView = ReplyTonePromptView(model: toneModel)
+                .frame(width: ReplyTonePromptWindow.defaultSize.width, height: ReplyTonePromptWindow.defaultSize.height)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
+                .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.16), radius: 14, y: 6)
+                .padding(24)
+                .background(backdrop)
+            render(toneView, to: dir, "reply-tone-editor-\(suffix)", scheme: scheme)
+        }
     }
 
     static func snapshot(_ view: some View, wait: TimeInterval = 0.5, scheme: ColorScheme = .dark) -> NSBitmapImageRep? {
