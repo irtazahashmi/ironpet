@@ -123,6 +123,48 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(socket.sent.map(\.text), ["keep"])
     }
 
+    /// Issue 436. A reconnect signal starts a flush, which marks the waiting message as sending until the Mac answers or the send fails.
+    /// A Delete in that window used to do nothing, so the message went back to waiting and stayed in the outbox.
+    func testADeleteWhileTheFlushIsTryingTheMessageRemovesItAndItIsNotSentAgain() async {
+        let socket = FakeChatSocket(open: false)
+        let store = MemoryOutboxStore()
+        let model = model(socket: socket, store: store)
+        await type(["drop"], into: model)
+        let id = model.outbox[0].id
+        socket.setOpen(true)
+        socket.answer = .closed
+        nonisolated(unsafe) var stateDuringFlush: OutgoingMessage.State?
+        socket.onSend = { @Sendable in
+            await MainActor.run {
+                stateDuringFlush = model.outbox.first?.state
+                model.deleteQueued(id)
+            }
+        }
+        await model.flushOutbox()
+        XCTAssertEqual(stateDuringFlush, .sending, "the delete came while the flush had the message on its way")
+        XCTAssertTrue(model.outbox.isEmpty, "the message is gone from the transcript")
+        XCTAssertTrue(store.records.isEmpty, "and from the saved outbox")
+        socket.onSend = nil
+        socket.answer = .ack
+        await model.flushOutbox()
+        XCTAssertEqual(socket.sent.count, 1, "the failed attempt was the only one; the deleted message is not sent when the Mac is back")
+    }
+
+    func testADeleteWhileTheFlushIsTryingTheFirstMessageDoesNotStopTheMessagesBehindIt() async {
+        let socket = FakeChatSocket(open: false)
+        let model = model(socket: socket, store: MemoryOutboxStore())
+        await type(["drop", "keep"], into: model)
+        let id = model.outbox[0].id
+        socket.setOpen(true)
+        socket.answer = .closed
+        socket.onSend = { @Sendable in
+            await MainActor.run { model.deleteQueued(id) }
+        }
+        await model.flushOutbox()
+        XCTAssertEqual(model.outbox.map(\.text), ["keep"])
+        XCTAssertEqual(socket.sent.map(\.text), ["drop", "keep"], "the same flush went on to the next message after the delete")
+    }
+
     // S5
     func testAMessageOlderThanTheLimitFailsWithRetryAndIsNotSentOnItsOwn() async {
         var clock = Date(timeIntervalSince1970: 1_800_000_000)

@@ -13,7 +13,12 @@ final class ChatOutboxUITests: XCTestCase {
         app = XCUIApplication()
     }
 
-    override func tearDown() { server.stop() }
+    /// The app ends here, so a run that failed halfway cannot save its outbox after the next launch cleared it. `--reset-credentials`
+    /// deletes the saved outbox at every launch, so the next iteration starts with an empty transcript.
+    override func tearDown() {
+        app.terminate()
+        server.stop()
+    }
 
     private func openChat() {
         app.launchArguments = ["--reset-credentials"]
