@@ -2,6 +2,7 @@ import CryptoKit
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 @MainActor
 final class RenameVoiceAPITests: XCTestCase {

@@ -4,13 +4,24 @@ import SwiftUI
 /// The phone running on its own: the setup first, then the chat with the phone agent.
 struct StandaloneRoot: View {
     let model: AppModel
-    @State private var agent = StandaloneAgentModel()
+    @State private var agent: StandaloneAgentModel
+    @State private var voice: VoiceModel
     @State private var progress: OnboardingProgress? = StandaloneSettings().onboarding
+
+    init(model: AppModel) {
+        self.model = model
+        let agent = StandaloneAgentModel()
+        _agent = State(initialValue: agent)
+        // The same voice code the paired phone runs, with a socket that runs the speech models on this phone.
+        _voice = State(initialValue: VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
+            agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
+        }, makeMic: { EngineMicSource(voiceProcessing: true) }))
+    }
 
     var body: some View {
         if progress?.finished == true {
             NavigationStack {
-                StandaloneChatView(agent: agent, switchToRemote: { model.choose(.remote) })
+                StandaloneChatView(agent: agent, voice: voice, switchToRemote: { model.choose(.remote) })
             }
         } else {
             StandaloneOnboardingView(agent: agent, model: model, finished: { progress = $0 })
@@ -21,9 +32,11 @@ struct StandaloneRoot: View {
 /// The chat with the agent on this phone, with no computer involved.
 struct StandaloneChatView: View {
     let agent: StandaloneAgentModel
+    let voice: VoiceModel
     let switchToRemote: () -> Void
     @State private var draft = ""
     @State private var showsSettings = false
+    @State private var showsHistory = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,13 +50,21 @@ struct StandaloneChatView: View {
                     }.padding(16)
                 }.defaultScrollAnchor(.bottom)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message", text: $draft, axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("standalone-input").onSubmit(send)
-                Button(action: agent.isRunning ? agent.cancelRun : send) {
-                    Image(systemName: agent.isRunning ? SharedSymbols.stop : SharedSymbols.send)
-                }.buttonStyle(.borderedProminent).accessibilityIdentifier("standalone-send")
-            }.padding(12)
+            VoiceNotice(voice: voice)
+            if voice.state == .recording {
+                VoiceRecordingBar(voice: voice)
+            } else {
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("Message", text: $draft, axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("standalone-input").onSubmit(send)
+                        .onChange(of: draft) { _, _ in voice.userTyped() }
+                    MicButton(voice: voice)
+                    VoiceModeButton(voice: voice)
+                    Button(action: agent.isRunning ? agent.cancelRun : send) {
+                        Image(systemName: agent.isRunning ? SharedSymbols.stop : SharedSymbols.send)
+                    }.buttonStyle(.borderedProminent).accessibilityIdentifier("standalone-send")
+                }.padding(12)
+            }
         }
         .navigationTitle(agent.settings.petName)
         .navigationBarTitleDisplayMode(.inline)
@@ -51,12 +72,23 @@ struct StandaloneChatView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("New conversation", systemImage: SharedSymbols.newChat) { agent.newConversation() }
+                    Button("History", systemImage: "clock.arrow.circlepath") { showsHistory = true }.accessibilityIdentifier("standalone-history-button")
+                    NavigationLink(value: StandaloneDestination.meetings) { Label("Meetings", systemImage: "person.2.wave.2") }
+                        .accessibilityIdentifier("standalone-meetings-button")
                     Button("Settings", systemImage: SharedSymbols.settings) { showsSettings = true }.accessibilityIdentifier("standalone-settings-button")
                     Button("Use a computer", systemImage: "desktopcomputer", action: switchToRemote)
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityIdentifier("standalone-menu")
             }
         }
         .sheet(isPresented: $showsSettings) { StandaloneSettingsView(agent: agent, switchToRemote: switchToRemote) }
+        .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent) }
+        .navigationDestination(for: StandaloneDestination.self) { _ in StandaloneMeetingsView(agent: agent) }
+        .onAppear {
+            // Dictation lands in the box, where the user can fix it before sending.
+            voice.onTranscript = { text, mode in if mode == .draft { draft = draft.isEmpty ? text : draft + " " + text } }
+            agent.speech.refresh()
+        }
+        .onDisappear { voice.stop() }
         .themedScreen()
         .accessibilityIdentifier("standalone-chat")
         .alert(agent.approvals.pending?.title ?? "", isPresented: Binding(get: { agent.approvals.pending != nil }, set: { if !$0, agent.approvals.pending != nil { agent.approvals.answer(false) } })) {
@@ -71,6 +103,8 @@ struct StandaloneChatView: View {
         agent.send(text)
     }
 }
+
+enum StandaloneDestination: Hashable { case meetings }
 
 /// The phone's setup. It walks `OnboardingStep.phone` with the same `OnboardingFlow` the Mac uses, and the progress survives a quit.
 struct StandaloneOnboardingView: View {
@@ -132,7 +166,11 @@ struct StandaloneOnboardingView: View {
         case .apps:
             ComposioSection(model: agent.composio)
         case .voice:
-            Section("Voice") { Text("Dictation and spoken replies can run on this phone or through an API. You can set this up later in Settings.") }
+            Section {
+                Text("Dictation, voice mode and meetings run on this phone. Download the models you want now, or later in Settings. Nothing downloads until you tap it.")
+                    .accessibilityIdentifier("onboarding-voice")
+            }
+            VoiceModelRows(models: agent.speech)
         case .aboutYou:
             ForEach(AboutYouQuestion.allCases, id: \.self) { question in
                 Section(question.prompt) { chips(question) }
@@ -188,6 +226,9 @@ struct StandaloneOnboardingView: View {
             agent.settings.petName = petName
             let name = agent.settings.petName
             flow.answer(pets.first { $0.id == petID }.map { "\($0.name), called \(name)" } ?? name)
+        case .voice:
+            let ready = SpeechModelCatalog.all.filter { agent.speech.state($0.id) == .ready }.map(\.name)
+            if !ready.isEmpty { flow.answer(ready.joined(separator: ", ") + " on this phone") }
         case .agent:
             if !separateSummary { routing.summary = nil }
             agent.setRouting(routing)

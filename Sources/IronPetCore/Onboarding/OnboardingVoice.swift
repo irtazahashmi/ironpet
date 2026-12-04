@@ -2,6 +2,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import IronPetKit
 
 /// How the on-device models are doing, as the ready screen needs to say it.
 package enum OnDeviceVoiceStatus: Equatable {

@@ -22,7 +22,7 @@ struct StandaloneSettingsView: View {
                 Section("Mode") {
                     LabeledContent("This phone", value: "Runs IronPet on its own")
                     Button("Use a computer instead") { dismiss(); switchToRemote() }.accessibilityIdentifier("settings-switch-to-remote")
-                    Text("Your memory, inbox and app connections stay on this phone when you switch. The open conversation is not saved when the app closes.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Your conversations, meetings, memory, inbox and app connections stay on this phone when you switch.").font(.footnote).foregroundStyle(.secondary)
                 }
                 ProviderFields(title: "Chat", keys: agent.keys, config: $routing.chat, idPrefix: "settings-chat")
                 Section {
@@ -33,6 +33,7 @@ struct StandaloneSettingsView: View {
                                    config: Binding(get: { routing.summary ?? routing.chat }, set: { routing.summary = $0 }), idPrefix: "settings-summary")
                 }
                 ComposioSection(model: agent.composio)
+                VoiceSettingsRows(agent: agent)
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

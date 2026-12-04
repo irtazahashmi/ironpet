@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 final class SynthesizerTests: XCTestCase {
     private let audio = WAV.encode([Int16](repeating: 100, count: 64))

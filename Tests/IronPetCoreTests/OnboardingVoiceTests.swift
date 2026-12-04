@@ -1,7 +1,7 @@
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-import IronPetKit
+@testable import IronPetKit
 import XCTest
 @testable import IronPetCore
 

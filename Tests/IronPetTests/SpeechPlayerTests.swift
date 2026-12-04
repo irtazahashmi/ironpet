@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 @MainActor
 private final class FakeClips: ClipPlaying {

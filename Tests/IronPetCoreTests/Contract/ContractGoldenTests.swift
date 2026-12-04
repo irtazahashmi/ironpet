@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// Runs every file in `Contract/Fixtures` against the in-process API. Each case is one request line through

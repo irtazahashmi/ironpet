@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// docs/protocol.md must name everything the code can send or return. Each test enumerates one source of truth and fails with the

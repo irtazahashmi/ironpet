@@ -1,5 +1,5 @@
 import AppKit
-import IronPetKit
+@testable import IronPetKit
 import SwiftUI
 import XCTest
 @testable import IronPet

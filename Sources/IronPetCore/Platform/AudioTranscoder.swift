@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// Decodes an audio file into 16 kHz mono 16-bit WAV, the format the voice server reads best. The Mac adapter is
 /// `MacAudioTranscoder`, which uses AVFoundation. `TelegramVoice` sends the original file when the transcoder cannot decode it.

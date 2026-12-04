@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(Combine)
 import Combine
+import IronPetKit
 #endif
 
 package struct SpeakRequest: Codable, Equatable {

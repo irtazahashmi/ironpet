@@ -1,5 +1,6 @@
 import XCTest
 @testable import IronPetCore
+import IronPetKit
 
 final class SpeechTextTests: XCTestCase {
     func testReadsProseAndSkipsCodeAndTables() {

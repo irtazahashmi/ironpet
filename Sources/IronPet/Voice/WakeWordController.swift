@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import IronPetCore
 import os
+import IronPetKit
 
 /// The Mac side of "Hey <pet name>": it gives `WakeWordListener` a plain microphone, the on-device speech model, and the checks
 /// for a call, a meeting recording and a locked screen, and starts a spoken conversation in the primary chat when the phrase is

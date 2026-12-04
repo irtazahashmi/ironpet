@@ -5,7 +5,7 @@ import Crypto
 #endif
 import Foundation
 
-/// One person ironpet can recognise by voice. Biometric data: it stays in the encrypted store on this Mac.
+/// One person ironpet can recognise by voice. Biometric data: it stays in the encrypted store on this Mac or phone.
 package struct StoredVoice: Codable, Equatable, Identifiable {
     package init(
         id: String,
@@ -46,7 +46,7 @@ package final class VoiceStore {
 
     package static let defaultURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let folder = base.appendingPathComponent(Paths.isIsolated ? "IronPet-test" : "IronPet", isDirectory: true)
+        let folder = base.appendingPathComponent(ProcessInfo.processInfo.environment["IRONPET_ROOT"] != nil ? "IronPet-test" : "IronPet", isDirectory: true)
         return folder.appendingPathComponent("voices.enc")
     }()
 

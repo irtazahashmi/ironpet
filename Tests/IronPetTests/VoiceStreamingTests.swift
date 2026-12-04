@@ -1,7 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
-import IronPetKit
+@testable import IronPetKit
 
 /// Answers each transcription request after `delay`, with "part1", "part2" and so on in the order the requests arrived, and
 /// notes when each one arrived.

@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 /// A Bot API stand-in that records what the bridge sends and returns scripted updates.
 final class FakeTelegram: TelegramClient, @unchecked Sendable {

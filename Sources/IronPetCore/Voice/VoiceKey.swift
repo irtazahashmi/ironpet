@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// The transcription server's API key, kept in the secret store (service `ironpet.voice`) and never written to
 /// `~/.ironpet`. Same approach as the Sentry token.

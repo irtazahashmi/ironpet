@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 final class CallDetectorTests: XCTestCase {
     private var clients: [MicClient] = []

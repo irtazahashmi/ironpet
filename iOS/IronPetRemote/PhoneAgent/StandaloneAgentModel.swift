@@ -34,6 +34,12 @@ struct StandaloneSettings {
         nonmutating set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.petNameKey) }
     }
 
+    /// The speech model, spoken replies and dictation language.
+    var voice: PhoneVoiceSettings {
+        get { PhoneVoiceSettingsStore(defaults: defaults).settings }
+        nonmutating set { PhoneVoiceSettingsStore(defaults: defaults).settings = newValue }
+    }
+
     var aboutYou: [AboutYouQuestion: AboutYouAnswer] {
         get {
             let raw = defaults.data(forKey: Self.answersKey).flatMap { try? JSONDecoder().decode([String: AboutYouAnswer].self, from: $0) } ?? [:]
@@ -51,6 +57,8 @@ final class StandaloneAgentModel {
     private(set) var isRunning = false
     private(set) var routing: ModelRouting
     private(set) var inboxCount = 0
+    /// What the phone does with speech. Changing it saves it, and the next recording or reply uses it.
+    var voiceSettings: PhoneVoiceSettings { didSet { settings.voice = voiceSettings } }
 
     @ObservationIgnored let keys: any AgentKeyStoring
     @ObservationIgnored let composio: PhoneComposioModel
@@ -58,14 +66,24 @@ final class StandaloneAgentModel {
     @ObservationIgnored let memory: LocalMemory
     @ObservationIgnored let inbox: PhoneInbox
     @ObservationIgnored let settings: StandaloneSettings
+    @ObservationIgnored let speech: SpeechModelsModel
+    @ObservationIgnored let chats: LocalChatStore
+    @ObservationIgnored let meetings: LocalMeetingStore
+    @ObservationIgnored let recordings: MeetingRecordingQueue
+    /// One recorder and one meetings model for the whole session. A second recorder would close the recording the first one is making.
+    @ObservationIgnored private(set) lazy var meetingRecorder = MeetingRecorder(queue: recordings)
+    @ObservationIgnored private(set) lazy var meetingsModel = StandaloneMeetingsModel(agent: self)
+    @ObservationIgnored private(set) var conversationID = UUID().uuidString
+    @ObservationIgnored private let directory: URL
     @ObservationIgnored private let transport: any AgentTransport
     @ObservationIgnored private let fetcher: any WebFetching
     @ObservationIgnored private let calendar: any DeviceCalendarHost
     @ObservationIgnored private var history: [AgentTurn] = []
-    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var task: Task<String, Never>?
 
     init(keys: any AgentKeyStoring = KeychainAgentKeyStore(), composio: PhoneComposioModel? = nil, settings: StandaloneSettings = StandaloneSettings(), directory: URL = StandaloneAgentModel.defaultDirectory,
-         transport: any AgentTransport = URLSessionAgentTransport(), fetcher: any WebFetching = URLSessionWebFetcher(), calendar: any DeviceCalendarHost = EventKitCalendar()) {
+         transport: any AgentTransport = URLSessionAgentTransport(), fetcher: any WebFetching = URLSessionWebFetcher(), calendar: any DeviceCalendarHost = EventKitCalendar(),
+         speech: SpeechModelsModel? = nil) {
         self.keys = keys
         self.composio = composio ?? PhoneComposioModel()
         self.settings = settings
@@ -73,8 +91,23 @@ final class StandaloneAgentModel {
         self.fetcher = fetcher
         self.calendar = calendar
         routing = settings.routing
+        voiceSettings = settings.voice
+        self.directory = directory
+        self.speech = speech ?? SpeechModelsModel()
+        chats = LocalChatStore(url: directory.appendingPathComponent("standalone-chats.json"))
+        meetings = LocalMeetingStore(url: directory.appendingPathComponent("standalone-meetings.json"))
+        recordings = MeetingRecordingQueue(folder: directory.appendingPathComponent("standalone-recordings", isDirectory: true))
         memory = LocalMemory(store: JSONFileStore(url: directory.appendingPathComponent("standalone-memory.json"), empty: []))
         inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(store: JSONFileStore(url: directory.appendingPathComponent("standalone-inbox.json"), empty: [])))
+        openLastConversation()
+    }
+
+    /// The files of the standalone phone. Tests that start from nothing remove them.
+    nonisolated static func removeFiles(in directory: URL = defaultDirectory) {
+        for name in ["standalone-memory.json", "standalone-inbox.json", "standalone-chats.json", "standalone-meetings.json", "standalone-recordings",
+                     "standalone-meeting-work", "standalone-voices.enc"] {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 
     nonisolated static var defaultDirectory: URL {
@@ -103,41 +136,90 @@ final class StandaloneAgentModel {
     func send(_ text: String) {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !isRunning else { return }
+        task = Task { [weak self] in await self?.perform(message) ?? "" }
+    }
+
+    /// Sends what the user said aloud and returns the reply, for voice mode to read. A turn that fails shows its error in the chat and
+    /// returns nothing.
+    func run(_ text: String) async -> String {
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, !isRunning else { return "" }
+        let turn = Task { await self.perform(message) }
+        task = turn
+        return await turn.value
+    }
+
+    /// One turn of the conversation. Returns the text of the reply.
+    private func perform(_ message: String) async -> String {
         guard canChat else {
             messages.append(.init(role: .error, text: "Connect a provider with an API key and a model in Settings first."))
-            return
+            return ""
         }
+        let turnStart = messages.count
+        let conversation = conversationID
         messages.append(.init(role: .user, text: message))
         messages.append(.init(role: .assistant, text: ""))
         isRunning = true
+        saveConversation()
         let config = routing.config(for: .chat)
         let history = history
-        task = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let added = try await self.makeLoop().run(message, history: history, config: config) { event in
-                    Task { @MainActor [weak self] in self?.apply(event) }
-                }
-                await MainActor.run {}
-                if !Task.isCancelled { self.history = history + added }
-            } catch is CancellationError {
-            } catch let error as URLError where error.code == .cancelled {
-            } catch {
-                self.messages.append(.init(role: .error, text: error.localizedDescription))
+        var reply = ""
+        do {
+            let added = try await makeLoop().run(message, history: history, config: config) { event in
+                Task { @MainActor [weak self] in self?.apply(event) }
             }
-            self.dropEmptyAssistantRow()
-            self.isRunning = false
-            self.inboxCount = (try? await self.inbox.items().count) ?? 0
+            await MainActor.run {}
+            if !Task.isCancelled { self.history = history + added }
+            // Only this turn's rows count, so a turn with no text does not read the previous reply aloud again.
+            reply = Task.isCancelled || conversation != conversationID ? "" : messages.dropFirst(turnStart).last { $0.role == .assistant && !$0.text.isEmpty }?.text ?? ""
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
+        } catch {
+            if conversation == conversationID { messages.append(.init(role: .error, text: error.localizedDescription)) }
         }
+        dropEmptyAssistantRow()
+        isRunning = false
+        saveConversation()
+        inboxCount = (try? await inbox.items().count) ?? 0
+        return reply
     }
 
     func cancelRun() { approvals.answer(false); task?.cancel() }
 
+    /// Starts a new conversation. The one that was open stays in the history.
     func newConversation() {
         approvals.answer(false)
         task?.cancel()
+        saveConversation()
         history = []
         messages = []
+        conversationID = UUID().uuidString
+    }
+
+    /// Opens a conversation from the history.
+    func open(_ conversation: StoredConversation) {
+        approvals.answer(false)
+        task?.cancel()
+        conversationID = conversation.id
+        messages = conversation.messages.map { .init(role: Self.role($0.role), text: $0.text) }
+        history = conversation.turns
+    }
+
+    private func openLastConversation() {
+        if let last = chats.current() { open(last) }
+    }
+
+    /// Writes the open conversation to disk, so a restart or a trip through the computer mode finds it again.
+    func saveConversation() {
+        chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map { .init(role: Self.storedRole($0.role), text: $0.text) }))
+    }
+
+    private static func role(_ stored: StoredChatMessage.Role) -> PhoneAgentModel.Message.Role {
+        switch stored { case .user: .user; case .assistant: .assistant; case .tool: .tool; case .error: .error }
+    }
+
+    private static func storedRole(_ role: PhoneAgentModel.Message.Role) -> StoredChatMessage.Role {
+        switch role { case .user: .user; case .assistant: .assistant; case .tool: .tool; case .error: .error }
     }
 
     /// Saves what the user said about themselves as memory pages the agent reads later.
@@ -149,6 +231,30 @@ final class StandaloneAgentModel {
             saved += 1
         }
         return saved
+    }
+
+    // MARK: Voice and meetings
+
+    /// The voice socket of this phone: the speech models on the phone, and the agent on the other side of it.
+    func makeVoiceChannel() -> any VoiceChannel {
+        let settings = settings
+        return LocalVoiceChannel(
+            transcriber: speech.transcriber,
+            synthesizer: speech.speechReady ? speech.synthesizer : nil,
+            language: { settings.voice.dictationLanguage },
+            spokenReplies: { settings.voice.spokenReplies },
+            respond: { [weak self] text in await self?.run(text) ?? "" })
+    }
+
+    /// Turns the recordings that wait into meetings. Chunks wait until the speech model is downloaded.
+    func meetingProcessor() -> LocalMeetingProcessor {
+        let settings = settings, keys = keys, transport = transport
+        return LocalMeetingProcessor(
+            directory: directory.appendingPathComponent("standalone-meeting-work", isDirectory: true), meetings: meetings,
+            transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
+            makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
+            voicesURL: directory.appendingPathComponent("standalone-voices.enc"), voiceKey: { VoiceKeychain.key() },
+            language: { settings.voice.dictationLanguage })
     }
 
     func makeLoop() -> AgentLoop {

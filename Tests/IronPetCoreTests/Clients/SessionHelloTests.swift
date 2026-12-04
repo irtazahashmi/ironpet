@@ -1,5 +1,5 @@
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// S4 beyond the golden files: what `session.hello` does to the registry, and the wire shape of the capability error.

@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// Where audio goes: the local speaker (`ClipPlayer`), or a test. It plays one clip at a time. A client that is not this
 /// Mac takes the chunks from `SpeechProducer` and plays them itself.

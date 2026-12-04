@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
-import IronPetKit
+@testable import IronPetKit
 
 @MainActor
 final class DictationTests: XCTestCase {

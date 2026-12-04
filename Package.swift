@@ -6,7 +6,10 @@ import PackageDescription
 #if os(Linux) || os(Windows)
 let macDependencies: [Package.Dependency] = []
 let macTargets: [Target] = []
+let kitSpeechDependencies: [Target.Dependency] = []
 #else
+// IronPetKit runs the on-device speech models (FluidAudio) on the iPhone and the Mac. Linux has neither, so the target never links it there.
+let kitSpeechDependencies: [Target.Dependency] = [.product(name: "FluidAudio", package: "FluidAudio")]
 let macDependencies: [Package.Dependency] = [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3"),
         // Pinned to releases whose manifests need Swift 6.1 or older, because CI builds with 6.1 and later ones declare tools 6.2.
@@ -51,7 +54,7 @@ let package = Package(
     ] + macDependencies,
     targets: [
         // The wire types, the client and the sprite atlas that the iOS app and the Mac app share. Every Apple-only import (CryptoKit, Security, CoreGraphics, ImageIO, SwiftUI, AppKit) sits behind `canImport`, so it builds for iOS and for Linux.
-        .target(name: "IronPetKit", dependencies: [.product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))], path: "Sources/IronPetKit"),
+        .target(name: "IronPetKit", dependencies: [.product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))] + kitSpeechDependencies, path: "Sources/IronPetKit"),
         // SQLite for Linux and Windows. Apple platforms use the SQLite3 module from the SDK, so nothing links this there.
         .systemLibrary(name: "CSQLite", path: "Sources/CSQLite", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
         // The half of ironpet that needs no UI and no Mac framework: stores, the agent client, automations, tasks, the API layer

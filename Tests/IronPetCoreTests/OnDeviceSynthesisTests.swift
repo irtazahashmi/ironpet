@@ -1,5 +1,6 @@
 import XCTest
 @testable import IronPetCore
+@testable import IronPetKit
 
 final class OnDeviceSynthesisTests: XCTestCase {
     private struct Boom: LocalizedError { var errorDescription: String? { "postAlbert failed" } }

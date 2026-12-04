@@ -3,7 +3,7 @@ import CryptoKit
 #else
 import Crypto
 #endif
-import IronPetKit
+@testable import IronPetKit
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif

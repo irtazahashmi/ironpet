@@ -3,6 +3,7 @@ import FoundationNetworking
 #endif
 import XCTest
 @testable import IronPetCore
+import IronPetKit
 
 /// A transcription server that answers every request with the same two-second segment.
 private final class ImportStub: URLProtocol, @unchecked Sendable {

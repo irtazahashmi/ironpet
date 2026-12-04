@@ -1,5 +1,5 @@
 import AVFoundation
-import IronPetKit
+@testable import IronPetKit
 import XCTest
 @testable import IronPet
 @testable import IronPetCore

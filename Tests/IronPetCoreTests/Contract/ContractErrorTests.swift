@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// The error shapes of docs/protocol.md. The golden file `errors.json` covers the errors a real method raises. These tests cover

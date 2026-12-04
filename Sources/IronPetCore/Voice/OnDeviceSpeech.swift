@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// Where voice notes, dictation, spoken messages, meetings and spoken replies get their speech models from.
 package enum VoiceProvider: String, Codable, CaseIterable, Equatable {
@@ -6,28 +7,6 @@ package enum VoiceProvider: String, Codable, CaseIterable, Equatable {
     case server
     /// Models that ironpet downloads once and runs on this Mac, with no server and no network.
     case onDevice
-}
-
-/// Why the on-device models cannot be used right now.
-package enum OnDeviceSpeechError: LocalizedError, Equatable {
-    case notSetUp
-    case unsupported(String)
-    case failed(String)
-    /// The model itself cannot run, even on a short plain sentence. Its files are damaged or incomplete.
-    case modelFailed(String)
-
-    package var errorDescription: String? {
-        switch self {
-        case .notSetUp:
-            return "On-device voice is not set up. Download the models in Settings, Voice."
-        case .unsupported(let reason):
-            return reason
-        case .failed(let reason):
-            return "On-device voice failed: \(reason)"
-        case .modelFailed(let reason):
-            return "The on-device speech model cannot run: \(reason). Download it again in Settings, Voice."
-        }
-    }
 }
 
 /// The speech models that run on this machine. The Mac app supplies one that wraps Core ML models. Core only routes to it.

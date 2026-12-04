@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetKit
 
 extension AudioApps {
     /// Regular apps that are running, without ironpet itself, meeting apps first.

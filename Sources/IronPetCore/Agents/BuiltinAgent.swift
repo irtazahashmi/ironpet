@@ -7,6 +7,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import IronPetKit
 
 /// The model providers the built-in agent can use. Each one reads its API key from one environment variable, which ironpet sets
 /// for the agent process only.

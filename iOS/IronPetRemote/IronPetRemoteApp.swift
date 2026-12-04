@@ -20,6 +20,8 @@ struct IronPetRemoteApp: App {
             // A standalone phone's setup and keys start empty too.
             for key in [StandaloneSettings.routingKey, StandaloneSettings.progressKey, StandaloneSettings.answersKey, StandaloneSettings.petKey, StandaloneSettings.petNameKey] { UserDefaults.standard.removeObject(forKey: key) }
             for provider in AgentProvider.allCases { KeychainAgentKeyStore().removeKey(for: provider) }
+            UserDefaults.standard.removeObject(forKey: PhoneVoiceSettingsStore.key)
+            StandaloneAgentModel.removeFiles()
         }
         #endif
         _model = State(initialValue: AppModel(store: store))

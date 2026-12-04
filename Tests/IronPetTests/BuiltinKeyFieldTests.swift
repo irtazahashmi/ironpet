@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 /// The saved-key row: what the field shows, and what Replace, Remove and a refusing Keychain do to it.
 @MainActor

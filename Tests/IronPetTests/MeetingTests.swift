@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 final class ChunkerTests: XCTestCase {
     private let rate = WAV.sampleRate

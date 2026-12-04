@@ -1,5 +1,6 @@
 import XCTest
 @testable import IronPetCore
+@testable import IronPetKit
 
 private struct FakeCalendar: CalendarEventSource {
     var all: [CalendarEvent]

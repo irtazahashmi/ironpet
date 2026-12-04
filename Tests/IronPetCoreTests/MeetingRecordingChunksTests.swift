@@ -3,6 +3,7 @@ import FoundationNetworking
 #endif
 import XCTest
 @testable import IronPetCore
+import IronPetKit
 
 private final class ChunkStub: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }

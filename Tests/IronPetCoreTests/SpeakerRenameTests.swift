@@ -5,6 +5,7 @@ import Crypto
 #endif
 import XCTest
 @testable import IronPetCore
+@testable import IronPetKit
 
 @MainActor
 final class SpeakerRenameTests: XCTestCase {

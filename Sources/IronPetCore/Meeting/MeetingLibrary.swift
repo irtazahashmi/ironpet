@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(Combine)
 import Combine
+import IronPetKit
 #endif
 
 /// A past (or running) meeting: one folder under `~/.ironpet/meetings`.
