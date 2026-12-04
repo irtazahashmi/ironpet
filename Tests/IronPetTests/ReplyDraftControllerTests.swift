@@ -234,7 +234,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         let drafts = controller(spy: spy)
         drafts.setDependencies { $0.tone = { "TONE-\($0.rawValue)" } }
         await drafts.run()
-        XCTAssertTrue(spy.prompts.first?.contains("TONE-other") == true, "a press starts at the default tone")
+        XCTAssertTrue(spy.prompts.first?.contains("TONE-chat") == true, "a press in Slack is detected as chat")
         drafts.choose(.email)
         await Self.waitUntil { spy.prompts.count == 2 && drafts.state == .ready("Ja, mache ich.") }
         XCTAssertEqual(drafts.kind, .email)
@@ -251,8 +251,8 @@ final class ReplyDraftControllerTests: XCTestCase {
         XCTAssertTrue(spy.prompts.isEmpty, "with no conversation read there is nothing to draft")
         await drafts.run()
         XCTAssertEqual(spy.prompts.count, 1, "a new press reads and drafts once")
-        XCTAssertEqual(drafts.kind, .other, "a new press starts at the default tone")
-        drafts.choose(.other)
+        XCTAssertEqual(drafts.kind, .chat, "a new press detects the kind again, here from Slack")
+        drafts.choose(.chat)
         try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(spy.prompts.count, 1, "the tone already in use is not drafted again")
     }

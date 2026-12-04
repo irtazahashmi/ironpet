@@ -97,16 +97,12 @@ enum ReplyKindMap {
         ("notion.so", .document),
         ("notion.site", .document),
         ("word.office.com", .document),
-        ("onedrive.live.com", .document),
-        ("icloud.com", .document),
-        ("dropbox.com", .document),
         ("coda.io", .document),
     ]
 
     /// Words in a browser window title, for a web app whose address is not in `hosts`.
     static let titleWords: [(String, ReplyKind)] = [
         ("- gmail", .email),
-        ("inbox", .email),
         ("| slack", .chat),
         ("- google docs", .document),
     ]

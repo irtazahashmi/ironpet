@@ -128,6 +128,7 @@ final class ReplyDraftController: ObservableObject {
         window.url = window.url ?? CaptureText.pageURL(in: window.root)
         if let skip = ReplyDraft.checkAfterReading(window, privacy: privacy()) { return show(.message(skip.message)) }
         guard let text = ReplyDraft.conversation(in: window) else { return show(.message(ReplyDraftSkip.noConversation.message)) }
+        kind = ReplyKind.detect(bundleId: app.bundleId, title: window.title, url: window.url)
         conversation = text
         windowTitle = window.title
         draftInputs = DraftInputs(conversation: text, appName: app.name, windowTitle: window.title, context: deps.context(text),

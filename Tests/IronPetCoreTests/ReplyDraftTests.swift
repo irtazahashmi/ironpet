@@ -84,7 +84,7 @@ final class ReplyDraftTests: XCTestCase {
     }
 
     func testDocumentEditorsAndLongSelectionsAreDocument() {
-                XCTAssertEqual(kind("com.apple.Pages"), .document)
+        XCTAssertEqual(kind("com.apple.Pages"), .document)
         XCTAssertEqual(kind("com.microsoft.Word"), .document)
         XCTAssertEqual(kind("notion.id"), .document)
         XCTAssertEqual(kind("com.google.Chrome", url: "https://docs.google.com/document/d/1/edit"), .document)
@@ -96,6 +96,8 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertEqual(kind("com.example.Editor"), .other)
         XCTAssertEqual(kind("com.google.Chrome", title: "Weather", url: "https://example.com/"), .other)
         XCTAssertEqual(kind("com.example.Editor", selection: "short"), .other)
+        XCTAssertEqual(kind("com.google.Chrome", title: "Inbox - Linear", url: "https://linear.app/x"), .other)
+        XCTAssertEqual(kind("com.apple.Safari", url: "https://www.icloud.com/mail/"), .other, "iCloud hosts mail as well as documents")
     }
 
     func testTheAppBeatsTheSelection() {
