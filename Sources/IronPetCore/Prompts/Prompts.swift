@@ -32,6 +32,9 @@ package enum Prompts {
         PromptInfo(id: "automation-new", title: "Automations: asking the chat agent to create one", placeholders: ["request", "cli"], required: ["request"]),
         PromptInfo(id: "automation-fix", title: "Automations: asking the chat agent to fix a failed one", placeholders: ["name", "id", "trigger", "error", "cli"], required: ["error"]),
         PromptInfo(id: "automation-cli", title: "Automations: the command-line fallback line", placeholders: ["executable"], required: []),
+        PromptInfo(id: "reply-tone-standard", title: "Reply drafts: default tone", placeholders: [], required: []),
+        PromptInfo(id: "reply-tone-slack", title: "Reply drafts: Slack tone", placeholders: [], required: []),
+        PromptInfo(id: "reply-tone-email", title: "Reply drafts: email tone", placeholders: [], required: []),
     ]
 
     package static func info(_ id: String) -> PromptInfo? { catalog.first { $0.id == id } }

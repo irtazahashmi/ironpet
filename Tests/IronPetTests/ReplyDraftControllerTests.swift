@@ -41,6 +41,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         }
         dependencies.context = { _ in "About the user:\nWrites short messages." }
         dependencies.petName = { "Ghost" }
+        dependencies.tone = { _ in "" }
         dependencies.draft = { prompt in
             spy.prompts.append(prompt)
             return .success(answer)
@@ -194,6 +195,71 @@ final class ReplyDraftControllerTests: XCTestCase {
         await drafts.run()
         XCTAssertTrue(spy.prompts.isEmpty, "a private window never reaches the agent")
         XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.privateWindow).message))
+    }
+
+    func testABrowserPageWhoseAddressIsInItsWebAreaIsDrafted() async {
+        // A browser does not put the address on the window; it is on the page's web area, as in Gmail.
+        let spy = Spy()
+        let chrome = CaptureApp(bundleId: "com.google.Chrome", name: "Google Chrome", pid: 14)
+        let drafts = controller(app: chrome, spy: spy)
+        drafts.setDependencies {
+            $0.read = { app in
+                WindowRead(app: app, title: "Inbox - Gmail", url: nil, root: AXNode(role: "Window", children: [
+                    AXNode(role: "WebArea", url: "https://mail.google.com/mail/u/0/#inbox", children: [
+                        AXNode(role: "StaticText", value: "Kannst du morgen die Folien schicken?"),
+                    ]),
+                ]))
+            }
+        }
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .ready("Ja, mache ich."))
+        XCTAssertTrue(spy.prompts.first?.contains("Kannst du morgen die Folien schicken?") == true)
+    }
+
+    func testABrowserWindowWithNoAddressStillFailsClosed() async {
+        let spy = Spy()
+        let chrome = CaptureApp(bundleId: "com.google.Chrome", name: "Google Chrome", pid: 14)
+        let drafts = controller(app: chrome, spy: spy)
+        drafts.setDependencies {
+            $0.read = { app in WindowRead(app: app, title: "Inbox", url: nil, root: AXNode(role: "Window", children: [AXNode(role: "StaticText", value: "hi")])) }
+        }
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.isEmpty, "an address that cannot be read is treated as unsafe")
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.unsafeURL).message))
+    }
+
+    func testChoosingATonewritesTheDraftAgainFromTheSameReadInThatTone() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        drafts.setDependencies { $0.tone = { "TONE-\($0.rawValue)" } }
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.first?.contains("TONE-standard") == true, "a press starts at the default tone")
+        drafts.choose(.email)
+        await Self.waitUntil { spy.prompts.count == 2 && drafts.state == .ready("Ja, mache ich.") }
+        XCTAssertEqual(drafts.kind, .email)
+        XCTAssertTrue(spy.prompts.last?.contains("TONE-email") == true)
+        XCTAssertTrue(spy.prompts.last?.contains("Kannst du morgen die Folien schicken?") == true, "the same conversation is used")
+        XCTAssertEqual(spy.reads, 1, "the window is not read again")
+    }
+
+    func testChoosingTheSameToneOrNothingToDraftDoesNotAskTheAgain() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        drafts.choose(.slack)
+        XCTAssertEqual(drafts.kind, .slack, "the tone is kept for the next draft")
+        XCTAssertTrue(spy.prompts.isEmpty, "with no conversation read there is nothing to draft")
+        await drafts.run()
+        XCTAssertEqual(spy.prompts.count, 1, "a new press reads and drafts once")
+        XCTAssertEqual(drafts.kind, .standard, "a new press starts at the default tone")
+        drafts.choose(.standard)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(spy.prompts.count, 1, "the tone already in use is not drafted again")
+    }
+
+    private static func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
     }
 
     func testWithoutAccessibilityThePressExplainsWhy() async {

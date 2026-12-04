@@ -26,6 +26,8 @@ final class ReplyDraftController: ObservableObject {
         /// What ironpet knows about the user and the people named in the conversation.
         var context: (String) -> String = { _ in "" }
         var petName: () -> String = { ConfigStore.shared.config.pet.name }
+        /// The text of a kind's tone prompt, from Settings → Prompts.
+        var tone: (ReplyKind) -> String = { Prompts.text($0.promptId) }
         /// The active agent's answer to the prompt.
         var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to draft replies")) }
         /// Puts the draft into the app that was in front when the hotkey was pressed.
@@ -39,7 +41,18 @@ final class ReplyDraftController: ObservableObject {
         }
     }
 
+    /// What the agent needs for a draft, read once per press. Switching tone writes the draft again from these, without reading the window.
+    private struct DraftInputs {
+        let conversation: String
+        let appName: String
+        let windowTitle: String?
+        let context: String
+        let typed: String?
+    }
+
     @Published private(set) var state: State = .idle
+    /// The tone the next draft is written in. Every press starts at the default.
+    @Published private(set) var kind: ReplyKind = .standard
     /// The frame of the message field in screen coordinates, when known. The panel sits next to it.
     private(set) var anchorFrame: CGRect?
     /// Called when the panel should appear, move or close.
@@ -51,6 +64,7 @@ final class ReplyDraftController: ObservableObject {
     private var conversation = ""
     private var app: CaptureApp?
     private var windowTitle: String?
+    private var draftInputs: DraftInputs?
 
     init(privacy: @escaping () -> CapturePrivacy, dependencies: Dependencies) {
         self.privacy = privacy
@@ -71,6 +85,8 @@ final class ReplyDraftController: ObservableObject {
 
     /// One press, start to finish. Exposed so a test can await it.
     func run() async {
+        kind = .standard
+        draftInputs = nil
         guard deps.isTrusted() else { return show(.message(ReplyDraftSkip.noAccess.message)) }
         guard let app = deps.frontmost() else { return show(.message(ReplyDraftSkip.noWindow.message)) }
         let focus = deps.focus.current()
@@ -84,17 +100,26 @@ final class ReplyDraftController: ObservableObject {
         anchorFrame = deps.anchor(focus)
         show(.reading)
         let read = deps.read
-        let window = await Task.detached { read(app) }.value
+        let found = await Task.detached { read(app) }.value
         guard !Task.isCancelled else { return }
-        guard let window else { return show(.message(ReplyDraftSkip.noWindow.message)) }
+        guard var window = found else { return show(.message(ReplyDraftSkip.noWindow.message)) }
+        // The address is in the page's web area, not on the window. Without it a browser window fails closed, as the capture does.
+        window.url = window.url ?? CaptureText.pageURL(in: window.root)
         if let skip = ReplyDraft.checkAfterReading(window, privacy: privacy()) { return show(.message(skip.message)) }
         guard let text = ReplyDraft.conversation(in: window) else { return show(.message(ReplyDraftSkip.noConversation.message)) }
         conversation = text
         windowTitle = window.title
+        draftInputs = DraftInputs(conversation: text, appName: app.name, windowTitle: window.title, context: deps.context(text),
+                                  typed: Self.typedText(in: window))
+        await draft()
+    }
+
+    /// Asks the agent for a reply in the current tone, from the conversation the press read.
+    private func draft() async {
+        guard let inputs = draftInputs else { return }
         show(.drafting)
-        let typed = Self.typedText(in: window)
-        let prompt = ReplyDraft.prompt(conversation: text, appName: app.name, windowTitle: window.title, context: deps.context(text),
-                                       typed: typed, petName: deps.petName())
+        let prompt = ReplyDraft.prompt(conversation: inputs.conversation, appName: inputs.appName, windowTitle: inputs.windowTitle,
+                                       context: inputs.context, typed: inputs.typed, petName: deps.petName(), tone: deps.tone(kind))
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
         switch answer {
@@ -103,6 +128,20 @@ final class ReplyDraftController: ObservableObject {
         case .success(let reply):
             let cleaned = ReplyDraft.cleaned(reply)
             show(cleaned.isEmpty ? .message("The agent returned an empty draft.") : .ready(cleaned))
+        }
+    }
+
+    /// The user picks a tone. A draft that is being written or is shown is written again in that tone.
+    func choose(_ tone: ReplyKind) {
+        guard tone != kind else { return }
+        kind = tone
+        guard draftInputs != nil else { return }
+        switch state {
+        case .drafting, .ready:
+            task?.cancel()
+            task = Task { [weak self] in await self?.draft() }
+        default:
+            return
         }
     }
 
@@ -136,6 +175,7 @@ final class ReplyDraftController: ObservableObject {
         task?.cancel()
         task = nil
         conversation = ""
+        draftInputs = nil
         app = nil
         windowTitle = nil
         anchorFrame = nil

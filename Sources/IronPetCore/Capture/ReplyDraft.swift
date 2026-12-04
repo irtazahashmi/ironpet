@@ -26,6 +26,24 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
     package var description: String { message }
 }
 
+/// The kind of conversation a reply is for. The user picks it in the panel; each kind has its own tone prompt.
+package enum ReplyKind: String, CaseIterable, Equatable {
+    case standard
+    case slack
+    case email
+
+    /// The prompt in Settings → Prompts that holds this kind's tone.
+    package var promptId: String { "reply-tone-\(rawValue)" }
+
+    package var label: String {
+        switch self {
+        case .standard: return "Default"
+        case .slack: return "Slack"
+        case .email: return "Email"
+        }
+    }
+}
+
 /// The privacy decision and the prompt for one reply draft. The read is on demand and nothing here stores it.
 package enum ReplyDraft {
     /// The checks that run before any element of the window is read: the focused field and the app. `CaptureFloor` and the user's
@@ -70,7 +88,9 @@ package enum ReplyDraft {
     }
 
     /// The prompt for the agent. `context` is what ironpet knows about the user and the people in the conversation, already limited.
-    package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, typed: String?, petName: String) -> String {
+    /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation.
+    package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, typed: String?, petName: String,
+                               tone: String = "") -> String {
         var parts: [String] = []
         parts.append("""
             You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
@@ -84,6 +104,8 @@ package enum ReplyDraft {
             - Answer with the reply text only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
             - You cannot send anything. Do not offer to, and do not use tools.
             """)
+        let trimmedTone = tone.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTone.isEmpty { parts.append("How to write this reply:\n\(trimmedTone)") }
         let trimmedContext = context.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedContext.isEmpty { parts.append("What you know about the user and the people in this conversation:\n\(trimmedContext)") }
         if let typed = typed?.trimmingCharacters(in: .whitespacesAndNewlines), !typed.isEmpty {

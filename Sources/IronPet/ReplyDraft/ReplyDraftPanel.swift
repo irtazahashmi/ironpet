@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import IronPetCore
 import SwiftUI
 
 /// The draft, with Insert, Edit and Discard. The panel never becomes the key window, so the buttons work by click only; the keyboard
@@ -13,13 +15,11 @@ struct ReplyDraftView: View {
             switch controller.state {
             case .idle:
                 EmptyView()
-            case .reading, .drafting:
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(controller.state == .reading ? "Reading the conversation…" : "Writing a reply…").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Cancel") { controller.discard() }.keyboardShortcut(.cancelAction)
-                }
+            case .reading:
+                working(reading: true)
+            case .drafting:
+                working(reading: false)
+                tonePicker
             case .message(let text):
                 HStack(alignment: .top, spacing: 8) {
                     Text(text).fixedSize(horizontal: false, vertical: true)
@@ -27,26 +27,65 @@ struct ReplyDraftView: View {
                     Button("Close") { controller.discard() }.keyboardShortcut(.cancelAction)
                 }
             case .ready(let draft):
-                ScrollView {
-                    Text(draft)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 160)
-                HStack {
-                    Button("Discard") { controller.discard() }.keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("Edit") { controller.edit() }
-                    Button("Insert") { controller.insert() }.keyboardShortcut(.defaultAction)
-                }
+                ready(draft)
             }
         }
         .padding(12)
-        .frame(width: Self.width)
+        .frame(width: Self.width, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.1)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Reply draft")
+    }
+
+    /// The row shown while the window is read and the agent writes. Its title says which step is running and the caption says what
+    /// happens to the text, so the wait reads as progress and not as a stuck panel.
+    private func working(reading: Bool) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(reading ? "Reading the conversation…" : "Writing a reply…")
+                    .font(.headline)
+                Text(reading ? "Only the window in front is read." : "Nothing is sent. The draft appears here to review.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button("Cancel") { controller.discard() }.keyboardShortcut(.cancelAction)
+        }
+    }
+
+    /// Picks the tone the draft is written in. Choosing one writes the draft again in that tone.
+    private var tonePicker: some View {
+        Picker("Tone", selection: Binding(get: { controller.kind }, set: { controller.choose($0) })) {
+            ForEach(ReplyKind.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("Tone")
+    }
+
+    /// The finished draft, in full and selectable, above the three actions. Insert is the default and the prominent button.
+    private func ready(_ draft: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            tonePicker
+            Text(draft)
+                .font(.body)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            HStack {
+                Button("Discard") { controller.discard() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Edit") { controller.edit() }
+                Button("Insert") { controller.insert() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
     }
 }
 
@@ -56,21 +95,33 @@ struct ReplyDraftView: View {
 final class ReplyDraftPanel {
     private let controller: ReplyDraftController
     private var panel: NSPanel?
+    private var stateChanges: AnyCancellable?
 
     init(controller: ReplyDraftController) {
         self.controller = controller
         controller.onVisibility = { [weak self] visible in visible ? self?.show() : self?.hide() }
+        // The panel is sized when it appears, but the draft arrives later and is taller than the working row. Measure again on every
+        // change, or the panel stays the height of the row and the draft is cut off.
+        stateChanges = controller.$state
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.fit() }
     }
 
     private func show() {
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        if let host = panel.contentView as? NSHostingView<ReplyDraftView> {
-            let size = host.fittingSize
-            panel.setContentSize(size)
-            panel.setFrameOrigin(Self.origin(for: size, anchor: controller.anchorFrame))
-        }
+        fit()
         panel.orderFrontRegardless()
+    }
+
+    /// Sizes the panel to what the view needs now and places it again, since the size and the room it needs change with the state.
+    private func fit() {
+        guard controller.state != .idle, let panel, let host = panel.contentView as? NSHostingView<ReplyDraftView> else { return }
+        host.layoutSubtreeIfNeeded()
+        let size = host.fittingSize
+        panel.setContentSize(size)
+        panel.setFrameOrigin(Self.origin(for: size, anchor: controller.anchorFrame))
     }
 
     private func hide() { panel?.orderOut(nil) }

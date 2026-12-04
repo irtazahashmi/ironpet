@@ -43,6 +43,23 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Klar"))
     }
 
+    func testThePromptCarriesTheToneOfTheChosenKind() {
+        let prompt = ReplyDraft.prompt(conversation: "hi", appName: "Slack", windowTitle: nil, context: "", typed: nil, petName: "Ghost",
+                                       tone: "Short and to the point.")
+        XCTAssertTrue(prompt.contains("How to write this reply:\nShort and to the point."))
+        let bare = ReplyDraft.prompt(conversation: "hi", appName: "Slack", windowTitle: nil, context: "", typed: nil, petName: "Ghost", tone: "  ")
+        XCTAssertFalse(bare.contains("How to write this reply"), "an empty tone adds no section")
+    }
+
+    func testEachKindHasItsOwnTonePromptInSettings() {
+        XCTAssertEqual(ReplyKind.allCases.map(\.promptId), ["reply-tone-standard", "reply-tone-slack", "reply-tone-email"])
+        for kind in ReplyKind.allCases {
+            XCTAssertNotNil(Prompts.info(kind.promptId), "\(kind) is on the Prompts page")
+            XCTAssertFalse(Prompts.defaultText(kind.promptId)?.isEmpty ?? true, "\(kind) has a default tone")
+        }
+        XCTAssertEqual(ReplyKind.allCases.map(\.label), ["Default", "Slack", "Email"])
+    }
+
     func testThePromptLeavesOutEmptyContextAndTypedText() {
         let prompt = ReplyDraft.prompt(conversation: "hi", appName: "Mail", windowTitle: nil, context: "  ", typed: nil, petName: "Ghost")
         XCTAssertFalse(prompt.contains("What you know about the user"))
