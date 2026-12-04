@@ -4,13 +4,14 @@ import IronPetCore
 import IronPetKit
 import SwiftUI
 
-/// The draft, with the tone dropdown, Insert, Edit and Discard. The panel never becomes the key window, so custom button styles
-/// keep Insert clearly primary (native `.borderedProminent` dims to flat gray in a non-key window) and every control responds on the
+/// The draft, with the tone dropdown, inline editing, Insert, Edit and Discard. The panel stays non-activating until the user
+/// clicks into the draft box to tweak it, so custom button styles keep Insert clearly primary and every control responds on the
 /// first click.
 struct ReplyDraftView: View {
     @ObservedObject var controller: ReplyDraftController
     /// Opens the window that edits the tone prompt of the kind.
     var editTone: (ReplyKind) -> Void = { _ in }
+    @FocusState private var editingDraft: Bool
 
     nonisolated static let defaultWidth: CGFloat = 380
 
@@ -47,7 +48,7 @@ struct ReplyDraftView: View {
     }
 
     /// Consistent top bar across drafting and ready: tone selector, quick edit-tone button, and close. Dragging anywhere on the
-    /// bar moves the panel.
+    /// bar background moves the panel.
     private var headerBar: some View {
         HStack(spacing: 6) {
             toneMenu
@@ -72,7 +73,7 @@ struct ReplyDraftView: View {
                 }
             }
         } label: {
-            Label(controller.kind.label, systemImage: toneSymbol(controller.kind))
+            Label(controller.kind.label, systemImage: Self.toneSymbol(controller.kind))
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.primary)
         }
@@ -152,18 +153,20 @@ struct ReplyDraftView: View {
     }
 
     private func readyBody(_ draft: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ScrollView {
-                Text(draft)
-                    .font(.system(size: 13.5))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(11)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
+        let binding = Binding(get: { draft }, set: { controller.updateDraft($0) })
+        return VStack(alignment: .leading, spacing: 10) {
+            TextEditor(text: binding)
+                .font(.system(size: 13.5))
+                .lineSpacing(3)
+                .scrollContentBackground(.hidden)
+                .focused($editingDraft)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(editingDraft ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.09), lineWidth: 1))
+                .accessibilityLabel("Draft reply text")
 
             HStack(spacing: 8) {
                 Button("Discard") { controller.discard() }
@@ -179,8 +182,8 @@ struct ReplyDraftView: View {
                     Label("Insert", systemImage: "return")
                 }
                 .buttonStyle(ReplyPrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .help("Insert into the message field (nothing is sent)")
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Insert into the message field (⌘↩ · nothing is sent)")
             }
         }
         .padding(12)
@@ -204,7 +207,7 @@ struct ReplyDraftView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
-    private func toneSymbol(_ kind: ReplyKind) -> String {
+    static func toneSymbol(_ kind: ReplyKind) -> String {
         switch kind {
         case .standard: return "sparkles"
         case .slack: return "number"
@@ -322,9 +325,9 @@ private struct ReplyCloseButtonStyle: ButtonStyle {
     }
 }
 
-/// A floating panel that never takes focus from the app the user is replying in, so Insert reaches that app's field. It never
-/// becomes key; a click reaches its buttons without activating ironpet. The user can drag it anywhere by its background and resize
-/// it from any edge or corner.
+/// A floating panel that stays non-activating until the user clicks into the draft box to edit it. Clicking Insert returns focus
+/// to the target app first when needed, so the edited text always lands in the message field. The user can drag the panel by its
+/// background and resize it from any edge or corner.
 @MainActor
 final class ReplyDraftPanel {
     static let minSize = CGSize(width: 300, height: 64)
@@ -334,7 +337,7 @@ final class ReplyDraftPanel {
     private let controller: ReplyDraftController
     private let toneWindow: ReplyTonePromptWindow
     private var panel: NonActivatingReplyPanel?
-    private var stateChanges: AnyCancellable?
+    private var layoutChanges: AnyCancellable?
     private var resizeObserver: NSObjectProtocol?
     private var userResized = false
 
@@ -342,7 +345,8 @@ final class ReplyDraftPanel {
         self.controller = controller
         self.toneWindow = toneWindow
         controller.onVisibility = { [weak self] visible in visible ? self?.show() : self?.hide() }
-        stateChanges = controller.$state
+        controller.onPrepareInsert = { [weak self] target in await self?.prepareInsert(for: target) }
+        layoutChanges = controller.$layoutTick
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.fit() }
@@ -352,27 +356,30 @@ final class ReplyDraftPanel {
         if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
     }
 
-    /// A new press: the panel resets to its comfortable default size and sits next to the message field.
+    /// A fresh open places the panel next to the message field; transitions while already visible keep where the user put it.
     private func show() {
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        userResized = false
-        let width = ReplyDraftView.defaultWidth
-        let size = CGSize(width: width, height: Self.idealHeight(for: controller.state, width: width))
-        panel.setContentSize(size)
-        panel.setFrameOrigin(Self.origin(for: size, anchor: controller.anchorFrame))
-        panel.orderFrontRegardless()
+        if !panel.isVisible {
+            userResized = false
+            let width = ReplyDraftView.defaultWidth
+            let size = CGSize(width: width, height: Self.idealHeight(for: controller.state, width: width))
+            panel.setContentSize(size)
+            panel.setFrameOrigin(Self.origin(for: size, anchor: controller.anchorFrame))
+            panel.orderFrontRegardless()
+        } else {
+            fit()
+        }
     }
 
     /// A state change inside the same press: keeps the panel's top-left corner and respects a size the user dragged to.
     private func fit() {
-        guard controller.state != .idle, let panel else { return }
+        guard controller.state != .idle, let panel, panel.isVisible else { return }
         let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
         let width = panel.frame.width
         let ideal = Self.idealHeight(for: controller.state, width: width)
         let height: CGFloat
         if userResized {
-            // If the user enlarged the panel, keep their height; only grow if a draft needs more room than a compact status height.
             height = max(panel.frame.height, min(ideal, 200))
         } else {
             height = ideal
@@ -384,6 +391,21 @@ final class ReplyDraftPanel {
             frame.origin.y = min(max(frame.origin.y, bounds.minY + 8), bounds.maxY - frame.height - 8)
         }
         panel.setFrame(frame, display: true)
+    }
+
+    /// If the user clicked into the draft box to edit it, our panel took keyboard focus. Hide the panel and reactivate `target`
+    /// before delivering, so Insert writes into the target app's message field instead of our own editor.
+    private func prepareInsert(for target: CaptureApp) async {
+        guard let panel else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard panel.isKeyWindow || NSApp.isActive || front != target.pid else { return }
+        panel.orderOut(nil)
+        NSRunningApplication(processIdentifier: target.pid)?.activate()
+        for _ in 0..<10 {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        try? await Task.sleep(for: .milliseconds(40))
     }
 
     private func hide() { panel?.orderOut(nil) }
@@ -418,7 +440,7 @@ final class ReplyDraftPanel {
             return min(max(58, ceil(textHeight) + 28), 180)
         case .ready(let draft):
             let textHeight = measuredHeight(draft, font: .systemFont(ofSize: 13.5), lineSpacing: 3, width: max(140, width - 50))
-            // Header (44) + outer padding (24) + draft card inner padding (22) + spacing (10) + action row (30)
+            // Header (44) + outer padding (24) + editor inner padding (22) + spacing (10) + action row (30)
             let total = ceil(textHeight) + 130
             return min(max(148, total), maxAutoHeight)
         }
@@ -448,8 +470,9 @@ final class ReplyDraftPanel {
     }
 }
 
-/// Titled with hidden chrome so macOS gives native rounded corners, drop shadow, edge resizing and background dragging without
-/// taking focus from the target app.
+/// Titled with hidden chrome so macOS gives native rounded corners, drop shadow, edge resizing and background dragging.
+/// `becomesKeyOnlyIfNeeded` keeps buttons non-activating while allowing clicks in the draft TextEditor to focus for inline edits.
+/// The invisible titlebar container is hidden so it never intercepts clicks on header buttons.
 private final class NonActivatingReplyPanel: NSPanel {
     init(contentRect: CGRect) {
         super.init(contentRect: contentRect,
@@ -467,13 +490,29 @@ private final class NonActivatingReplyPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true
+        becomesKeyOnlyIfNeeded = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         minSize = ReplyDraftPanel.minSize
         maxSize = ReplyDraftPanel.maxSize
+        hideTitlebar()
     }
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func becomeKey() {
+        super.becomeKey()
+        hideTitlebar()
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(frameRect, display: flag)
+        hideTitlebar()
+    }
+
+    private func hideTitlebar() {
+        standardWindowButton(.closeButton)?.superview?.superview?.isHidden = true
+    }
 }
 
 /// Buttons and menus in a non-activating panel must respond on the very first click.

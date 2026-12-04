@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetKit
 import SwiftUI
 
 /// A compact, resizable window that edits the tone prompts for reply drafts. It saves to the same prompts as Settings → Prompts,
@@ -28,6 +29,7 @@ final class ReplyTonePromptWindow {
             let window = NSWindow(contentViewController: host)
             window.title = "Reply Tone"
             window.styleMask = [.titled, .closable, .resizable]
+            window.level = .floating
             window.setContentSize(Self.defaultSize)
             window.minSize = Self.minSize
             window.maxSize = Self.maxSize
@@ -35,8 +37,11 @@ final class ReplyTonePromptWindow {
             window.center()
             self.window = window
         }
-        NSApp.activate()
+        // Triggered from a non-activating panel while another app is frontmost: cooperative activation can be ignored on macOS 14+,
+        // so activate explicitly and bring the editor straight to the front.
+        if !NSApp.isActive { NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps]) }
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
     }
 }
 
@@ -129,13 +134,34 @@ struct ReplyTonePromptView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Picker("Tone", selection: Binding(get: { model.kind }, set: { model.select($0) })) {
-                        ForEach(ReplyKind.allCases, id: \.self) { Text($0.label).tag($0) }
+                HStack(spacing: 8) {
+                    Text("Tone")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Menu {
+                        ForEach(ReplyKind.allCases, id: \.self) { kind in
+                            Button { model.select(kind) } label: {
+                                if model.kind == kind {
+                                    Label(kind.label, systemImage: SharedSymbols.allow)
+                                } else {
+                                    Text(kind.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(model.kind.label, systemImage: ReplyDraftView.toneSymbol(model.kind))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 230)
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))
+                    .pointerCursor()
+                    .accessibilityLabel("Tone: \(model.kind.label)")
+
                     Spacer(minLength: 8)
                     statusBadge
                 }

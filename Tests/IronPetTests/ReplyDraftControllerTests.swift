@@ -282,6 +282,28 @@ final class ReplyDraftControllerTests: XCTestCase {
 
     // MARK: S8
 
+    func testInlineEditDeliversTheEditedTextWithoutRelayoutAndRefocusesFirst() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        var order: [String] = []
+        drafts.setDependencies {
+            $0.refocus = { app in order.append("refocus:\(app.bundleId)") }
+            $0.deliver = { text in
+                order.append("deliver:\(text)")
+                spy.delivered.append(text)
+                return .inserted
+            }
+        }
+        await drafts.run()
+        let tickBefore = drafts.layoutTick
+        drafts.updateDraft("Ja, schicke ich um 10 Uhr.")
+        XCTAssertEqual(drafts.state, .ready("Ja, schicke ich um 10 Uhr."))
+        XCTAssertEqual(drafts.layoutTick, tickBefore, "typing inside the draft box does not trigger a panel resize")
+        drafts.insert()
+        await Self.waitUntil { drafts.state == .idle }
+        XCTAssertEqual(order, ["refocus:com.tinyspeck.slackmacgap", "deliver:Ja, schicke ich um 10 Uhr."])
+    }
+
     func testIdealHeightGrowsWithDraftLengthAndCapsForScrolling() {
         let reading = ReplyDraftPanel.idealHeight(for: .reading, width: ReplyDraftView.defaultWidth)
         let drafting = ReplyDraftPanel.idealHeight(for: .drafting, width: ReplyDraftView.defaultWidth)

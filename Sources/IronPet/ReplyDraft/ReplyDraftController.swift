@@ -32,6 +32,8 @@ final class ReplyDraftController: ObservableObject {
         var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to draft replies")) }
         /// Puts the draft into the app that was in front when the hotkey was pressed.
         var deliver: (String) async -> DictationOutcome = { _ in .copied(.noAccess) }
+        /// Returns keyboard focus to `app` before delivering, when the user edited the draft inside the panel.
+        var refocus: (CaptureApp) async -> Void = { _ in }
         /// Opens the active agent's chat with the context attached.
         var openChat: (FrontSelection) -> Void = { _ in }
         /// Where to show the panel: the focused field's frame when there is one.
@@ -51,12 +53,16 @@ final class ReplyDraftController: ObservableObject {
     }
 
     @Published private(set) var state: State = .idle
+    /// Bumped on every state transition (not on inline text edits), so the panel only re-measures when a phase or draft arrives.
+    @Published private(set) var layoutTick = 0
     /// The tone the next draft is written in. Every press starts at the default.
     @Published private(set) var kind: ReplyKind = .standard
     /// The frame of the message field in screen coordinates, when known. The panel sits next to it.
     private(set) var anchorFrame: CGRect?
-    /// Called when the panel should appear, move or close.
+    /// Called when the panel should appear or close.
     var onVisibility: ((Bool) -> Void)?
+    /// Called right before `Insert` delivers text, so a panel that became key during inline editing can return focus to `app`.
+    var onPrepareInsert: ((CaptureApp) async -> Void)?
 
     private let privacy: () -> CapturePrivacy
     private var deps: Dependencies
@@ -153,11 +159,22 @@ final class ReplyDraftController: ObservableObject {
 
     // MARK: Panel actions
 
+    /// Updates the draft in place as the user edits it inside the panel, without triggering a panel resize.
+    func updateDraft(_ text: String) {
+        guard case .ready = state else { return }
+        state = .ready(text)
+    }
+
     /// Puts the draft into the message field. Nothing is sent. The panel closes unless the text could only be left on the clipboard.
     func insert() {
         guard case .ready(let draft) = state else { return }
+        let target = app
         Task { [weak self] in
             guard let self else { return }
+            if let target {
+                if let prepare = onPrepareInsert { await prepare(target) }
+                await deps.refocus(target)
+            }
             let outcome = await deps.deliver(draft)
             switch outcome {
             case .inserted, .pasted: close()
@@ -190,6 +207,7 @@ final class ReplyDraftController: ObservableObject {
 
     private func show(_ new: State) {
         state = new
+        layoutTick += 1
         onVisibility?(new != .idle)
     }
 
