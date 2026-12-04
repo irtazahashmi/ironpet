@@ -13,7 +13,7 @@ Almost everything in ironpet is one click or one shortcut away. Click your pet (
 | --- | --- |
 | Chat with your pet | Click your pet or press <kbd>⌥⌘G</kbd>. (If Accessibility is already allowed, any text you highlighted in another app attaches automatically.) |
 | Ask about your front window or a region | <kbd>⇧⌥⌘G</kbd> (front window) or <kbd>⌃⌥⌘G</kbd> (drag a box around anything on screen) |
-| Draft a reply to the conversation on screen | <kbd>⌃⌥R</kbd>. See [Draft a reply](#draft-a-reply) |
+| Write a reply, or rewrite a selection, in the message field | <kbd>⌃⌥R</kbd>. See [Draft a reply](#draft-a-reply) |
 | Check your Inbox, alerts or active agents | Click your pet when it taps you, or open the ironpet window |
 | Approve an action | Click **Allow** or press <kbd>⌘↩</kbd> on the bubble card |
 | Move your pet | Drag it anywhere on your screen — it stays right where you leave it |
@@ -27,14 +27,21 @@ When you open chat from an everyday app (like Mail, Slack or a browser), you can
 
 ## Draft a reply
 
-Press <kbd>⌃⌥R</kbd> in any app that shows a conversation: Slack, Mail, Messages, a browser. ironpet reads the text of the front window through Accessibility, asks your active agent for a reply, and shows it in a small panel next to the message field. The agent writes in the language of the conversation and in your voice, using what memory, your tasks and recent screen text say about you and the people involved.
+Press <kbd>⌃⌥R</kbd> in a message field. ironpet reads the text of the front window through Accessibility, asks your active agent for the text, and writes it into the field itself. There is no panel. While the agent works, an animated border runs around the field, or a small mark by the pointer when ironpet cannot find the field's frame. The agent writes in the language of the conversation and in your voice, using what memory, your tasks and recent screen text say about you and the people involved.
 
-- **Tone** at the top of the panel is a dropdown with **Default**, **Slack** and **Email**, which picks how the reply is written. Each press starts at Default. Choosing another tone writes the draft again from the same conversation, without reading the window again. The pencil next to it opens that tone's text in its own window. The tones are the same prompts as in **Settings → Prompts** (Reply drafts: default tone, Slack tone, email tone), so you can also reset them there.
-- **Insert** puts the draft in the message field and sends nothing. When no field has focus, ironpet pastes it the way dictation does and puts your clipboard back.
-- **Edit** opens the active agent's chat with the draft and the conversation attached. Type what to change, such as "make it shorter".
-- **Discard** closes the panel and leaves the field as it was.
+What the press does depends on what is in the field:
 
-The read happens only when you press the shortcut and is not saved to screen memory. It works with screen capture off. Password fields are never read, and neither are windows of the apps on the never-capture list or password managers. A private browser window is skipped, and so is everything while capture is paused. The panel says why when it reads nothing.
+- **Empty field.** ironpet writes a reply to the last message in the conversation.
+- **Text, nothing selected.** The text is an instruction, such as "tell him yes but Friday is better". The reply replaces everything in the field, including the instruction.
+- **A selection.** Only the selected part is rewritten in your voice. The rest of the field and the conversation are context, and the text around the selection stays as it was.
+
+Press <kbd>Esc</kbd> or <kbd>⌃⌥R</kbd> again while the border shows to cancel. The field stays exactly as it was. The field is not touched until the answer is ready, and ironpet never presses send. If you type in the field or switch apps while it works, ironpet writes nothing and says so. When ironpet cannot set the text through Accessibility, it pastes it over the selection the way dictation does and puts your clipboard back, or leaves the text on the clipboard and says so. When no field has focus, it writes nothing and says so.
+
+ironpet picks the tone from where you are: a chat app, an email, a document, or anything else. It decides from the app, the page address, the window title and the selection. A selection of 200 characters or more in an app that is not a known chat or email app counts as a document. The four tones are prompts in **Settings → Prompts**: Reply drafts for other text, chat, email and document. Edit or reset them there.
+
+The read happens only when you press the shortcut and is not saved to screen memory. It works with screen capture off. Password fields are never read or written, and neither are windows of the apps on the never-capture list or password managers. A private browser window is skipped, and so is everything while capture is paused. A short message near the field says why when nothing was written.
+
+**Your own voice.** With screen capture on, the draft also sees the last messages you sent in the same app (up to 10, from the same window or person first, then the newest), as examples of how you write. Once a week ironpet also asks your active agent to describe your style (greeting, length, emoji, punctuation, sign-off, common phrases) for each language and kind of conversation once it has seen 5 or more messages. Find the profiles in **Settings → Screen → Writing style**. Edit one and the next draft uses your text, and the weekly job leaves it alone. Clear it to let ironpet write a new one. Nothing from a password manager, a never-capture app, a private window or a denied address is used. With screen capture off, drafts use the conversation only.
 
 Change or clear the shortcut in **Settings → General → Shortcuts → Draft a reply**. It needs Accessibility access.
 

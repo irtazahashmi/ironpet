@@ -20,6 +20,21 @@ protocol DictationField {
     func insert(_ text: String) -> Bool
     /// The field's frame in screen coordinates with a bottom-left origin. The recording bar no longer follows it.
     var frame: CGRect? { get }
+    /// The whole text of the field, nil when the app does not expose it. A placeholder is not text.
+    var text: String? { get }
+    /// The selected text, empty when only a caret is set, nil when the app does not expose it.
+    var selectedText: String? { get }
+    /// Replaces the whole text of the field through Accessibility. False when the app did not take it.
+    func replaceAll(_ text: String) -> Bool
+    /// Selects the whole text, so a paste replaces all of it. False when the app did not take it.
+    func selectAll() -> Bool
+}
+
+extension DictationField {
+    var text: String? { nil }
+    var selectedText: String? { nil }
+    func replaceAll(_ text: String) -> Bool { false }
+    func selectAll() -> Bool { false }
 }
 
 protocol DictationFocusReader {
@@ -71,7 +86,15 @@ struct DictationDelivery {
         self.checks = checks
     }
 
-    func deliver(_ text: String) async -> DictationOutcome {
+    /// What the text replaces.
+    enum Target: Equatable {
+        /// The selection, or the caret when nothing is selected. Dictation always uses this.
+        case selection
+        /// Everything in the field.
+        case wholeField
+    }
+
+    func deliver(_ text: String, replacing target: Target = .selection) async -> DictationOutcome {
         await queue.enter()
         defer { queue.leave() }
         switch focus.current() {
@@ -79,7 +102,14 @@ struct DictationDelivery {
         case .noAccess: return copy(text, because: .noAccess)
         case .none: return await paste(text, unread: .noField)
         case .field(let field):
-            if field.insert(text) { return .inserted }
+            switch target {
+            case .selection:
+                if field.insert(text) { return .inserted }
+            case .wholeField:
+                if field.replaceAll(text) { return .inserted }
+                // Select everything and paste over it. If the selection did not take, the field is left as it was.
+                guard field.selectAll() else { return copy(text, because: .pasteBlocked) }
+            }
             return await paste(text, unread: .pasteBlocked)
         }
     }
@@ -217,6 +247,30 @@ struct AXField: DictationField {
         guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success else { return false }
         guard let before, let after = AXFocusReader.string(element, kAXValueAttribute) else { return true }
         return after != before
+    }
+
+    var text: String? {
+        guard let value = AXFocusReader.string(element, kAXValueAttribute) else { return nil }
+        if let placeholder = AXFocusReader.string(element, kAXPlaceholderValueAttribute), value == placeholder { return "" }
+        return value
+    }
+
+    var selectedText: String? { AXFocusReader.string(element, kAXSelectedTextAttribute) }
+
+    /// Sets the value, which replaces the text. The insertion only counts when a read back shows the new text, because some
+    /// apps report success and keep their own state.
+    func replaceAll(_ text: String) -> Bool {
+        guard AXFocusReader.settable(element, kAXValueAttribute),
+              AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString) == .success else { return false }
+        return AXFocusReader.string(element, kAXValueAttribute) == text
+    }
+
+    func selectAll() -> Bool {
+        guard let length = (AXFocusReader.string(element, kAXValueAttribute) as NSString?)?.length,
+              AXFocusReader.settable(element, kAXSelectedTextRangeAttribute) else { return false }
+        var range = CFRange(location: 0, length: length)
+        guard let value = AXValueCreate(.cfRange, &range) else { return false }
+        return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
     var frame: CGRect? {

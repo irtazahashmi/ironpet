@@ -34,36 +34,110 @@ final class ReplyDraftTests: XCTestCase {
 
     func testThePromptCarriesTheConversationTheLanguageRuleAndTheContext() {
         let prompt = ReplyDraft.prompt(conversation: "Ana\nKannst du das Deployment prüfen?", appName: "Slack", windowTitle: "Ana",
-                                       context: "About the user:\nWrites short, friendly messages.", typed: "Klar", petName: "Ghost")
+                                       context: "About the user:\nWrites short, friendly messages.", mode: .instruction("Klar"), petName: "Ghost")
         XCTAssertTrue(prompt.contains("Kannst du das Deployment prüfen?"))
         XCTAssertTrue(prompt.contains("Write in the same language as the conversation"))
         XCTAssertTrue(prompt.contains("Writes short, friendly messages."))
         XCTAssertTrue(prompt.contains("Slack (Ana)"))
-        XCTAssertTrue(prompt.contains("already typed"))
-        XCTAssertTrue(prompt.contains("Klar"))
+        XCTAssertTrue(prompt.contains("<instruction>\nKlar\n</instruction>"), "S2: the typed text is an instruction")
+    }
+
+    func testTheModeFollowsTheFieldAndTheSelection() {
+        XCTAssertEqual(ReplyDraft.mode(fieldText: nil, selection: nil), .reply, "S1: no text")
+        XCTAssertEqual(ReplyDraft.mode(fieldText: "  \n", selection: ""), .reply, "S1: only whitespace")
+        XCTAssertEqual(ReplyDraft.mode(fieldText: " tell him yes ", selection: nil), .instruction("tell him yes"), "S2")
+        XCTAssertEqual(ReplyDraft.mode(fieldText: "One. Two.", selection: "Two."), .rewrite(selection: "Two.", field: "One. Two."), "S3")
+        XCTAssertEqual(ReplyDraft.mode(fieldText: "One. Two.", selection: " "), .instruction("One. Two."), "a blank selection is no selection")
+        XCTAssertTrue(ReplyDraft.mode(fieldText: "a", selection: "a").replacesSelection)
+        XCTAssertFalse(ReplyDraft.Mode.reply.replacesSelection)
+        XCTAssertFalse(ReplyDraft.Mode.instruction("x").replacesSelection)
+    }
+
+    func testARewritePromptNamesTheSelectionAndKeepsTheFieldAsContext() {
+        let prompt = ReplyDraft.prompt(conversation: "Ana\nOK?", appName: "Slack", windowTitle: nil, context: "",
+                                       mode: .rewrite(selection: "Two.", field: "One. Two. Three."), petName: "Ghost")
+        XCTAssertTrue(prompt.contains("<selection>\nTwo.\n</selection>"))
+        XCTAssertTrue(prompt.contains("<field>\nOne. Two. Three.\n</field>"))
+        XCTAssertTrue(prompt.contains("Rewrite only"))
+        XCTAssertFalse(prompt.contains("<instruction>"))
     }
 
     func testThePromptCarriesTheToneOfTheChosenKind() {
-        let prompt = ReplyDraft.prompt(conversation: "hi", appName: "Slack", windowTitle: nil, context: "", typed: nil, petName: "Ghost",
+        let prompt = ReplyDraft.prompt(conversation: "hi", appName: "Slack", windowTitle: nil, context: "", petName: "Ghost",
                                        tone: "Short and to the point.")
         XCTAssertTrue(prompt.contains("How to write this reply:\nShort and to the point."))
-        let bare = ReplyDraft.prompt(conversation: "hi", appName: "Slack", windowTitle: nil, context: "", typed: nil, petName: "Ghost", tone: "  ")
+        let bare = ReplyDraft.prompt(conversation: "hi", appName: "Slack", windowTitle: nil, context: "", petName: "Ghost", tone: "  ")
         XCTAssertFalse(bare.contains("How to write this reply"), "an empty tone adds no section")
     }
 
     func testEachKindHasItsOwnTonePromptInSettings() {
-        XCTAssertEqual(ReplyKind.allCases.map(\.promptId), ["reply-tone-standard", "reply-tone-slack", "reply-tone-email"])
+        XCTAssertEqual(ReplyKind.allCases.map(\.promptId), ["reply-tone-standard", "reply-tone-slack", "reply-tone-email", "reply-tone-document"])
         for kind in ReplyKind.allCases {
             XCTAssertNotNil(Prompts.info(kind.promptId), "\(kind) is on the Prompts page")
             XCTAssertFalse(Prompts.defaultText(kind.promptId)?.isEmpty ?? true, "\(kind) has a default tone")
         }
-        XCTAssertEqual(ReplyKind.allCases.map(\.label), ["Default", "Slack", "Email"])
+        XCTAssertEqual(ReplyKind.allCases.map(\.label), ["Other", "Chat", "Email", "Document"])
     }
 
-    func testThePromptLeavesOutEmptyContextAndTypedText() {
-        let prompt = ReplyDraft.prompt(conversation: "hi", appName: "Mail", windowTitle: nil, context: "  ", typed: nil, petName: "Ghost")
+    // MARK: Kind detection
+
+    private func kind(_ bundle: String, title: String? = nil, url: String? = nil, selection: String? = nil) -> ReplyKind {
+        ReplyKind.detect(bundleId: bundle, title: title, url: url, selection: selection)
+    }
+
+    func testMailAppsAndWebmailAreEmail() {
+        XCTAssertEqual(kind("com.apple.mail"), .email)
+        XCTAssertEqual(kind("com.microsoft.Outlook"), .email)
+        XCTAssertEqual(kind("com.apple.Safari", title: "Re: Offer", url: "https://mail.google.com/mail/u/0/#inbox"), .email)
+        XCTAssertEqual(kind("com.google.Chrome", url: "https://outlook.office.com/mail/inbox"), .email)
+        XCTAssertEqual(kind("com.google.Chrome", title: "Inbox (3) - Gmail", url: nil), .email)
+    }
+
+    func testChatAppsAndTheirWebAddressesAreChat() {
+        for bundle in ["com.tinyspeck.slackmacgap", "com.microsoft.teams2", "ru.keepcoder.Telegram", "net.whatsapp.WhatsApp", "com.apple.MobileSMS"] {
+            XCTAssertEqual(kind(bundle), .chat, bundle)
+        }
+        XCTAssertEqual(kind("com.apple.Safari", url: "https://app.slack.com/client/T1/C1"), .chat)
+        XCTAssertEqual(kind("com.apple.Safari", url: "https://web.whatsapp.com/"), .chat)
+        XCTAssertEqual(kind("com.apple.Safari", url: "https://teams.microsoft.com/v2/"), .chat)
+    }
+
+    func testDocumentEditorsAndLongSelectionsAreDocument() {
+        XCTAssertEqual(kind("com.apple.Pages"), .document)
+        XCTAssertEqual(kind("com.microsoft.Word"), .document)
+        XCTAssertEqual(kind("notion.id"), .document)
+        XCTAssertEqual(kind("com.google.Chrome", url: "https://docs.google.com/document/d/1/edit"), .document)
+        XCTAssertEqual(kind("com.google.Chrome", url: "https://www.notion.so/page"), .document)
+        XCTAssertEqual(kind("com.example.Editor", selection: String(repeating: "word ", count: 60)), .document)
+    }
+
+    func testAnythingElseIsOther() {
+        XCTAssertEqual(kind("com.example.Editor"), .other)
+        XCTAssertEqual(kind("com.google.Chrome", title: "Weather", url: "https://example.com/"), .other)
+        XCTAssertEqual(kind("com.example.Editor", selection: "short"), .other)
+        XCTAssertEqual(kind("com.google.Chrome", title: "Inbox - Linear", url: "https://linear.app/x"), .other)
+        XCTAssertEqual(kind("com.apple.Safari", url: "https://www.icloud.com/mail/"), .other, "iCloud hosts mail as well as documents")
+    }
+
+    func testTheAppBeatsTheSelection() {
+        XCTAssertEqual(kind("com.tinyspeck.slackmacgap", selection: String(repeating: "word ", count: 60)), .chat)
+    }
+
+    func testTheDocumentPromptRewritesInsteadOfAnswering() {
+        let prompt = ReplyDraft.prompt(conversation: "A paragraph.", appName: "Pages", windowTitle: nil, context: "", petName: "Ghost",
+                                       tone: Prompts.defaultText(ReplyKind.document.promptId) ?? "", kind: .document)
+        XCTAssertTrue(prompt.contains("Rewrite the text the user selected, or continue"))
+        XCTAssertFalse(prompt.contains("last message"), "a document is not a message to answer")
+        let mail = ReplyDraft.prompt(conversation: "hi", appName: "Mail", windowTitle: nil, context: "", petName: "Ghost",
+                                     tone: Prompts.defaultText(ReplyKind.email.promptId) ?? "", kind: .email)
+        XCTAssertTrue(mail.contains("greeting in the style of the thread"))
+        XCTAssertTrue(mail.contains("sign-off in the style of the thread"))
+    }
+
+    func testThePromptLeavesOutEmptyContextAndAnEmptyField() {
+        let prompt = ReplyDraft.prompt(conversation: "hi", appName: "Mail", windowTitle: nil, context: "  ", petName: "Ghost")
         XCTAssertFalse(prompt.contains("What you know about the user"))
-        XCTAssertFalse(prompt.contains("already typed"))
+        XCTAssertFalse(prompt.contains("<instruction>"))
     }
 
     func testTheAnswerLosesFencesLabelsAndQuotes() {
@@ -88,14 +162,6 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertTrue(block.contains("About the user:\nLikes short replies"))
         XCTAssertTrue(block.contains("- Send Ana the invoice"))
         XCTAssertFalse(block.contains("people"))
-    }
-
-    func testTheEditContextKeepsTheDraftWhole() {
-        let long = String(repeating: "x", count: 20_000)
-        let context = ReplyDraft.editContext(conversation: long + "LAST", draft: "My draft")
-        XCTAssertLessThanOrEqual(context.count, FrontSelection.limit)
-        XCTAssertTrue(context.contains("My draft"))
-        XCTAssertTrue(context.hasSuffix("LAST"))
     }
 
     // MARK: Privacy

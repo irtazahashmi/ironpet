@@ -136,7 +136,12 @@ package enum ReflectionAgent {
             try? await Task.sleep(for: .seconds(timeout))
             result.finish(.failure(ReflectionError("the agent did not answer within \(Int(timeout)) seconds")))
         }
-        let value = await result.wait()
+        // Cancelling the caller (Esc on a reply draft) ends the wait, so the turn below is stopped and shut down at once.
+        let value = await withTaskCancellationHandler {
+            await result.wait()
+        } onCancel: {
+            Task { @MainActor in result.finish(.failure(ReflectionError("cancelled"))) }
+        }
         watchdog.cancel()
         task.cancel()
         backend.cancel()

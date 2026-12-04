@@ -39,6 +39,7 @@ private struct ScreenSettingsBody: View {
                 excludeSection
                 dataSection
             }
+            VoiceProfilesSection(screen: screen)
             DesktopControlSections(settings: settings)
         }
         .onAppear { screen.refreshStatus(); seen = screen.seenApps() }
@@ -274,5 +275,63 @@ enum DesktopLogText {
         var parts = [event.extra[key.outcome] ?? "", event.extra[key.window].map { $0.isEmpty ? "" : "window: \($0)" } ?? ""]
         if let note = event.extra[key.note], !note.isEmpty { parts.append(note) }
         return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+/// How the user writes, per language and kind of conversation. The weekly job writes the text, and an edit here is what the next reply
+/// draft uses.
+private struct VoiceProfilesSection: View {
+    let screen: ScreenAPI
+    @State private var profiles: [VoiceProfile] = []
+
+    var body: some View {
+        Section {
+            if profiles.isEmpty {
+                Text("No profile yet. ironpet writes one a week after it has seen at least \(ReplyVoice.minMessagesForProfile) messages you sent in one language and kind of conversation.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(profiles, id: \.id) { profile in
+                VoiceProfileRow(profile: profile) { text in
+                    screen.editVoiceProfile(language: profile.language, kind: profile.kind, text: text)
+                    profiles = screen.voiceProfiles()
+                }
+            }
+        } header: {
+            Text("Writing style")
+        } footer: {
+            Text("Reply drafts use this profile, and the last messages you sent in the same app when screen capture is on. Edit a profile to keep it. Clear it to let ironpet write a new one.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { profiles = screen.voiceProfiles() }
+    }
+}
+
+private struct VoiceProfileRow: View {
+    let profile: VoiceProfile
+    let save: (String) -> Void
+    @State private var text: String
+
+    init(profile: VoiceProfile, save: @escaping (String) -> Void) {
+        self.profile = profile
+        self.save = save
+        _text = State(initialValue: profile.text)
+    }
+
+    private var title: String {
+        let language = Locale.current.localizedString(forLanguageCode: profile.language) ?? profile.language
+        return "\(language), \(ReplyKind(rawValue: profile.kind)?.label ?? profile.kind)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.headline)
+                if profile.edited { Text("edited").font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                Button("Save") { save(text) }.disabled(text == profile.text)
+                Button("Clear") { text = ""; save("") }
+            }
+            TextEditor(text: $text).font(.body).frame(minHeight: 90).border(Color.secondary.opacity(0.3))
+        }
     }
 }
