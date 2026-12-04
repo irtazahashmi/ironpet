@@ -75,7 +75,7 @@ jobs:
           # The UTC time, as ios_testflight.sh does by default, so every upload stays above the ones before it.
           build=$(date -u +%Y%m%d%H%M)
           ./scripts/ios_testflight.sh "$build"
-          version=$(sed -n 's/^ *MARKETING_VERSION: *"\{0,1\}\([0-9][0-9.]*\)"\{0,1\} *$/\1/p' iOS/project.yml | sed -n 1p)
+          version=$(tr -d '[:space:]' < VERSION)
           {
             echo "### Uploaded to TestFlight"
             echo "Version \`$version\`, build \`$build\`, from \`${GITHUB_SHA:0:7}\`. It appears in TestFlight once App Store Connect finishes processing."

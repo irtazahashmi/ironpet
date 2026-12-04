@@ -3,6 +3,8 @@
 # Needs the app record for dev.ironpet.app to exist in App Store Connect first, and XcodeGen on PATH.
 # Usage: scripts/ios_testflight.sh [build-number]. The build number is digits only and defaults to the UTC time, so each
 # upload is higher than the one before. Keep that scheme: TestFlight rejects a build number that is not higher.
+# The version comes from the VERSION file, the same one the Mac app uses, and overrides MARKETING_VERSION in iOS/project.yml.
+# Apple closes a version's train once it ships, so a version fixed in project.yml makes every later upload fail.
 #
 # Signing is Xcode's automatic signing for the team in iOS/project.yml, with one of two logins:
 #   - On your Mac it uses the Apple account signed in to Xcode (Settings > Accounts), which must belong to that team.
@@ -21,6 +23,12 @@ BUILD="${1:-$(date -u +%Y%m%d%H%M)}"
 case "$BUILD" in
   '' | *[!0-9]*) echo "error: the build number must be digits only, got '$BUILD'" >&2; exit 1 ;;
 esac
+
+VERSION=$(tr -d '[:space:]' < VERSION)
+if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+  echo "error: VERSION must be a dotted number like 0.1.10, got '$VERSION'" >&2
+  exit 1
+fi
 
 # All three variables or none: a half-set key would quietly fall back to whatever Xcode is signed in to.
 SET=0
@@ -60,7 +68,7 @@ fi
 # ${AUTH[@]+...} because macOS's bash 3.2 treats an empty array as unset under `set -u`.
 xcodebuild archive -project iOS/IronPetRemote.xcodeproj -scheme IronPetRemote -configuration Release \
   -destination "generic/platform=iOS" -archivePath "$ARCHIVE" -allowProvisioningUpdates \
-  ${AUTH[@]+"${AUTH[@]}"} CURRENT_PROJECT_VERSION="$BUILD"
+  ${AUTH[@]+"${AUTH[@]}"} MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD"
 xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist iOS/ExportOptions.plist \
   -exportPath "build/ios/export-$BUILD" -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"}
-echo "uploaded build $BUILD; it appears in TestFlight once App Store Connect finishes processing"
+echo "uploaded version $VERSION, build $BUILD; it appears in TestFlight once App Store Connect finishes processing"

@@ -8,6 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
+    # Only for local builds. scripts/ios_testflight.sh overrides it with the VERSION file, so do not bump it by hand.
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     # Xcode manages the profiles for this team. CI signs simulator builds ad hoc (CODE_SIGN_IDENTITY=-) so it needs no account;
