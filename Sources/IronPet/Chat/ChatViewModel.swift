@@ -367,12 +367,6 @@ final class ChatViewModel: ObservableObject {
         if sendAfterDictation { send() }
     }
 
-    /// Edit on a reply draft: the draft and the conversation become the attached context, and the input is empty for the user to say what to change.
-    func beginReplyEdit(_ context: FrontSelection) {
-        attachedSelection = context
-        replyFocusTick += 1
-    }
-
     /// Fixes one misheard word in the draft, when the draft has it, and optionally teaches the word list the right spelling.
     func correctWord(heard: String, spelled: String, addToWordList: Bool) {
         if let range = input.range(of: heard, options: [.caseInsensitive]) { input.replaceSubrange(range, with: spelled) }
