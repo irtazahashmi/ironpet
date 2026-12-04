@@ -134,6 +134,18 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertEqual(ReplyDraft.checkAfterReading(privateWindow, privacy: CapturePrivacy()), .denied(.privateWindow))
         let bank = WindowRead(app: safari, title: "Vault", url: "https://my.1password.com/", root: AXNode(role: "Window"))
         XCTAssertEqual(ReplyDraft.checkAfterReading(bank, privacy: CapturePrivacy()), .denied(.deniedHost("my.1password.com")))
+        let localInBrowser = WindowRead(app: safari, title: "secret.txt", url: "file:///Users/me/secret.txt", root: AXNode(role: "Window"))
+        XCTAssertEqual(ReplyDraft.checkAfterReading(localInBrowser, privacy: CapturePrivacy()), .denied(.unsafeURL))
+    }
+
+    func testNonBrowserElectronWebViewsAreAllowedUnlessOnADeniedHost() {
+        let cursor = CaptureApp(bundleId: "com.todesktop.230313mzl4w4u92", name: "Cursor", pid: 4)
+        let fileURL = WindowRead(app: cursor, title: "ironpet", url: "file:///Applications/Cursor.app/index.html", root: AXNode(role: "Window"))
+        XCTAssertNil(ReplyDraft.checkAfterReading(fileURL, privacy: CapturePrivacy()))
+        let blankURL = WindowRead(app: cursor, title: "ironpet", url: "about:blank", root: AXNode(role: "Window"))
+        XCTAssertNil(ReplyDraft.checkAfterReading(blankURL, privacy: CapturePrivacy()))
+        let deniedHost = WindowRead(app: cursor, title: "Vault", url: "https://vault.bitwarden.com/", root: AXNode(role: "Window"))
+        XCTAssertEqual(ReplyDraft.checkAfterReading(deniedHost, privacy: CapturePrivacy()), .denied(.deniedHost("vault.bitwarden.com")))
     }
 
     // MARK: Config

@@ -55,9 +55,24 @@ package enum ReplyDraft {
         return nil
     }
 
-    /// The checks that need the window: a private browser window and a denied address.
+    /// The checks that need the window: a private browser window and a denied address. Browsers fail closed on missing or non-web
+    /// addresses; non-browser apps (such as Electron editors) often expose internal `file://` or `about:` web areas, so only a denied
+    /// web host blocks them here (nothing is stored).
     package static func checkAfterReading(_ read: WindowRead, privacy: CapturePrivacy, now: Date = Date()) -> ReplyDraftSkip? {
-        privacy.check(read, now: now).map(ReplyDraftSkip.denied)
+        if CaptureFloor.isBrowser(read.app.bundleId) {
+            return privacy.check(read, now: now).map(ReplyDraftSkip.denied)
+        }
+        if let skip = privacy.checkApp(read.app, now: now) { return .denied(skip) }
+        if privacy.isPrivateWindow(app: read.app, title: read.title) { return .denied(.privateWindow) }
+        if let raw = read.url,
+           let components = URLComponents(string: raw),
+           let scheme = components.scheme?.lowercased(),
+           scheme == "http" || scheme == "https",
+           let host = components.host, !host.isEmpty,
+           CaptureFloor.deniesHost(host) {
+            return .denied(.deniedHost(host.lowercased()))
+        }
+        return nil
     }
 
     /// Most characters of the conversation that reach the agent. The newest lines are kept, because the reply answers the last message.

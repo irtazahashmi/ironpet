@@ -364,8 +364,8 @@ final class ReplyDraftPanel {
             userResized = false
             let width = ReplyDraftView.defaultWidth
             let size = CGSize(width: width, height: Self.idealHeight(for: controller.state, width: width))
-            panel.setContentSize(size)
-            panel.setFrameOrigin(Self.origin(for: size, anchor: controller.anchorFrame))
+            let origin = Self.origin(for: size, anchor: controller.anchorFrame)
+            panel.setFrame(CGRect(origin: origin, size: size), display: true)
             panel.orderFrontRegardless()
         } else {
             fit()
@@ -414,6 +414,8 @@ final class ReplyDraftPanel {
         let panel = NonActivatingReplyPanel(contentRect: CGRect(x: 0, y: 0, width: ReplyDraftView.defaultWidth, height: 110))
         let window = toneWindow
         let host = FirstMouseHostingView(rootView: ReplyDraftView(controller: controller, editTone: { window.show($0) }))
+        // Without `sizingOptions = []`, SwiftUI's expanding TextEditor / maxHeight: .infinity inflates the panel to maxSize.
+        host.sizingOptions = []
         panel.contentView = host
         resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: panel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.userResized = true }
