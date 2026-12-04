@@ -24,6 +24,8 @@ package protocol CaptureControl: AnyObject, Sendable {
     /// The capture's public `screen_` id. Nil where captures have no ids.
     func captureRef(_ id: Int64) -> String?
     func seenApps() -> [(bundleId: String, name: String, captures: Int)]
+    /// The active-time ledger that capture feeds. Nil where nothing counts time.
+    var timeLedger: TimeLedger? { get }
     /// The MCP tools `screen_search` and `screen_window`, which read loose JSON arguments.
     func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure>
 
@@ -34,6 +36,9 @@ package protocol CaptureControl: AnyObject, Sendable {
 
 extension CaptureControl {
     package var isSupported: Bool { true }
+
+    /// The active-time ledger. Nil where nothing counts time.
+    package var timeLedger: TimeLedger? { nil }
 
     package func captureRef(_ id: Int64) -> String? { nil }
 

@@ -49,7 +49,8 @@ final class InboxRetirementTests: AutomationTestCase {
         for prompt in BuiltInPromptsData.all {
             let name = prompt.id
             let text = prompt.text.lowercased()
-            for word in words { XCTAssertFalse(text.contains(word), "prompt \(name) mentions \(word)") }
+            // The weekly time review of #629 is a new feature that shares the retired review's name.
+            for word in words where !(name == "time-review" && word == "weekly review") { XCTAssertFalse(text.contains(word), "prompt \(name) mentions \(word)") }
         }
         for skill in BundledSkills.all {
             let text = skill.content.lowercased()
