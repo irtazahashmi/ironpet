@@ -27,8 +27,6 @@ final class ReplyDraftController: ObservableObject {
         /// What ironpet knows about the user and the people named in the conversation.
         var context: (String) -> String = { _ in "" }
         var petName: () -> String = { ConfigStore.shared.config.pet.name }
-        /// The kind of conversation, which picks the tone prompt. The default is `.standard` until a detector is wired in here.
-        var kind: (_ conversation: String, _ app: CaptureApp) -> ReplyKind = { _, _ in .standard }
         /// The text of a kind's tone prompt, from Settings → Prompts, through `IronPetAPI`.
         var tone: (ReplyKind) -> String = { _ in "" }
         /// The user's own sent messages and style profile for this app and kind (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
@@ -111,10 +109,12 @@ final class ReplyDraftController: ObservableObject {
         window.url = window.url ?? CaptureText.pageURL(in: window.root)
         if let skip = ReplyDraft.checkAfterReading(window, privacy: privacy()) { return show(.message(skip.message)) }
         guard let conversation = ReplyDraft.conversation(in: window) else { return show(.message(ReplyDraftSkip.noConversation.message)) }
-        let kind = deps.kind(conversation, app)
+        // A long selection in an app that is not named as chat or email reads as a document being edited.
+        let selected = startSelection?.isEmpty == false ? startSelection : nil
+        let kind = ReplyKind.detect(bundleId: app.bundleId, title: window.title, url: window.url, selection: selected)
         let prompt = ReplyDraft.prompt(conversation: conversation, appName: app.name, windowTitle: window.title,
                                        context: deps.context(conversation), mode: mode, petName: deps.petName(), tone: deps.tone(kind),
-                                       voice: deps.voice(kind, app, window.title, window.url, conversation))
+                                       voice: deps.voice(kind, app, window.title, window.url, conversation), kind: kind)
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
         switch answer {

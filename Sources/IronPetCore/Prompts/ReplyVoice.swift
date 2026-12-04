@@ -147,14 +147,9 @@ package enum ReplyVoice {
         return "en"
     }
 
-    /// The kind of conversation a sent message belongs to, from its app and address. The context-kind detection replaces this when it lands.
+    /// The kind of conversation a sent message belongs to, from its app and address, by the same rules as the draft's detection.
     package static func kind(of message: SentMessage) -> ReplyKind {
-        let id = message.app.bundleId.lowercased()
-        let host = message.url.flatMap { URLComponents(string: $0)?.host?.lowercased() } ?? ""
-        if id.contains("slack") || host.hasSuffix("slack.com") { return .slack }
-        let mail = ["mail", "outlook", "spark", "airmail", "superhuman"]
-        if mail.contains(where: id.contains) || host.hasPrefix("mail.") || host.contains("outlook") { return .email }
-        return .standard
+        ReplyKind.detect(bundleId: message.app.bundleId, title: nil, url: message.url)
     }
 
     package struct Group: Hashable, Sendable {

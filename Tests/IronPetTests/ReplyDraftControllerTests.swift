@@ -473,15 +473,37 @@ final class ReplyDraftControllerTests: XCTestCase {
 
     // MARK: Tone seam
 
-    func testTheKindDependencyPicksTheTonePrompt() async {
+    private func tonePrompt(app: CaptureApp, field: Field = Field(), lines: [String] = ["Ana", "Kannst du morgen die Folien schicken?"]) async -> String {
         let spy = Spy()
-        let drafts = controller(spy: spy)
-        drafts.setDependencies {
-            $0.tone = { "TONE-\($0.rawValue)" }
-            $0.kind = { _, _ in .email }
-        }
+        let drafts = controller(app: app, field: field, spy: spy, lines: lines)
+        drafts.setDependencies { $0.tone = { "TONE-\($0.rawValue)" } }
         await drafts.run()
-        XCTAssertTrue(spy.prompts.first?.contains("TONE-email") == true)
+        return spy.prompts.first ?? ""
+    }
+
+    func testTheDetectedKindPicksTheTonePrompt() async {
+        let chat = await tonePrompt(app: slack)
+        XCTAssertTrue(chat.contains("TONE-chat"), "a press in Slack is chat")
+        let email = await tonePrompt(app: mail)
+        XCTAssertTrue(email.contains("TONE-email"), "a press in Mail is an email")
+        let other = await tonePrompt(app: CaptureApp(bundleId: "com.example.unknown", name: "Unknown", pid: 20))
+        XCTAssertTrue(other.contains("TONE-other"), "an unknown app is other text")
+    }
+
+    // MARK: S5
+
+    func testALongSelectionInAnUnknownAppIsADocumentAndAChatStaysChat() async {
+        let editor = CaptureApp(bundleId: "com.example.editor", name: "Editor", pid: 21)
+        let text = String(repeating: "A sentence of the document. ", count: 12)
+        let field = Field(text: text, selection: text)
+        let document = await tonePrompt(app: editor, field: field)
+        XCTAssertTrue(document.contains("TONE-document"), "the selection reaches the kind detection")
+        XCTAssertTrue(document.contains("writing text for the user in a document"))
+        XCTAssertTrue(document.contains("<selection>"), "the selection is still rewritten")
+        let chat = await tonePrompt(app: slack, field: field)
+        XCTAssertTrue(chat.contains("TONE-chat"), "a long selected message in Slack is still chat")
+        let short = await tonePrompt(app: editor, field: Field(text: "Hi there", selection: "Hi"))
+        XCTAssertTrue(short.contains("TONE-other"), "a short selection is not a document")
     }
 
     func testTheVoiceBlockReachesThePromptWithTheKindAndTheWindow() async {
@@ -489,7 +511,6 @@ final class ReplyDraftControllerTests: XCTestCase {
         let drafts = controller(spy: spy)
         var seen: (ReplyKind, String, String?)?
         drafts.setDependencies {
-            $0.kind = { _, _ in .slack }
             $0.voice = { kind, app, title, _, _ in
                 seen = (kind, app.name, title)
                 return "Messages you sent here:\n- Klar, mache ich."
@@ -497,17 +518,9 @@ final class ReplyDraftControllerTests: XCTestCase {
         }
         await drafts.run()
         XCTAssertTrue(spy.prompts.first?.contains("Messages you sent here:\n- Klar, mache ich.") == true)
-        XCTAssertEqual(seen?.0, .slack)
+        XCTAssertEqual(seen?.0, .chat)
         XCTAssertEqual(seen?.1, "Slack")
         XCTAssertEqual(seen?.2, "Thread")
-    }
-
-    func testTheDefaultKindIsStandard() async {
-        let spy = Spy()
-        let drafts = controller(spy: spy)
-        drafts.setDependencies { $0.tone = { "TONE-\($0.rawValue)" } }
-        await drafts.run()
-        XCTAssertTrue(spy.prompts.first?.contains("TONE-standard") == true)
     }
 
     private static func waitUntil(_ condition: () -> Bool) async {

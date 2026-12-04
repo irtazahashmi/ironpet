@@ -36,7 +36,7 @@ final class ReplyVoiceTests: XCTestCase {
     }
 
     private func block(_ privacy: CapturePrivacy = CapturePrivacy(), enabled: Bool = true, conversation: String = "Ana: are you free?",
-                       title: String? = "#general", kind: ReplyKind = .slack) -> String {
+                       title: String? = "#general", kind: ReplyKind = .chat) -> String {
         ReplyVoice.block(store: store, captureEnabled: enabled, privacy: privacy, app: slack, windowTitle: title, url: nil, conversation: conversation,
                          kind: kind, now: t0.addingTimeInterval(1_000))
     }
@@ -91,7 +91,7 @@ final class ReplyVoiceTests: XCTestCase {
         }
         let groups = ReplyVoice.groups(store.sentMessages(app: nil), privacy: CapturePrivacy(), now: t0.addingTimeInterval(1_000))
         XCTAssertEqual(Set(groups.keys.map(\.language)), ["en", "de"])
-        XCTAssertTrue(groups.keys.allSatisfy { $0.kind == .slack })
+        XCTAssertTrue(groups.keys.allSatisfy { $0.kind == .chat })
         let written = await ReplyVoice.runJob(store: store, privacy: CapturePrivacy(), runner: { _ in .success("Greeting: none\nLength: short") },
                                               now: t0.addingTimeInterval(1_000))
         XCTAssertEqual(Set(written.map(\.language)), ["en", "de"])
@@ -102,7 +102,7 @@ final class ReplyVoiceTests: XCTestCase {
 
     func testAnEditedProfileIsWhatThePromptUsesAndTheJobKeepsIt() async throws {
         for step in 0..<6 { try addSent("Thanks a lot for sending this over, I will have a look tomorrow morning \(step)", at: Double(step)) }
-        ReplyVoice.edit(language: "en", kind: "slack", text: "Greeting: always hey\nEmoji: never")
+        ReplyVoice.edit(language: "en", kind: "chat", text: "Greeting: always hey\nEmoji: never")
         let prompt = ReplyDraft.prompt(conversation: "Ana: are you free?", appName: "Slack", windowTitle: nil, context: "", petName: "Ghost",
                                        voice: block(conversation: "Ana: are you free tomorrow? I would like to talk about the new design for the app"))
         XCTAssertTrue(prompt.contains("Greeting: always hey"))

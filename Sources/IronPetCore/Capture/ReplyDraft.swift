@@ -114,28 +114,45 @@ package enum ReplyDraft {
     /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation. `voice` is
     /// `ReplyVoice.block`: the user's own sent messages and their style profile.
     package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, mode: Mode = .reply, petName: String,
-                               tone: String = "", voice: String = "") -> String {
+                               tone: String = "", voice: String = "", kind: ReplyKind = .other) -> String {
         var parts: [String] = []
         switch mode {
-        case .reply, .instruction:
-            parts.append("""
-                You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
-                Write the reply the user would send to the last message in it.
-                """)
         case .rewrite:
             parts.append("""
                 You are \(petName), rewriting part of a message the user is writing. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
                 Rewrite only the selected part, so it reads as the user would write it in this conversation.
                 """)
+        case .reply, .instruction:
+            if kind == .document {
+                parts.append("""
+                    You are \(petName), writing text for the user in a document. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                    Rewrite the text the user selected, or continue the text where they stopped, or write what the user's instruction asks for. Do not answer a message.
+                    """)
+            } else {
+                parts.append("""
+                    You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                    Write the reply the user would send to the last message in it.
+                    """)
+            }
         }
-        parts.append("""
-            Rules:
-            - Write in the same language as the conversation. If it is in German, the reply is in German.
-            - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
-            - Answer only the last message that needs an answer. Do not summarise the conversation.
-            - Answer with the text to put in the field only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
-            - You cannot send anything. Do not offer to, and do not use tools.
-            """)
+        if kind == .document {
+            parts.append("""
+                Rules:
+                - Write in the same language as the document.
+                - Write in the user's own voice and keep the style of the surrounding text.
+                - Answer with the text for the field only. No quotes, no explanation, no markdown fences.
+                - You cannot change anything. Do not offer to, and do not use tools.
+                """)
+        } else {
+            parts.append("""
+                Rules:
+                - Write in the same language as the conversation. If it is in German, the reply is in German.
+                - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
+                - Answer only the last message that needs an answer. Do not summarise the conversation.
+                - Answer with the text to put in the field only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
+                - You cannot send anything. Do not offer to, and do not use tools.
+                """)
+        }
         let trimmedTone = tone.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedTone.isEmpty { parts.append("How to write this reply:\n\(trimmedTone)") }
         let trimmedContext = context.trimmingCharacters(in: .whitespacesAndNewlines)

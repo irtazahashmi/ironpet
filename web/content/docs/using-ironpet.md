@@ -37,7 +37,7 @@ What the press does depends on what is in the field:
 
 Press <kbd>Esc</kbd> or <kbd>⌃⌥R</kbd> again while the border shows to cancel. The field stays exactly as it was. The field is not touched until the answer is ready, and ironpet never presses send. If you type in the field or switch apps while it works, ironpet writes nothing and says so. When ironpet cannot set the text through Accessibility, it pastes it over the selection the way dictation does and puts your clipboard back, or leaves the text on the clipboard and says so. When no field has focus, it writes nothing and says so.
 
-The tone of the reply comes from three prompts in **Settings → Prompts**: Reply drafts: default tone, Slack tone and email tone. Edit or reset them there.
+ironpet picks the tone from where you are: a chat app, an email, a document, or anything else. It decides from the app, the page address, the window title and the selection. A selection of 200 characters or more in an app that is not a known chat or email app counts as a document. The four tones are prompts in **Settings → Prompts**: Reply drafts for other text, chat, email and document. Edit or reset them there.
 
 The read happens only when you press the shortcut and is not saved to screen memory. It works with screen capture off. Password fields are never read or written, and neither are windows of the apps on the never-capture list or password managers. A private browser window is skipped, and so is everything while capture is paused. A short message near the field says why when nothing was written.
 
