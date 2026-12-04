@@ -1,6 +1,7 @@
 import EventKit
 import Foundation
 import IronPetCore
+import IronPetKit
 
 /// Reads the user's events through EventKit. It never asks for access: until the user turns the setting on and allows
 /// it, `events` answers empty. Read only, and it keeps nothing.

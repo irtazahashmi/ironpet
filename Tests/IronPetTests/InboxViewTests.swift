@@ -1,5 +1,5 @@
 import IronPetCore
-import IronPetKit
+@testable import IronPetKit
 import XCTest
 @testable import IronPet
 

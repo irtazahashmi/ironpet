@@ -1,5 +1,5 @@
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// S3: a server-initiated request goes only to a client that advertises the capability, and fails with

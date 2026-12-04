@@ -1,6 +1,7 @@
 import FluidAudio
 import Foundation
 import IronPetCore
+import IronPetKit
 
 /// The on-device speech models: Parakeet TDT 0.6B v3 for transcription, the same model the default mlx-audio server uses,
 /// and Kokoro for speech. Both load from the cache that `OnDeviceVoiceModels` filled and never fetch anything, so a Mac with
@@ -94,29 +95,8 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
         }
     }
 
-    /// Groups Parakeet's tokens into sentence-sized segments, so a meeting transcript has times to line up with. A segment ends at
-    /// sentence punctuation or at a pause of more than 0.8 seconds. Without token times the whole text is one segment.
+    /// Groups Parakeet's tokens into sentence-sized segments. The grouping is shared with the iPhone, in IronPetKit.
     nonisolated static func segments(text: String, timings: [TokenTiming], duration: TimeInterval) -> [TimedSegment] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        guard !timings.isEmpty else { return [TimedSegment(start: 0, end: duration, text: trimmed)] }
-        var result: [TimedSegment] = []
-        var words = ""
-        var start = timings[0].startTime
-        var end = start
-        func flush() {
-            let line = words.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !line.isEmpty { result.append(TimedSegment(start: start, end: max(start, end), text: line)) }
-            words = ""
-        }
-        for token in timings {
-            if !words.isEmpty, token.startTime - end > 0.8 { flush() }
-            if words.isEmpty { start = token.startTime }
-            words += token.token.replacingOccurrences(of: "\u{2581}", with: " ")
-            end = token.endTime
-            if let last = token.token.last, ".?!".contains(last) { flush() }
-        }
-        flush()
-        return result
+        ParakeetSegmenter.segments(text: text, timings: timings, duration: duration)
     }
 }

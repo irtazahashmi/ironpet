@@ -1,5 +1,6 @@
 import XCTest
 @testable import IronPetCore
+@testable import IronPetKit
 
 final class VoiceActivityTests: XCTestCase {
     private let frame: TimeInterval = 0.02

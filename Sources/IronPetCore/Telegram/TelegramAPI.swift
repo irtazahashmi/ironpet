@@ -2,6 +2,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import IronPetKit
 
 package struct TelegramUser: Codable, Equatable {
     package init(id: Int64, isBot: Bool?, firstName: String?, lastName: String?, username: String?) {

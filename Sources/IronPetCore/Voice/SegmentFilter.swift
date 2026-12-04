@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// Drops segments that Whisper-style models invent on silent or near-silent audio ("Thank you.", "Bye."). Works on
 /// the audio that was sent, so it does not depend on which server answered.
@@ -47,17 +48,5 @@ package enum SegmentFilter {
         guard !samples.isEmpty else { return 0 }
         let sum = samples.reduce(Int64(0)) { $0 + Int64($1) * Int64($1) }
         return (Double(sum) / Double(samples.count)).squareRoot()
-    }
-}
-
-extension WAV {
-    /// The 16-bit samples of a PCM WAV, or empty when the header is not 16-bit PCM.
-    package static func samples(of wav: Data) -> [Int16] {
-        guard wav.count > 44, wav.prefix(4) == Data("RIFF".utf8),
-              wav[wav.startIndex + 20] == 1, wav[wav.startIndex + 34] == 16 else { return [] }
-        let body = wav.dropFirst(44)
-        return body.withUnsafeBytes { raw in
-            (0..<(raw.count / 2)).map { Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) }
-        }
     }
 }

@@ -2,6 +2,7 @@ import Foundation
 #if canImport(Combine)
 import Combine
 #endif
+import IronPetKit
 
 package enum RegenerationMode: Equatable {
     /// Transcribe every saved chunk again, then summarise the new transcript.

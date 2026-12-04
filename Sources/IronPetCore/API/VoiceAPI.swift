@@ -2,6 +2,7 @@ import Foundation
 #if canImport(Combine)
 import Combine
 #endif
+import IronPetKit
 
 package struct SpeakRequest: Codable, Equatable {
     package init(text: String, item: UUID? = nil) {

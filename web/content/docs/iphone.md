@@ -58,6 +58,8 @@ On a fresh install the app asks **Connect to a computer** or **Run on this phone
 
 **Run on this phone** needs no Mac. The setup walks through Welcome, Agent, Apps, Voice, About you, Pet and Ready, and ends in a chat with your pet.
 
+The Voice step lists the speech models with their sizes and downloads the ones you tap, with a progress bar. With the models downloaded, dictation, voice mode and meetings run on the phone: the microphone button types what you say, voice mode sends it to the agent and reads the reply aloud, and **Meetings** (in the chat menu) records a room, then shows a transcript with speaker labels and a summary from your summary model. Tap a speaker to name them, and later meetings label that voice. Settings → Voice sets the speech model, spoken replies and the dictation language (Serbian is written in Latin script). Conversations are saved and listed under **History**, and switching to a computer and back keeps them, your meetings, memory, inbox and app connections.
+
 - **Agent.** Add an API key for Anthropic, OpenAI or any server that speaks the Chat Completions format at a base URL you type, and pick a model. Meeting summaries can use a different provider and model from the chat. Keys stay in the phone's Keychain and go only to their provider.
 - **Apps.** Sign in to Composio, or paste a Composio API key, then connect Gmail, Calendar, Slack and more. Ask "what did Anna email me today?" and the agent reads your mail. Sending, posting, deleting or paying asks first.
 - **About you and Pet.** Your answers become memory pages on the phone. Pick one of the built-in pets and give it a name.

@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// Every adapter the core code can use, in one value. `AppDelegate` builds the Mac one, tests build a fake one, and nothing
 /// looks an adapter up globally: whoever needs one receives it through an initialiser.

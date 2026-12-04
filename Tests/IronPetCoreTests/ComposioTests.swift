@@ -1,4 +1,4 @@
-import IronPetKit
+@testable import IronPetKit
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking

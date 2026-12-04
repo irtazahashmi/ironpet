@@ -3,6 +3,7 @@ import enum IronPetKit.SharedSymbols
 import IronPetCore
 import SwiftUI
 import UniformTypeIdentifiers
+import IronPetKit
 
 /// The Transcripts section: past meetings newest first, and the summary or transcript of the one selected.
 struct TranscriptsView: View {

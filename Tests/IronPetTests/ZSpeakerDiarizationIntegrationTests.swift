@@ -2,6 +2,7 @@ import AVFoundation
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 /// The Z prefix makes this class run last (XCTest runs classes alphabetically): loading Core ML models in this process
 /// must not happen before the AppKit scroll tests in `TranscriptResizeTests`.

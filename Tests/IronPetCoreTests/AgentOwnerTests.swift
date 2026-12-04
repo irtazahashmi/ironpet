@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// Chat threads, agent sessions and automations each have an owner agent. Everything written before owners existed belongs to agent 1, and

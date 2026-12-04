@@ -3,6 +3,7 @@ import FoundationNetworking
 #endif
 import XCTest
 @testable import IronPetCore
+@testable import IronPetKit
 
 final class SegmentFilterTests: XCTestCase {
     private let rate = WAV.sampleRate

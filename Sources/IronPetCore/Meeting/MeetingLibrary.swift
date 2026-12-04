@@ -2,6 +2,7 @@ import Foundation
 #if canImport(Combine)
 import Combine
 #endif
+import IronPetKit
 
 /// A past (or running) meeting: one folder under `~/.ironpet/meetings`.
 package struct MeetingRecord: Identifiable, Equatable {

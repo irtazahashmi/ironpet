@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import IronPetCore
+import IronPetKit
 
 /// Backs the "Never treat as a call" list in Settings.
 @MainActor

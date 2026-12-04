@@ -2,6 +2,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import IronPetKit
 
 /// Why a transcription request failed. The messages are shown in the chat, so each names the status or the cause.
 package enum TranscriptionError: LocalizedError, Equatable {
@@ -27,24 +28,6 @@ package enum TranscriptionError: LocalizedError, Equatable {
             return "The transcription server's reply was not the expected JSON with a \"text\" field."
         }
     }
-}
-
-/// A stretch of speech with times in seconds from the start of the audio that was sent.
-package struct TimedSegment: Equatable {
-    package init(start: TimeInterval, end: TimeInterval, text: String, noSpeechProb: Double? = nil, avgLogprob: Double? = nil) {
-        self.start = start
-        self.end = end
-        self.text = text
-        self.noSpeechProb = noSpeechProb
-        self.avgLogprob = avgLogprob
-    }
-
-    package var start: TimeInterval
-    package var end: TimeInterval
-    package var text: String
-    /// Whisper's probability that the segment is not speech, when the server returns it.
-    package var noSpeechProb: Double? = nil
-    package var avgLogprob: Double? = nil
 }
 
 /// Client for the OpenAI transcription API: a multipart `POST {baseUrl}/audio/transcriptions`. Works with OpenAI,

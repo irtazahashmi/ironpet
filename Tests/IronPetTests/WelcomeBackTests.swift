@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 @MainActor
 final class WelcomeBackTests: XCTestCase {

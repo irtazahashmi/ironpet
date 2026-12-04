@@ -40,30 +40,72 @@ final class StandaloneUITests: XCTestCase {
         XCTAssertTrue(element(app, "scan-button").appears(timeout: 10))
     }
 
+    /// Keeps a screenshot of the current screen with the test result.
+    private func attachScreenshot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// S3: the steps run in order, the Voice step lists the speech models and downloads one with progress, and nothing is skipped.
     func testRunningOnThePhoneWalksTheSetupAndLandsInTheChat() {
-        let app = launch()
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-credentials", "--reset-mode", "--force-dark", "--stub-speech-models"]
+        app.launch()
         XCTAssertTrue(app.buttons["mode-standalone"].appears(timeout: 15))
         app.buttons["mode-standalone"].tap()
         let next = element(app, "onboarding-next")
+        let indicator = element(app, "onboarding-indicator")
         XCTAssertTrue(element(app, "onboarding-welcome").appears(timeout: 10))
-        XCTAssertTrue(element(app, "onboarding-indicator").label.hasPrefix("Welcome"))
+        XCTAssertTrue(indicator.label.hasPrefix("Welcome"))
+        attachScreenshot(app, "1 Welcome")
         next.tap()
 
         // Agent and model: Continue stays off until a key and a model are set.
         XCTAssertTrue(element(app, "chat-key").appears(timeout: 10))
+        XCTAssertTrue(indicator.labelContains("Agent", timeout: 5))
         XCTAssertFalse(next.isEnabled)
         let key = app.secureTextFields["chat-key"]
         key.tap()
         key.typeText("sk-ant-ui-test")
         app.buttons["chat-save-key"].tap()
         XCTAssertTrue(next.isEnabled)
+        attachScreenshot(app, "2 Agent")
         next.tap()
 
-        // Apps, voice, about you and pet can be skipped, in this order.
-        XCTAssertTrue(element(app, "onboarding-indicator").labelContains("Apps", timeout: 10), "the Apps step comes next")
-        for title in ["Voice", "About you", "Pet", "Ready"] { skip(app, to: title) }
+        // Apps: continued, not skipped.
+        XCTAssertTrue(indicator.labelContains("Apps", timeout: 10), "the Apps step comes next")
+        attachScreenshot(app, "3 Apps")
+        next.tap()
+
+        // Voice: both models are listed, and the chosen one downloads with progress.
+        XCTAssertTrue(indicator.labelContains("Voice", timeout: 10), "the Voice step comes after Apps")
+        XCTAssertTrue(element(app, "voice-model-parakeet-ultra").appears(timeout: 10), "the speech to text model is listed")
+        XCTAssertTrue(element(app, "voice-model-kokoro-82m").exists, "the spoken reply model is listed")
+        let download = app.buttons["voice-download-parakeet-ultra"]
+        XCTAssertTrue(download.appears(timeout: 5))
+        download.tap()
+        XCTAssertTrue(element(app, "voice-progress-parakeet-ultra").appears(timeout: 5), "a progress bar shows while the model downloads")
+        attachScreenshot(app, "4 Voice downloading")
+        XCTAssertTrue(element(app, "voice-ready-parakeet-ultra").appears(timeout: 20), "the model is marked downloaded")
+        attachScreenshot(app, "5 Voice downloaded")
+        next.tap()
+
+        XCTAssertTrue(indicator.labelContains("About you", timeout: 10))
+        attachScreenshot(app, "6 About you")
+        next.tap()
+
+        XCTAssertTrue(indicator.labelContains("Pet", timeout: 10))
+        attachScreenshot(app, "7 Pet")
+        next.tap()
+
+        XCTAssertTrue(indicator.labelContains("Ready", timeout: 10))
+        attachScreenshot(app, "8 Ready")
+        XCTAssertFalse(app.staticTexts["Skipped"].exists, "no step was skipped")
         next.tap()
         XCTAssertTrue(element(app, "standalone-chat").appears(timeout: 10))
+        attachScreenshot(app, "9 Chat")
     }
 }
 
@@ -94,6 +136,12 @@ extension StandaloneUITests {
         XCTAssertTrue(element(app, "settings-chat-provider").exists)
         XCTAssertTrue(element(app, "settings-chat-model").exists)
         XCTAssertTrue(element(app, "composio-sign-in").exists, "app connections are in Settings")
+        // The voice settings are further down the form, which the list builds as it scrolls.
+        for _ in 0..<4 where !element(app, "voice-language").exists { app.swipeUp() }
+        XCTAssertTrue(element(app, "voice-language").appears(timeout: 5), "the dictation language is in Settings")
+        XCTAssertTrue(element(app, "voice-spoken-replies").exists, "spoken replies are in Settings")
+        XCTAssertTrue(element(app, "voice-model-picker").exists || element(app, "voice-model-parakeet-ultra").exists, "the speech model is in Settings")
+        for _ in 0..<4 where !app.buttons["settings-switch-to-remote"].isHittable { app.swipeDown() }
         app.buttons["settings-switch-to-remote"].tap()
         XCTAssertTrue(element(app, "scan-button").appears(timeout: 10), "a computer connection shows the pairing screen")
     }

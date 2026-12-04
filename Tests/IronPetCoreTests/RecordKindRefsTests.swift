@@ -1,5 +1,5 @@
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// The public ids of captures, meetings, notifications, chats and messages: how they are minted, kept, and read by `get`.

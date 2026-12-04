@@ -2,6 +2,7 @@ import FluidAudio
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 private struct FakeEngine: OnDeviceSpeechEngine {
     var segments: [TimedSegment] = [TimedSegment(start: 0, end: 1, text: "hello from this mac")]

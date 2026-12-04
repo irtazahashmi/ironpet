@@ -8,6 +8,7 @@ import FoundationNetworking
 #endif
 import XCTest
 @testable import IronPetCore
+import IronPetKit
 
 private final class SuggestStub: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }

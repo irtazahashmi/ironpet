@@ -9,6 +9,7 @@ import FoundationNetworking
 #endif
 import XCTest
 @testable import IronPetCore
+@testable import IronPetKit
 
 #if canImport(Darwin)
 /// Serves canned answers for `URLSession`, so the real fetcher runs against a fake release server.

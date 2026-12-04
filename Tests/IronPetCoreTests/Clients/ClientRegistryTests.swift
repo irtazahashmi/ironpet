@@ -1,5 +1,5 @@
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// S1 and S2: sessions start and end with their connection, the local client's capabilities follow the platform, and "my screen"

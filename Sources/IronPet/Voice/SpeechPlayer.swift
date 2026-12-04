@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Foundation
 import IronPetCore
+import IronPetKit
 
 /// Reads replies aloud: synthesizes the first chunk, plays it while the next one is synthesized, and so on, so
 /// speech starts after one sentence instead of after the whole reply.

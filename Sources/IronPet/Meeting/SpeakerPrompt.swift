@@ -2,6 +2,7 @@ import AVFoundation
 import enum IronPetKit.SharedSymbols
 import IronPetCore
 import SwiftUI
+import IronPetKit
 
 /// Plays the 3 to 5 second clip of a voice from its chunk file. Only the part of the WAV that is needed is read.
 @MainActor

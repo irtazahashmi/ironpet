@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import IronPetKit
+@testable import IronPetKit
 @testable import IronPetCore
 
 /// An `IronPetAPI` over in-memory stores and unsupported adapters, with a dispatcher on top. Every contract test builds one,

@@ -1,6 +1,7 @@
 import CoreAudio
 import Foundation
 import IronPetCore
+import IronPetKit
 
 /// Polls Core Audio for processes capturing input, without ever calling it on the main thread.
 ///

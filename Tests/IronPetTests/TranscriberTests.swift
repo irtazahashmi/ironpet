@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 final class TranscriberTests: XCTestCase {
     private let wav = WAV.encode([0, 100, -100, 200])

@@ -1,4 +1,4 @@
-import IronPetKit
+@testable import IronPetKit
 import Combine
 import XCTest
 @testable import IronPet

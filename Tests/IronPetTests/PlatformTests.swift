@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 /// Records every service and account that is read or written, so a test can pin the strings stored items are found by.
 final class RecordingSecretStore: SecretStore, @unchecked Sendable {
