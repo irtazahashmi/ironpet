@@ -111,9 +111,10 @@ package enum ReplyDraft {
     }
 
     /// The prompt for the agent. `context` is what ironpet knows about the user and the people in the conversation, already limited.
-    /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation.
+    /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation. `voice` is
+    /// `ReplyVoice.block`: the user's own sent messages and their style profile.
     package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, mode: Mode = .reply, petName: String,
-                               tone: String = "") -> String {
+                               tone: String = "", voice: String = "") -> String {
         var parts: [String] = []
         switch mode {
         case .reply, .instruction:
@@ -139,6 +140,8 @@ package enum ReplyDraft {
         if !trimmedTone.isEmpty { parts.append("How to write this reply:\n\(trimmedTone)") }
         let trimmedContext = context.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedContext.isEmpty { parts.append("What you know about the user and the people in this conversation:\n\(trimmedContext)") }
+        let trimmedVoice = voice.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedVoice.isEmpty { parts.append(trimmedVoice) }
         switch mode {
         case .reply:
             break

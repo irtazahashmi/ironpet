@@ -484,6 +484,24 @@ final class ReplyDraftControllerTests: XCTestCase {
         XCTAssertTrue(spy.prompts.first?.contains("TONE-email") == true)
     }
 
+    func testTheVoiceBlockReachesThePromptWithTheKindAndTheWindow() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        var seen: (ReplyKind, String, String?)?
+        drafts.setDependencies {
+            $0.kind = { _, _ in .slack }
+            $0.voice = { kind, app, title, _, _ in
+                seen = (kind, app.name, title)
+                return "Messages you sent here:\n- Klar, mache ich."
+            }
+        }
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.first?.contains("Messages you sent here:\n- Klar, mache ich.") == true)
+        XCTAssertEqual(seen?.0, .slack)
+        XCTAssertEqual(seen?.1, "Slack")
+        XCTAssertEqual(seen?.2, "Thread")
+    }
+
     func testTheDefaultKindIsStandard() async {
         let spy = Spy()
         let drafts = controller(spy: spy)

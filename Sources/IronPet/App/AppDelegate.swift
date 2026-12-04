@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var replyDraft: ReplyDraftController = {
         var dependencies = ReplyDraftController.Dependencies()
         dependencies.context = { [weak self] in self?.replyDraftContext(for: $0) ?? "" }
+        dependencies.voice = { [weak self] kind, app, title, url, conversation in self?.replyDraftVoice(kind, app, title, url, conversation) ?? "" }
         dependencies.tone = { [weak self] kind in (try? self?.api?.prompts.get(kind.promptId))?.text ?? "" }
         dependencies.draft = { [weak self] prompt in
             guard let self else { return .failure(ReflectionError("ironpet is closing")) }
@@ -62,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return controller
     }()
     private var replyDraftOverlay: ReplyDraftOverlay?
+    private var replyVoiceJobRunning = false
     private let replyDraftFallbackPrivacy = CapturePrivacy()
     private lazy var dictationKeys = RecordingKeys(voice: dictation.voice)
     /// Fn hold-to-talk for dictation. Installs its event tap only while the dictation shortcut is "fn".
@@ -778,8 +780,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.memory = memorySettings
         // Every minute the digest checks whether `memory.digestMinutes` have passed. A minute after launch it runs once, so the agents are
         // not started while the app is still coming up. An automated run reads only what it sends.
-        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak reflector] _ in
-            MainActor.assumeIsolated { reflector?.tick() }
+        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak reflector, weak self] _ in
+            MainActor.assumeIsolated { reflector?.tick(); self?.runReplyVoiceJobIfDue() }
         })
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak reflector] in reflector?.tick() }
@@ -1132,13 +1134,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                        tasks: Array(tasks), screen: Array(screen.prefix(4)))
     }
 
+    /// The user's sent messages from this app (only with screen capture on) and their style profile for the conversation's language.
+    private func replyDraftVoice(_ kind: ReplyKind, _ app: CaptureApp, _ title: String?, _ url: String?, _ conversation: String) -> String {
+        ReplyVoice.block(store: capture?.store, captureEnabled: config.config.screenCapture.enabled, privacy: replyDraftPrivacy(), app: app,
+                         windowTitle: title, url: url, conversation: conversation, kind: kind)
+    }
+
+    /// Once a week the active agent describes how the user writes, per language and kind, from the messages capture stored.
+    private func runReplyVoiceJobIfDue() {
+        guard !TestControl.isEnabled, !replyVoiceJobRunning, config.config.screenCapture.enabled, ReplyVoice.isDue(),
+              let store = capture?.store else { return }
+        let privacy = replyDraftPrivacy()
+        replyVoiceJobRunning = true
+        Task { [weak self] in
+            await ReplyVoice.runJob(store: store, privacy: privacy) { prompt in
+                await self?.draftReply(prompt, scratch: "reply-voice", timeout: ReplyVoice.jobTimeout)
+                    ?? .failure(ReflectionError("ironpet is closing"))
+            }
+            self?.replyVoiceJobRunning = false
+        }
+    }
+
     /// The active agent drafts the reply: a tool-less turn on its cheap model when it has one.
-    private func draftReply(_ prompt: String) async -> Result<String, ReflectionError> {
+    private func draftReply(_ prompt: String, scratch: String = "reply-draft", timeout: TimeInterval = 60) async -> Result<String, ReflectionError> {
         let agent = api.chats.activeAgentID
         let kind = api.agentRecords?.registry.list().first { $0.id == agent }?.agentCli ?? chat.agent.id
         let reader = ReflectionReader(agent: kind, model: Config.Memory.cheapModels[kind])
-        return await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: platform.processes, scratch: "reply-draft", feature: .replyDraft,
-                                         refusal: "Ghost's reply draft only answers", settings: "Agents", timeout: 60)
+        return await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: platform.processes, scratch: scratch, feature: .replyDraft,
+                                         refusal: "Ghost's reply draft only answers", settings: "Agents", timeout: timeout)
     }
 
     private func unregisterHotKeys() {
