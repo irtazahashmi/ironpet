@@ -3,7 +3,8 @@ import Foundation
 /// The `screen_*` tools' work over the capture store. They sit in the API layer because they read the store; `ScreenMCP`
 /// keeps only the tool definitions and the text helpers.
 extension ScreenMCP {
-    package static func call(_ name: String, _ args: [String: Any], store: CaptureStore, now: Date = Date(), calendar: Calendar = .current) -> Result<Any, Failure> {
+    package static func call(_ name: String, _ args: [String: Any], store: CaptureStore, projectRules: [Config.Review.ProjectRule] = [], now: Date = Date(),
+                              calendar: Calendar = .current) -> Result<Any, Failure> {
         func text(_ key: String) -> String? { (args[key] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
         func time(_ key: String) -> Result<Date?, Failure> {
             guard let raw = text(key) else { return .success(nil) }
@@ -18,6 +19,9 @@ extension ScreenMCP {
         case (.success(let a), .success(let b)): (since, until) = (a, b)
         }
         switch name {
+        case "time_report":
+            guard let since else { return .failure(Failure(message: "since is required")) }
+            return timeReport(args, since: since, until: until ?? now, ledger: TimeLedger(database: store.database), rules: projectRules, calendar: calendar)
         case "screen_search":
             guard let query = text("query") else { return .failure(Failure(message: "query is required")) }
             let limit = (args["limit"] as? Int) ?? 20

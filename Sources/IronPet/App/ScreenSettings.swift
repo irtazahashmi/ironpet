@@ -31,6 +31,7 @@ private struct ScreenSettingsBody: View {
     var body: some View {
         Form {
             masterSection
+            WeeklyReviewSections()
             if capture.enabled {
                 statusSection
                 ocrSection

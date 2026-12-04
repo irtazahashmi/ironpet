@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import IOKit.pwr_mgt
 import IronPetCore
 
 /// A source that reports nothing and reads nothing. Test mode uses it, so an automated run never touches the real screen.
@@ -32,14 +33,26 @@ final class CaptureService: @unchecked Sendable {
         var screenLocked: () -> Bool = {
             (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
         }
+        /// Whether an app holds a "keep the display awake" assertion: a call, a recording or a playing video. Time keeps counting
+        /// without input while one is held. This reads the power state once per capture and adds no monitor.
+        var keepsDisplayAwake: () -> Bool = {
+            var status: Unmanaged<CFDictionary>?
+            guard IOPMCopyAssertionsStatus(&status) == kIOReturnSuccess, let dictionary = status?.takeRetainedValue() as? [String: Int] else { return false }
+            return (dictionary["PreventUserIdleDisplaySleep"] ?? 0) > 0
+        }
     }
 
     let store: CaptureStore
     let privacy: CapturePrivacy
     let pipeline: CapturePipeline
+    /// Active time, counted from the same signals and the same privacy gates as the captures.
+    let ledger: TimeLedger
+    let clock: ActiveClock
     @MainActor let model = CaptureStatusModel()
 
     private let live: () -> Config.ScreenCapture
+    /// The user's project rules, read when `time_report` runs so an edit in Settings applies at once.
+    var projectRules: () -> [Config.Review.ProjectRule] = { [] }
     private let deps: Dependencies
     let queue = DispatchQueue(label: "ironpet.capture", qos: .utility)
     private var config: Config.ScreenCapture
@@ -60,6 +73,16 @@ final class CaptureService: @unchecked Sendable {
         self.privacy = privacy
         self.deps = dependencies
         self.pipeline = CapturePipeline(privacy: privacy, store: store)
+        let ledger = TimeLedger(database: store.database)
+        self.ledger = ledger
+        self.clock = ActiveClock(sink: { ledger.record($0) })
+        pipeline.onWindow = { [weak self] window, at in self?.clock.focus(window, at: at) }
+        privacy.onBlockedChange = { [weak self] in
+            self?.queue.async { [weak self] in
+                guard let self else { return }
+                self.clock.setBlocked(self.privacy.isBlocked(now: self.deps.now()), at: self.deps.now())
+            }
+        }
     }
 
     var isRunning: Bool { queue.sync { started } }
@@ -130,6 +153,7 @@ final class CaptureService: @unchecked Sendable {
         permissionTimer = nil
         source?.stop()
         source = nil
+        clock.stop(at: deps.now())
         scheduler.reset()
         for observer in lockObservers { DistributedNotificationCenter.default().removeObserver(observer) }
         lockObservers = []
@@ -141,6 +165,10 @@ final class CaptureService: @unchecked Sendable {
     /// Records a signal. Must run on `queue`.
     func receive(_ signal: CaptureSignal, at uptime: TimeInterval? = nil) {
         guard started else { return }
+        switch signal {
+        case .key, .scroll, .click: clock.input(at: deps.now())
+        case .appSwitch, .windowFocus: break
+        }
         scheduler.signal(signal, at: uptime ?? deps.uptime())
         reschedule()
     }
@@ -161,6 +189,11 @@ final class CaptureService: @unchecked Sendable {
     func runDue(at uptime: TimeInterval? = nil) {
         guard started, let source else { return }
         defer { reschedule() }
+        let now = deps.now()
+        // A pause that ran out, or a call that ended, shows up here and not as an event.
+        clock.setBlocked(privacy.isBlocked(now: now), at: now)
+        clock.setKeepAwake(deps.keepsDisplayAwake(), at: now)
+        clock.tick(at: now)
         guard let trigger = scheduler.poll(now: uptime ?? deps.uptime()) else { return }
         guard let app = source.frontmostApp(), app.bundleId != AXCaptureSource.ownBundleId else { return }
         switch pipeline.capture(app: app, trigger: trigger, source: source, ocr: config.ocr && deps.screenRecordingGranted(), now: deps.now()) {
@@ -185,7 +218,10 @@ final class CaptureService: @unchecked Sendable {
         if let last = lastPrune, now.timeIntervalSince(last) < 6 * 3600 { return }
         lastPrune = now
         let days = config.retentionDays
-        Task.detached(priority: .background) { [store] in store.prune(olderThanDays: days, now: now) }
+        Task.detached(priority: .background) { [store, ledger] in
+            store.prune(olderThanDays: days, now: now)
+            ledger.prune(olderThanDays: days, now: now)
+        }
     }
 
     // MARK: Screen lock

@@ -40,6 +40,7 @@ List only the keys you want to change. Anything missing uses the default.
   "meetings": { "enabled": false, "lastApp": "", "summaryAgent": "claude", "summaryModel": null, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false, "ignoredMicApps": [], "recogniseSpeakers": false, "transcriptCharacters": 300000 },
   "telegram": { "enabled": false, "allowedUsers": [] },
   "screenCapture": { "enabled": false, "ocr": false, "retentionDays": 30, "excludedApps": [] },
+  "review": { "enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": [] },
   "desktopControl": { "enabled": false },
   "memory": { "reflect": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "noteMaxLength": 240 },
   "remote": { "enabled": false, "port": 47380, "address": "", "machineName": "" },
@@ -151,6 +152,7 @@ Pair and revoke devices in Settings → Devices. See [iPhone](/docs/iphone/), [S
 
 - **Voice** (`voice`) is covered in [Voice notes](/docs/voice/#voice-notes), **speech** (`speech`, including `speech.voice` and `speech.speed`) in [Spoken replies](/docs/voice/#spoken-replies), and **spoken messages** (`voiceMode`, `hotkeys.voiceMode`) in [Talking to the chat](/docs/voice/#talking-to-the-chat). The API key is not in this file; it's stored in the Keychain. Older `speech.speakReplies`, `speech.enabled` and `voiceMode.enabled` keys are ignored.
 - **Screen capture** (`screenCapture`) and **desktop control** (`desktopControl`) are covered in [Screen help](/docs/screen/) and [Desktop control](/docs/desktop/). Both are off by default.
+- **Weekly review** (`review`) is covered in [Weekly review](/docs/weekly-review/). `weekday` counts from 1 for Sunday to 7 for Saturday, so the default 6 is Friday. `projectRules` is a list of `{ "pattern": "github.com/acme/*", "project": "Acme" }`. The review runs only while screen capture is on.
 - **Meetings** (`meetings`, `hotkeys.meeting`) are covered in [Meetings](/docs/meetings/#settings). `meetings.ignoredMicApps` (empty by default) lists apps whose microphone use is never a call; it also stops them holding back spoken replies, and works with meetings off.
 
 ## Memory

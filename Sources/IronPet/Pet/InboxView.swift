@@ -9,6 +9,8 @@ import SwiftUI
 /// the item has a link, an Open button. Clicking a row opens its page. Items resolved today are listed at the end with the reason.
 struct InboxView: View {
     @ObservedObject var tasks: TasksAPI
+    /// Set where the weekly review exists: the items it filed get an "Automate this" button.
+    var review: ReviewAPI?
     let onOpenMeeting: (String) -> Void
     var onOpenChat: (String) -> Void = { _ in }
 
@@ -67,7 +69,7 @@ struct InboxView: View {
         if let item = tasks.suggestions.first(where: { Self.openKey($0) == key }) {
             ListDetailPage(section: "Inbox", onBack: { nav.close() }) {
                 InboxItemHeader(item: item, onDone: { done(item); nav.close() }, onRemove: { remove(item); nav.close() },
-                                onOpenURL: open(_:), onOpenChat: onOpenChat)
+                                onOpenURL: open(_:), onOpenChat: onOpenChat, onAutomate: automation(for: item))
                 if !item.shownNotes.isEmpty {
                     CardSection(title: "Notes") {
                         MarkdownView(text: item.shownNotes, size: 13).padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -110,7 +112,8 @@ struct InboxView: View {
                         InboxGroupHeader(symbol: group.symbol, title: group.title, count: group.items.count)
                         ForEach(group.items) { item in
                             InboxRow(item: item, onDone: { done(item) }, onRemove: { remove(item) }, onOpenURL: open(_:),
-                                     onShow: { nav.open(Self.openKey(item)) })
+                                     onShow: { nav.open(Self.openKey(item)) }, onAutomate: automation(for: item),
+                                     wideAction: wideActions)
                         }
                     }
                     if !shownResolved.isEmpty { resolvedSection }
@@ -150,6 +153,15 @@ struct InboxView: View {
     }
 
     private var petName: String { SettingsAPI.live.config.pet.name }
+
+    /// "Automate this" for an item the weekly review filed. The click opens a chat with the item and its evidence. The agent asks
+    /// before it creates anything.
+    private func automation(for item: TaskSuggestion) -> (() -> Void)? {
+        guard let review, review.isReviewSuggestion(item) else { return nil }
+        return { _ = review.automate(item.id) }
+    }
+
+    private var wideActions: Bool { review.map { api in tasks.suggestions.contains(where: api.isReviewSuggestion) } ?? false }
 
     private func done(_ item: TaskSuggestion) { try? tasks.done(item.id) }
 
@@ -198,6 +210,10 @@ private struct InboxRow: View {
     let onRemove: () -> Void
     let onOpenURL: (URL) -> Void
     let onShow: () -> Void
+    /// Set for an item the weekly review filed.
+    var onAutomate: (() -> Void)?
+    /// Another row in the list has "Automate this", so every row keeps the wider action column and the times line up.
+    var wideAction = false
 
     @State private var hovering = false
 
@@ -219,7 +235,12 @@ private struct InboxRow: View {
             }
             Text(TaskTime.relative(item.created)).scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
             Group {
-                if let url = item.openURL {
+                if let onAutomate {
+                    Button("Automate this", action: onAutomate)
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .help("Open a chat that proposes an automation or skill for this routine. Nothing is created until you agree.")
+                } else if let url = item.openURL {
                     Button { onOpenURL(url) } label: {
                         HStack(spacing: 3) {
                             Text("Open")
@@ -233,7 +254,7 @@ private struct InboxRow: View {
                     Color.clear
                 }
             }
-            .frame(width: 66, alignment: .trailing)
+            .frame(width: onAutomate == nil && !wideAction ? 66 : 104, alignment: .trailing)
             Button(action: onRemove) {
                 Image(systemName: SharedSymbols.removeAttachment).font(.system(size: 10, weight: .bold))
                     .frame(width: 22, height: 22)
@@ -293,6 +314,7 @@ private struct InboxItemHeader: View {
     let onRemove: () -> Void
     let onOpenURL: (URL) -> Void
     let onOpenChat: (String) -> Void
+    var onAutomate: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -302,6 +324,11 @@ private struct InboxItemHeader: View {
                 Label("Due \(due)", systemImage: "calendar").scaledFont(12).foregroundStyle(.secondary)
             }
             HStack(spacing: 6) {
+                if let onAutomate {
+                    Button("Automate this", action: onAutomate)
+                        .buttonStyle(.borderedProminent)
+                        .help("Open a chat that proposes an automation or skill for this routine. Nothing is created until you agree.")
+                }
                 Button("Done", action: onDone).help("Mark this item done and take it off the list")
                 Button("Remove", action: onRemove).help("Take this item off the list")
                 if let url = item.openURL {

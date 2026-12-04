@@ -89,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var activeAgentToken: ChangeToken?
     var spokenSpeechToken: ChangeToken?
     private var capture: CaptureService?
+    /// Brings the weekly review automation in line with Settings and screen capture. Set up with the review.
+    private var syncReview: (() -> Void)?
     private var desktop: DesktopService?
     private var desktopApprovals: DesktopApprovals?
     /// Nil until the database is open, a moment after launch.
@@ -503,6 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpMemory(database)
         setUpInboxScan(tasks)
         setUpJobs(database, tasks: tasks)
+        setUpReview(database, tasks: tasks, service: service)
         service.notifications = notificationStore
         service.latestThread = { ThreadStore.latest(automation: $0)?.id }
         service.notice = { [weak self] notice in
@@ -739,6 +742,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         brief = source
         pet.brief = model
+        pet.review = api.review
         service.digest = { kind, a, slot in source.brief(BriefRequest(kind: kind, weekdays: kind == .brief ? a.trigger.weekdays : nil, day: slot)) }
         service.showDigest = { [weak self] brief, a, _ in
             self?.announcer.brief(brief, automation: a) { [weak self] in
@@ -809,6 +813,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    /// The weekly review: the built-in automation, the gate that keeps it off empty data, the report's storage and the inbox flow.
+    private func setUpReview(_ database: Database, tasks: TaskStore, service: AutomationService) {
+        let store = ReviewStore(database: database)
+        let job = ReviewJob(store: store, tasks: tasks, ledger: { [weak self] in self?.capture?.ledger },
+                            captureEnabled: { ConfigStore.shared.config.screenCapture.enabled })
+        let review = api.review
+        review.ledger = capture?.ledger
+        review.captureEnabled = { ConfigStore.shared.config.screenCapture.enabled }
+        review.loadReviews = { store.reviews() }
+        review.reasonSource = { job.unavailableReason }
+        review.suggestions = { tasks.suggestions }
+        review.projectRules = { ConfigStore.shared.config.review.projectRules }
+        // The press is the user's go-ahead to start the chat. The prompt tells the agent to ask before it creates anything.
+        review.startChat = { [weak self] prompt, title in
+            self?.sendToChat(prompt, show: true, title: "Automate: " + title, busyBody: "Send this routine to the chat?")
+        }
+        service.runGate = { automation in automation.id == ReviewAPI.automationID ? job.gate() : .run }
+        service.transformAnswer = { [weak review] automation, answer in
+            guard automation.id == ReviewAPI.automationID else { return answer }
+            defer { review?.changes.send() }
+            return job.process(answer)
+        }
+        syncReview = {
+            let current = ConfigStore.shared.config
+            ReviewJob.sync(service.store, config: current.review, captureOn: current.screenCapture.enabled)
+            store.prune(olderThanDays: current.screenCapture.retentionDays)
+        }
+        syncReview?()
+    }
+
     /// A summary was written or regenerated. `agent` wrote it; nil is the summary agent in Settings, which regeneration uses.
     private func memorySawMeeting(_ folder: URL, agent: String?) {
         EntityMemoryStore.shared.index.indexMeeting(folder)
@@ -840,6 +874,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             dependencies.makeSource = { IdleCaptureSource() }
         }
         let service = CaptureService(store: captureStore, config: { ConfigStore.shared.config.screenCapture }, dependencies: dependencies)
+        service.projectRules = { ConfigStore.shared.config.review.projectRules }
         capture = service
         platform.capture = service
         api.attach(capture: platform.capture)
@@ -1006,6 +1041,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             setHooks(removed: HookInstaller.Agent.allCases.filter { installer.isInstalled($0) })
         }
         pet.setAgentsTracked(new.integrations.trackAgents)
+        if new.review != old.review || new.screenCapture.enabled != old.screenCapture.enabled { syncReview?() }
         if new.window.keepOnTop != old.window.keepOnTop { syncPetsOnTop(new.window.keepOnTop) }
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled { registerHotKeys() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
