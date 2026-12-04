@@ -79,6 +79,16 @@ package final class ScreenAPI {
 
     package func resume() { try? control.resume() }
 
+    /// The writing profiles the weekly job made, one per language and kind of conversation, with the user's edits.
+    package func voiceProfiles() -> [VoiceProfile] { ReplyVoice.profiles() }
+
+    /// Saves the user's edit of a profile. The next reply draft uses it, and the weekly job leaves it alone. Empty text removes the
+    /// profile, so the job writes a new one.
+    package func editVoiceProfile(language: String, kind: String, text: String) {
+        ReplyVoice.edit(language: language, kind: kind, text: text)
+        changes.send()
+    }
+
     /// Deletes every stored capture.
     package func clear() { try? control.clearCaptures() }
 

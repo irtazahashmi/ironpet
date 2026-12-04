@@ -28,6 +28,8 @@ final class ReplyDraftController: ObservableObject {
         var petName: () -> String = { ConfigStore.shared.config.pet.name }
         /// The text of a kind's tone prompt, from Settings → Prompts, through `IronPetAPI`.
         var tone: (ReplyKind) -> String = { _ in "" }
+        /// The user's own sent messages and style profile for this app and kind (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
+        var voice: (ReplyKind, CaptureApp, String?, String?, String) -> String = { _, _, _, _, _ in "" }
         /// The active agent's answer to the prompt.
         var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to draft replies")) }
         /// Puts the draft into the app that was in front when the hotkey was pressed.
@@ -45,6 +47,8 @@ final class ReplyDraftController: ObservableObject {
 
     /// What the agent needs for a draft, read once per press. Switching tone writes the draft again from these, without reading the window.
     private struct DraftInputs {
+        let app: CaptureApp
+        let url: String?
         let conversation: String
         let appName: String
         let windowTitle: String?
@@ -130,7 +134,7 @@ final class ReplyDraftController: ObservableObject {
         guard let text = ReplyDraft.conversation(in: window) else { return show(.message(ReplyDraftSkip.noConversation.message)) }
         conversation = text
         windowTitle = window.title
-        draftInputs = DraftInputs(conversation: text, appName: app.name, windowTitle: window.title, context: deps.context(text),
+        draftInputs = DraftInputs(app: app, url: window.url, conversation: text, appName: app.name, windowTitle: window.title, context: deps.context(text),
                                   typed: Self.typedText(in: window))
         await draft()
     }
@@ -140,7 +144,8 @@ final class ReplyDraftController: ObservableObject {
         guard let inputs = draftInputs else { return }
         show(.drafting)
         let prompt = ReplyDraft.prompt(conversation: inputs.conversation, appName: inputs.appName, windowTitle: inputs.windowTitle,
-                                       context: inputs.context, typed: inputs.typed, petName: deps.petName(), tone: deps.tone(kind))
+                                       context: inputs.context, typed: inputs.typed, petName: deps.petName(), tone: deps.tone(kind),
+                                       voice: deps.voice(kind, inputs.app, inputs.windowTitle, inputs.url, inputs.conversation))
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
         switch answer {
