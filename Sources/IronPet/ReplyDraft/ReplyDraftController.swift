@@ -53,6 +53,14 @@ final class ReplyDraftController: ObservableObject {
     }
 
     @Published private(set) var state: State = .idle
+    /// Live editable text of the current `.ready` draft. Bound directly to SwiftUI's `TextEditor` (`$controller.draftText`) so
+    /// typing never passes through a stale value-captured `Binding(get:set:)` that resets the insertion point to the end.
+    @Published var draftText: String = "" {
+        didSet {
+            guard draftText != oldValue, case .ready(let existing) = state, existing != draftText else { return }
+            state = .ready(draftText)
+        }
+    }
     /// Bumped on every state transition (not on inline text edits), so the panel only re-measures when a phase or draft arrives.
     @Published private(set) var layoutTick = 0
     /// The tone the next draft is written in. Every press starts at the default.
@@ -82,6 +90,7 @@ final class ReplyDraftController: ObservableObject {
     /// `--render-previews` only: puts the controller in a fixed state without reading a window or calling an agent.
     func loadPreview(_ state: State, kind: ReplyKind = .standard) {
         self.kind = kind
+        syncDraftText(for: state)
         self.state = state
     }
 
@@ -162,7 +171,7 @@ final class ReplyDraftController: ObservableObject {
     /// Updates the draft in place as the user edits it inside the panel, without triggering a panel resize.
     func updateDraft(_ text: String) {
         guard case .ready = state else { return }
-        state = .ready(text)
+        draftText = text
     }
 
     /// Puts the draft into the message field. Nothing is sent. The panel closes unless the text could only be left on the clipboard.
@@ -206,9 +215,16 @@ final class ReplyDraftController: ObservableObject {
     }
 
     private func show(_ new: State) {
+        syncDraftText(for: new)
         state = new
         layoutTick += 1
         onVisibility?(new != .idle)
+    }
+
+    private func syncDraftText(for new: State) {
+        let next: String
+        if case .ready(let draft) = new { next = draft } else { next = "" }
+        if draftText != next { draftText = next }
     }
 
     // MARK: Mac

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
@@ -302,6 +303,36 @@ final class ReplyDraftControllerTests: XCTestCase {
         drafts.insert()
         await Self.waitUntil { drafts.state == .idle }
         XCTAssertEqual(order, ["refocus:com.tinyspeck.slackmacgap", "deliver:Ja, schicke ich um 10 Uhr."])
+    }
+
+    func testTypingInMiddleOfDraftKeepsCursorInPlace() throws {
+        let drafts = controller(spy: Spy())
+        drafts.loadPreview(.ready("Awesome, thanks for cleaning that up!"))
+        let host = NSHostingView(rootView: ReplyDraftView(controller: drafts))
+        host.frame = CGRect(x: 0, y: 0, width: ReplyDraftView.defaultWidth, height: 180)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let textView = try XCTUnwrap(Self.findTextView(in: host), "ReplyDraftView should host an NSTextView")
+        window.makeFirstResponder(textView)
+        textView.setSelectedRange(NSRange(location: 8, length: 0))
+        for (offset, char) in " really".enumerated() {
+            textView.insertText(String(char), replacementRange: textView.selectedRange())
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            XCTAssertEqual(textView.selectedRange(), NSRange(location: 8 + offset + 1, length: 0),
+                           "caret must advance one character at a time instead of jumping to the end")
+        }
+        XCTAssertEqual(drafts.draftText, "Awesome, really thanks for cleaning that up!")
+        XCTAssertEqual(drafts.state, .ready("Awesome, really thanks for cleaning that up!"))
+    }
+
+    private static func findTextView(in view: NSView) -> NSTextView? {
+        if let tv = view as? NSTextView { return tv }
+        for sub in view.subviews {
+            if let tv = findTextView(in: sub) { return tv }
+        }
+        return nil
     }
 
     func testIdealHeightGrowsWithDraftLengthAndCapsForScrolling() {

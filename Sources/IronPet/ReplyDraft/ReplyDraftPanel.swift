@@ -11,7 +11,7 @@ struct ReplyDraftView: View {
     @ObservedObject var controller: ReplyDraftController
     /// Opens the window that edits the tone prompt of the kind.
     var editTone: (ReplyKind) -> Void = { _ in }
-    @FocusState private var editingDraft: Bool
+    @State private var editingDraft = false
 
     nonisolated static let defaultWidth: CGFloat = 380
 
@@ -28,10 +28,10 @@ struct ReplyDraftView: View {
                 draftingBody
             case .message(let text):
                 messageBody(text)
-            case .ready(let draft):
+            case .ready:
                 headerBar
                 divider
-                readyBody(draft)
+                readyBody
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -152,16 +152,9 @@ struct ReplyDraftView: View {
         }
     }
 
-    private func readyBody(_ draft: String) -> some View {
-        let binding = Binding(get: { draft }, set: { controller.updateDraft($0) })
-        return VStack(alignment: .leading, spacing: 10) {
-            TextEditor(text: binding)
-                .font(.system(size: 13.5))
-                .lineSpacing(3)
-                .scrollContentBackground(.hidden)
-                .focused($editingDraft)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 8)
+    private var readyBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            DraftTextEditor(text: $controller.draftText, isFocused: $editingDraft)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -520,4 +513,114 @@ private final class NonActivatingReplyPanel: NSPanel {
 /// Buttons and menus in a non-activating panel must respond on the very first click.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Native `NSTextView` editor for the reply draft: keeps the insertion point stable on every keystroke, responds on the first
+/// click inside a non-activating panel, and uses an auto-hiding overlay scroller so short drafts never show an empty scroll track.
+private struct DraftTextEditor: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+
+        let textView = FirstMouseTextView()
+        textView.delegate = context.coordinator
+        textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
+            guard let coordinator, coordinator.parent.isFocused != focused else { return }
+            coordinator.parent.isFocused = focused
+        }
+        textView.drawsBackground = false
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.usesFindBar = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainerInset = NSSize(width: 8, height: 9)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.lineFragmentPadding = 2
+
+        let attrs = Self.attributes()
+        textView.font = attrs[.font] as? NSFont
+        textView.textColor = .labelColor
+        textView.defaultParagraphStyle = attrs[.paragraphStyle] as? NSParagraphStyle
+        textView.typingAttributes = attrs
+        textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attrs))
+
+        scroll.documentView = textView
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scroll.documentView as? NSTextView else { return }
+        if textView.string != text {
+            textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: Self.attributes()))
+        }
+    }
+
+    private static func attributes() -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        return [
+            .font: NSFont.systemFont(ofSize: 13.5),
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph,
+        ]
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: DraftTextEditor
+
+        init(parent: DraftTextEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            let updated = textView.string
+            if parent.text != updated {
+                parent.text = updated
+            }
+        }
+
+        func textDidBeginEditing(_ notification: Notification) {
+            if !parent.isFocused { parent.isFocused = true }
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            if parent.isFocused { parent.isFocused = false }
+        }
+    }
+}
+
+private final class FirstMouseTextView: NSTextView {
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChange?(false) }
+        return ok
+    }
 }
