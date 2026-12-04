@@ -1,8 +1,8 @@
 import Foundation
 #if canImport(Combine)
 import Combine
-import IronPetKit
 #endif
+import IronPetKit
 
 package enum RegenerationMode: Equatable {
     /// Transcribe every saved chunk again, then summarise the new transcript.
