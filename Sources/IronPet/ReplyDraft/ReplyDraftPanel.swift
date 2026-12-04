@@ -1,181 +1,437 @@
 import AppKit
 import Combine
 import IronPetCore
+import IronPetKit
 import SwiftUI
 
-/// The draft, with the tone, Insert, Edit and Discard. The panel never becomes the key window, so the buttons work by click only;
-/// the keyboard shortcuts on them apply if the panel is ever made key.
+/// The draft, with the tone dropdown, Insert, Edit and Discard. The panel never becomes the key window, so custom button styles
+/// keep Insert clearly primary (native `.borderedProminent` dims to flat gray in a non-key window) and every control responds on the
+/// first click.
 struct ReplyDraftView: View {
     @ObservedObject var controller: ReplyDraftController
     /// Opens the window that edits the tone prompt of the kind.
     var editTone: (ReplyKind) -> Void = { _ in }
 
-    static let width: CGFloat = 340
+    nonisolated static let defaultWidth: CGFloat = 380
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             switch controller.state {
             case .idle:
                 EmptyView()
             case .reading:
-                status(title: "Reading the conversation…", detail: "Only the window in front is read.")
+                readingBody
             case .drafting:
-                status(title: "Writing a reply…", detail: "Nothing is sent. The draft appears here to review.")
-                toneRow
+                headerBar
+                divider
+                draftingBody
             case .message(let text):
-                message(text)
+                messageBody(text)
             case .ready(let draft):
-                toneRow
-                draftCard(draft)
-                actions
+                headerBar
+                divider
+                readyBody(draft)
             }
         }
-        .padding(14)
-        .frame(width: Self.width, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.12)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .ignoresSafeArea(.container, edges: .top)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Reply draft")
     }
 
-    /// The step that is running, with Cancel on the right. The detail says what happens to the text.
-    private func status(title: String, detail: String) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            ProgressView().controlSize(.small)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.headline)
-                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Button("Cancel") { controller.discard() }
-                .controlSize(.small)
-                .keyboardShortcut(.cancelAction)
-        }
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.08))
+            .frame(height: 1)
     }
 
-    /// The tone the draft is written in: a dropdown, and a pencil that opens the tone's prompt in its own window. Choosing a tone
-    /// writes the draft again in that tone.
-    private var toneRow: some View {
+    /// Consistent top bar across drafting and ready: tone selector, quick edit-tone button, and close. Dragging anywhere on the
+    /// bar moves the panel.
+    private var headerBar: some View {
         HStack(spacing: 6) {
-            Text("Tone")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Picker("Tone", selection: Binding(get: { controller.kind }, set: { controller.choose($0) })) {
-                ForEach(ReplyKind.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
-            Button { editTone(controller.kind) } label: {
-                Image(systemName: "pencil")
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-            .help("Edit the \(controller.kind.label) tone")
-            .accessibilityLabel("Edit the \(controller.kind.label) tone")
-            Spacer(minLength: 0)
-        }
-    }
-
-    /// The draft in full and selectable, on its own card so it reads as the text that will be inserted.
-    private func draftCard(_ draft: String) -> some View {
-        Text(draft)
-            .font(.body)
-            .lineSpacing(2)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    /// Discard on the left; Edit and Insert on the right. Insert is the default and the prominent button.
-    private var actions: some View {
-        HStack(spacing: 8) {
-            Button("Discard") { controller.discard() }
-                .buttonStyle(.borderless)
-                .keyboardShortcut(.cancelAction)
+            toneMenu
+            editToneButton
             Spacer(minLength: 8)
-            Button("Edit") { controller.edit() }
-            Button("Insert") { controller.insert() }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
+            closeButton(help: controller.state == .drafting ? "Cancel" : "Discard")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    /// Dropdown picker for Default / Slack / Email, styled cleanly so it stays crisp in a non-activating panel.
+    private var toneMenu: some View {
+        Menu {
+            ForEach(ReplyKind.allCases, id: \.self) { kind in
+                Button { controller.choose(kind) } label: {
+                    if controller.kind == kind {
+                        Label(kind.label, systemImage: SharedSymbols.allow)
+                    } else {
+                        Text(kind.label)
+                    }
+                }
+            }
+        } label: {
+            Label(controller.kind.label, systemImage: toneSymbol(controller.kind))
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.primary)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))
+        .pointerCursor()
+        .help("Choose reply tone")
+        .accessibilityLabel("Tone: \(controller.kind.label)")
+    }
+
+    private var editToneButton: some View {
+        Button { editTone(controller.kind) } label: {
+            Image(systemName: "pencil")
+                .font(.system(size: 11, weight: .medium))
+        }
+        .buttonStyle(ReplyIconButtonStyle())
+        .help("Edit \(controller.kind.label) tone prompt")
+        .accessibilityLabel("Edit \(controller.kind.label) tone prompt")
+    }
+
+    private func closeButton(help: String) -> some View {
+        Button { controller.discard() } label: {
+            Image(systemName: SharedSymbols.deny)
+                .font(.system(size: 9.5, weight: .bold))
+        }
+        .buttonStyle(ReplyCloseButtonStyle())
+        .keyboardShortcut(.cancelAction)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private var readingBody: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Reading conversation…")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("Only the active window is read.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            closeButton(help: "Cancel")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private var draftingBody: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(draftingTitle)
+                    .font(.system(size: 13, weight: .medium))
+                Text("Nothing is sent automatically.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private var draftingTitle: String {
+        switch controller.kind {
+        case .standard: return "Writing a reply…"
+        case .slack: return "Writing a Slack reply…"
+        case .email: return "Writing an email reply…"
         }
     }
 
-    private func message(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button("Close") { controller.discard() }
-                .controlSize(.small)
-                .keyboardShortcut(.cancelAction)
+    private func readyBody(_ draft: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView {
+                Text(draft)
+                    .font(.system(size: 13.5))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(11)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
+
+            HStack(spacing: 8) {
+                Button("Discard") { controller.discard() }
+                    .buttonStyle(ReplyGhostButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                Spacer(minLength: 8)
+                Button { controller.edit() } label: {
+                    Label("Edit", systemImage: "bubble.left")
+                }
+                .buttonStyle(ReplySecondaryButtonStyle())
+                .help("Open in chat to refine this draft")
+                Button { controller.insert() } label: {
+                    Label("Insert", systemImage: "return")
+                }
+                .buttonStyle(ReplyPrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .help("Insert into the message field (nothing is sent)")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func messageBody(_ text: String) -> some View {
+        let copied = text.hasPrefix("Copied")
+        return HStack(alignment: .center, spacing: 10) {
+            Image(systemName: copied ? "checkmark.circle.fill" : "info.circle.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(copied ? Color.green : Color.secondary)
+            Text(text)
+                .font(.system(size: 13))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            closeButton(help: "Close")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func toneSymbol(_ kind: ReplyKind) -> String {
+        switch kind {
+        case .standard: return "sparkles"
+        case .slack: return "number"
+        case .email: return "envelope"
+        }
+    }
+}
+
+// MARK: Button styles that stay crisp in a non-activating panel
+
+private struct ReplyPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration) }
+
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(configuration.isPressed ? 0.78 : hovering ? 0.92 : 1.0),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .onHover { hovering = $0 }
+                .pointerCursor()
+        }
+    }
+}
+
+private struct ReplySecondaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration) }
+
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.10 : 0.06),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .onHover { hovering = $0 }
+                .pointerCursor()
+        }
+    }
+}
+
+private struct ReplyGhostButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration) }
+
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Color.primary.opacity(configuration.isPressed ? 0.12 : hovering ? 0.07 : 0),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .onHover { hovering = $0 }
+                .pointerCursor()
+        }
+    }
+}
+
+private struct ReplyIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration) }
+
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .frame(width: 26, height: 24)
+                .background(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.10 : 0.05),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .onHover { hovering = $0 }
+                .pointerCursor()
+        }
+    }
+}
+
+private struct ReplyCloseButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration) }
+
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .frame(width: 22, height: 22)
+                .background(Color.primary.opacity(configuration.isPressed ? 0.16 : hovering ? 0.10 : 0.05), in: Circle())
+                .contentShape(Circle())
+                .onHover { hovering = $0 }
+                .pointerCursor()
         }
     }
 }
 
 /// A floating panel that never takes focus from the app the user is replying in, so Insert reaches that app's field. It never
-/// becomes key; a click reaches its buttons without activating ironpet. The user can drag it anywhere by its background, and it
-/// stays where they put it while the draft changes.
+/// becomes key; a click reaches its buttons without activating ironpet. The user can drag it anywhere by its background and resize
+/// it from any edge or corner.
 @MainActor
 final class ReplyDraftPanel {
+    static let minSize = CGSize(width: 300, height: 64)
+    static let maxSize = CGSize(width: 720, height: 600)
+    static let maxAutoHeight: CGFloat = 380
+
     private let controller: ReplyDraftController
     private let toneWindow: ReplyTonePromptWindow
-    private var panel: NSPanel?
+    private var panel: NonActivatingReplyPanel?
     private var stateChanges: AnyCancellable?
+    private var resizeObserver: NSObjectProtocol?
+    private var userResized = false
 
     init(controller: ReplyDraftController, toneWindow: ReplyTonePromptWindow) {
         self.controller = controller
         self.toneWindow = toneWindow
         controller.onVisibility = { [weak self] visible in visible ? self?.show() : self?.hide() }
-        // The panel is sized to what it shows, but the draft arrives later and is taller than the working row. Measure again on each
-        // change, or the panel stays the height of the row and the draft is cut off.
         stateChanges = controller.$state
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.fit() }
     }
 
-    /// A new press: the panel goes back to the message field, as a fresh draft does.
+    deinit {
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+    }
+
+    /// A new press: the panel resets to its comfortable default size and sits next to the message field.
     private func show() {
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        if let host = panel.contentView as? NSHostingView<ReplyDraftView> {
-            host.layoutSubtreeIfNeeded()
-            let size = host.fittingSize
-            panel.setContentSize(size)
-            panel.setFrameOrigin(Self.origin(for: size, anchor: controller.anchorFrame))
-        }
+        userResized = false
+        let width = ReplyDraftView.defaultWidth
+        let size = CGSize(width: width, height: Self.idealHeight(for: controller.state, width: width))
+        panel.setContentSize(size)
+        panel.setFrameOrigin(Self.origin(for: size, anchor: controller.anchorFrame))
         panel.orderFrontRegardless()
     }
 
-    /// A state change inside the same press: the panel takes the new height and keeps its top edge where the user left it.
+    /// A state change inside the same press: keeps the panel's top-left corner and respects a size the user dragged to.
     private func fit() {
-        guard controller.state != .idle, let panel, let host = panel.contentView as? NSHostingView<ReplyDraftView> else { return }
+        guard controller.state != .idle, let panel else { return }
         let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
-        host.layoutSubtreeIfNeeded()
-        panel.setContentSize(host.fittingSize)
-        panel.setFrameTopLeftPoint(topLeft)
+        let width = panel.frame.width
+        let ideal = Self.idealHeight(for: controller.state, width: width)
+        let height: CGFloat
+        if userResized {
+            // If the user enlarged the panel, keep their height; only grow if a draft needs more room than a compact status height.
+            height = max(panel.frame.height, min(ideal, 200))
+        } else {
+            height = ideal
+        }
+        let size = CGSize(width: width, height: height)
+        var frame = NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
+        if let bounds = screenBounds(for: panel.frame) {
+            frame.origin.x = min(max(frame.origin.x, bounds.minX + 8), bounds.maxX - frame.width - 8)
+            frame.origin.y = min(max(frame.origin.y, bounds.minY + 8), bounds.maxY - frame.height - 8)
+        }
+        panel.setFrame(frame, display: true)
     }
 
     private func hide() { panel?.orderOut(nil) }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.hasShadow = true
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    private func makePanel() -> NonActivatingReplyPanel {
+        let panel = NonActivatingReplyPanel(contentRect: CGRect(x: 0, y: 0, width: ReplyDraftView.defaultWidth, height: 110))
         let window = toneWindow
-        let host = NSHostingView(rootView: ReplyDraftView(controller: controller, editTone: { window.show($0) }))
-        host.sizingOptions = [.intrinsicContentSize]
+        let host = FirstMouseHostingView(rootView: ReplyDraftView(controller: controller, editTone: { window.show($0) }))
         panel.contentView = host
+        resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.userResized = true }
+        }
         return panel
+    }
+
+    private func screenBounds(for frame: CGRect) -> CGRect? {
+        let screen = NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main
+        return screen?.visibleFrame
+    }
+
+    /// Natural panel height for `state` at `width`, clamped so very long drafts scroll cleanly instead of overflowing the screen.
+    static func idealHeight(for state: ReplyDraftController.State, width: CGFloat) -> CGFloat {
+        switch state {
+        case .idle:
+            return minSize.height
+        case .reading:
+            return 68
+        case .drafting:
+            return 112
+        case .message(let text):
+            let textHeight = measuredHeight(text, font: .systemFont(ofSize: 13), lineSpacing: 0, width: max(120, width - 82))
+            return min(max(58, ceil(textHeight) + 28), 180)
+        case .ready(let draft):
+            let textHeight = measuredHeight(draft, font: .systemFont(ofSize: 13.5), lineSpacing: 3, width: max(140, width - 50))
+            // Header (44) + outer padding (24) + draft card inner padding (22) + spacing (10) + action row (30)
+            let total = ceil(textHeight) + 130
+            return min(max(148, total), maxAutoHeight)
+        }
+    }
+
+    private static func measuredHeight(_ text: String, font: NSFont, lineSpacing: CGFloat, width: CGFloat) -> CGFloat {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        paragraph.lineBreakMode = .byWordWrapping
+        let attributed = NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: paragraph])
+        let rect = attributed.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                           options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return rect.height
     }
 
     /// Above the message field when there is room, else below it; near the pointer when the field is unknown. Always inside the screen.
@@ -190,4 +446,37 @@ final class ReplyDraftPanel {
         y = min(max(y, bounds.minY + 8), bounds.maxY - size.height - 8)
         return CGPoint(x: x, y: y)
     }
+}
+
+/// Titled with hidden chrome so macOS gives native rounded corners, drop shadow, edge resizing and background dragging without
+/// taking focus from the target app.
+private final class NonActivatingReplyPanel: NSPanel {
+    init(contentRect: CGRect) {
+        super.init(contentRect: contentRect,
+                   styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
+                   backing: .buffered, defer: false)
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(button)?.isHidden = true
+        }
+        backgroundColor = .windowBackgroundColor
+        isFloatingPanel = true
+        level = .floating
+        hasShadow = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        isMovableByWindowBackground = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        minSize = ReplyDraftPanel.minSize
+        maxSize = ReplyDraftPanel.maxSize
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Buttons and menus in a non-activating panel must respond on the very first click.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

@@ -282,6 +282,18 @@ final class ReplyDraftControllerTests: XCTestCase {
 
     // MARK: S8
 
+    func testIdealHeightGrowsWithDraftLengthAndCapsForScrolling() {
+        let reading = ReplyDraftPanel.idealHeight(for: .reading, width: ReplyDraftView.defaultWidth)
+        let drafting = ReplyDraftPanel.idealHeight(for: .drafting, width: ReplyDraftView.defaultWidth)
+        let short = ReplyDraftPanel.idealHeight(for: .ready("Sounds good!"), width: ReplyDraftView.defaultWidth)
+        let long = ReplyDraftPanel.idealHeight(for: .ready(Array(repeating: "A paragraph of a detailed reply to review.", count: 25).joined(separator: "\n\n")),
+                                               width: ReplyDraftView.defaultWidth)
+        XCTAssertLessThan(reading, drafting)
+        XCTAssertLessThan(drafting, short)
+        XCTAssertLessThan(short, long)
+        XCTAssertEqual(long, ReplyDraftPanel.maxAutoHeight, "very long drafts cap and scroll instead of overflowing the screen")
+    }
+
     func testTheShortcutRegistersOnlyWhenSet() {
         let hotkeys = Config.Hotkeys()
         XCTAssertNotNil(Shortcut(hotkeys.replyDraft))

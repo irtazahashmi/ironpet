@@ -73,6 +73,12 @@ final class ReplyDraftController: ObservableObject {
 
     func setDependencies(_ change: (inout Dependencies) -> Void) { change(&deps) }
 
+    /// `--render-previews` only: puts the controller in a fixed state without reading a window or calling an agent.
+    func loadPreview(_ state: State, kind: ReplyKind = .standard) {
+        self.kind = kind
+        self.state = state
+    }
+
     var isShowing: Bool { state != .idle }
 
     // MARK: Hotkey
