@@ -37,6 +37,8 @@ final class JournalTimelineTests: XCTestCase {
 
     // MARK: S5
 
+    // The view model needs Combine, which Linux does not have.
+    #if canImport(Combine)
     func testTheTimelineListsDaysNewestFirstWithThreeRenderedBullets() {
         let safari = JournalApp(bundleId: "com.apple.Safari", name: "Safari")
         let model = JournalTimelineModel(entries: [entry("2026-12-02", "- Read mail."), entry("2026-12-04", long, apps: [safari], finalized: false),
@@ -101,6 +103,8 @@ final class JournalTimelineTests: XCTestCase {
     }
 
     // MARK: S6
+
+    #endif
 
     func testSummariseThisWeekIsBuiltFromThatWeeksEntries() throws {
         store.save(entry("2026-11-27", "- Last week's work."))
