@@ -1,0 +1,229 @@
+import AppKit
+import XCTest
+@testable import IronPet
+@testable import IronPetCore
+
+@MainActor
+final class ReplyDraftControllerTests: XCTestCase {
+    private struct FakeFocus: DictationFocusReader {
+        var focus: DictationFocus
+        func current() -> DictationFocus { focus }
+    }
+
+    private final class Spy: @unchecked Sendable {
+        var reads = 0
+        var prompts: [String] = []
+        var delivered: [String] = []
+        var chats: [FrontSelection] = []
+    }
+
+    private let slack = CaptureApp(bundleId: "com.tinyspeck.slackmacgap", name: "Slack", pid: 10)
+    private let mail = CaptureApp(bundleId: "com.apple.mail", name: "Mail", pid: 11)
+
+    private nonisolated static func window(_ app: CaptureApp, _ lines: [String]) -> WindowRead {
+        WindowRead(app: app, title: "Thread", url: nil, root: AXNode(role: "Window", children: [
+            AXNode(role: "Group", children: lines.map { AXNode(role: "StaticText", value: $0) }),
+            AXNode(role: "TextArea", description: "Message", children: []),
+        ]))
+    }
+
+    private func controller(app: CaptureApp? = nil, focus: DictationFocus = .none, privacy: CapturePrivacy = CapturePrivacy(), spy: Spy,
+                            lines: [String] = ["Ana", "Kannst du morgen die Folien schicken?"], answer: String = "Ja, mache ich.",
+                            outcome: DictationOutcome = .inserted, trusted: Bool = true) -> ReplyDraftController {
+        let app = app ?? slack
+        var dependencies = ReplyDraftController.Dependencies()
+        dependencies.isTrusted = { trusted }
+        dependencies.frontmost = { app }
+        dependencies.focus = FakeFocus(focus: focus)
+        dependencies.read = { _ in
+            spy.reads += 1
+            return Self.window(app, lines)
+        }
+        dependencies.context = { _ in "About the user:\nWrites short messages." }
+        dependencies.petName = { "Ghost" }
+        dependencies.draft = { prompt in
+            spy.prompts.append(prompt)
+            return .success(answer)
+        }
+        dependencies.deliver = { text in
+            spy.delivered.append(text)
+            return outcome
+        }
+        dependencies.openChat = { spy.chats.append($0) }
+        dependencies.anchor = { _ in nil }
+        return ReplyDraftController(privacy: { privacy }, dependencies: dependencies)
+    }
+
+    // MARK: S1, S5, S6
+
+    func testThePressReadsTheWindowAndShowsADraftThatAnswersTheLastMessage() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .ready("Ja, mache ich."))
+        XCTAssertEqual(spy.reads, 1)
+        let prompt = spy.prompts.first ?? ""
+        XCTAssertTrue(prompt.contains("Kannst du morgen die Folien schicken?"), "the conversation is in the prompt")
+        XCTAssertTrue(prompt.contains("Writes short messages."), "the user's context is in the prompt")
+        XCTAssertTrue(prompt.contains("same language as the conversation"), "the draft follows the conversation's language")
+    }
+
+    func testAnyAppWorksWithoutSetup() async {
+        let spy = Spy()
+        let drafts = controller(app: mail, spy: spy, lines: ["Subject: Invoice 42", "Please confirm the amount."])
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .ready("Ja, mache ich."))
+        XCTAssertTrue(spy.prompts.first?.contains("Please confirm the amount.") == true)
+        XCTAssertTrue(spy.prompts.first?.contains("Mail") == true)
+    }
+
+    func testAFailedAgentShowsTheReasonAndNothingIsInserted() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        drafts.setDependencies { $0.draft = { _ in .failure(ReflectionError("the agent did not answer within 60 seconds")) } }
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .message("No draft: the agent did not answer within 60 seconds"))
+        XCTAssertTrue(spy.delivered.isEmpty)
+    }
+
+    // MARK: S2
+
+    func testInsertPutsTheDraftInTheFieldAndClosesThePanel() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        await drafts.run()
+        drafts.insert()
+        await Task.yield()
+        for _ in 0..<20 where drafts.state != .idle { await Task.yield() }
+        XCTAssertEqual(spy.delivered, ["Ja, mache ich."])
+        XCTAssertEqual(drafts.state, .idle)
+    }
+
+    func testInsertThatOnlyReachedTheClipboardSaysSo() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy, outcome: .copied(.noField))
+        await drafts.run()
+        drafts.insert()
+        for _ in 0..<20 where drafts.state == .ready("Ja, mache ich.") { await Task.yield() }
+        guard case .message(let text) = drafts.state else { return XCTFail("expected a message, got \(drafts.state)") }
+        XCTAssertTrue(text.contains("Cmd+V"))
+    }
+
+    // MARK: S3
+
+    func testEditOpensTheChatWithTheDraftAndTheConversation() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        await drafts.run()
+        drafts.edit()
+        let selection = spy.chats.first
+        XCTAssertEqual(spy.chats.count, 1)
+        XCTAssertTrue(selection?.text.contains("Ja, mache ich.") == true)
+        XCTAssertTrue(selection?.text.contains("Kannst du morgen die Folien schicken?") == true)
+        XCTAssertEqual(selection?.appName, "Slack")
+        XCTAssertEqual(drafts.state, .idle)
+        XCTAssertTrue(spy.delivered.isEmpty, "Edit inserts nothing")
+    }
+
+    func testTheChatKeepsTheContextForTheNextMessage() {
+        let model = ChatHarness().model
+        let context = FrontSelection(text: "Your draft reply:\nJa.", appName: "Slack")
+        model.beginReplyEdit(context)
+        XCTAssertEqual(model.attachedSelection, context)
+        XCTAssertEqual(model.input, "", "the user says what to change")
+    }
+
+    // MARK: S4
+
+    func testDiscardClosesThePanelAndTouchesNoField() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        await drafts.run()
+        drafts.discard()
+        XCTAssertEqual(drafts.state, .idle)
+        XCTAssertTrue(spy.delivered.isEmpty)
+        XCTAssertTrue(spy.chats.isEmpty)
+    }
+
+    func testThePanelReportsWhenItShouldShowAndHide() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        var shown: [Bool] = []
+        drafts.onVisibility = { shown.append($0) }
+        await drafts.run()
+        drafts.discard()
+        XCTAssertEqual(shown.first, true)
+        XCTAssertEqual(shown.last, false)
+    }
+
+    // MARK: S7
+
+    func testASecureFieldMeansNothingIsRead() async {
+        let spy = Spy()
+        let drafts = controller(focus: .secure, spy: spy)
+        await drafts.run()
+        XCTAssertEqual(spy.reads, 0)
+        XCTAssertTrue(spy.prompts.isEmpty)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.secureField.message))
+    }
+
+    func testADeniedAppMeansNothingIsRead() async {
+        let spy = Spy()
+        let vault = CaptureApp(bundleId: "com.1password.1password", name: "1Password", pid: 12)
+        let floor = controller(app: vault, spy: spy)
+        await floor.run()
+        XCTAssertEqual(spy.reads, 0, "the hard floor holds")
+        guard case .message(let text) = floor.state else { return XCTFail("expected a message") }
+        XCTAssertTrue(text.contains("deny list"))
+
+        let privacy = CapturePrivacy()
+        privacy.setExcluded(["Slack"])
+        let user = controller(privacy: privacy, spy: spy)
+        await user.run()
+        XCTAssertEqual(spy.reads, 0, "the user's deny list holds")
+        XCTAssertTrue(spy.prompts.isEmpty)
+    }
+
+    func testAPrivateBrowserWindowIsReadForNothing() async {
+        let spy = Spy()
+        let safari = CaptureApp(bundleId: "com.apple.Safari", name: "Safari", pid: 13)
+        let drafts = controller(app: safari, spy: spy)
+        drafts.setDependencies {
+            $0.read = { app in WindowRead(app: app, title: "Private Browsing", url: "https://example.com/", root: AXNode(role: "Window", children: [AXNode(role: "StaticText", value: "secret")])) }
+        }
+        await drafts.run()
+        XCTAssertTrue(spy.prompts.isEmpty, "a private window never reaches the agent")
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.privateWindow).message))
+    }
+
+    func testWithoutAccessibilityThePressExplainsWhy() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy, trusted: false)
+        await drafts.run()
+        XCTAssertEqual(spy.reads, 0)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noAccess.message))
+    }
+
+    func testTheReadIsNotStored() async {
+        // The controller has no store: the only places a read goes are the prompt and the Edit context, both in memory.
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        await drafts.run()
+        drafts.discard()
+        XCTAssertEqual(drafts.state, .idle)
+        XCTAssertNil(drafts.anchorFrame)
+    }
+
+    // MARK: S8
+
+    func testTheShortcutRegistersOnlyWhenSet() {
+        let hotkeys = Config.Hotkeys()
+        XCTAssertNotNil(Shortcut(hotkeys.replyDraft))
+        var cleared = hotkeys
+        cleared.replyDraft = ""
+        XCTAssertNil(Shortcut(cleared.replyDraft), "a cleared shortcut registers nothing")
+        var changed = hotkeys
+        changed.replyDraft = "cmd+opt+shift+r"
+        XCTAssertNotEqual(Shortcut(changed.replyDraft), Shortcut(hotkeys.replyDraft))
+    }
+}

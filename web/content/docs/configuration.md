@@ -22,6 +22,7 @@ List only the keys you want to change. Anything missing uses the default.
     "meeting": "",
     "voiceMode": "ctrl+shift+v",
     "dictation": "ctrl+opt+space",
+    "replyDraft": "ctrl+opt+r",
     "copyVersion": ""
   },
   "reminders": { "paused": false, "idleResetMinutes": 5, "snoozeMinutes": 10 },
@@ -69,6 +70,7 @@ Shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, di
 | `voice` | `cmd+opt+v` | Records a voice note. Only while voice notes are on. See [Voice notes](/docs/voice/#voice-notes) |
 | `voiceMode` | `ctrl+shift+v` | Starts or stops voice mode in the chat. Only while voice notes are on. The old default `cmd+opt+ctrl+v` moves to this one. See [Talking to the chat](/docs/voice/#talking-to-the-chat) |
 | `dictation` | `ctrl+opt+space` | Dictates into the focused text field in any app. Also accepts `fn` for Fn hold-to-talk. Only while voice notes are on. See [Dictation in other apps](/docs/voice/#dictation-in-other-apps) |
+| `replyDraft` | `ctrl+opt+r` | Reads the conversation in the front window and shows a drafted reply beside the message field. Empty turns it off. Needs Accessibility, not the screen capture switch. See [Draft a reply](/docs/using-ironpet/#draft-a-reply) |
 | `meeting` | none | Starts or stops a meeting transcript. Only while meeting transcripts are on. See [Meetings](/docs/meetings/) |
 | `copyVersion` | none | Copies the app version and commit to the clipboard |
 
