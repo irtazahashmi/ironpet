@@ -39,6 +39,33 @@ private final class NumberedStub: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// A transcription server that answers request N with the Nth scripted list of (start, text) segments.
+private final class ScriptedStub: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var script: [[(Double, String)]] = []
+    nonisolated(unsafe) private static var served = 0
+
+    static func reset(_ script: [[(Double, String)]]) { lock.lock(); self.script = script; served = 0; lock.unlock() }
+
+    private static func next() -> [(Double, String)] {
+        lock.lock(); defer { lock.unlock() }
+        defer { served += 1 }
+        return served < script.count ? script[served] : []
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let segments = Self.next().map { #"{"start":\#($0.0),"end":\#($0.0 + 1),"text":"\#($0.1)"}"# }
+        let body = #"{"text":"x","segments":[\#(segments.joined(separator: ","))]}"#
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 /// Gives the them track one voice, the unit vector on axis 1, for 2 s of every chunk.
 private struct OneVoice: SpeakerDiarizing {
     func diarize(wav: URL) async throws -> ChunkDiarization {
@@ -159,6 +186,30 @@ final class MeetingRegenerationTests: XCTestCase {
         let transcript = try XCTUnwrap(read("transcript.md"))
         XCTAssertTrue(transcript.contains("Marko: new words 2"), transcript)
         XCTAssertTrue(transcript.contains("Me: new words 1"), "the microphone stays Me")
+    }
+
+    // MARK: Speaker echo
+
+    /// A recorded pair on disk: the mic chunk holds the user's words plus the remote line played back about 0.8 s late,
+    /// and the them chunk holds the remote lines. The stub answers the mic chunk first, then the them chunk.
+    func testRegeneratingAPairWithSpeakerEchoKeepsEachRemoteLineOnce() async throws {
+        for name in ["mic-002", "them-002"] { try FileManager.default.removeItem(at: file("\(name).wav")) }
+        ScriptedStub.reset([
+            [(1, "Can you hear me all right"), (10.8, "so we should ship the fix on thursday"), (22, "Fine, I will send the notes")],
+            [(10, "So, we should ship the fix on Thursday."), (15, "Great, talk to you later.")],
+        ])
+        regenerator.makeTranscriber = {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [ScriptedStub.self]
+            return Transcriber(baseURL: "http://stub.test/v1", model: "m", apiKey: nil, session: URLSession(configuration: configuration))
+        }
+        let ok = await regenerator.regenerate(try record(), mode: .full)
+        XCTAssertTrue(ok, regenerator.errors.values.joined())
+        let transcript = try XCTUnwrap(read("transcript.md"))
+        XCTAssertEqual(transcript.components(separatedBy: "ship the fix on").count - 1, 1, transcript)
+        XCTAssertTrue(transcript.contains("Them: So, we should ship the fix on Thursday."), transcript)
+        XCTAssertTrue(transcript.contains("Me: Can you hear me all right"), transcript)
+        XCTAssertTrue(transcript.contains("Me: Fine, I will send the notes"), transcript)
     }
 
     // MARK: S2

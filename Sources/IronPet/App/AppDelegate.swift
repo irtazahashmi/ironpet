@@ -45,6 +45,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         return controller
     }()
+    /// The reply hotkey: reads the window in front on demand and drafts a reply for the user to insert or edit.
+    private lazy var replyDraft: ReplyDraftController = {
+        var dependencies = ReplyDraftController.Dependencies()
+        dependencies.context = { [weak self] in self?.replyDraftContext(for: $0) ?? "" }
+        dependencies.draft = { [weak self] prompt in
+            guard let self else { return .failure(ReflectionError("ironpet is closing")) }
+            return await self.draftReply(prompt)
+        }
+        dependencies.deliver = { text in
+            await DictationDelivery(focus: AXFocusReader(), board: .general, sendPaste: PasteKeystroke.send).deliver(text)
+        }
+        dependencies.openChat = { [weak self] in self?.openReplyEdit($0) }
+        let controller = ReplyDraftController(privacy: { [weak self] in self?.replyDraftPrivacy() ?? CapturePrivacy() }, dependencies: dependencies)
+        replyDraftPanel = ReplyDraftPanel(controller: controller)
+        return controller
+    }()
+    private var replyDraftPanel: ReplyDraftPanel?
+    private let replyDraftFallbackPrivacy = CapturePrivacy()
     private lazy var dictationKeys = RecordingKeys(voice: dictation.voice)
     /// Fn hold-to-talk for dictation. Installs its event tap only while the dictation shortcut is "fn".
     private lazy var dictationFn = FnDictationTrigger(
@@ -1018,6 +1036,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             (hotkeys.captureWindow, 2, { [weak self] in self?.captureScreen(region: false) }),
             (hotkeys.captureRegion, 3, { [weak self] in self?.captureScreen(region: true) }),
             (hotkeys.copyVersion, 12, { [weak self] in self?.copyVersion(nil) }),
+            (hotkeys.replyDraft, 14, { [weak self] in self?.replyDraft.press() }),
         ]
         var failed: Set<String> = []
         for (text, id, action) in bindings where !text.isEmpty {
@@ -1084,6 +1103,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         settingsModel.failedHotKeys = failed
+    }
+
+    // MARK: Reply draft
+
+    private func replyDraftPrivacy() -> CapturePrivacy {
+        let privacy = capture?.privacy ?? replyDraftFallbackPrivacy
+        privacy.setExcluded(config.config.screenCapture.excludedApps)
+        return privacy
+    }
+
+    /// What ironpet knows about the user and the people in the conversation: memory notes, open tasks and, when screen capture has
+    /// stored any, recent screen text. Only stored data is read; nothing new is captured.
+    private func replyDraftContext(for conversation: String) -> String {
+        let memory = EntityMemoryStore.shared
+        let names = ReplyDraft.names(in: conversation)
+        let lowerNames = names.map { $0.lowercased() }
+        let tasks = (taskStore?.suggestions ?? []).filter { item in
+            let text = (item.title + " " + (item.waitingOn ?? "")).lowercased()
+            return lowerNames.contains { text.contains($0) }
+        }.prefix(5).map(\.title)
+        var screen: [String] = []
+        if config.config.screenCapture.enabled, let store = capture?.store {
+            for name in names { screen += store.search(name, limit: 2).map(\.snippet) }
+        }
+        return ReplyDraft.contextBlock(me: memory.recall(.me, project: nil, bytes: 1_500, naming: conversation),
+                                       people: memory.recall(.people, project: nil, bytes: 2_000, naming: conversation),
+                                       tasks: Array(tasks), screen: Array(screen.prefix(4)))
+    }
+
+    /// The active agent drafts the reply: a tool-less turn on its cheap model when it has one.
+    private func draftReply(_ prompt: String) async -> Result<String, ReflectionError> {
+        let agent = api.chats.activeAgentID
+        let kind = api.agentRecords?.registry.list().first { $0.id == agent }?.agentCli ?? chat.agent.id
+        let reader = ReflectionReader(agent: kind, model: Config.Memory.cheapModels[kind])
+        return await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: platform.processes, scratch: "reply-draft", feature: .replyDraft,
+                                         refusal: "Ghost's reply draft only answers", settings: "Agents", timeout: 60)
+    }
+
+    /// Edit: the active agent's chat opens with the draft and the conversation attached, and the cursor in the input.
+    private func openReplyEdit(_ selection: FrontSelection) {
+        showActiveChat()
+        let id = api.chats.activeAgentID
+        let model = id == AgentOwner.defaultID ? chatModel : agentPets?.pets[id]?.chat
+        (model ?? chatModel).beginReplyEdit(selection)
     }
 
     private func unregisterHotKeys() {

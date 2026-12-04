@@ -82,7 +82,8 @@ package struct Config: Codable, Equatable {
             meeting: String = "",
             voiceMode: String = Hotkeys.defaultVoiceMode,
             copyVersion: String = "",
-            dictation: String = "ctrl+opt+space"
+            dictation: String = "ctrl+opt+space",
+            replyDraft: String = "ctrl+opt+r"
         ) {
             self.chat = chat
             self.captureWindow = captureWindow
@@ -92,6 +93,7 @@ package struct Config: Codable, Equatable {
             self.voiceMode = voiceMode
             self.copyVersion = copyVersion
             self.dictation = dictation
+            self.replyDraft = replyDraft
         }
 
         package var chat = "cmd+opt+g"
@@ -114,6 +116,9 @@ package struct Config: Codable, Equatable {
         /// Starts and stops dictation into whatever text field has focus in any app. Empty turns it off. Only
         /// registered while voice notes are on, because it transcribes with the same server.
         package var dictation = "ctrl+opt+space"
+        /// Reads the conversation in the frontmost window on demand and shows a drafted reply beside the message field. Empty turns it
+        /// off. It needs Accessibility, not the screen capture switch.
+        package var replyDraft = "ctrl+opt+r"
     }
 
     /// Voice notes: record the mic and send the audio to an OpenAI-compatible transcription server. The API key is
