@@ -249,6 +249,8 @@ package final class TaskStore {
     package var onChange: (() -> Void)?
     /// Called with the items a call added, after they are stored. Not called when a launch loads the items already there.
     package var onAdded: (([TaskSuggestion]) -> Void)?
+    /// Called with an item that was marked done, before it leaves the list, so the activity log can keep what was finished.
+    package var onDone: ((TaskSuggestion) -> Void)?
     /// Where changes are published for API clients: `suggestions.changed`.
     package weak var events: APIEventBus?
 
@@ -520,7 +522,8 @@ package final class TaskStore {
 
     /// Takes an item off the list because the user (or an agent) is done with it. Nothing else is created.
     package func done(_ suggestionID: String) throws {
-        guard suggestions.contains(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
+        guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
+        onDone?(item)
         removeSuggestion(suggestionID)
     }
 

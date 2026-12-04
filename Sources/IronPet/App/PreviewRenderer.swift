@@ -216,6 +216,22 @@ enum PreviewRenderer {
         render(today(.recap, brief), to: dir, "today-recap")
         render(today(.brief, BriefModel(briefs: [])), to: dir, "today-empty")
 
+        // The Timeline, from made-up entries.
+        let journal = JournalTimelineModel(entries: Self.sampleJournal(), now: Date())
+        func timeline(_ open: String? = nil, model journal: JournalTimelineModel) -> some View {
+            let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
+            model.section = .timeline
+            if let open { journal.show(day: open) }
+            return IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(chat),
+                                     meetings: meetings, journal: journal, actions: .none)
+                .frame(width: 780, height: 620).panel()
+        }
+        render(timeline(model: journal), to: dir, "timeline")
+        render(timeline(model: journal), to: dir, "timeline-light", scheme: .light)
+        render(timeline(JournalDay.key(Date()), model: journal), to: dir, "timeline-day")
+        journal.close()
+        render(timeline(model: JournalTimelineModel(entries: [])), to: dir, "timeline-empty")
+
         renderUsage(to: dir)
 
         var patterned = config
@@ -1318,5 +1334,38 @@ struct PetScene: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         }
+    }
+}
+
+
+extension PreviewRenderer {
+    /// A week of made-up journal entries, today's still live.
+    static func sampleJournal() -> [JournalEntry] {
+        let calendar = Calendar.current
+        let now = Date()
+        func key(_ ago: Int) -> String { JournalDay.key(calendar.date(byAdding: .day, value: -ago, to: now) ?? now, calendar: calendar) }
+        let apps = [JournalApp(bundleId: "com.apple.Safari", name: "Safari"), JournalApp(bundleId: "com.apple.dt.Xcode", name: "Xcode"),
+                    JournalApp(bundleId: "com.apple.mail", name: "Mail")]
+        let today = """
+            **IronPet**
+            - Filed [#628](https://github.com/example/ironpet/issues/628) (reply hotkey writes into the field) and #629 (weekly review); both handed to agents.
+            - Reviewed [#625](https://github.com/example/ironpet/pull/625), the iPhone standalone work, and checked the new shortcut in Settings.
+            - Looked into why the Fabrik window stuck on loading after a restart.
+
+            **Rabbit Checkout**
+            - Answered a question about magic links: customer links are signed and reusable until they expire.
+            - Met for the Checkout sync and agreed to ship on Monday.
+
+            **Mail and admin**
+            - Drafted a reply to "Bookkeeping October" in Mail.
+            - Read messages from Marko.
+            """
+        let quiet = "**IronPet**\n- Merged #626, the reply tone picker.\n- Fixed the mobile docs layout.\n\n**Mail and admin**\n- Replied to Ana about the invoice."
+        return [
+            JournalEntry(day: key(0), body: today, finalized: false, updated: now, screenRecorded: true, topApps: apps,
+                         times: [JournalTime(name: "IronPet", minutes: 190), JournalTime(name: "Rabbit Checkout", minutes: 65)]),
+            JournalEntry(day: key(1), body: quiet, finalized: true, updated: now, screenRecorded: true, topApps: Array(apps.prefix(2))),
+            JournalEntry(day: key(2), body: "- Read mail.\n\n_Screen activity was not recorded._", finalized: true, updated: now, screenRecorded: false),
+        ]
     }
 }

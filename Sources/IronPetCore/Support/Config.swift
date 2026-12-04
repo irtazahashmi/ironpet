@@ -31,6 +31,7 @@ package struct Config: Codable, Equatable {
         screenCapture: ScreenCapture = ScreenCapture(),
         desktopControl: DesktopControl = DesktopControl(),
         memory: Memory = Memory(),
+        journal: Journal = Journal(),
         remote: Remote = Remote(),
         updates: Updates = Updates()
     ) {
@@ -56,6 +57,7 @@ package struct Config: Codable, Equatable {
         self.screenCapture = screenCapture
         self.desktopControl = desktopControl
         self.memory = memory
+        self.journal = journal
         self.remote = remote
         self.updates = updates
     }
@@ -286,6 +288,23 @@ package struct Config: Codable, Equatable {
         package var retentionDays = 30
         /// Bundle ids or names of apps never captured at all. Password managers are always excluded and do not need to be listed.
         package var excludedApps: [String] = []
+    }
+
+    /// The daily journal: once an hour while the user is active, and once more when the day ends, the active agent writes a few
+    /// short sections about what the user did, from the screen captures, meetings, tasks, chat and agent runs ironpet already
+    /// keeps. Entries stay in `ironpet.db`. With screen capture off the entry is built without screen text.
+    package struct Journal: Codable, Equatable {
+        package init(enabled: Bool = true, retentionDays: Int = Journal.defaultRetentionDays) {
+            self.enabled = enabled
+            self.retentionDays = retentionDays
+        }
+
+        package static let defaultRetentionDays = 365
+        package static let retentionDaysRange = 7...3650
+
+        package var enabled = true
+        /// Entries older than this are deleted. It is separate from `screenCapture.retentionDays`, because an entry is a few lines.
+        package var retentionDays = Journal.defaultRetentionDays
     }
 
     /// Desktop control: agents you run in ironpet read and operate other apps through Accessibility (the `desktop_*` MCP tools). Off by
@@ -892,6 +911,7 @@ package struct Config: Codable, Equatable {
     package var screenCapture = ScreenCapture()
     package var desktopControl = DesktopControl()
     package var memory = Memory()
+    package var journal = Journal()
     package var remote = Remote()
     package var updates = Updates()
 
@@ -993,6 +1013,7 @@ package struct Config: Codable, Equatable {
         if c.meetings.summaryModel?.trimmingCharacters(in: .whitespaces).isEmpty == true { c.meetings.summaryModel = nil }
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))
+        c.journal.retentionDays = min(Journal.retentionDaysRange.upperBound, max(Journal.retentionDaysRange.lowerBound, c.journal.retentionDays))
         c.memory.reflectAgent = c.memory.reflectAgent?.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.memory.reflectAgent?.isEmpty == true { c.memory.reflectAgent = nil }
         c.memory.reflectModel = c.memory.reflectModel?.trimmingCharacters(in: .whitespacesAndNewlines)

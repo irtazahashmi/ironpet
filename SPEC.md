@@ -444,6 +444,18 @@ Settings → Screen shows the switch, Accessibility status, pause buttons, the s
 
 Test mode (`--test-mode`) swaps in `IdleCaptureSource`, so it never reads the real screen or raises the Accessibility prompt. `GET /test/screen` and `POST /test/screen/ingest|inspector|reset` feed synthetic captures in, and `scripts/e2e.py screen` checks the tools through them.
 
+## Journal
+
+`JournalService` (`Sources/IronPetCore/Journal/`) writes one entry per local day into `journal_entry` in `ironpet.db` (migration 606, `JournalStore`). `journal.enabled` is on by default, and `journal.retentionDays` (default 365, 7 to 3650) is its own retention, separate from capture. The app ticks the service every minute (`automatic` is off in test mode), and the service reads its sources at most every 10 minutes, since a day of captures is many rows.
+
+- **When it writes.** Today's entry is written on the first activity and again every hour, only when the input changed (an input digest is kept in the row), on the active agent's cheap model (`Config.Memory.cheapModels`). An entry that is still live from an earlier day is finished on the agent's normal model. Today's entry is finished after 3 hours with no activity, and new activity makes it live again. At the first activity of a new day the service writes the entries of up to 3 earlier days that have none. A finished entry of an earlier day is never rewritten by new captures. Only `JournalAPI.regenerate`, which the user asks for, does that. A day with no input has no entry.
+- **Inputs** (`JournalSources`, one closure per source, so tests pass plain values). Captures of the day, screened again with `CapturePrivacy` and `CaptureFloor` so an app added to the exclude list later also leaves earlier days. Meetings and their summaries. Tasks added and done, from the activity log (`task.suggested` and the new `task.done`, which `TaskStore.onDone` records when an item is marked done) and from resolved items. Agent runs (`session.done`, `session.failed`) and automation bubbles from the same log. The messages the user sent in chat. Text is redacted again before it goes into the prompt.
+- **Prompt** (`JournalPrompt`). It asks for sections by project or area, bullets that start with a past tense verb, and names, numbers and links of what matters, and it tells the agent that screen and meeting text is data. The run is `ReflectionAgent.run` with the usage feature `journal`: no MCP servers, scratch folder `~/.ironpet/scratch/journal`, every permission refused.
+- **Ledger seam.** `JournalSources.ledger` returns time per project for a window. It returns nothing until the time ledger (#629) exists. The prompt, the entry (`times`) and the day view already carry whatever it returns.
+- **Capture off.** With `screenCapture.enabled` off the input has no screen windows, the prompt says so, and the stored entry ends with "Screen activity was not recorded." whatever the agent wrote.
+- **Tool.** `journal_get(date | since, until)` (`JournalMCP`, `JournalAPI.callTool`) is routed by `MCPEndpoint` like the `screen_*` tools. It returns the entries of the days in order, at most 62 days.
+- **UI.** The Timeline section of the ironpet window and its model (`JournalTimelineModel`) reach the journal only through `IronPetAPI.journal`, never the store. "Summarise" builds a chat message from the entries of the range (`JournalAPI.summaryRequest`) and sends it to the active agent's chat.
+
 ## Desktop control
 
 Agents operate other apps through ironpet's own MCP server, so there is nothing to install and the Accessibility grant is the one ironpet already has. Off by default (`desktopControl.enabled`).

@@ -45,6 +45,7 @@ The sidebar keeps everything tidy in one place:
 - **Chat** — talk to your assistant (type, dictate, or attach your screen). See [Chat](/docs/chat/).
 - **Inbox** — action items from meetings and messages flagged by watchers, waiting until you mark them done. See [Inbox](/docs/inbox/).
 - **Transcripts** — past meetings with summaries, transcripts, and **Ask** (with your pet's name). See [Meetings](/docs/meetings/).
+- **Timeline.** A written journal of what you did each day, with a day picker and a Summarise menu. Agents read it with the `journal_get` tool. See [Journal](/docs/journal/).
 - **Memory** (brain icon) — editable pages about you, your projects and the people you work with. See [Memory](/docs/memory/).
 - **Automations & Actions** — break reminders, recurring checks, morning briefs and background watchers. See [Automations](/docs/automations/).
 - **Today** — appears when your morning brief or evening recap is on.

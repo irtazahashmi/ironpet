@@ -170,6 +170,7 @@ final class ListScreenTests: XCTestCase {
         .notifications: "Notifications/NotificationsSection.swift", .inbox: "Pet/InboxView.swift",
         .transcripts: "Meeting/TranscriptsView.swift", .screen: "Capture/ScreenSection.swift", .actions: "Pet/WindowSections.swift",
         .automations: "App/AutomationsSettings.swift", .memory: "Pet/MemorySection.swift", .today: "Pet/TodayView.swift",
+        .timeline: "Journal/TimelineSection.swift",
     ]
 
     func testEveryListSectionIsBuiltWithTheSharedScreen() throws {

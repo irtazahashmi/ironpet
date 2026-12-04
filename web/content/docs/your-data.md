@@ -13,7 +13,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 | --- | --- |
 | `config.json` | Your settings. See [Configuration](/docs/configuration/) |
 | `automations.json` | Reminder, watcher and scheduled job definitions |
-| `ironpet.db` | Memory pages and claims, memory's search index over chats, meetings and notes, and the memory change log (the `memory_*` tables; see [Memory](/docs/memory/)). Also Inbox items, automation state and logs, notifications, usage, background jobs (the `jobs` table), screen captures when that feature is on, remote devices, and the activity log behind the welcome back summary (`activity_events`): what ironpet announced, with an agent's one-line summary or waiting request but never your prompt. [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md) lists the exact fields |
+| `ironpet.db` | Memory pages and claims, memory's search index over chats, meetings and notes, and the memory change log (the `memory_*` tables; see [Memory](/docs/memory/)). Also Inbox items, automation state and logs, notifications, usage, background jobs (the `jobs` table), screen captures when that feature is on, journal entries (`journal_entry`, one row per day), remote devices, and the activity log behind the welcome back summary (`activity_events`): what ironpet announced, with an agent's one-line summary or waiting request but never your prompt. [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md) lists the exact fields |
 | `threads/` | Saved chats, and the transcript of each background job |
 | `screenshots/` | Screen captures you attached to chats; `attachments/` for files you attached (and large pastes as `pasted-text.txt`) |
 | `meetings/` | One folder per meeting: WAV chunks, `transcript.md`, `summary.md`, plus `title.txt` and `suggestions.json` when used |
@@ -24,7 +24,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 | `dashboards/` | One folder per dashboard (`manifest.json`, `main.js`, `storage.json`) and `approvals.json`, which holds what you approved for each |
 | `telegram/files/` | Files and voice downloads from Telegram chats |
 | `remote/` | Remote API identity key and files a paired phone uploaded |
-| `scratch/` | Working folder for chats with no project; `scratch/memory/` for the learning pass |
+| `scratch/` | Working folder for chats with no project; `scratch/memory/` for the learning pass and `scratch/journal/` for the journal |
 | `runtime/` | Bun, only if you allowed the download |
 | `agents/builtin/` | The built-in agent, only if you downloaded it: the unpacked Pi release (`pi/`), its settings (`config*/`), its sessions (`sessions/`) and the release it came from (`version`). Never holds an API key |
 | `backgrounds/` | Custom chat background images |
@@ -36,6 +36,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 
 - **Notifications**: 90 days.
 - **Screen captures**: 30 days by default (`screenCapture.retentionDays`).
+- **Journal entries**: 365 days by default (`journal.retentionDays`).
 - **Automation logs**: 14 days by default (`automations.logRetentionDays`).
 - **Background jobs**: 30 days after they end (`jobs.retentionDays`).
 - **The activity log** behind the welcome back summary: 30 days. It records what ironpet announced, with an agent's one-line summary or waiting request, but never your prompt. It's kept whether or not the summary is on, read only on this Mac, and never sent anywhere.

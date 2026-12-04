@@ -31,6 +31,7 @@ private struct ScreenSettingsBody: View {
     var body: some View {
         Form {
             masterSection
+            journalSection
             if capture.enabled {
                 statusSection
                 ocrSection
@@ -49,6 +50,34 @@ private struct ScreenSettingsBody: View {
             Toggle("Screen capture", isOn: Binding(get: { capture.enabled }, set: { on in update { $0.enabled = on } }))
         } footer: {
             Text("Off by default. When on, ironpet reads the text of the window you are using through Accessibility, with no rules for particular apps, and keeps what changed in ~/.ironpet/ironpet.db on this Mac. Keys, tokens and passwords are replaced by [redacted:…] before the text is stored, and password fields are never read. Your pets can search it with the screen_search and screen_window tools. Nothing leaves this Mac otherwise. Password managers and private browser windows are never captured. When off, nothing is read and macOS shows no permission prompt.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Journal
+
+    private var journal: Config.Journal { store.config.journal }
+
+    private var journalSection: some View {
+        Section {
+            Toggle("Daily journal", isOn: Binding(get: { journal.enabled }, set: { on in store.update { $0.journal.enabled = on } }))
+            if journal.enabled {
+                Stepper(value: Binding(get: { journal.retentionDays }, set: { v in store.update { $0.journal.retentionDays = v } }),
+                        in: Config.Journal.retentionDaysRange, step: 30) {
+                    Text("Keep journal entries for \(journal.retentionDays) days")
+                }
+                if let api = settings.journal {
+                    HStack {
+                        Text("Entries are in the main window under Timeline.").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Delete the journal") { api.clear() }
+                    }
+                }
+            }
+        } header: {
+            Text("Journal")
+        } footer: {
+            Text("Once an hour while you are active, and once more when the day ends, your active agent writes a few lines about what you did, from your screen captures (when capture is on), meetings, tasks, chat and agent runs. Only text ironpet already keeps is sent, only to that agent, and the entries stay in ~/.ironpet/ironpet.db on this Mac. Excluded apps, private windows and denied sites never reach it. Your pets can read it with the journal_get tool.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

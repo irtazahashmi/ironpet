@@ -459,7 +459,7 @@ final class IronPetWindowTests: XCTestCase {
     func testRailTooltipsNameTheSectionAndItsShortcut() {
         let all = IronPetSection.shown(chat: true, transcripts: true, automations: true)
         XCTAssertEqual(all.map { $0.hint(in: all) },
-                       ["Chat (⌘1)", "Agents (⌘2)", "Alerts (⌘3)", "Notifications (⌘4)", "Inbox (⌘5)", "Transcripts (⌘6)", "Screen (⌘7)", "Actions (⌘8)", "Automations (⌘9)", "Memory"])
+                       ["Chat (⌘1)", "Agents (⌘2)", "Alerts (⌘3)", "Notifications (⌘4)", "Inbox (⌘5)", "Transcripts (⌘6)", "Screen (⌘7)", "Actions (⌘8)", "Automations (⌘9)", "Memory", "Timeline"])
         let noChat = IronPetSection.shown(chat: false, transcripts: true, automations: true)
         XCTAssertEqual(IronPetSection.agents.hint(in: noChat), "Agents (⌘1)")
     }

@@ -530,6 +530,10 @@ does not use it yet.
 
 Not yet on the wire. The requests and results are Codable, but the asset calls return `Data`, which JSON-RPC would carry as base64, and REST serves it as bytes (`GET /v1/assets/:sha256`). The REST routes `GET /v1/pet`, `POST /v1/pet/tricks/:name`, `GET /v1/settings/pets`, `POST /v1/settings/pet`, `POST /v1/settings/background` and `GET /v1/assets/manifest` serve it today. `POST /v1/settings/background` takes one JPEG, PNG or HEIC image of up to 20 MiB as the raw body, makes it the custom chat background and answers with the settings. The Mac checks the kind from the bytes and answers 415 for another kind and 413 for a larger body. The phone downloads the image from `GET /v1/assets/:sha256` (id `chat.background`), at most 2400 px on the long side.
 
+### `journal`
+
+`JournalAPI.days()`, `entry(day:)`, `entries(from:to:)`, `regenerate(day:)`, `summaryRequest(_:)` and `clear()` read and control the daily journal. `callTool` is the MCP form (`journal_get`). Mac app only for now: not in `session.hello`, with no methods on the wire and no REST routes.
+
 ### `screen`
 
 `ScreenAPI.status`, `recent(limit:)`, `search(_:)`, `captureText(_:)`, `pause(for:)`, `resume()` and `clear()` read and control screen capture. `callTool` is the MCP form.

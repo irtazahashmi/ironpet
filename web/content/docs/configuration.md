@@ -153,6 +153,13 @@ Pair and revoke devices in Settings → Devices. See [iPhone](/docs/iphone/), [S
 - **Screen capture** (`screenCapture`) and **desktop control** (`desktopControl`) are covered in [Screen help](/docs/screen/) and [Desktop control](/docs/desktop/). Both are off by default.
 - **Meetings** (`meetings`, `hotkeys.meeting`) are covered in [Meetings](/docs/meetings/#settings). `meetings.ignoredMicApps` (empty by default) lists apps whose microphone use is never a call; it also stops them holding back spoken replies, and works with meetings off.
 
+## Journal
+
+`journal` controls the daily journal. See [Journal](/docs/journal/).
+
+- `enabled` (default `true`) writes a journal entry for each day. Screen text is used only when screen capture is on.
+- `retentionDays` (7 to 3650, default 365) is how long entries are kept. It is separate from `screenCapture.retentionDays`.
+
 ## Memory
 
 - `reflect` (on by default) learns from chats.

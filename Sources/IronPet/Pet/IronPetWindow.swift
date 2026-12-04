@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A page of the ironpet window, in sidebar order.
 enum IronPetSection: String, CaseIterable, Identifiable {
-    case chat, agents, alerts, notifications, inbox, transcripts, screen, actions, automations, memory, today
+    case chat, agents, alerts, notifications, inbox, transcripts, screen, actions, automations, memory, timeline, today
     /// A user-defined dashboard. Never a row of its own: each dashboard is a `SidebarRow` with this section and its own id, and
     /// `IronPetWindowModel.dashboardID` says which one is open.
     case dashboard
@@ -25,6 +25,7 @@ enum IronPetSection: String, CaseIterable, Identifiable {
         case .automations: return "Automations"
         case .memory: return "Memory"
         case .today: return "Today"
+        case .timeline: return "Timeline"
         case .dashboard: return "Dashboard"
         }
     }
@@ -42,6 +43,7 @@ enum IronPetSection: String, CaseIterable, Identifiable {
         case .automations: return SharedSymbols.automations
         case .memory: return SharedSymbols.memory
         case .today: return "sun.horizon"
+        case .timeline: return "calendar.day.timeline.left"
         case .dashboard: return "square.grid.2x2"
         }
     }
@@ -51,10 +53,10 @@ enum IronPetSection: String, CaseIterable, Identifiable {
     /// Agents is listed only while the device tracks agents. This filters the available sections and leaves the user's own
     /// hide choice in `SidebarLayout` alone, so turning tracking on again brings back what they had.
     static func shown(chat: Bool, transcripts: Bool, automations: Bool, today: Bool = false,
-                      notifications: Bool = true, agents: Bool = true) -> [IronPetSection] {
+                      notifications: Bool = true, agents: Bool = true, timeline: Bool = true) -> [IronPetSection] {
         allCases.filter {
             $0 != .dashboard && ($0 != .chat || chat) && ($0 != .transcripts || transcripts) && ($0 != .automations || automations)
-                && ($0 != .today || today) && ($0 != .notifications || notifications) && ($0 != .agents || agents)
+                && ($0 != .today || today) && ($0 != .notifications || notifications) && ($0 != .agents || agents) && ($0 != .timeline || timeline)
         }
     }
 
@@ -354,6 +356,8 @@ struct IronPetWindowView: View {
     var settings: SettingsModel?
     /// The Today page's content. Nil in tests that do not show it.
     var brief: BriefModel?
+    /// The Timeline page's content. Nil in tests that do not show it; its row is hidden then.
+    var journal: JournalTimelineModel?
     let actions: SessionActions
     @ObservedObject private var config = SettingsAPI.live
     @ObservedObject private var memoryModel = MemorySectionModel.shared
@@ -439,7 +443,7 @@ struct IronPetWindowView: View {
     private var available: [IronPetSection] {
         IronPetSection.shown(chat: chat != nil, transcripts: meetings != nil, automations: settings != nil,
                              today: model.todayShown, notifications: notifications !== NotificationsModel.empty,
-                             agents: model.agentsTracked)
+                             agents: model.agentsTracked, timeline: journal != nil)
     }
 
     /// The rows drawn, in the user's order without the hidden sections.
@@ -649,6 +653,10 @@ struct IronPetWindowView: View {
                     if let brief {
                         TodayView(model: brief, kind: $model.briefKind, onOpen: actions.onBriefOpen)
                     }
+                case .timeline:
+                    if let journal {
+                        TimelineSection(model: journal, onSummarise: actions.onJournalSummary)
+                    }
                 case .dashboard:
                     if let id = model.dashboardID {
                         DashboardPage(id: id, dashboards: dashboards, onOpenChat: { model.section = .chat }, pickingIcon: $model.pickingIconFor)
@@ -676,6 +684,8 @@ struct SessionActions {
     var onMemorySettings: () -> Void = {}
     /// A row of the Today page.
     var onBriefOpen: (Brief.Target) -> Void = { _ in }
+    /// "Summarise" on the Timeline: the text goes to the chat.
+    var onJournalSummary: (String) -> Void = { _ in }
     static let none = SessionActions(onAsk: { _ in }, onTrick: { _ in }, onTellGhost: { _ in },
                                      onOpenThread: { _ in }, onOpenSession: { _ in })
 }
