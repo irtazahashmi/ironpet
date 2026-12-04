@@ -85,6 +85,9 @@ final class ReplyVoiceTests: XCTestCase {
     // MARK: S8
 
     func testTheJobGroupsByLanguageAndKindAndWritesAProfileForEach() async throws {
+        #if !canImport(NaturalLanguage)
+        throw XCTSkip("Language detection needs NaturalLanguage, which Linux does not have: every text reads as English there.")
+        #endif
         for step in 0..<6 {
             try addSent("Thanks a lot for sending this over, I will have a look tomorrow morning \(step)", at: Double(step))
             try addSent("Vielen Dank, ich schaue mir das morgen früh in Ruhe an und melde mich dann bei euch \(step)", at: Double(20 + step))
