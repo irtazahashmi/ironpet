@@ -19,8 +19,8 @@ final class ReplyTonePromptWindow {
             let window = NSWindow(contentViewController: NSHostingController(rootView: ReplyTonePromptView(model: model)))
             window.title = "Reply tone"
             window.styleMask = [.titled, .closable, .resizable]
-            window.setContentSize(NSSize(width: 520, height: 420))
-            window.minSize = NSSize(width: 420, height: 300)
+            window.setContentSize(NSSize(width: 400, height: 260))
+            window.minSize = NSSize(width: 320, height: 200)
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window
