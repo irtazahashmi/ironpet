@@ -55,10 +55,12 @@ final class JournalTimelineTests: XCTestCase {
         XCTAssertTrue(rendered.allSatisfy { !$0.contains("**") && !$0.contains("](") })
     }
 
+    #if canImport(Darwin)
     func testARenderedBulletKeepsItsLinkClickable() {
         let attributed = JournalMarkdown.rendered("Filed [#629](https://github.com/acme/ironpet/issues/629)")
         XCTAssertEqual(attributed.runs.compactMap(\.link).map(\.absoluteString), ["https://github.com/acme/ironpet/issues/629"])
     }
+    #endif
 
     func testJumpToADayOpensItAndSaysWhenThereIsNoEntry() {
         let model = JournalTimelineModel(entries: [entry("2026-12-02", long), entry("2026-12-04", "- Now.")], now: now, calendar: calendar)

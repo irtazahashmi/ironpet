@@ -169,7 +169,12 @@ extension JournalMarkdown {
 
     /// One markdown line with emphasis, code and links applied, so a screen never shows a raw `**`.
     package static func rendered(_ markdown: String) -> AttributedString {
+        // Foundation on Linux has no markdown parser for AttributedString, so the plain text is returned there.
+        #if canImport(Darwin)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(plain(markdown))
+        #else
+        return AttributedString(plain(markdown))
+        #endif
     }
 }
