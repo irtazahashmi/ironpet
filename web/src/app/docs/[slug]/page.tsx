@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { DocsNav } from "@/components/DocsNav";
-import { getDocs } from "@/lib/content";
+import { DocsNav, type DocsNavSection } from "@/components/DocsNav";
+import { docSections, getDocs } from "@/lib/content";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -26,10 +26,16 @@ export default async function DocPage({ params }: Props) {
   const doc = docs[index];
   const prev = docs[index - 1];
   const next = docs[index + 1];
+  const sections: DocsNavSection[] = docSections
+    .map((name) => ({
+      name,
+      pages: docs.filter((d) => d.section === name).map(({ slug: pageSlug, title }) => ({ slug: pageSlug, title })),
+    }))
+    .filter((section) => section.pages.length > 0);
 
   return (
     <div className="page docs">
-      <DocsNav docs={docs} current={slug} />
+      <DocsNav sections={sections} current={slug} currentTitle={doc.title} />
       <article>
         <header className="page-head">
           <h1>{doc.title}</h1>
