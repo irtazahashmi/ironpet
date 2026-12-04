@@ -7,6 +7,8 @@ import SwiftUI
 /// shortcuts on them apply if the panel is ever made key.
 struct ReplyDraftView: View {
     @ObservedObject var controller: ReplyDraftController
+    /// Opens the window that edits the tone prompt of the kind.
+    var editTone: (ReplyKind) -> Void = { _ in }
 
     static let width: CGFloat = 340
 
@@ -56,14 +58,23 @@ struct ReplyDraftView: View {
         }
     }
 
-    /// Picks the tone the draft is written in. Choosing one writes the draft again in that tone.
+    /// Picks the tone the draft is written in, from a dropdown. Choosing one writes the draft again in that tone. The pencil opens
+    /// the tone's prompt in its own window.
     private var tonePicker: some View {
-        Picker("Tone", selection: Binding(get: { controller.kind }, set: { controller.choose($0) })) {
-            ForEach(ReplyKind.allCases, id: \.self) { Text($0.label).tag($0) }
+        HStack(spacing: 8) {
+            Text("Tone").font(.callout).foregroundStyle(.secondary)
+            Picker("Tone", selection: Binding(get: { controller.kind }, set: { controller.choose($0) })) {
+                ForEach(ReplyKind.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            Spacer(minLength: 0)
+            Button { editTone(controller.kind) } label: { Image(systemName: "pencil") }
+                .buttonStyle(.borderless)
+                .help("Edit the \(controller.kind.label) tone")
+                .accessibilityLabel("Edit the \(controller.kind.label) tone")
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accessibilityLabel("Tone")
     }
 
     /// The finished draft, in full and selectable, above the three actions. Insert is the default and the prominent button.
@@ -94,11 +105,13 @@ struct ReplyDraftView: View {
 @MainActor
 final class ReplyDraftPanel {
     private let controller: ReplyDraftController
+    private let toneWindow: ReplyTonePromptWindow
     private var panel: NSPanel?
     private var stateChanges: AnyCancellable?
 
-    init(controller: ReplyDraftController) {
+    init(controller: ReplyDraftController, toneWindow: ReplyTonePromptWindow) {
         self.controller = controller
+        self.toneWindow = toneWindow
         controller.onVisibility = { [weak self] visible in visible ? self?.show() : self?.hide() }
         // The panel is sized when it appears, but the draft arrives later and is taller than the working row. Measure again on every
         // change, or the panel stays the height of the row and the draft is cut off.
@@ -135,7 +148,8 @@ final class ReplyDraftPanel {
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let host = NSHostingView(rootView: ReplyDraftView(controller: controller))
+        let window = toneWindow
+        let host = NSHostingView(rootView: ReplyDraftView(controller: controller, editTone: { window.show($0) }))
         host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
         return panel

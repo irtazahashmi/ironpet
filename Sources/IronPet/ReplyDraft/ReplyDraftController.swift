@@ -26,8 +26,8 @@ final class ReplyDraftController: ObservableObject {
         /// What ironpet knows about the user and the people named in the conversation.
         var context: (String) -> String = { _ in "" }
         var petName: () -> String = { ConfigStore.shared.config.pet.name }
-        /// The text of a kind's tone prompt, from Settings → Prompts.
-        var tone: (ReplyKind) -> String = { Prompts.text($0.promptId) }
+        /// The text of a kind's tone prompt, from Settings → Prompts, through `IronPetAPI`.
+        var tone: (ReplyKind) -> String = { _ in "" }
         /// The active agent's answer to the prompt.
         var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to draft replies")) }
         /// Puts the draft into the app that was in front when the hotkey was pressed.

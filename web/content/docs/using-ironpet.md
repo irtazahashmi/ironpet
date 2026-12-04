@@ -29,7 +29,7 @@ When you open chat from an everyday app (like Mail, Slack or a browser), you can
 
 Press <kbd>⌃⌥R</kbd> in any app that shows a conversation: Slack, Mail, Messages, a browser. ironpet reads the text of the front window through Accessibility, asks your active agent for a reply, and shows it in a small panel next to the message field. The agent writes in the language of the conversation and in your voice, using what memory, your tasks and recent screen text say about you and the people involved.
 
-- **Tone** at the top of the panel picks how the reply is written: **Default**, **Slack** or **Email**. Each press starts at Default. Choosing another tone writes the draft again from the same conversation, without reading the window again. The tones are prompts in **Settings → Prompts** (Reply drafts: default tone, Slack tone, email tone), so you can change them or reset them there.
+- **Tone** at the top of the panel is a dropdown with **Default**, **Slack** and **Email**, which picks how the reply is written. Each press starts at Default. Choosing another tone writes the draft again from the same conversation, without reading the window again. The pencil next to it opens that tone's text in its own window. The tones are the same prompts as in **Settings → Prompts** (Reply drafts: default tone, Slack tone, email tone), so you can also reset them there.
 - **Insert** puts the draft in the message field and sends nothing. When no field has focus, ironpet pastes it the way dictation does and puts your clipboard back.
 - **Edit** opens the active agent's chat with the draft and the conversation attached. Type what to change, such as "make it shorter".
 - **Discard** closes the panel and leaves the field as it was.
