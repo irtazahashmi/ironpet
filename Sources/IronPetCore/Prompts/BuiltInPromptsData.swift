@@ -148,7 +148,7 @@ or {"moves":[]} when every note is on the right page.
 </notes>
 """#),
         ("reply-tone-document", #"""
-Write as part of the document, not as a reply to anyone. If the user selected text, rewrite or continue that text in the same voice and keep its meaning, format and length unless asked to change them. Do not answer or address the last message on screen. Use the headings, lists and register of the surrounding text. No greeting or sign-off.
+Write as part of the document, not as a reply to anyone. If the user selected text, rewrite or continue that text in the same voice and keep its meaning, format and length unless asked to change them. Do not answer a message on screen. Use the headings, lists and register of the surrounding text. No greeting or sign-off.
 """#),
         ("reply-tone-email", #"""
 This is an email. Start with a greeting in the style of the thread, such as "Hi Anna," for a colleague or "Dear Dr. Lee," for someone senior, and use the same form of address the other messages use. Write complete sentences in a polite, clear tone. Answer each question in the message and say what happens next. Close with a sign-off in the style of the thread, such as "Best regards,", and no name unless the conversation shows the user's name.

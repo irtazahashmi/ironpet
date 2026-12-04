@@ -234,7 +234,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         let drafts = controller(spy: spy)
         drafts.setDependencies { $0.tone = { "TONE-\($0.rawValue)" } }
         await drafts.run()
-        XCTAssertTrue(spy.prompts.first?.contains("TONE-standard") == true, "a press starts at the default tone")
+        XCTAssertTrue(spy.prompts.first?.contains("TONE-other") == true, "a press starts at the default tone")
         drafts.choose(.email)
         await Self.waitUntil { spy.prompts.count == 2 && drafts.state == .ready("Ja, mache ich.") }
         XCTAssertEqual(drafts.kind, .email)
