@@ -117,6 +117,11 @@ package enum ReplyDraft {
                                tone: String = "", voice: String = "", kind: ReplyKind = .other) -> String {
         var parts: [String] = []
         switch mode {
+        case .rewrite where kind == .document:
+            parts.append("""
+                You are \(petName), writing text for the user in a document. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                Rewrite only the selected part, so it reads as the user would write it in this document. Do not answer a message.
+                """)
         case .rewrite:
             parts.append("""
                 You are \(petName), rewriting part of a message the user is writing. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \

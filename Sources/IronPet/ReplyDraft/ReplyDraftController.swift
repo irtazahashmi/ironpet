@@ -82,6 +82,9 @@ final class ReplyDraftController: ObservableObject {
 
     /// One press, start to finish. Exposed so a test can await it.
     func run() async {
+        // A press that a second press cancelled before this task started must not show the animation.
+        guard !Task.isCancelled else { return }
+        anchorFrame = nil
         guard deps.isTrusted() else { return show(.message(ReplyDraftSkip.noAccess.message)) }
         guard let app = deps.frontmost() else { return show(.message(ReplyDraftSkip.noWindow.message)) }
         let focus = deps.focus.current()
