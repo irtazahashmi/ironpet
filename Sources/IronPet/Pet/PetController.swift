@@ -83,6 +83,10 @@ final class PetController: NSObject {
     var meetingsAPI: MeetingsAPI?
     /// The Today section's content. Set before the window first opens.
     var brief: BriefModel?
+    /// The Timeline section's content. Set before the window first opens.
+    var journal: JournalTimelineModel?
+    /// Sends the Timeline's summary request to the chat.
+    var onJournalSummary: ((String) -> Void)?
     /// The Time section's content. Set before the window first opens.
     var review: ReviewAPI? {
         didSet { windowModel.timeShown = review != nil }
@@ -416,10 +420,11 @@ final class PetController: NSObject {
                 if !isChatVisible { builtWindow?.close() }
                 onMemorySettings?()
             },
-            onBriefOpen: { [weak self] target in self?.openBrief(target) })
+            onBriefOpen: { [weak self] target in self?.openBrief(target) },
+            onJournalSummary: { [weak self] text in self?.onJournalSummary?(text) })
         let window = IronPetPanel(model: windowModel, session: chatModel, content: IronPetWindowView(
             model: windowModel, agents: agentList, alerts: alertList, tasks: taskList, dashboards: dashboardList, notifications: notifications ?? .empty, chat: chatModel,
-            meetings: meetingsAPI, settings: settings, brief: brief, review: review, actions: actions))
+            meetings: meetingsAPI, settings: settings, brief: brief, journal: journal, review: review, actions: actions))
         window.onVisibilityChange = { [weak self] visible in
             guard let self else { return }
             syncChat()

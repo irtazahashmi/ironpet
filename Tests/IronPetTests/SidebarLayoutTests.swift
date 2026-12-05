@@ -21,7 +21,7 @@ final class SidebarLayoutTests: XCTestCase {
         let store = defaults()
         let model = IronPetWindowModel(defaults: store)
         model.moveRow(.inbox, before: .agents, in: all)
-        let expected: [IronPetSection] = [.chat, .inbox, .agents, .alerts, .notifications, .transcripts, .screen, .actions, .automations, .memory]
+        let expected: [IronPetSection] = [.chat, .inbox, .agents, .alerts, .notifications, .transcripts, .screen, .actions, .automations, .memory, .timeline]
         XCTAssertEqual(model.sidebarRows(all), expected)
         XCTAssertEqual(IronPetWindowModel(defaults: store).sidebarRows(all), expected)
     }
@@ -109,7 +109,7 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(rows.first, .memory)
         XCTAssertEqual(Set(rows), Set(all))
         XCTAssertEqual(rows.count, all.count)
-        XCTAssertEqual(rows.last, .automations)
+        XCTAssertEqual(rows.last, .timeline)
     }
 
     func testMovingKeepsHiddenSectionsInTheirSlots() {
