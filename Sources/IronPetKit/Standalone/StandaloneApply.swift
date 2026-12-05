@@ -1,0 +1,264 @@
+import Foundation
+
+extension StandaloneDatabase {
+    /// Applies a batch of changes from another device with the Mac's merge engine (`SyncLog.merge`): the log takes every new change and
+    /// the winning versions, and the phone's tables take the merged values of the inbox, memory pages and facts, and automations. Nothing
+    /// written here is logged again as a change of the phone. Chats, meetings and screen text are merged into the log only, and so are
+    /// the record types the phone does not keep (notifications, agents, memory links, dashboards).
+    ///
+    /// Applying the same batch twice changes nothing. Returns how many changes won. Throws when the database runs on memory only, so the
+    /// caller keeps its place in the other device's log and sends the batch again at the next launch.
+    @discardableResult
+    public func apply(_ batch: [Change], now: Date = Date()) throws -> Int {
+        if let reason = database.unavailableReason { throw AgentError("The phone's database is unavailable: \(reason)") }
+        return try database.write { db in
+            guard let outcome = try SyncLog.merge(db, batch, now: now), let node = NodeIdentity.nodeID(db) else { return 0 }
+            var tables = StandaloneTables(db: db, node: node, outcome: outcome, at: now.timeIntervalSince1970)
+            try tables.write()
+            return outcome.applied.count
+        }
+    }
+}
+
+/// One apply: writes each record the merge touched into the phone's tables, from its merged fields in `sync_versions`, so the result
+/// is the same whatever order the changes came in. It mirrors the Mac's `SyncTables` for the record types the phone keeps.
+private struct StandaloneTables {
+    let db: Database.Connection
+    let node: String
+    let outcome: SyncMerge.Outcome
+    let at: Double
+
+    /// Pages before the facts on them. A deleted page comes after the facts, so a fact that moved off it is moved before the delete
+    /// forgets what is left on the page.
+    private static let order = [SyncLog.inboxItem, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.automation]
+
+    mutating func write() throws {
+        let rank = Dictionary(uniqueKeysWithValues: Self.order.enumerated().map { ($1, $0) })
+        var records = outcome.records.filter { rank[$0.type] != nil }.sorted { rank[$0.type]! < rank[$1.type]! }
+        let deletedPages = try records.filter { try $0.type == SyncLog.memoryEntity && fields(SyncLog.memoryEntity, $0.id).deleted }
+        records = records.filter { !deletedPages.contains($0) } + deletedPages
+        for record in records {
+            switch record.type {
+            case SyncLog.inboxItem: try inboxItem(record.id)
+            case SyncLog.memoryEntity: try memoryEntity(record.id)
+            case SyncLog.memoryClaim: try memoryClaim(record.id)
+            case SyncLog.automation: try automation(record.id)
+            default: break
+            }
+        }
+    }
+
+    // MARK: Merged values
+
+    private struct Merged {
+        var values: [String: Database.Value] = [:]
+        /// The stored JSON text of each field.
+        var json: [String: String] = [:]
+        var versions: [String: FieldVersion] = [:]
+        var tombstone: FieldVersion?
+    }
+
+    private func merged(_ type: String, _ id: String) throws -> Merged {
+        var record = Merged()
+        for row in try db.rows("SELECT field, value, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
+            guard let field = row[0] as? String, let value = row[1] as? String, let version = (row[2] as? String).flatMap(FieldVersion.init) else { continue }
+            if field.isEmpty {
+                record.tombstone = version
+            } else {
+                record.values[field] = SyncLog.value(value)
+                record.json[field] = value
+                record.versions[field] = version
+            }
+        }
+        return record
+    }
+
+    /// The merged fields of a record as column values, and whether it is deleted (`SyncLog.deleted`).
+    private func fields(_ type: String, _ id: String) throws -> (values: [String: Database.Value], deleted: Bool) {
+        let record = try merged(type, id)
+        return (record.values, SyncLog.deleted(type, tombstone: record.tombstone) { record.versions[$0] })
+    }
+
+    private func exists(_ table: String, _ column: String, _ id: String) throws -> Bool {
+        try !db.rows("SELECT 1 FROM \(table) WHERE \(column) = ? LIMIT 1", [id]).isEmpty
+    }
+
+    private static func text(_ value: Database.Value) -> String? { value as? String }
+
+    private static func integer(_ value: Database.Value) -> Int64? {
+        switch value {
+        case let v as Int64: return v
+        case let v as Double: return Int64(v)
+        default: return nil
+        }
+    }
+
+    // MARK: Inbox
+
+    /// The phone keeps an item's title, due date and notes. A deleted item stays as a done row, so the agent's id for it is still
+    /// ignored if it is delivered again.
+    private func inboxItem(_ id: String) throws {
+        let (values, deleted) = try fields(SyncLog.inboxItem, id)
+        if deleted {
+            try db.execute("INSERT INTO standalone_inbox(id, title, notes, due, done) VALUES(?, '', '', NULL, 1) ON CONFLICT(id) DO UPDATE SET done = 1", [id])
+            return
+        }
+        if try exists("standalone_inbox", "id", id) {
+            var sets: [String] = [], args: [Database.Value] = []
+            if let title = Self.text(values["title"] ?? nil) { sets.append("title = ?"); args.append(title) }
+            if values.keys.contains("notes") { sets.append("notes = ?"); args.append(Self.text(values["notes"] ?? nil) ?? "") }
+            if values.keys.contains("due") { sets.append("due = ?"); args.append(Self.text(values["due"] ?? nil)) }
+            guard !sets.isEmpty else { return }
+            try db.execute("UPDATE standalone_inbox SET \(sets.joined(separator: ", ")) WHERE id = ?", args + [id])
+        } else if let title = Self.text(values["title"] ?? nil) {
+            try db.execute("INSERT INTO standalone_inbox(id, title, notes, due, done) VALUES(?, ?, ?, ?, 0)",
+                           [id, title, Self.text(values["notes"] ?? nil) ?? "", Self.text(values["due"] ?? nil)])
+        }
+    }
+
+    // MARK: Memory
+
+    private static let entityColumns = ["type", "name", "aliases", "identifiers", "mentions", "sources"]
+
+    /// A deleted page goes, and its facts are forgotten. A page made again after a delete shows its facts again, or keeps them hidden,
+    /// by when they were written (`hides`).
+    private func memoryEntity(_ id: String) throws {
+        let record = try merged(SyncLog.memoryEntity, id)
+        let deleted = SyncLog.deleted(SyncLog.memoryEntity, tombstone: record.tombstone) { record.versions[$0] }
+        if deleted {
+            try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE entity = ? AND invalid_at IS NULL", [at, id])
+            try db.execute("DELETE FROM standalone_memory_entities WHERE id = ?", [id])
+            return
+        }
+        let values = record.values
+        // A ref another page has here stays with that page.
+        let ref = try Self.text(values["ref"] ?? nil).flatMap { ref in
+            try db.rows("SELECT 1 FROM standalone_memory_entities WHERE ref = ? AND id <> ?", [ref, id]).isEmpty ? ref : nil
+        }
+        if try exists("standalone_memory_entities", "id", id) {
+            var present = Self.entityColumns.filter { (values[$0] ?? nil) != nil }
+            var args = present.map { values[$0] ?? nil }
+            if let ref { present.append("ref"); args.append(ref) }
+            if !present.isEmpty {
+                try db.execute("UPDATE standalone_memory_entities SET \(present.map { "\($0) = ?" }.joined(separator: ", ")) WHERE id = ?", args + [id])
+            }
+        } else if let type = Self.text(values["type"] ?? nil), let name = Self.text(values["name"] ?? nil) {
+            try db.execute("""
+                INSERT INTO standalone_memory_entities(id, type, name, aliases, identifiers, mentions, ref, sources) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                """, [id, type, name, Self.text(values["aliases"] ?? nil) ?? "", Self.text(values["identifiers"] ?? nil) ?? "",
+                      Self.integer(values["mentions"] ?? nil) ?? 0, ref, Self.text(values["sources"] ?? nil) ?? ""])
+        }
+        if record.tombstone != nil {
+            let claims = try db.rows("""
+                SELECT c.ref FROM standalone_memory_claims c
+                WHERE c.entity = ? AND EXISTS (SELECT 1 FROM sync_versions v WHERE v.record_type = ? AND v.record_id = c.ref)
+                """, [id, SyncLog.memoryClaim])
+            for row in claims {
+                if let ref = row[0] as? String { try memoryClaim(ref) }
+            }
+        }
+    }
+
+    /// Whether a page hides a fact last written at `version`: the page is deleted, or it was deleted and made again after that write.
+    /// The write then went to the deleted page from a device that had not seen the delete, so it is dropped, as on the Mac.
+    private func hides(page id: String, _ version: FieldVersion?) throws -> Bool {
+        let page = try merged(SyncLog.memoryEntity, id)
+        guard let tombstone = page.tombstone else { return false }
+        if SyncLog.deleted(SyncLog.memoryEntity, tombstone: tombstone, field: { page.versions[$0] }) { return true }
+        guard let version, let madeAgain = (SyncLog.revivable[SyncLog.memoryEntity] ?? []).compactMap({ page.versions[$0] }).min() else { return false }
+        return version < madeAgain
+    }
+
+    /// A fact takes its text from the append that added it and its other fields from its own record. A deleted fact is forgotten.
+    private func memoryClaim(_ ref: String) throws {
+        let record = try merged(SyncLog.memoryClaim, ref)
+        if SyncLog.deleted(SyncLog.memoryClaim, tombstone: record.tombstone, field: { record.versions[$0] }) {
+            try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE ref = ? AND invalid_at IS NULL", [at, ref])
+            return
+        }
+        let appended = (try db.rows("SELECT value FROM sync_versions WHERE record_type = ? AND record_id = ? AND field = 'entry'",
+                                    ["\(SyncLog.memoryEntity).claims", ref]).first?.first as? String).map(SyncLog.object) ?? [:]
+        var values = record.values.filter { $0.value != nil }
+        if let text = appended["text"] as? String { values["text"] = text }
+        let latest = record.versions.values.max()
+        if let old = try db.rows("SELECT entity FROM standalone_memory_claims WHERE ref = ?", [ref]).first?.first as? String {
+            let columns = ["entity", "text", "date", "sources", "pinned"].filter { values.keys.contains($0) }
+            if !columns.isEmpty {
+                try db.execute("UPDATE standalone_memory_claims SET \(columns.map { "\($0) = ?" }.joined(separator: ", ")) WHERE ref = ?",
+                               columns.map { values[$0] ?? nil } + [ref])
+            }
+            let entity = Self.text(values["entity"] ?? nil) ?? old
+            let hidden = try hides(page: entity, latest)
+            try db.execute("UPDATE standalone_memory_claims SET invalid_at = \(hidden ? "COALESCE(invalid_at, ?)" : "NULL") WHERE ref = ?",
+                           hidden ? [at, ref] : [ref])
+        } else if let entity = Self.text(values["entity"] ?? nil), let text = Self.text(values["text"] ?? nil) {
+            let first = outcome.applied.first { $0.op == .append && $0.entry == ref }
+            try db.execute("""
+                INSERT INTO standalone_memory_claims(ref, entity, text, date, sources, pinned, node_id, agent_id, invalid_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [ref, entity, text, Self.text(values["date"] ?? nil) ?? "", Self.text(values["sources"] ?? nil) ?? "",
+                      Self.integer(values["pinned"] ?? nil) ?? 0, first?.nodeID, first?.agentID, try hides(page: entity, latest) ? at : nil])
+        }
+    }
+
+    // MARK: Automations
+
+    /// Fields of an automation that are a device's own decisions (decision 5). The Mac never logs them; one that arrives anyway is not
+    /// kept, so no device's approval reaches the phone.
+    static let ownDecisions: Set<String> = ["capabilities", "approvals", "createdBy"]
+
+    /// The phone keeps a synced automation to show it, with its host: the device that runs it. That is its `host` field, or the device
+    /// that logged it first when no device logged a host. The phone runs no automation hosted elsewhere (`LocalAutomation.runsHere`).
+    private func automation(_ id: String) throws {
+        let record = try merged(SyncLog.automation, id)
+        if record.tombstone != nil {
+            try db.execute("DELETE FROM standalone_automations WHERE id = ?", [id])
+            return
+        }
+        let stored = try db.rows("SELECT name, host FROM standalone_automations WHERE id = ?", [id]).first
+        guard let name = Self.text(record.values["name"] ?? nil) ?? (stored?[0] as? String) else { return }
+        let first = try db.rows("SELECT node_id FROM sync_changes WHERE record_type = ? AND record_id = ? ORDER BY version LIMIT 1",
+                                [SyncLog.automation, id]).first?.first as? String
+        let host = Self.text(record.values["host"] ?? nil) ?? (stored?[1] as? String) ?? first
+        let enabled: Int64 = (Self.integer(record.values["enabled"] ?? nil) ?? 1) == 0 ? 0 : 1
+        let definition = "{" + record.json.filter { !Self.ownDecisions.contains($0.key) }.sorted { $0.key < $1.key }
+            .map { SyncLog.json($0.key) + ":" + $0.value }.joined(separator: ",") + "}"
+        try db.execute("""
+            INSERT INTO standalone_automations(id, name, enabled, host, definition) VALUES(?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET name = excluded.name, enabled = excluded.enabled, host = excluded.host, definition = excluded.definition
+            """, [id, name, enabled, host, definition])
+    }
+}
+
+/// An automation another device synced to the phone.
+public struct LocalAutomation: Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var enabled: Bool
+    /// The node id of the device that runs it. Nil when no device said.
+    public var host: String?
+    /// Its fields as the devices logged them, a JSON object, without any device's approvals.
+    public var definition: String
+    /// Whether this phone runs it: only when the phone is its host. The phone never runs one hosted elsewhere.
+    public var runsHere: Bool
+}
+
+/// The automations synced to a standalone phone, to show them. The phone has no automation runner, and `runsHere` is false for every
+/// automation hosted on another device, so a synced automation never runs on two devices.
+// @unchecked Sendable: the only state is the `Database`, which runs every write on its own serial queue.
+public final class LocalAutomations: @unchecked Sendable {
+    private let database: Database
+
+    public init(database: StandaloneDatabase) { self.database = database.database }
+
+    public func list() throws -> [LocalAutomation] {
+        try database.read { db in
+            let node = NodeIdentity.nodeID(db)
+            return try db.rows("SELECT id, name, enabled, host, definition FROM standalone_automations ORDER BY rowid").compactMap { row in
+                guard let id = row[0] as? String, let name = row[1] as? String, let definition = row[4] as? String else { return nil }
+                let host = row[3] as? String
+                return LocalAutomation(id: id, name: name, enabled: (row[2] as? Int64 ?? 0) != 0, host: host, definition: definition,
+                                       runsHere: host != nil && host == node)
+            }
+        }
+    }
+}

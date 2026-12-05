@@ -23,7 +23,8 @@ package enum SyncLog {
     package static let automation = "automation"
     /// A dashboard, by its folder name. Its manifest fields, `script` (main.js) and `storage` (storage.json) are fields.
     package static let dashboard = "dashboard"
-    /// A memory page of the standalone phone, with `title` and `body` fields. The Mac has no such record.
+    /// A memory page of the standalone phone before migration 616, with `title` and `body` fields. The Mac has no such record, and the
+    /// phone now logs its memory as `memory_entity` and `memory_claim`; 616 logs a delete for each `memory_page` it moved.
     package static let memoryPage = "memory_page"
 
     // MARK: Deletes
