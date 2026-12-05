@@ -16,15 +16,18 @@ package struct RemotePairingCode: Equatable {
 
 /// A phone that sent a valid code and waits for the user to press Allow or Deny.
 package struct RemotePairingRequest: Equatable, Identifiable {
-    package init(id: String, deviceName: String, created: Date) {
+    package init(id: String, deviceName: String, created: Date, kind: SyncPeerKind = .phone) {
         self.id = id
         self.deviceName = deviceName
         self.created = created
+        self.kind = kind
     }
 
     package var id: String
     package var deviceName: String
     package var created: Date
+    /// A Mac pastes the pairing link; a phone scans the code.
+    package var kind: SyncPeerKind
 }
 
 /// What `POST /v1/pair` answers with when the code was good.
@@ -186,6 +189,10 @@ package final class RemoteService: @unchecked Sendable {
         guard !name.isEmpty else { return .invalid("device_name is required") }
         if let nodeID, !SyncPeerStore.isValidNodeID(nodeID) { return .invalid("node_id must be a node id") }
         guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone else { return .invalid("device_kind must be phone or mac") }
+        // One connection per pair: a Mac this Mac already connects to syncs through that loop, so it does not also connect here.
+        if let nodeID, store.peers.peer(nodeID: nodeID)?.direction == .outbound {
+            return .invalid("this Mac already syncs with that device, because it paired to it")
+        }
         guard store.consumeCode(hash: RemoteHash.hex(code), now: at) else {
             lock.lock()
             wrongCodes += 1
@@ -205,7 +212,7 @@ package final class RemoteService: @unchecked Sendable {
         lock.lock()
         pending[id] = request
         lock.unlock()
-        onPairingRequest?(RemotePairingRequest(id: id, deviceName: name, created: at))
+        onPairingRequest?(RemotePairingRequest(id: id, deviceName: name, created: at, kind: deviceKind))
         return .accepted(RemotePairAccepted(pairingID: id, secret: secret, expiresIn: Int(Self.codeLifetime)))
     }
 

@@ -1,0 +1,305 @@
+import XCTest
+import IronPetKit
+@testable import IronPetCore
+
+/// The Mac as a sync client (#665), with two Macs in one process: Mac A serves through `SyncAPI` (what the remote routes call) behind
+/// a JSON round trip, and Mac B runs `SyncClients`, one `SyncLoop` per Mac it paired to, over `MacSyncLocal`. The routes themselves are
+/// covered by `MacToMacPairingTests` in the app's tests.
+@MainActor
+final class SyncMacToMacTests: XCTestCase {
+    private var dir: URL!
+    private var a: Database!
+    private var b: Database!
+    private var api: SyncAPI!
+    private var peer: ServingMac!
+    private var secrets: InMemorySecretStore!
+    private var tasksA: TaskStore!
+    private var tasksB: TaskStore!
+    /// What B's stores do after a pull brought new changes, as `IronPetAPI.syncedChanges` does.
+    private var reloadB: () -> Void = {}
+    private var clients: SyncClients!
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("sync-mac-to-mac-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        a = try Database(path: nil, migrations: AppMigrations.all)
+        b = try Database(path: nil, migrations: AppMigrations.all)
+        tasksA = TaskStore(database: a)
+        tasksB = TaskStore(database: b)
+        api = SyncAPI(database: a)
+        api.applied = { [weak self] in self?.tasksA.reload() }
+        peer = ServingMac(api)
+        secrets = InMemorySecretStore()
+        reloadB = { [weak self] in self?.tasksB.reload() }
+        clients = makeClients()
+    }
+
+    override func tearDown() async throws {
+        clients?.stop()
+        SyncFiles.shared = nil
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    // MARK: Helpers
+
+    private func makeClients() -> SyncClients {
+        let peer = peer!
+        return SyncClients(database: b, secrets: secrets, debounce: .milliseconds(50), reload: { [weak self] in self?.reloadB() },
+                           connect: { endpoint, token, node in
+                               peer.connected(endpoint: endpoint, token: token, node: node)
+                               return peer
+                           })
+    }
+
+    private func node(_ database: Database) throws -> String { try XCTUnwrap(NodeIdentity.nodeID(in: database)) }
+    private func vector(_ database: Database) throws -> SyncVector { try database.read { try SyncExchange.vector($0) } }
+    private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
+    private func own(_ database: Database) throws -> [Change] {
+        let node = try node(database)
+        return try changes(database).filter { $0.nodeID == node }
+    }
+
+    /// What A hands B when the user allows the pairing on A.
+    private func pairing(token: String = "ipt_secret", deviceID: String = "dev-b") throws -> PairedDevice {
+        PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://mac-a.local:8443")!, pin: String(repeating: "a", count: 64)),
+                     token: token, deviceID: deviceID, nodeID: try node(a), name: "Mac A")
+    }
+
+    private func poll(_ timeout: TimeInterval = 5, _ condition: @MainActor () throws -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while try !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    private func file(_ tasks: TaskStore, _ title: String) throws -> TaskSuggestion {
+        try XCTUnwrap(tasks.file([TaskSuggestion.Draft(key: title, title: title)], automation: "gmail-watch", name: "Gmail").first?.item)
+    }
+
+    // MARK: Pairing and the loop
+
+    /// Scenario 1: after Allow on A, B keeps the peer, starts its loop, and each Mac then holds the other's inbox, memory and agents,
+    /// with no wait for the 60 s timer. The token is in the Keychain only.
+    func testAPairedMacSyncsBothWaysAtOnce() async throws {
+        _ = try file(tasksA, "Reply to Maya")
+        _ = try EntityMemoryStore(database: a).remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+        try AgentRegistry(database: a).create(name: "Helper A", agentCli: "claude")
+        _ = try file(tasksB, "Book the venue")
+        try AgentRegistry(database: b).create(name: "Helper B", agentCli: "claude")
+
+        let record = try clients.add(try pairing())
+        XCTAssertEqual(record.direction, .outbound)
+        XCTAssertEqual(record.kind, .mac)
+        XCTAssertEqual(clients.running, [try node(a)])
+        let loop = try XCTUnwrap(clients.loop(for: try node(a)))
+        try await poll { loop.lastSynced != nil }
+
+        XCTAssertTrue(tasksB.suggestions.contains { $0.title == "Reply to Maya" }, "B's inbox shows A's item without a relaunch")
+        XCTAssertTrue(tasksA.suggestions.contains { $0.title == "Book the venue" }, "A's inbox shows B's item")
+        let pagesB = try b.read { try $0.rows("SELECT name FROM memory_entities") }.compactMap { $0[0] as? String }
+        XCTAssertTrue(pagesB.contains("Maya"))
+        let agentsA = try a.read { try $0.rows("SELECT name FROM agents") }.compactMap { $0[0] as? String }
+        let agentsB = try b.read { try $0.rows("SELECT name FROM agents") }.compactMap { $0[0] as? String }
+        XCTAssertTrue(agentsA.contains("Helper B"))
+        XCTAssertTrue(agentsB.contains("Helper A"))
+        XCTAssertEqual(try vector(a), try vector(b))
+
+        XCTAssertEqual(peer.connections.first?.token, "ipt_secret")
+        XCTAssertEqual(peer.connections.first?.node, try node(b), "B names its node on the sync routes")
+        XCTAssertEqual(peer.connections.first?.endpoint.pin, String(repeating: "a", count: 64))
+        XCTAssertEqual(try secrets.get(service: SyncClients.tokenService, account: "dev-b").map { String(decoding: $0, as: UTF8.self) }, "ipt_secret")
+        let stored = try XCTUnwrap(clients.peers.peer(nodeID: try node(a)))
+        XCTAssertNotNil(stored.lastSuccess, "the loop records its success in the registry")
+        XCTAssertEqual(stored.state(), .reachable)
+        let dump = try b.read { try $0.rows("SELECT * FROM sync_peers") }.flatMap { $0.map { "\($0 ?? "")" } }
+        XCTAssertFalse(dump.contains { $0.contains("ipt_secret") }, "the token is never in the database")
+    }
+
+    /// A change B makes after the first sync reaches A shortly after, through the debounce, not the timer.
+    func testALocalChangeOnBReachesAWithoutTheTimer() async throws {
+        try clients.add(try pairing())
+        let loop = try XCTUnwrap(clients.loop(for: try node(a)))
+        try await poll { loop.lastSynced != nil }
+        _ = try file(tasksB, "Water the plants")
+        try await poll { self.tasksA.suggestions.contains { $0.title == "Water the plants" } }
+        XCTAssertTrue(tasksA.suggestions.contains { $0.title == "Water the plants" })
+    }
+
+    /// Scenario 2: a long history comes over in pages and the vectors match.
+    func testANewlyPairedMacGetsTheWholeHistoryAndTheSameVector() async throws {
+        try a.write { db in
+            for index in 0..<2_500 {
+                try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.inboxItem, id: "item-\(index)", fields: [("title", "Item \(index)")]), agent: nil)
+            }
+        }
+        let report = try await PeerSync.run(local: MacSyncLocal(database: b), peer: peer)
+        XCTAssertGreaterThanOrEqual(report.pulled, 2_500)
+        XCTAssertGreaterThan(peer.pages, 3)
+        XCTAssertEqual(try vector(b), try vector(a))
+        let items = try b.read { try $0.rows("SELECT COUNT(*) FROM task_suggestions WHERE id LIKE 'item-%'") }.first?.first as? Int64
+        XCTAssertEqual(items, 2_500)
+    }
+
+    /// Scenario 3 and 4: a sync cut off part way keeps what it applied, the next run resumes from the vectors, and nothing is applied
+    /// twice, lost, or logged on B as B's own.
+    func testASyncCutOffHalfwayResumesWithoutRepeatsOrGaps() async throws {
+        try a.write { db in
+            for index in 0..<600 {
+                try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.inboxItem, id: "item-\(index)", fields: [("title", "Item \(index)")]), agent: nil)
+            }
+        }
+        _ = try file(tasksB, "Mine")
+        let ownBefore = try own(b)
+        let local = MacSyncLocal(database: b)
+        peer.failAt = 3
+        do {
+            _ = try await PeerSync.run(local: local, peer: peer, limit: 100)
+            XCTFail("the cut-off run did not fail")
+        } catch {}
+        let half = try changes(b).count
+        XCTAssertGreaterThan(half, ownBefore.count, "the pages before the cut are kept")
+        XCTAssertLessThan(try vector(b)[try node(a)] ?? 0, try vector(a)[try node(a)] ?? 0)
+
+        let servedBefore = peer.served
+        let report = try await PeerSync.run(local: local, peer: peer, limit: 100)
+        let fromA = try changes(a).filter { $0.nodeID == (try? self.node(a)) && !SyncExchange.unsentTypes.contains($0.recordType) }
+        XCTAssertEqual(peer.served - servedBefore + (half - ownBefore.count), fromA.count, "the second run asks only for what the first did not get")
+        XCTAssertEqual(report.pulled, peer.served - servedBefore)
+        XCTAssertEqual(try changes(b).filter { $0.nodeID == (try? self.node(a)) }.map(\.id), fromA.map(\.id), "every change of A once, in order")
+        XCTAssertEqual(try own(b).map(\.id), ownBefore.map(\.id), "what came from A is not logged as B's")
+        XCTAssertEqual(try vector(b), try vector(a))
+    }
+
+    /// Scenario 5: an automation hosted on A shows on B, hosted on A, and B does not run it.
+    func testAnAutomationHostedOnAShowsOnBAndDoesNotRunThere() async throws {
+        let paths = { (name: String) in
+            AutomationPaths(file: self.dir.appendingPathComponent("\(name)/automations.json"), directory: self.dir.appendingPathComponent("\(name)/automations"))
+        }
+        SyncFiles.shared = SyncFiles(database: a)
+        let storeA = AutomationStore(paths: paths("a"), watch: false)
+        try storeA.replace([Automation(id: "stretch", name: "Stretch", enabled: true, trigger: .init(type: "interval", minutes: 45, clock: "wall"),
+                                       action: .init(type: "bubble", title: "Stretch", body: "Stand up."), createdBy: "user", agentId: "agent_default")],
+                           agent: .default)
+        // From here the shared log is B's, as in B's process.
+        SyncFiles.shared = SyncFiles(database: b)
+        let storeB = AutomationStore(paths: paths("b"), watch: false)
+        let engine = AutomationEngine(env: AutomationEngine.Environment(now: Date.init, calendar: Calendar(identifier: .gregorian)))
+        let service = AutomationService(store: storeB, engine: engine, database: b)
+        reloadB = { [weak self] in
+            self?.tasksB.reload()
+            storeB.applySynced()
+        }
+
+        try clients.add(try pairing())
+        try await poll { storeB.automations.contains { $0.id == "stretch" } }
+
+        let synced = try XCTUnwrap(storeB.automations.first { $0.id == "stretch" })
+        XCTAssertEqual(synced.host, try node(a))
+        XCTAssertFalse(service.engine.automations.contains { $0.id == "stretch" }, "B's runner leaves it to A")
+    }
+
+    // MARK: One connection per pair, and launch
+
+    func testAMacThatPairedToThisOneOrThisMacItselfIsRefused() async throws {
+        try clients.peers.upsert(SyncPeerRecord(nodeID: try node(a), name: "Mac A", kind: .mac, direction: .inbound, deviceID: "theirs"))
+        XCTAssertThrowsError(try clients.add(try pairing())) { error in
+            XCTAssertEqual((error as? SyncClients.Refused)?.message, "Mac A already syncs with this Mac, because it paired to this Mac.")
+        }
+        XCTAssertEqual(clients.running, [], "the Mac that serves does not connect back")
+        XCTAssertNil(try secrets.get(service: SyncClients.tokenService, account: "dev-b"))
+
+        var own = try pairing()
+        own.nodeID = try node(b)
+        XCTAssertThrowsError(try clients.add(own))
+        var unnamed = try pairing()
+        unnamed.nodeID = nil
+        XCTAssertThrowsError(try clients.add(unnamed))
+        XCTAssertEqual(clients.running, [])
+    }
+
+    /// At launch a loop starts for each outbound peer whose token is in the Keychain, and none for inbound peers.
+    func testLaunchStartsALoopForEachMacThisOnePairedTo() async throws {
+        try clients.add(try pairing())
+        clients.stop()
+        try clients.peers.upsert(SyncPeerRecord(nodeID: "node_phone", name: "Phone", kind: .phone, direction: .inbound, deviceID: "phone-1"))
+        try clients.peers.upsert(SyncPeerRecord(nodeID: "node_lost", name: "Lost", kind: .mac, direction: .outbound, deviceID: "lost",
+                                                endpoint: URL(string: "https://lost.local:8443")))
+
+        let relaunched = makeClients()
+        relaunched.start()
+        try await poll { !relaunched.running.isEmpty }
+        XCTAssertEqual(relaunched.running, [try node(a)], "no loop for an inbound peer, nor for an outbound one without a token")
+        relaunched.stop()
+    }
+
+    /// Pairing the same Mac again swaps the token: the old one leaves the Keychain.
+    func testPairingTheSameMacAgainReplacesItsToken() async throws {
+        try clients.add(try pairing(token: "ipt_one", deviceID: "dev-1"))
+        try clients.add(try pairing(token: "ipt_two", deviceID: "dev-2"))
+        XCTAssertNil(try secrets.get(service: SyncClients.tokenService, account: "dev-1"))
+        XCTAssertNotNil(try secrets.get(service: SyncClients.tokenService, account: "dev-2"))
+        XCTAssertEqual(clients.peers.all().filter { $0.direction == .outbound }.map(\.deviceID), ["dev-2"])
+        XCTAssertEqual(clients.running.count, 1)
+    }
+
+    /// A page that carries a change of B's own node is refused before anything of it is applied.
+    func testAPageWithAChangeOfThisMacsOwnNodeIsRefused() async throws {
+        _ = try file(tasksB, "Mine")
+        let mine = try own(b)
+        let before = try changes(b)
+        XCTAssertThrowsError(try MacSyncLocal(database: b).apply(mine, now: Date()))
+        XCTAssertEqual(try changes(b), before)
+    }
+}
+
+/// Mac A as Mac B's loop sees it: `SyncAPI` behind a JSON round trip of each page and push, as on the wire. It records each connection
+/// B made, counts what it served, and can fail one request.
+private final class ServingMac: SyncPeer, @unchecked Sendable { // `state` is touched only under `lock`.
+    struct Connection { var endpoint: ServerEndpoint; var token: String; var node: String? }
+
+    private let api: SyncAPI
+    private let lock = NSLock()
+    private var state = (calls: 0, pages: 0, served: 0, failAt: Int?.none, connections: [Connection]())
+
+    init(_ api: SyncAPI) { self.api = api }
+
+    var pages: Int { lock.withLock { state.pages } }
+    var served: Int { lock.withLock { state.served } }
+    var connections: [Connection] { lock.withLock { state.connections } }
+    var failAt: Int? {
+        get { lock.withLock { state.failAt } }
+        set { lock.withLock { state.failAt = newValue } }
+    }
+
+    func connected(endpoint: ServerEndpoint, token: String, node: String?) {
+        lock.withLock { state.connections.append(Connection(endpoint: endpoint, token: token, node: node)) }
+    }
+
+    private func call() throws {
+        let fails: Bool = lock.withLock {
+            state.calls += 1
+            return state.calls == state.failAt
+        }
+        if fails { throw URLError(.networkConnectionLost) }
+    }
+
+    private static func wire<T: Codable>(_ value: T) throws -> T {
+        try WireJSON.makeDecoder().decode(T.self, from: try WireJSON.makeEncoder().encode(value))
+    }
+
+    func syncChanges(since vector: SyncVector, limit: Int?) async throws -> SyncPage {
+        try call()
+        let api = api
+        let page = try await MainActor.run { try api.changes(since: vector, limit: limit) }
+        lock.withLock {
+            state.pages += 1
+            state.served += page.changes.count
+        }
+        return try Self.wire(page)
+    }
+
+    func pushChanges(_ push: SyncPush) async throws -> SyncPushResult {
+        try call()
+        let sent = try Self.wire(push)
+        let api = api
+        return try Self.wire(try await MainActor.run { try api.push(sent) })
+    }
+}

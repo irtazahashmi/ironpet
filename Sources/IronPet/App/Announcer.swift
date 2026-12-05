@@ -116,9 +116,11 @@ final class Announcer {
     /// The bubble for a phone that sent a valid pairing code. Allow gives it a token that reads and changes tasks on this Mac, so the
     /// bubble says so and expires with the code.
     static func remotePairingBubble(_ request: RemotePairingRequest, machine: String, allow: @escaping () -> Void, deny: @escaping () -> Void) -> BubbleDraft {
-        BubbleDraft(id: remotePairingID(request.id), symbol: SharedSymbols.sourceIPhone, tint: .blue,
+        let mac = request.kind == .mac
+        return BubbleDraft(id: remotePairingID(request.id), symbol: mac ? "laptopcomputer" : SharedSymbols.sourceIPhone, tint: .blue,
                title: "Allow \(request.deviceName) to connect to \(machine)?",
-               body: "This device asked to pair with the remote API. Only allow it if you just scanned the pairing code yourself.",
+               body: mac ? "This Mac asked to pair and sync with this one. Only allow it if you just pasted the pairing link into it yourself."
+                         : "This device asked to pair with the remote API. Only allow it if you just scanned the pairing code yourself.",
                actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)],
                expires: request.created.addingTimeInterval(RemoteService.codeLifetime), macOnly: true)
     }
