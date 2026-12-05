@@ -1,5 +1,6 @@
 import Foundation
 import IronPetCore
+import struct IronPetKit.PairingLink
 import SwiftUI
 
 /// Runs the remote API for the Mac app: starts and stops the server when the settings change, shows the pairing bubble, and holds what the
@@ -26,6 +27,9 @@ final class RemoteController: ObservableObject {
     private let settings: SettingsAPI
     /// Where a phone's agent is dropped when its device is revoked. Nil for the screenshot renderer.
     private weak var agentRecords: AgentRecordsAPI?
+    /// Owns the sync loops to the Macs this Mac pairs to. Nil for the screenshot renderer.
+    private weak var api: IronPetAPI?
+    private var syncClients: SyncClients? { api?.syncClients }
     private let bubbles: BubbleStore
     private let chime: () -> Void
     private var running: Task<Void, Never>?
@@ -50,6 +54,7 @@ final class RemoteController: ObservableObject {
         interfaces = { sample }
         magicDNS = { nil }
         addresses = RemoteNetwork.addresses(from: sample)
+        isPreview = true
     }
 
     init(api: IronPetAPI, settings: SettingsAPI, database: Database, bubbles: BubbleStore, chime: @escaping () -> Void = {}, activity: ActivityLog?,
@@ -58,6 +63,7 @@ final class RemoteController: ObservableObject {
          uploads: RemoteUploads? = nil) {
         self.settings = settings
         agentRecords = api.agentRecords
+        self.api = api
         self.interfaces = interfaces
         self.magicDNS = magicDNS
         self.bubbles = bubbles
@@ -235,6 +241,28 @@ final class RemoteController: ObservableObject {
         bubbles.show(Announcer.remotePairingBubble(request, machine: machineName, allow: { service.decide(request.id, allow: true) },
                                                    deny: { service.decide(request.id, allow: false) }))
         chime()
+    }
+
+    // MARK: Pairing with another Mac
+
+    /// Whether this Mac can pair to another one: the change log is open. The screenshot renderer shows the row too.
+    var canPairWithMac: Bool { isPreview || syncClients?.nodeID != nil }
+    private var isPreview = false
+
+    /// Pairs this Mac to the Mac whose pairing link the user pasted, and starts syncing with it. `onWaiting` runs once the other Mac
+    /// shows its Allow bubble. Returns the other Mac's name.
+    func pairWithMac(link text: String, onWaiting: @escaping @Sendable () -> Void = {}) async throws -> String {
+        guard let syncClients else { throw SyncClients.Refused("Sync is not available on this Mac.") }
+        let link: PairingLink
+        do { link = try PairingLink(parsing: text) } catch {
+            throw SyncClients.Refused("That is not a pairing link. On the other Mac, open Settings › Devices and press Copy pairing link.")
+        }
+        // The app's own plain HTTP listener is on 127.0.0.1 only. An `http` link to another host is an `http://` front set in the other
+        // Mac's address, which would send the token and the change log unencrypted.
+        if link.baseURL.scheme?.lowercased() == "http", !["127.0.0.1", "localhost", "::1"].contains(link.baseURL.host ?? "") {
+            throw SyncClients.Refused("That link is not encrypted. On the other Mac, set an https address in Settings › Devices, then copy the pairing link again.")
+        }
+        return try await syncClients.pair(link, deviceName: machineName, onWaiting: onWaiting).name
     }
 
     // MARK: Devices
