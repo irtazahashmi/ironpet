@@ -282,6 +282,7 @@ final class SyncLogTests: XCTestCase {
         store.reload()
         XCTAssertEqual(store.item(named: "reply-to-sam", scopes: store.agentScopes)?.title, "Reply to Sam")
         let api = TasksAPI(store: store)
+        guard case .success = TaskJSON.call(api, "get", ["id": "reply-to-sam"], by: "cli") else { return XCTFail("the CLI did not find reply-to-sam") }
         try api.addNote("reply-to-sam", text: "Still waiting", by: "cli")
         XCTAssertEqual(api.notes(for: "reply-to-sam").map(\.text), ["Still waiting"])
         XCTAssertEqual(try api.resolve(ResolveSuggestionRequest(id: "reply-to-sam", reason: "Sam answered")).id, "reply-to-sam")

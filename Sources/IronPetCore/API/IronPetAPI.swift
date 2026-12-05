@@ -243,7 +243,8 @@ package final class IronPetAPI {
             meetings: { [weak self] in self?.meetings },
             chat: { [weak self] in self?.chat },
             memory: { [weak self] in self?.memory },
-            automations: { [weak self] in self?.automations }))
+            automations: { [weak self] in self?.automations },
+            tasks: { [weak self] in self?.tasks }))
     }
 
     package func attach(memory services: @escaping () -> MemoryMCP.Services?) {
