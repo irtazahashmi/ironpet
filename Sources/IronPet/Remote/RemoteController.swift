@@ -257,6 +257,11 @@ final class RemoteController: ObservableObject {
         do { link = try PairingLink(parsing: text) } catch {
             throw SyncClients.Refused("That is not a pairing link. On the other Mac, open Settings › Devices and press Copy pairing link.")
         }
+        // The app's own plain HTTP listener is on 127.0.0.1 only. An `http` link to another host is an `http://` front set in the other
+        // Mac's address, which would send the token and the change log unencrypted.
+        if link.baseURL.scheme?.lowercased() == "http", !["127.0.0.1", "localhost", "::1"].contains(link.baseURL.host ?? "") {
+            throw SyncClients.Refused("That link is not encrypted. On the other Mac, set an https address in Settings › Devices, then copy the pairing link again.")
+        }
         return try await syncClients.pair(link, deviceName: machineName, onWaiting: onWaiting).name
     }
 

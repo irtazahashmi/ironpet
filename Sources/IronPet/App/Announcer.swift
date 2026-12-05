@@ -119,7 +119,7 @@ final class Announcer {
         let mac = request.kind == .mac
         return BubbleDraft(id: remotePairingID(request.id), symbol: mac ? "laptopcomputer" : SharedSymbols.sourceIPhone, tint: .blue,
                title: "Allow \(request.deviceName) to connect to \(machine)?",
-               body: mac ? "This Mac asked to pair and sync with this one. Only allow it if you just pasted the pairing link into it yourself."
+               body: mac ? "This Mac asked to pair and sync with this one. It gets the same access as a paired phone. Only allow it if you just pasted the pairing link into it yourself."
                          : "This device asked to pair with the remote API. Only allow it if you just scanned the pairing code yourself.",
                actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)],
                expires: request.created.addingTimeInterval(RemoteService.codeLifetime), macOnly: true)

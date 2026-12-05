@@ -112,6 +112,35 @@ final class SyncPeerTests: XCTestCase {
         XCTAssertEqual(service.store.peers.all().first?.kind, .mac)
     }
 
+    /// A Mac that pastes its own link names its own node: refused before Allow, so it gets no device or peer row for itself.
+    func testAPairingFromThisMacsOwnNodeIsRefused() throws {
+        let database = try database()
+        let service = service(database)
+        let own = try XCTUnwrap(NodeIdentity.nodeID(in: database))
+        let code = service.newPairingCode().code
+        XCTAssertEqual(service.pair(code: code, deviceName: "Studio Mac", publicKey: nil, nodeID: own, kind: "mac"),
+                       .invalid("That is this Mac's own pairing link. Copy the link from the other Mac."))
+        XCTAssertTrue(service.devices.isEmpty)
+        XCTAssertTrue(service.store.peers.all().isEmpty)
+    }
+
+    /// Two Macs that paste each other's links at once: this Mac paired out to the other while its Allow bubble waited, so Allow is
+    /// refused and the pair keeps one connection.
+    func testAllowIsRefusedForAMacThisOnePairedToMeanwhile() throws {
+        let service = service(try database())
+        let code = service.newPairingCode().code
+        guard case .accepted(let accepted) = service.pair(code: code, deviceName: "Mac B", publicKey: nil, nodeID: phoneNode, kind: "mac") else {
+            return XCTFail("pairing was refused")
+        }
+        let outbound = SyncPeerRecord(nodeID: phoneNode, name: "Mac B", kind: .mac, direction: .outbound, deviceID: "theirs",
+                                      endpoint: URL(string: "https://mac-b.local:8443"))
+        try service.store.peers.upsert(outbound)
+        service.decide(accepted.pairingID, allow: true)
+        XCTAssertEqual(service.poll(id: accepted.pairingID, secret: accepted.secret), .denied)
+        XCTAssertTrue(service.devices.isEmpty)
+        XCTAssertEqual(service.store.peers.all().map(\.direction), [.outbound])
+    }
+
     // MARK: Sync
 
     /// A phone paired before node ids were exchanged: no node and no peer until it names its node on a sync.

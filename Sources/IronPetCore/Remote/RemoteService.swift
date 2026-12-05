@@ -189,9 +189,11 @@ package final class RemoteService: @unchecked Sendable {
         guard !name.isEmpty else { return .invalid("device_name is required") }
         if let nodeID, !SyncPeerStore.isValidNodeID(nodeID) { return .invalid("node_id must be a node id") }
         guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone else { return .invalid("device_kind must be phone or mac") }
+        // This Mac's own link pasted into itself: refused before a device and a peer row for this Mac's own node are made.
+        if let nodeID, nodeID == store.nodeID { return .invalid("That is this Mac's own pairing link. Copy the link from the other Mac.") }
         // One connection per pair: a Mac this Mac already connects to syncs through that loop, so it does not also connect here.
         if let nodeID, store.peers.peer(nodeID: nodeID)?.direction == .outbound {
-            return .invalid("this Mac already syncs with that device, because it paired to it")
+            return .invalid("That Mac already syncs with this one, because it paired to this one.")
         }
         guard store.consumeCode(hash: RemoteHash.hex(code), now: at) else {
             lock.lock()
@@ -230,7 +232,10 @@ package final class RemoteService: @unchecked Sendable {
             lock.unlock()
             return
         }
-        if allow {
+        // Two Macs that paste each other's links at once: this Mac paired out to that node while its Allow bubble waited, so allowing
+        // it too would make a second connection for the pair (decision 3).
+        let pairedOut = request.nodeID.map { store.peers.peer(nodeID: $0)?.direction == .outbound } ?? false
+        if allow && !pairedOut {
             let token = "ipt_" + RemoteHash.random(32)
             let device = RemoteDevice(id: UUID().uuidString.lowercased(), name: request.name, created: at, lastSeen: nil, origin: nil, publicKey: request.publicKey,
                                       nodeID: request.nodeID, kind: request.kind)

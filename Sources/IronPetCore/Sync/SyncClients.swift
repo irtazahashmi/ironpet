@@ -34,6 +34,7 @@ package final class SyncClients {
     private let reload: @MainActor () -> Void
     private var loops: [String: SyncLoop] = [:]
     private var started = false
+    private var reloadPending = false
 
     package init(database: Database, secrets: any SecretStore, interval: Duration = .seconds(60), debounce: Duration = .seconds(2),
                  reload: @escaping @MainActor () -> Void = {},
@@ -105,7 +106,12 @@ package final class SyncClients {
     @discardableResult
     package func pair(_ link: PairingLink, deviceName: String, onWaiting: @Sendable () -> Void = {}) async throws -> SyncPeerRecord {
         let flow = PairingFlow(link: link, deviceName: deviceName, nodeID: nodeID, kind: .mac)
-        return try add(try await flow.run(onWaiting: onWaiting))
+        let device: PairedDevice
+        do { device = try await flow.run(onWaiting: onWaiting) } catch ClientError.pairingDenied {
+            // The other Mac also refuses an Allow when it paired to this Mac while its bubble waited (`RemoteService.decide`).
+            throw Refused("The other Mac did not allow the pairing. If it paired to this Mac meanwhile, the two already sync.")
+        }
+        return try add(device)
     }
 
     /// Keeps a finished pairing: the token in the Keychain, the peer in `sync_peers` as outbound, and a loop that starts now. A
@@ -155,9 +161,17 @@ package final class SyncClients {
     }
 
     /// A pull from `node` brought new changes: the stores read their tables again and the other peers get a run, so the changes go on.
+    /// A first sync of a long history applies many pages, each calling this, so the reload waits for the main actor's next turn and
+    /// covers every page that came in until then.
     private func applied(from node: String) {
-        reload()
         for (other, loop) in loops where other != node { loop.syncNow() }
+        guard !reloadPending else { return }
+        reloadPending = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            reloadPending = false
+            reload()
+        }
     }
 }
 
