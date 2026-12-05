@@ -264,6 +264,16 @@ package final class MemoryIndex: @unchecked Sendable { // `database` serializes 
 
     package static func claimRef(_ id: Int64) -> String { "claim:\(id)" }
 
+    /// `indexClaim` inside the caller's write.
+    package static func indexClaim(_ db: Database.Connection, _ id: Int64, title: String, text: String, at: Date) throws {
+        try upsert(db, .note, claimRef(id), at: at, title: title, text: text)
+    }
+
+    /// `removeClaim` inside the caller's write.
+    package static func removeClaim(_ db: Database.Connection, _ id: Int64) throws {
+        try db.execute("DELETE FROM memory_docs WHERE kind = 'note' AND ref = ?", [claimRef(id)])
+    }
+
     /// Drops every claim document, and the earlier-version documents of the file-based notes, for a rebuild from the database.
     package func clearClaims() {
         try? database.write { try $0.execute("DELETE FROM memory_docs WHERE kind IN ('note', 'history')") }

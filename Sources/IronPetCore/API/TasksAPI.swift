@@ -51,6 +51,9 @@ package final class TasksAPI {
     /// Fires before anything this API reads changes.
     package let changes = ChangeSignal()
     private let store: TaskStore
+
+    /// Reads the inbox again, after sync wrote its tables.
+    package func reload() { store.reload() }
     private var forwarding: [ChangeToken] = []
 
     package init(store: TaskStore) {
@@ -109,13 +112,13 @@ package final class TasksAPI {
         try run { try store.addNote(id, text: text, by: by, agent: agent) }
     }
 
-    /// Takes the item off the list. Nothing else is created.
-    package func done(_ id: String, agent: AgentID = .default) throws {
+    /// Takes the item off the list. Nothing else is created. `agent` nil is the user, in the app.
+    package func done(_ id: String, agent: AgentID? = .default) throws {
         try run { try store.done(id, by: agent) }
     }
 
-    /// Takes a wrong or duplicate item off the list.
-    package func remove(_ request: RemoveSuggestionRequest, agent: AgentID = .default) throws {
+    /// Takes a wrong or duplicate item off the list. `agent` nil is the user, in the app.
+    package func remove(_ request: RemoveSuggestionRequest, agent: AgentID? = .default) throws {
         try run { try store.remove(request.id, note: request.note, by: agent) }
     }
 

@@ -6,9 +6,11 @@ import IronPetKit
 @MainActor
 package final class SyncAPI {
     package let database: Database
-    /// Takes a checked batch of received changes inside the push's write and returns how many were new. Until the merge engine (sync
-    /// step 2a) replaces it, it only keeps them in the log (`SyncExchange.keep`) and changes no store.
-    package var apply: (Database.Connection, [Change]) throws -> Int = { try SyncExchange.keep($0, $1) }
+    /// Takes a checked batch of received changes inside the push's write and returns how many were new: the merge engine writes them to
+    /// the log and the Mac's tables (`SyncLog.apply`).
+    package var apply: (Database.Connection, [Change]) throws -> Int = { (try SyncLog.apply($0, $1))?.recorded.count ?? 0 }
+    /// Runs after a push that brought new changes, once its write is done, so the stores read their tables again. Set by `IronPetAPI`.
+    package var applied: (() -> Void)?
 
     package init(database: Database) { self.database = database }
 
@@ -32,7 +34,7 @@ package final class SyncAPI {
     /// of a node is `conflict`, and nothing of it is kept.
     package func push(_ push: SyncPush) throws -> SyncPushResult {
         do {
-            return try database.write { db in
+            let result = try database.write { db in
                 let own = try Self.node(db)
                 try SyncExchange.check(push, own: own)
                 let have = try SyncExchange.vector(db)
@@ -43,6 +45,8 @@ package final class SyncAPI {
                 let accepted = push.changes.isEmpty ? 0 : try apply(db, push.changes)
                 return SyncPushResult(accepted: accepted, have: try SyncExchange.vector(db))
             }
+            if result.accepted > 0 { applied?() }
+            return result
         } catch let invalid as SyncExchange.Invalid {
             throw APIError.invalid(invalid.message)
         } catch {

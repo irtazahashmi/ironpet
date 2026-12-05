@@ -26,6 +26,26 @@ package enum SyncLog {
     /// A memory page of the standalone phone, with `title` and `body` fields. The Mac has no such record.
     package static let memoryPage = "memory_page"
 
+    // MARK: Deletes
+
+    /// The memory records a full re-create brings back after a delete, with the fields a re-create sets: a page made again under the
+    /// same id (`me`, `person:<name>`), a link seen again, a claim an Undo of Forget makes valid again. Every other record's delete is
+    /// final.
+    package static let revivable: [String: [String]] = [
+        memoryEntity: ["type", "name", "aliases", "identifiers", "mentions", "ref", "sources"],
+        memoryClaim: ["entity", "date", "sources", "pinned"],
+        memoryLink: ["first_seen", "last_seen", "count", "sources"],
+    ]
+
+    /// Whether a record with this tombstone is deleted, given the stored version of each of its fields. A record with no tombstone is
+    /// not. A revivable record is deleted until every one of its fields has a version above the tombstone, so a single edit from a
+    /// node that had not seen the delete does not bring it back, and a full re-create does, in whichever order the two arrive.
+    package static func deleted(_ type: String, tombstone: FieldVersion?, field: (String) -> FieldVersion?) -> Bool {
+        guard let tombstone else { return false }
+        guard let fields = revivable[type] else { return true }
+        return !fields.allSatisfy { field($0).map { $0 > tombstone } ?? false }
+    }
+
     // MARK: Schema
 
     /// The change log tables in their current shape, for a database that starts with them (the phone's). The Mac's `ironpet.db` reached
@@ -211,8 +231,11 @@ package struct SyncLogWriter {
                 guard let field = row[0] as? String, let value = row[1] as? String, let version = row[2] as? String else { return nil }
                 return (field, (value, version))
             }, uniquingKeysWith: { a, _ in a })
-        // Deleted while the tombstone is newer than every field.
-        let deleted = stored[""].map { tombstone in stored.allSatisfy { $0.key.isEmpty || $0.value.version < tombstone.version } } ?? false
+        // Deleted while the tombstone is newer than every field. A revivable record stays deleted until every field is above the
+        // tombstone, since a merge keeps a single edit that arrived after the delete.
+        let deleted = SyncLog.revivable[type] != nil
+            ? SyncLog.deleted(type, tombstone: stored[""].flatMap { FieldVersion($0.version) }) { stored[$0].flatMap { FieldVersion($0.version) } }
+            : stored[""].map { tombstone in stored.allSatisfy { $0.key.isEmpty || $0.value.version < tombstone.version } } ?? false
         for (field, value) in fields {
             let text = SyncLog.json(value)
             guard deleted || stored[field]?.value != text else { continue }
@@ -241,7 +264,11 @@ package struct SyncLogWriter {
             }
         guard !versions.isEmpty else { return }
         let fieldMax = versions.filter { !$0.0.isEmpty }.map(\.1).max()
-        if let tombstone = versions.first(where: { $0.0.isEmpty })?.1, fieldMax.map({ $0 < tombstone }) ?? true { return }
+        let tombstone = versions.first(where: { $0.0.isEmpty })?.1
+        if let tombstone, fieldMax.map({ $0 < tombstone }) ?? true { return }
+        if SyncLog.revivable[type] != nil, SyncLog.deleted(type, tombstone: tombstone, field: { field in versions.first { $0.0 == field }?.1 }) {
+            return
+        }
         let version = try log(.delete, type, id, field: "", entry: nil, value: "null", rowAgent: nil, after: fieldMax)
         try store(type, id, "", version, "null")
     }

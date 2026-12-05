@@ -32,7 +32,9 @@ final class SyncExchangeTests: XCTestCase {
     }
 
     @discardableResult
-    private func keep(_ database: Database, _ changes: [Change]) throws -> Int { try database.write { try SyncExchange.keep($0, changes) } }
+    private func keep(_ database: Database, _ changes: [Change]) throws -> Int {
+        try database.write { (try SyncLog.merge($0, changes))?.recorded.count ?? 0 }
+    }
 
     private func exchanged(_ database: Database) throws -> [Change] {
         try database.read { try SyncLog.changes($0) }.filter { !SyncExchange.unsentTypes.contains($0.recordType) }

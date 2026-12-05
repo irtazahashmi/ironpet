@@ -119,6 +119,10 @@ package final class AgentRegistry {
     /// The chat runs on this agent. Until agents can be added there is only this one.
     package static let chatAgentID = AgentID.default.rawValue
 
+    /// Whether `id` is agent 1 of this node or, synced from another node, `<node>/agent_default`. Neither can be disabled or deleted,
+    /// so no node logs a change that would disable or delete agent 1 on its home node.
+    package static func isAgentOne(_ id: String) -> Bool { id == chatAgentID || id.hasSuffix("/" + chatAgentID) }
+
     package nonisolated static let migrations: [Database.Migration] = [
         .init(570, "agents: the chat agent becomes agent 1", sql: """
             CREATE TABLE agents(
@@ -206,9 +210,10 @@ package final class AgentRegistry {
 
     // MARK: Writing
 
-    /// Applies `patch` to an agent. Nothing is written, and nothing is announced, when the patch changes no field.
+    /// Applies `patch` to an agent. Nothing is written, and nothing is announced, when the patch changes no field. `agent` is the
+    /// agent that made the change, for the change log.
     @discardableResult
-    package func update(_ id: String, _ patch: AgentRecordPatch) throws -> AgentRecord {
+    package func update(_ id: String, _ patch: AgentRecordPatch, by agent: AgentID = .default) throws -> AgentRecord {
         guard var record = get(id) else { throw APIError.notFound("no agent with id \"\(id)\"") }
         let before = record
         if let name = patch.name { record.name = name }
@@ -226,7 +231,7 @@ package final class AgentRegistry {
         if let voiceModel = patch.voiceModel { record.voiceModel = voiceModel }
         if let instructions = patch.instructions { record.instructions = instructions }
         if let enabled = patch.enabled {
-            guard enabled || record.id != Self.chatAgentID else { throw APIError.invalid("agent 1 cannot be disabled") }
+            guard enabled || !Self.isAgentOne(record.id) else { throw APIError.invalid("agent 1 cannot be disabled") }
             record.enabled = enabled
         }
         guard record != before else { return before }
@@ -239,7 +244,7 @@ package final class AgentRegistry {
                 WHERE id = ?
                 """, [record.name, record.pet, record.agentCli, record.model, Self.json(record.cliModels), record.instructions,
                       Self.json(record.permissions), Int64(record.enabled ? 1 : 0), record.voiceModel, record.updated.timeIntervalSince1970, record.id])
-            try SyncLog.record(db, now: record.updated)
+            try SyncLog.record(db, agent: agent, now: record.updated)
         }
         return record
     }
@@ -268,7 +273,8 @@ package final class AgentRegistry {
 
     /// Adds an agent, enabled. Its number is the next one and is never reused, even after a delete. Its id is `agent_` and a random part.
     @discardableResult
-    package func create(name: String, pet: String? = nil, agentCli: String, model: String? = nil, instructions: String = "") throws -> AgentRecord {
+    package func create(name: String, pet: String? = nil, agentCli: String, model: String? = nil, instructions: String = "",
+                        by agent: AgentID = .default) throws -> AgentRecord {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw APIError.invalid("an agent needs a name") }
         guard AgentCatalog.agent(id: agentCli) != nil else { throw APIError.invalid("unknown agent CLI \"\(agentCli)\"") }
@@ -287,21 +293,21 @@ package final class AgentRegistry {
                 """, [record.id, number, record.name, record.pet, record.agentCli, record.model, Self.json(record.cliModels),
                       record.instructions, created.timeIntervalSince1970, created.timeIntervalSince1970])
             try db.execute("UPDATE agent_counter SET value = ?", [number])
-            try SyncLog.record(db, now: created)
+            try SyncLog.record(db, agent: agent, now: created)
             return record
         }
     }
 
     /// Removes an agent's record. Its threads, sessions and automations stay on disk under an id that no longer resolves, so nothing
     /// lists them. Agent 1 cannot be deleted.
-    package func delete(_ id: String) throws {
+    package func delete(_ id: String, by agent: AgentID = .default) throws {
         guard let record = get(id) else { throw APIError.notFound("no agent with id \"\(id)\"") }
-        guard record.id != Self.chatAgentID else { throw APIError.invalid("agent 1 cannot be deleted") }
+        guard !Self.isAgentOne(record.id) else { throw APIError.invalid("agent 1 cannot be deleted") }
         changes.send()
         clearActive(if: record.id)
         try database.write { db in
             try db.execute("DELETE FROM agents WHERE id = ?", [record.id])
-            try SyncLog.record(db, now: now())
+            try SyncLog.record(db, agent: agent, now: now())
         }
     }
 
@@ -353,9 +359,10 @@ package final class AgentRegistry {
         }
     }
 
-    /// Removes the agents of devices that are no longer paired. `devices` are the ids that still are.
+    /// Removes the agents of devices that are no longer paired. `devices` are the ids that still are. An agent another node paired
+    /// (synced here with its device) is that node's to remove: this node never saw the pairing, so its absence means nothing.
     package func prune(devices: Set<String>) {
-        for record in list() where record.deviceID.map({ !devices.contains($0) }) == true {
+        for record in list() where record.deviceID.map({ !devices.contains($0) }) == true && pairedHere(record.id) {
             changes.send()
             clearActive(if: record.id)
             try? database.write { db in
@@ -363,6 +370,18 @@ package final class AgentRegistry {
                 try SyncLog.record(db, now: now())
             }
         }
+    }
+
+    /// Whether this node set the agent's device: the last logged change of its `device_id` is this node's, or nothing logged it.
+    private func pairedHere(_ id: String) -> Bool {
+        let setters = try? database.read { db -> (node: String, setter: String)? in
+            guard let node = NodeIdentity.nodeID(db), let setter = try db.rows("""
+                SELECT node_id FROM sync_changes WHERE record_type = ? AND record_id = ? AND field = 'device_id' ORDER BY version DESC LIMIT 1
+                """, [SyncLog.agent, id]).first?.first as? String else { return nil }
+            return (node, setter)
+        }
+        guard let setters else { return true }
+        return setters.setter == setters.node
     }
 
     // MARK: Settings from before agents existed

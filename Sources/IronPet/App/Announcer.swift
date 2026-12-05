@@ -56,10 +56,12 @@ final class Announcer {
         if alsoSystemNotifications { notifier.announce(session) }
     }
 
-    /// `agentName` is the agent that asks, when it is not agent 1, so the bubble says who wants what.
-    func approval(id: UUID, title: String, detail: String, agentName: String? = nil) {
+    /// `agentName` is the agent that asks, when it is not agent 1, so the bubble says who wants what. `agent` is its id, for the
+    /// notification and the change log.
+    func approval(id: UUID, title: String, detail: String, agentName: String? = nil, agent: AgentID? = nil) {
         let heading = "\(agentName ?? ConfigStore.shared.config.pet.name) wants to: \(title)"
-        let open = store(NotificationDraft(type: .approval, title: heading, summary: NotificationDraft.summary(of: detail), description: detail))
+        let open = store(NotificationDraft(type: .approval, title: heading, summary: NotificationDraft.summary(of: detail), description: detail,
+                                           agent: agent))
         bubbles.show(Self.approvalBubble(id: id, heading: heading, detail: detail, decide: { [weak self] allow in self?.decide(id, allow) },
                                          openChat: { [weak self] in self?.openChat() }, open: open))
         chime()

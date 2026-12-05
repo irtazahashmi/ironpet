@@ -149,7 +149,7 @@ package enum MCPEndpoint {
             }
             if AgentMCP.names.contains(name) {
                 guard let agentRecords else { return toolResult("ironpet's agents are not available right now", isError: true) }
-                switch AgentMCP.call(name, arguments, api: agentRecords) {
+                switch AgentMCP.call(name, arguments, api: agentRecords, agent: callingAgent.map { AgentID($0) } ?? .default) {
                 case .success(let value): return toolResult(text(value), isError: false)
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }
@@ -192,7 +192,7 @@ package enum MCPEndpoint {
             }
             if MemoryMCP.names.contains(name) {
                 guard let memory else { return toolResult("Ghost's memory is not available right now", isError: true) }
-                switch memory.callTool(name, arguments, caller: caller) {
+                switch memory.callTool(name, arguments, caller: caller, agent: callingAgent.map { AgentID($0) } ?? .default) {
                 case .success(let value): return toolResult(text(value), isError: false)
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }

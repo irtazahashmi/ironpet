@@ -146,6 +146,8 @@ package final class IronPetAPI {
         alerts = AlertsAPI(store: stores.signals)
         bubbles = BubblesAPI(store: stores.bubbles)
         stores.notifications.events = events
+        let automationList = automations
+        stores.notifications.owner = { automationList.owner(of: $0).map { AgentID($0) } }
         notifications = NotificationsAPI(store: stores.notifications)
         stores.sessions.events = events
         agents = AgentsAPI(store: stores.sessions)
@@ -195,8 +197,9 @@ package final class IronPetAPI {
             inbox: { inboxAPI.suggestions.map(DashboardSnapshots.inbox) },
             alerts: { alertsAPI.alerts.map(DashboardSnapshots.alert) },
             agents: { agentsAPI.sessions.map(DashboardSnapshots.agent) },
-            inboxDone: { try inboxAPI.done($0) },
-            inboxRemove: { try inboxAPI.remove(RemoveSuggestionRequest(id: $0, note: "removed from a dashboard")) },
+            // A dashboard's buttons are pressed by the user.
+            inboxDone: { try inboxAPI.done($0, agent: nil) },
+            inboxRemove: { try inboxAPI.remove(RemoveSuggestionRequest(id: $0, note: "removed from a dashboard"), agent: nil) },
             prompt: { text, dashboard in
                 let result = try await chatAPI.send(SendChatRequest(text: text, origin: ChatOrigin(client: ChatOrigin.dashboardClient, ref: dashboard)))
                 if result.outcome == .ignored { throw APIError.failed("the chat did not take the message") }
@@ -234,7 +237,16 @@ package final class IronPetAPI {
 
     package func attach(assistant context: AssistantContext) { assistant = AssistantAPI(context: context) }
 
-    package func attach(sync database: Database) { sync = SyncAPI(database: database) }
+    /// After a push the inbox, notifications and agents read their tables again; memory reads its tables on every call.
+    package func attach(sync database: Database) {
+        let sync = SyncAPI(database: database)
+        sync.applied = { [weak self] in
+            self?.tasks.reload()
+            self?.notifications.reload()
+            self?.agentRecords?.registry.changes.send()
+        }
+        self.sync = sync
+    }
 
     /// `services` is asked each time a `memory_*` tool runs, since it names the chat that is open then.
     /// Resolves record ids for `get`. Attached by the app, which owns the database.

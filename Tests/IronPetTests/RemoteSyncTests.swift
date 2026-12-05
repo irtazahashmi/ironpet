@@ -42,7 +42,7 @@ final class RemoteSyncTests: XCTestCase {
         var pages: [SyncPage] = []
         repeat {
             let page = try await client.syncChanges(since: try vector(phone), limit: 128)
-            try phone.write { _ = try SyncExchange.keep($0, page.changes) }
+            try phone.write { _ = try SyncLog.merge($0, page.changes) }
             pages.append(page)
         } while pages.last?.more == true && pages.count < 50
 

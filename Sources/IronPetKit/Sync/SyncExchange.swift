@@ -200,28 +200,4 @@ package enum SyncExchange {
     package static func gap(_ push: SyncPush, have: SyncVector) -> String? {
         Set(push.changes.map(\.nodeID)).sorted().first { (push.since[$0] ?? 0) > (have[$0] ?? 0) }
     }
-
-    // MARK: Keeping
-
-    /// Keeps received changes in `sync_changes` under their own node and sequence, and nothing else: no store and no field version
-    /// changes. A change already there is skipped. Returns how many were new.
-    ///
-    /// This is the stand-in until the merge engine (sync step 2a) applies received changes to the stores. It advances the vector, so the
-    /// exchange can be tested end to end, and it is replaced, not extended.
-    package static func keep(_ db: Database.Connection, _ changes: [Change], now: Date = Date()) throws -> Int {
-        var added = 0
-        for change in changes {
-            guard let sequence = change.sequence else { continue }
-            let known = try db.rows("SELECT 1 FROM sync_changes WHERE id = ? OR (node_id = ? AND sequence = ?)",
-                                    [change.id, change.nodeID, sequence])
-            guard known.isEmpty else { continue }
-            try db.execute("""
-                INSERT INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, [change.id, change.nodeID, sequence, change.recordType, change.recordID, change.field, change.op.rawValue, change.entry,
-                      change.value, change.version.description, change.agentID, now.timeIntervalSince1970])
-            added += 1
-        }
-        return added
-    }
 }

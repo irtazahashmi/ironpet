@@ -163,9 +163,10 @@ struct InboxView: View {
 
     private var wideActions: Bool { review.map { api in tasks.suggestions.contains(where: api.isReviewSuggestion) } ?? false }
 
-    private func done(_ item: TaskSuggestion) { try? tasks.done(item.id) }
+    // The user's own Done and Remove: the change log names no agent.
+    private func done(_ item: TaskSuggestion) { try? tasks.done(item.id, agent: nil) }
 
-    private func remove(_ item: TaskSuggestion) { try? tasks.remove(RemoveSuggestionRequest(id: item.id)) }
+    private func remove(_ item: TaskSuggestion) { try? tasks.remove(RemoveSuggestionRequest(id: item.id), agent: nil) }
 
     private func open(_ url: URL) { NSWorkspace.shared.open(url) }
 }

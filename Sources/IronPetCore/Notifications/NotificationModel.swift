@@ -97,8 +97,10 @@ package struct NotificationDraft: Equatable {
         title: String,
         summary: String = "",
         description: String = "",
-        links: [NotificationLink] = []
+        links: [NotificationLink] = [],
+        agent: AgentID? = nil
     ) {
+        self.agent = agent
         self.source = source
         self.type = type
         self.title = title
@@ -115,6 +117,8 @@ package struct NotificationDraft: Equatable {
     package var summary = ""
     package var description = ""
     package var links: [NotificationLink] = []
+    /// The agent that raised it. Nil is the agent that owns the `source` automation, or agent 1.
+    package var agent: AgentID?
 
     package static let maxDescription = 64 * 1024
     package static let maxTitle = 500
