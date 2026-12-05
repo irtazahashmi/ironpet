@@ -24,6 +24,9 @@ final class ReplyDraftController: ObservableObject {
         var focus: DictationFocusReader = AXFocusReader()
         /// Reads the focused window of `app`. Runs off the main thread.
         var read: @Sendable (CaptureApp) -> WindowRead? = { ReplyDraftController.readWindow($0) }
+        /// Lines of a screenshot of window `windowID` of `app`, read on this Mac. Nil when no screenshot could be taken, for instance
+        /// without Screen Recording access. Runs off the main thread, and only after the privacy checks passed.
+        var ocr: @Sendable (CaptureApp, UInt32) -> [String]? = { ScreenOCR.recognizeWindow(id: $1, ownedBy: $0.pid) }
         /// What ironpet knows about the user and the people named in the conversation.
         var context: (String) -> String = { _ in "" }
         var petName: () -> String = { ConfigStore.shared.config.pet.name }
@@ -45,6 +48,8 @@ final class ReplyDraftController: ObservableObject {
     @Published private(set) var state: State = .idle
     /// The frame of the message field in screen coordinates, when known. The overlay sits on it.
     private(set) var anchorFrame: CGRect?
+    /// Where the conversation of the latest draft came from. Each draft also logs it.
+    private(set) var lastSource: ReplyDraft.ConversationSource?
 
     private let privacy: () -> CapturePrivacy
     private var deps: Dependencies
@@ -111,7 +116,35 @@ final class ReplyDraftController: ObservableObject {
         // The address is in the page's web area, not on the window. Without it a browser window fails closed, as the capture does.
         window.url = window.url ?? CaptureText.pageURL(in: window.root)
         if let skip = ReplyDraft.checkAfterReading(window, privacy: privacy()) { return show(.message(skip.message)) }
-        guard let conversation = ReplyDraft.conversation(in: window) else { return show(.message(ReplyDraftSkip.noConversation.message)) }
+        var conversation = ReplyDraft.conversation(in: window)
+        var source = ReplyDraft.ConversationSource.accessibility
+        if ReplyDraft.isThin(conversation) {
+            // Accessibility gave only chrome. The window passed every privacy check above, so a screenshot is allowed. Without a window
+            // id or Screen Recording access the screenshot fails and Accessibility's text, if any, stays.
+            let lines: [String]?
+            if let windowID = window.windowID {
+                let ocr = deps.ocr
+                lines = await Task.detached { ocr(app, windowID) }.value
+                guard !Task.isCancelled else { return }
+            } else {
+                lines = nil
+            }
+            if let lines {
+                // The screenshot worked. Window chrome with no messages in it is not a conversation to answer.
+                guard let text = ReplyDraft.conversation(fromOCR: lines, excluding: [startText, startSelection].compactMap { $0 }) else {
+                    return show(.message(ReplyDraftSkip.noConversation.message))
+                }
+                if text.count > (conversation?.count ?? 0) {
+                    conversation = text
+                    source = .ocr
+                }
+            } else if conversation == nil {
+                return show(.message(ReplyDraftSkip.cannotRead.message))
+            }
+        }
+        guard let conversation else { return show(.message(ReplyDraftSkip.noConversation.message)) }
+        lastSource = source
+        NSLog("ironpet: reply draft read the conversation from \(source.rawValue) (\(conversation.count) characters)")
         // A long selection in an app that is not named as chat or email reads as a document being edited.
         let selected = startSelection?.isEmpty == false ? startSelection : nil
         let kind = ReplyKind.detect(bundleId: app.bundleId, title: window.title, url: window.url, selection: selected)
@@ -125,6 +158,8 @@ final class ReplyDraftController: ObservableObject {
             show(.message("No draft: \(failure.message)"))
         case .success(let reply):
             let cleaned = ReplyDraft.cleaned(reply)
+            // The agent's own "nothing to answer" never lands in the field.
+            if mode == .reply, ReplyDraft.isNoReply(reply) { return show(.message(ReplyDraftSkip.noConversation.message)) }
             guard !cleaned.isEmpty else { return show(.message("The agent returned an empty draft.")) }
             await write(cleaned, mode: mode, app: app, text: startText, selection: startSelection)
         }

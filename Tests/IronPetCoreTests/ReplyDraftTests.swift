@@ -232,4 +232,25 @@ final class ReplyDraftTests: XCTestCase {
         try #"{"hotkeys":{"replyDraft":""}}"#.write(to: file, atomically: true, encoding: .utf8)
         XCTAssertEqual(Config.load(from: file).config.hotkeys.replyDraft, "", "an empty shortcut stays off")
     }
+
+    func testThinTextIsBelowTheThreshold() {
+        XCTAssertTrue(ReplyDraft.isThin(nil))
+        XCTAssertTrue(ReplyDraft.isThin("Rakuten Viber\nSearch"))
+        XCTAssertFalse(ReplyDraft.isThin(String(repeating: "a", count: ReplyDraft.minimumConversationCharacters)))
+    }
+
+    func testOCRConversationDropsTheFieldTextAndRedactsSecrets() {
+        let text = ReplyDraft.conversation(fromOCR: ["Ana", "Hallo, token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "half written reply"], excluding: ["half written reply"])
+        XCTAssertNotNil(text)
+        XCTAssertFalse(text?.contains("half written reply") == true)
+        XCTAssertFalse(text?.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789") == true)
+        XCTAssertNil(ReplyDraft.conversation(fromOCR: [], excluding: []))
+    }
+
+    func testTheNoReplyMarkerIsDetectedOnlyAsTheWholeAnswer() {
+        XCTAssertTrue(ReplyDraft.isNoReply("NO_REPLY"))
+        XCTAssertTrue(ReplyDraft.isNoReply("  NO_REPLY\n"))
+        XCTAssertFalse(ReplyDraft.isNoReply("The window has no messages."))
+        XCTAssertTrue(ReplyDraft.prompt(conversation: "x", appName: "A", windowTitle: nil, context: "", petName: "Ghost").contains("NO_REPLY"))
+    }
 }
