@@ -167,13 +167,16 @@ final class SyncLogTests: XCTestCase {
         let store = TaskStore(database: database)
         let item = try file(store, "Reply to Maya", due: "Friday")
         let count = try changes(database).count
-        // `fill` writes the row even when only the url is new; the due date it passes is the one the item has.
-        XCTAssertNotNil(store.fill(item.id, url: nil, due: "Friday", notes: nil))
+        // A new url makes `fill` write the row; the due date it passes is the one the item has.
+        XCTAssertNotNil(store.fill(item.id, url: URL(string: "https://mail.example/1"), due: "Friday", notes: nil))
+        let filled = Array(try changes(database).dropFirst(count))
+        XCTAssertEqual(Set(filled.filter { $0.op == .set }.map(\.field)), ["url"])
+        let afterFill = try changes(database).count
         try database.write { db in
             try db.execute("UPDATE task_suggestions SET due = due, title = title WHERE id = ?", [item.id])
             try SyncLog.record(db)
         }
-        XCTAssertEqual(try changes(database).count, count)
+        XCTAssertEqual(try changes(database).count, afterFill)
     }
 
     // MARK: S6
@@ -392,5 +395,17 @@ final class SyncLogTests: XCTestCase {
         let logged = try changes(database).filter { $0.recordID == item.id }
         XCTAssertFalse(logged.isEmpty)
         XCTAssertTrue(logged.allSatisfy { $0.agentID == "agent_x" }, "\(logged.map(\.agentID))")
+    }
+
+    /// A link from a page whose name holds a `|` is still logged.
+    func testLinkFromAPageNamedWithABarIsLogged() throws {
+        let database = try fresh()
+        let memory = EntityMemoryStore(database: database)
+        _ = try memory.remember("Owns the API", scope: .people, person: "Web | Platform", source: "chat:a").get()
+        _ = try memory.remember("Works on payments", scope: .people, person: "Maya", source: "chat:a").get()
+        let from = try XCTUnwrap(memory.entities().first { $0.id.contains("|") }).id
+        XCTAssertTrue(memory.link(from: from, to: "person:maya", type: "works_with", source: "chat:a"))
+        let key = "\(from)|works_with|person:maya"
+        XCTAssertTrue(try changes(database).contains { $0.recordType == SyncLog.memoryLink && $0.recordID == key && $0.field == "count" })
     }
 }

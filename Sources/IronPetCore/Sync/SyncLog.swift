@@ -313,12 +313,12 @@ private struct Writer {
         try set(SyncLog.memoryClaim, ref, fields, rowAgent: rowAgent)
     }
 
+    /// The key is matched the way the triggers build it, since a page name may hold a `|` and the key cannot be split back.
     private mutating func memoryLink(_ key: String) throws {
-        let parts = key.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 3 else { return }
         let columns = ["first_seen", "last_seen", "count", "sources"]
-        guard let row = try db.rows("SELECT \(columns.joined(separator: ", ")) FROM memory_links WHERE from_entity = ? AND type = ? AND to_entity = ?",
-                                    [parts[0], parts[1], parts[2]]).first else {
+        guard let row = try db.rows("""
+            SELECT \(columns.joined(separator: ", ")) FROM memory_links WHERE from_entity || '|' || type || '|' || to_entity = ?
+            """, [key]).first else {
             return try delete(SyncLog.memoryLink, key)
         }
         try set(SyncLog.memoryLink, key, Array(zip(columns, row)), rowAgent: nil)
