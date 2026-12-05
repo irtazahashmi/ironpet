@@ -93,7 +93,8 @@ package final class SyncFiles: @unchecked Sendable {
     /// The fields of an automation, as `automations.json` names them. The id is the record's id. Approvals are this device's decisions,
     /// kept in `ironpet.db`, and are never logged. `createdBy` is left out too: `"user"` skips the approval of a shell command or prompt
     /// (`AutomationService.needsApproval`), so it is an approval decision of this device.
-    static let automationFields = ["name", "enabled", "note", "agentId", "until", "trigger", "action", "presentation"]
+    /// `host` is the node that runs it, so another node knows not to.
+    static let automationFields = ["name", "enabled", "note", "agentId", "until", "trigger", "action", "presentation", "host"]
 
     /// Logs the automations of `file` as the store read or wrote them: a `set` for each field that differs from the logged value, and
     /// the delete of each automation logged before that `list` no longer has. `agent` made the change; nil is the user editing the
@@ -174,6 +175,89 @@ package final class SyncFiles: @unchecked Sendable {
     static func dashboardStamp(_ folder: URL) -> String {
         ["manifest.json", "main.js", "storage.json"].map { stamp(folder.appendingPathComponent($0)) }.joined(separator: "|")
     }
+
+    // MARK: Merged changes
+
+    /// Created by migration 615. A record another node changed, whose file has not taken the merged values yet.
+    static let pendingSchema = """
+        CREATE TABLE sync_files_pending(record_type TEXT NOT NULL, record_id TEXT NOT NULL, PRIMARY KEY(record_type, record_id)) WITHOUT ROWID;
+        """
+
+    /// The record types whose merged values go into files here.
+    static let fileTypes: Set<String> = [SyncLog.automation, SyncLog.dashboard]
+
+    /// Marks the automations and dashboards a merge touched, inside its transaction, so their files take the merged values after it,
+    /// also when the app quits first. Does nothing before migration 615 (the replay of 614 runs before it).
+    static func mark(_ db: Database.Connection, _ records: [SyncMerge.Record]) throws {
+        let files = records.filter { fileTypes.contains($0.type) }
+        guard !files.isEmpty, try !db.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_files_pending'").isEmpty else { return }
+        for record in files {
+            try db.execute("INSERT OR IGNORE INTO sync_files_pending(record_type, record_id) VALUES(?, ?)", [record.type, record.id])
+        }
+    }
+
+    /// Marks every automation and dashboard another node logged (migration 615).
+    static func markOthers(_ db: Database.Connection) throws {
+        guard let own = NodeIdentity.nodeID(db) else { return }
+        try db.execute("""
+            INSERT OR IGNORE INTO sync_files_pending(record_type, record_id)
+            SELECT DISTINCT record_type, record_id FROM sync_changes WHERE node_id <> ? AND record_type IN (?, ?)
+            """, [own, SyncLog.automation, SyncLog.dashboard])
+    }
+
+    /// A record's merged state, for its store to write into its file.
+    package struct Merged {
+        package var id: String
+        /// Each logged field as its JSON text. A field no node logged is missing.
+        package var fields: [String: String]
+        package var deleted: Bool
+        /// The node of the record's first change, and of its latest one.
+        package var firstNode: String?
+        package var lastNode: String?
+
+        /// A field as a JSON value: nil when it is missing, `NSNull` for `null`.
+        package func value(_ field: String) -> Any? {
+            guard let text = fields[field], let data = text.data(using: .utf8) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        }
+    }
+
+    /// The records of `type` that wait for their file, with their merged fields. Empty when the database has no such table.
+    package func pending(_ type: String) -> [Merged] {
+        (try? database.read { db -> [Merged] in
+            let ids = try db.rows("SELECT record_id FROM sync_files_pending WHERE record_type = ? ORDER BY record_id", [type]).compactMap { $0[0] as? String }
+            return try ids.map { id in
+                var fields: [String: String] = [:]
+                var tombstone: FieldVersion?
+                for row in try db.rows("SELECT field, value, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
+                    guard let field = row[0] as? String, let value = row[1] as? String else { continue }
+                    if field.isEmpty { tombstone = (row[2] as? String).flatMap(FieldVersion.init) } else { fields[field] = value }
+                }
+                let nodes = try db.rows("SELECT node_id, version FROM sync_changes WHERE record_type = ? AND record_id = ?", [type, id])
+                    .compactMap { row -> (String, FieldVersion)? in
+                        guard let node = row[0] as? String, let version = (row[1] as? String).flatMap(FieldVersion.init) else { return nil }
+                        return (node, version)
+                    }
+                return Merged(id: id, fields: fields, deleted: SyncLog.deleted(type, tombstone: tombstone) { _ in nil },
+                              firstNode: nodes.min { $0.1 < $1.1 }?.0, lastNode: nodes.max { $0.1 < $1.1 }?.0)
+            }
+        }) ?? []
+    }
+
+    /// Drops the marks of records whose file took their merged values.
+    package func applied(_ type: String, _ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        do {
+            try database.write { db in
+                for id in ids { try db.execute("DELETE FROM sync_files_pending WHERE record_type = ? AND record_id = ?", [type, id]) }
+            }
+        } catch {
+            NSLog("ironpet: could not clear the merged \(type) marks: \(error.localizedDescription)")
+        }
+    }
+
+    /// This node's id. Nil when the database has no node identity.
+    package var nodeID: String? { NodeIdentity.nodeID(in: database) }
 
     // MARK: JSON fields
 

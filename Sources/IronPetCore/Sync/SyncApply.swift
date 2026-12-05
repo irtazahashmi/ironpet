@@ -6,8 +6,10 @@ import IronPetKit
 /// came in. Entries (inbox sources and notes, notification links) are written from the appends that won. The triggers mark what this
 /// writes in `sync_dirty`, and those marks are dropped at the end, so nothing applied here is logged again as a local change.
 ///
-/// Only the inbox, notifications, the agents list and memory are written here. Chats, meetings, screen text, automations and
-/// dashboards are merged into the log only: their files are written by later steps of sync.
+/// Only the inbox, notifications, the agents list and memory are written here. Automations and dashboards are files: an apply marks
+/// them in `sync_files_pending`, and their stores write the merged values into the files once the transaction is done
+/// (`AutomationStore.applySynced`, `DashboardStore.applySynced`). Chats, meetings and screen text are merged into the log only: their
+/// files are written by later steps of sync.
 extension SyncLog {
     /// Applies a batch of changes from other nodes. Call it in a `Database.write` of its own. Returns what the merge did, or nil when
     /// the database has no change log. The stores read their tables again afterwards. `replay` is `merge`'s.
@@ -17,6 +19,7 @@ extension SyncLog {
         guard let outcome = try merge(db, batch, now: now, replay: replay), let node = NodeIdentity.nodeID(db) else { return nil }
         var tables = SyncTables(db: db, node: node, outcome: outcome, now: now)
         try tables.write()
+        try SyncFiles.mark(db, outcome.records)
         for mark in try marks(db) where !marked.contains(mark) {
             try db.execute("DELETE FROM sync_dirty WHERE record_type = ? AND record_id = ?", [mark.type, mark.id])
         }

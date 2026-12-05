@@ -237,15 +237,23 @@ package final class IronPetAPI {
 
     package func attach(assistant context: AssistantContext) { assistant = AssistantAPI(context: context) }
 
-    /// After a push the inbox, notifications and agents read their tables again; memory reads its tables on every call.
+    /// After a push the inbox, notifications and agents read their tables again; memory reads its tables on every call. Automations
+    /// and dashboards write what came in into their files, here at launch too, for a push whose files were not written before the app quit.
     package func attach(sync database: Database) {
         let sync = SyncAPI(database: database)
         sync.applied = { [weak self] in
             self?.tasks.reload()
             self?.notifications.reload()
             self?.agentRecords?.registry.changes.send()
+            self?.applySyncedFiles()
         }
         self.sync = sync
+        applySyncedFiles()
+    }
+
+    private func applySyncedFiles() {
+        automations.applySynced()
+        dashboards.store.applySynced()
     }
 
     /// `services` is asked each time a `memory_*` tool runs, since it names the chat that is open then.
