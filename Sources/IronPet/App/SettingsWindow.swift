@@ -350,7 +350,7 @@ private struct GeneralSettings: View {
                 ShortcutRow(title: "Open chat", path: \.chat, model: model)
                 ShortcutRow(title: "Ask about front window", path: \.captureWindow, model: model)
                 ShortcutRow(title: "Ask about a region", path: \.captureRegion, model: model)
-                ShortcutRow(title: "Draft a reply", path: \.replyDraft, model: model)
+                ShortcutRow(title: "Fill this field", path: \.replyDraft, model: model)
                 ReplyDraftPickers(spawner: model.platform.processes)
                 ShortcutRow(title: "Copy version", path: \.copyVersion, model: model)
             }

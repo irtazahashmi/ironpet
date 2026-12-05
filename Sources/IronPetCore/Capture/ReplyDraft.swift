@@ -13,7 +13,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
 
     package var message: String {
         switch self {
-        case .noAccess: return "Allow Accessibility for ironpet in System Settings to draft replies."
+        case .noAccess: return "Allow Accessibility for ironpet in System Settings to fill fields."
         case .secureField: return "A password field has focus, so ironpet did not read this window."
         case .noField: return "No text field has focus, so there is nowhere to write."
         case .denied(.paused): return "Screen capture is paused, so ironpet did not read this window."
@@ -24,7 +24,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
         case .denied: return "ironpet may not read this window."
         case .noWindow: return "There is no window to read."
         case .noConversation: return "ironpet found no text to answer in this window."
-        case .noReplyNeeded: return "Nothing to reply to"
+        case .noReplyNeeded: return "Nothing to fill in here"
         case .cannotRead: return "ironpet cannot read this window. Allow Screen Recording for ironpet in System Settings."
         }
     }
@@ -201,6 +201,23 @@ package enum ReplyDraft {
         return nil
     }
 
+    /// The text just before the focused field in the window: the last line of the nearest earlier sibling that has text, looking at the
+    /// field's siblings first and then at those of each ancestor. It is usually the field's visible label or the heading above it. Nil when
+    /// no field has focus or nothing before it has text.
+    package static func nearbyText(in root: AXNode) -> String? {
+        let tree = filtered(root)
+        guard let path = focusPath(in: tree) else { return nil }
+        var upper = path
+        while let index = upper.last {
+            upper.removeLast()
+            let parent = node(at: upper, in: tree)
+            for earlier in parent.children[..<index].reversed() {
+                if let line = messageLines(in: earlier).last?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty { return line }
+            }
+        }
+        return nil
+    }
+
     private static func focusPath(in node: AXNode) -> [Int]? {
         if node.focused, !node.hidden { return [] }
         if node.hidden { return nil }
@@ -247,7 +264,7 @@ package enum ReplyDraft {
         return found
     }
 
-    /// The answer the prompt asks for when the conversation holds no message to answer. The controller writes nothing for it.
+    /// The answer the prompt asks for when there is nothing sensible to put in the field, such as no message to answer. The controller writes nothing for it.
     package static let noReplyMarker = "NO_REPLY"
 
     /// Whether the agent said there is nothing to answer.
@@ -263,6 +280,11 @@ package enum ReplyDraft {
         case instruction(String)
         /// Part of the field is selected: rewrite that part in the user's voice. The rest of the field is context.
         case rewrite(selection: String, field: String)
+
+        package var isRewrite: Bool {
+            if case .rewrite = self { return true }
+            return false
+        }
 
         /// Whether the result replaces the selection (true) or the whole field (false).
         package var replacesSelection: Bool {
@@ -283,7 +305,9 @@ package enum ReplyDraft {
     /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation. `voice` is
     /// `ReplyVoice.block`: the user's own sent messages and their style profile.
     package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, mode: Mode = .reply, petName: String,
-                               tone: String = "", voice: String = "", kind: ReplyKind = .other) -> String {
+                               tone: String = "", voice: String = "", kind: ReplyKind = .other, field: FieldDescription? = nil) -> String {
+        let fills = kind == .other && !mode.isRewrite
+        let short = field?.isShort == true
         var parts: [String] = []
         switch mode {
         case .rewrite where kind == .document:
@@ -301,6 +325,11 @@ package enum ReplyDraft {
                 parts.append("""
                     You are \(petName), writing text for the user in a document. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
                     Rewrite the text the user selected, or continue the text where they stopped, or write what the user's instruction asks for. Do not answer a message.
+                    """)
+            } else if fills {
+                parts.append("""
+                    You are \(petName), filling in the field that has keyboard focus for the user. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                    Write what the user would type into this field, given the field and what is on the screen. If the field is the message box of a conversation, write the message the user would send next.
                     """)
             } else {
                 parts.append("""
@@ -320,11 +349,11 @@ package enum ReplyDraft {
         } else {
             parts.append("""
                 Rules:
-                - Write in the same language as the conversation. If it is in German, the reply is in German.
+                - Write in the same language as the conversation or page. If it is in German, the text is in German.
                 - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
-                - Answer only the last message that needs an answer. Do not summarise the conversation.
-                - If the text has a "Current conversation" section, answer the last message in it. The text before that section is background from the same window.
-                \(mode == .reply ? "- If the last message needs no reply, such as an automated notification, or the text holds no message from another person to answer, answer with exactly \(noReplyMarker) and nothing else.\n" : "")\
+                \(fills ? "- Use the page only to decide what belongs in this field. Do not summarise it.\n" : "- Answer only the last message that needs an answer. Do not summarise the conversation.\n- If the text has a \"Current conversation\" section, answer the last message in it. The text before that section is background from the same window.\n")\
+                \(mode == .reply ? (fills ? "- If there is nothing sensible to put in this field, answer with exactly \(noReplyMarker) and nothing else. Never explain why in the field.\n" : "- If the last message needs no reply, such as an automated notification, or there is nothing sensible to put in this field, answer with exactly \(noReplyMarker) and nothing else. Never explain why in the field.\n") : "")\
+                \(short ? "- This field takes one short line, like a search query or a single value. Write one line, with no greeting, no sign-off and no line break.\n" : "")\
                 - Answer with the text to put in the field only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
                 - You cannot send anything. Do not offer to, and do not use tools.
                 """)
@@ -335,11 +364,14 @@ package enum ReplyDraft {
         if !trimmedContext.isEmpty { parts.append("What you know about the user and the people in this conversation:\n\(trimmedContext)") }
         let trimmedVoice = voice.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedVoice.isEmpty { parts.append(trimmedVoice) }
+        if let field {
+            parts.append("The focused field, as Accessibility describes it:\n<focused-field>\n\(field.lines.joined(separator: "\n"))\n</focused-field>")
+        }
         switch mode {
         case .reply:
             break
         case .instruction(let text):
-            parts.append("The user typed this in the message field as an instruction for the reply. Write the reply it asks for. Do not repeat the instruction:\n<instruction>\n\(text)\n</instruction>")
+            parts.append("The user typed this in the field as an instruction for what to write. Write what it asks for. Do not repeat the instruction:\n<instruction>\n\(text)\n</instruction>")
         case .rewrite(let selection, let field):
             parts.append("""
                 The message field holds this text. Use it as context and do not repeat it:
@@ -353,12 +385,14 @@ package enum ReplyDraft {
                 </selection>
                 """)
         }
-        parts.append("The conversation:\n<conversation>\n\(conversation)\n</conversation>")
+        parts.append("\(fills ? "What is on the screen" : "The conversation"):\n<conversation>\n\(conversation)\n</conversation>")
         return parts.joined(separator: "\n\n")
     }
 
     /// The agent's answer as the text to insert: without a code fence, a label in front or quotes around it.
-    package static func cleaned(_ answer: String) -> String {
+    /// `short` is for a search field or a single-line field: the answer shrinks to one line, without lines that read as a greeting or a
+    /// sign-off (they end in a comma or an exclamation mark, which a query or a value does not).
+    package static func cleaned(_ answer: String, short: Bool = false) -> String {
         var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
             var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -373,6 +407,11 @@ package enum ReplyDraft {
         for (open, close) in [("\"", "\""), ("“", "”")] where text.count > 1 && text.hasPrefix(open) && text.hasSuffix(close) {
             text = String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
             break
+        }
+        if short {
+            let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let body = lines.filter { !($0.hasSuffix(",") || $0.hasSuffix("!")) }
+            text = body.first ?? lines.first ?? ""
         }
         return text
     }

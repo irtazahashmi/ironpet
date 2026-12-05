@@ -141,7 +141,7 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertTrue(ReplyDraft.isNoReply("NO_REPLY"), "S5")
         XCTAssertTrue(ReplyDraft.isNoReply("```\nNO_REPLY.\n```"), "S5")
         XCTAssertFalse(ReplyDraft.isNoReply("Thanks, I will look."), "S5")
-        XCTAssertEqual(ReplyDraftSkip.noReplyNeeded.message, "Nothing to reply to", "S5")
+        XCTAssertEqual(ReplyDraftSkip.noReplyNeeded.message, "Nothing to fill in here", "S5")
         let prompt = ReplyDraft.prompt(conversation: "Hi", appName: "Chrome", windowTitle: nil, context: "", petName: "Ghost", kind: .email)
         XCTAssertTrue(prompt.contains("answer with exactly NO_REPLY"), "S5")
     }
@@ -433,5 +433,78 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertTrue(ReplyDraft.isNoReply("  NO_REPLY\n"))
         XCTAssertFalse(ReplyDraft.isNoReply("The window has no messages."))
         XCTAssertTrue(ReplyDraft.prompt(conversation: "x", appName: "A", windowTitle: nil, context: "", petName: "Ghost").contains("NO_REPLY"))
+    }
+
+    // MARK: Fill any focused field (#644)
+
+    private let searchField = FieldDescription(role: "TextField", subrole: "SearchField", placeholder: "Search")
+    private let dealsPage = "Deals on deodorant\nRoll-on deodorant, 2 for 5\nSpray deodorant, 3 for 8"
+
+    func testASearchFieldPromptHasTheFieldAndAsksForOneShortLineNotAReply() {
+        let prompt = ReplyDraft.prompt(conversation: dealsPage, appName: "Safari", windowTitle: "Deals", context: "", petName: "Ghost", field: searchField)
+        XCTAssertTrue(prompt.contains("<focused-field>"), "S1")
+        XCTAssertTrue(prompt.contains("Kind: TextField (SearchField), single line"), "S1")
+        XCTAssertTrue(prompt.contains("Placeholder: Search"), "S1")
+        XCTAssertTrue(prompt.contains("Write what the user would type into this field"), "S1")
+        XCTAssertTrue(prompt.contains("one short line"), "S1")
+        XCTAssertFalse(prompt.contains("last message"), "S1")
+        XCTAssertFalse(prompt.contains("writing a reply"), "S1")
+        XCTAssertTrue(prompt.contains("Spray deodorant, 3 for 8"), "S1: the page is in the prompt")
+    }
+
+    func testAShortAnswerKeepsOneLineWithoutGreetingOrSignOff() {
+        XCTAssertEqual(ReplyDraft.cleaned("Hi there,\nroll-on deodorant\nBest wishes!", short: true), "roll-on deodorant", "S2")
+        XCTAssertEqual(ReplyDraft.cleaned("roll-on deodorant\nspray deodorant", short: true), "roll-on deodorant", "S2")
+        XCTAssertEqual(ReplyDraft.cleaned("Line one\nLine two"), "Line one\nLine two", "a long field keeps its lines")
+    }
+
+    func testAFormFieldPromptHasTheLabelAndThePageText() {
+        let field = FieldDescription(role: "TextField", label: "Company name", nearby: "Billing details")
+        let prompt = ReplyDraft.prompt(conversation: "Invoice from Northwind Traders\nTotal 120", appName: "Safari", windowTitle: nil, context: "",
+                                       petName: "Ghost", field: field)
+        XCTAssertTrue(prompt.contains("Label: Company name"), "S3")
+        XCTAssertTrue(prompt.contains("Nearest text before it: Billing details"), "S3")
+        XCTAssertTrue(prompt.contains("Invoice from Northwind Traders"), "S3")
+    }
+
+    func testChatAndMailStayRepliesWithTheirTone() {
+        let area = FieldDescription(role: "TextArea")
+        for kind in [ReplyKind.chat, .email] {
+            let prompt = ReplyDraft.prompt(conversation: "Ana\nCan you send the slides?", appName: "App", windowTitle: nil, context: "", petName: "Ghost",
+                                           tone: "Keep it short.", kind: kind, field: area)
+            XCTAssertTrue(prompt.contains("Write the reply the user would send to the last message in it."), "S4")
+            XCTAssertTrue(prompt.contains("How to write this reply:\nKeep it short."), "S4")
+            XCTAssertFalse(prompt.contains("one short line"), "S4: a text area is not a short field")
+        }
+        XCTAssertEqual(ReplyKind.detect(bundleId: "com.apple.mail", title: nil, url: nil), .email, "S4")
+    }
+
+    func testTheNoReplyMarkerIsAskedForWhenThereIsNothingToFill() {
+        let prompt = ReplyDraft.prompt(conversation: "x", appName: "A", windowTitle: nil, context: "", petName: "Ghost", field: searchField)
+        XCTAssertTrue(prompt.contains("answer with exactly NO_REPLY"))
+        XCTAssertTrue(prompt.contains("Never explain why in the field."))
+    }
+
+    func testNearbyTextIsTheLastTextBeforeTheFocusedField() {
+        let root = AXNode(role: "Window", children: [
+            AXNode(role: "Group", children: [AXNode(role: "Heading", value: "Billing details"), AXNode(role: "StaticText", value: "Company name")]),
+            AXNode(role: "TextField", focused: true),
+        ])
+        XCTAssertEqual(ReplyDraft.nearbyText(in: root), "Company name")
+    }
+
+    func testShortFieldsAreSearchSingleLineAndComboBoxes() {
+        XCTAssertTrue(FieldDescription(role: "TextField", subrole: "SearchField").isShort)
+        XCTAssertTrue(FieldDescription(role: "TextField").isShort)
+        XCTAssertTrue(FieldDescription(role: "ComboBox").isShort)
+        XCTAssertFalse(FieldDescription(role: "TextArea").isShort)
+    }
+
+    func testTheConfigKeyStaysReplyDraft() {
+        XCTAssertEqual(ReplyDraftSkip.noReplyNeeded.message, "Nothing to fill in here", "S5")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try? #"{"hotkeys":{"replyDraft":"cmd+opt+f"}}"#.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(Config.load(from: file).config.hotkeys.replyDraft, "cmd+opt+f", "S6: a saved shortcut still loads under the same key")
     }
 }
