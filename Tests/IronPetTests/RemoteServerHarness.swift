@@ -140,18 +140,21 @@ final class RemoteServerHarness {
         var deviceID: String
         var response: RemoteReply
         var code: String
+        /// The poll that handed out the token, with the Mac's `node_id` and `name`.
+        var poll: RemoteReply
     }
 
     /// Runs the whole pairing: a code, `POST /v1/pair`, the bubble's Allow and the poll that hands out the token.
-    func pairDevice(name: String = "Test phone") async throws -> Paired {
+    /// `extra` goes into the pairing request too, such as the device's `node_id`.
+    func pairDevice(name: String = "Test phone", extra: [String: Any] = [:]) async throws -> Paired {
         let code = service.newPairingCode().code
-        let reply = try await request("POST", "/v1/pair", body: ["code": code, "device_name": name])
+        let reply = try await request("POST", "/v1/pair", body: ["code": code, "device_name": name].merging(extra) { a, _ in a })
         XCTAssertEqual(reply.status, 202)
         let id = reply.json["pairing_id"] as! String, secret = reply.json["secret"] as! String
         try pressBubble(id, "Allow")
         let poll = try await request("GET", "/v1/pair/\(id)", headers: ["X-Pairing-Secret": secret])
         XCTAssertEqual(poll.json["status"] as? String, "allowed", String(decoding: poll.data, as: UTF8.self) + " \(poll.status)")
-        return Paired(token: poll.json["token"] as! String, deviceID: poll.json["device_id"] as! String, response: reply, code: code)
+        return Paired(token: poll.json["token"] as! String, deviceID: poll.json["device_id"] as! String, response: reply, code: code, poll: poll)
     }
 
     func pressBubble(_ pairingID: String, _ title: String) throws {

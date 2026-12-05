@@ -13,9 +13,9 @@ private func waitUntil(_ timeout: Double = 10, _ condition: @escaping @MainActor
 /// Counts every call, so a test can show that the demo never reads, writes or deletes the pairing.
 private final class CountingCredentialStore: CredentialStore {
     var loads = 0, saves = 0, deletes = 0
-    func load() -> PairedDevice? { loads += 1; return nil }
-    func save(_ device: PairedDevice) throws { saves += 1 }
-    func delete() { deletes += 1 }
+    func loadAll() -> PairedDevices { loads += 1; return PairedDevices() }
+    func saveAll(_ devices: PairedDevices) throws { saves += 1 }
+    func deleteAll() { deletes += 1 }
 }
 
 @MainActor

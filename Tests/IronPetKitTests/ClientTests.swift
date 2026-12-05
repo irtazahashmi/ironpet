@@ -40,6 +40,28 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(server.count("GET /v1/pair/pairing-1"), 2, "one pending poll, then allowed")
     }
 
+    /// #664: the phone sends its node id and kind, and keeps the Mac's node id, name, address and pin.
+    func testPairingExchangesNodeIDs() async throws {
+        let link = try PairingLink(parsing: server.pairingLink)
+        let device = try await PairingFlow(link: link, deviceName: "Test phone", nodeID: "node_00000000000000ab", pollInterval: .milliseconds(10)).run()
+        let pair = try XCTUnwrap(server.requests.first { $0.line == "POST /v1/pair" })
+        XCTAssertEqual(pair.json["node_id"] as? String, "node_00000000000000ab")
+        XCTAssertEqual(pair.json["device_kind"] as? String, "phone")
+        XCTAssertEqual(device.nodeID, server.macNodeID)
+        XCTAssertEqual(device.name, server.macName)
+        let record = try XCTUnwrap(device.peerRecord)
+        XCTAssertEqual(record, SyncPeerRecord(nodeID: server.macNodeID, name: server.macName, kind: .mac, direction: .outbound, deviceID: server.deviceID,
+                                              endpoint: device.endpoint.baseURL, pin: device.endpoint.pin))
+    }
+
+    /// A phone in remote mode that never ran standalone has no node id and sends none.
+    func testPairingWithoutANodeIDSendsNone() async throws {
+        let link = try PairingLink(parsing: server.pairingLink)
+        _ = try await PairingFlow(link: link, deviceName: "Test phone", pollInterval: .milliseconds(10)).run()
+        let pair = try XCTUnwrap(server.requests.first { $0.line == "POST /v1/pair" })
+        XCTAssertNil(pair.json["node_id"])
+    }
+
     func testDenied() async throws {
         server.outcome = .deny
         let flow = PairingFlow(link: try PairingLink(parsing: server.pairingLink), deviceName: "Phone", pollInterval: .milliseconds(10))

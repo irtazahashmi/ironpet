@@ -148,6 +148,13 @@ package final class Database {
         }
     }
 
+    /// Runs `body` on a read-only connection to the file at `path`, without migrating it and without creating it. Nil when the file
+    /// does not exist or cannot be opened. The phone in remote mode reads its node id this way, so pairing stores nothing.
+    package static func peek<T>(path: URL, _ body: (Connection) throws -> T) -> T? {
+        guard FileManager.default.fileExists(atPath: path.path), let connection = try? Connection(path: path.path, readOnly: true) else { return nil }
+        return try? body(connection)
+    }
+
     /// The version the schema is at.
     package var schemaVersion: Int { (try? read { Self.version($0) }) ?? 0 }
 

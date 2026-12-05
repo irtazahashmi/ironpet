@@ -7,7 +7,7 @@ struct StandaloneRoot: View {
     @State private var agent: StandaloneAgentModel
     @State private var voice: VoiceModel
     @State private var progress: OnboardingProgress? = StandaloneSettings().onboarding
-    /// Syncs the phone's data with the Mac it was paired with, when there is one. Pairing from standalone mode comes with sync step 3.
+    /// Syncs the phone's data with the Mac it was paired with, when there is one. Pairing from standalone mode comes with sync step 3c.
     @State private var sync: SyncLoop?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -15,9 +15,15 @@ struct StandaloneRoot: View {
         self.model = model
         let agent = StandaloneAgentModel()
         _agent = State(initialValue: agent)
-        _sync = State(initialValue: model.syncPeer.map { peer in
-            let loop = SyncLoop(local: agent.database, peer: peer)
+        _sync = State(initialValue: model.syncDevice.map { [weak model] device in
+            let database = agent.database
+            // The Mac is in the phone's list of peers from the start when its node id is known; a pairing from before node ids were
+            // exchanged is added after the first sync names it.
+            if let record = device.peerRecord { try? database.peers.upsert(record) }
+            let peer = IronPetClient(endpoint: device.endpoint, token: device.token, node: database.nodeID)
+            let loop = SyncLoop(local: database, peer: peer, registration: SyncLoop.Registration(store: database.peers, device: device))
             loop.onSynced = { [weak agent] report in if report.applied > 0 { agent?.refreshInboxCount() } }
+            loop.onPeerNode = { node in model?.learnedNode(node, deviceID: device.deviceID) }
             return loop
         })
         // The same voice code the paired phone runs, with a socket that runs the speech models on this phone.

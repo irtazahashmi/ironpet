@@ -10,7 +10,7 @@ struct IronPetRemoteApp: App {
         #if DEBUG
         // UI tests start from an unpaired app.
         if ProcessInfo.processInfo.arguments.contains("--reset-credentials") {
-            store.delete()
+            store.deleteAll()
             FileOutboxStore.removeAll()
             // The voice button keeps its mode between launches, so a test that switched it must not leak into the next one.
             UserDefaults.standard.removeObject(forKey: VoiceButtonMode.defaultsKey)

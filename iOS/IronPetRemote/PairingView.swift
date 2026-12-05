@@ -10,7 +10,11 @@ struct PairingView: View {
 
     init(model: AppModel) {
         app = model
-        _pairing = State(initialValue: PairingModel(deviceName: UIDevice.current.name, onPaired: { [weak model] device in model?.completePairing(device) }))
+        // The node id of the phone's standalone data, when it ever ran standalone. Read without opening the database for writing, so
+        // remote mode stores nothing.
+        _pairing = State(initialValue: PairingModel(deviceName: UIDevice.current.name,
+                                                    nodeID: { StandaloneDatabase.existingNodeID(in: StandaloneAgentModel.defaultDirectory) },
+                                                    onPaired: { [weak model] device in model?.completePairing(device) }))
     }
 
     var body: some View {

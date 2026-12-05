@@ -67,6 +67,8 @@ final class RemoteController: ObservableObject {
         devices = service.devices
         addresses = RemoteNetwork.addresses(from: interfaces())
         service.activity = { event in activity?.record(event) }
+        // The name the user gave the Mac in System Settings, which a paired device shows for it.
+        service.hostName = { Host.current().localizedName ?? ProcessInfo.processInfo.hostName }
         service.onPairingRequest = { [weak self] request in
             Task { @MainActor in self?.showPairing(request) }
         }
