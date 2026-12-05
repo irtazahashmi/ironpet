@@ -95,6 +95,7 @@ package final class NotificationStore {
                     try db.execute("INSERT INTO notification_links(notification, position, kind, ref, label) VALUES(?, ?, ?, ?, ?)",
                                    [item.id, position, link.kind.rawValue, link.ref, link.label])
                 }
+                try SyncLog.record(db, now: item.created)
             }
         } catch {
             NSLog("ironpet: notification not stored: \(error.localizedDescription)")
@@ -140,6 +141,7 @@ package final class NotificationStore {
             let unread = try db.rows("SELECT 1 FROM notification_items WHERE id = ? AND read IS NULL", [id]).count
             guard unread > 0 else { return false }
             try db.execute("UPDATE notification_items SET read = ? WHERE id = ?", [self.now().timeIntervalSince1970, id])
+            try SyncLog.record(db, now: self.now())
             return true
         }) ?? false
         if changed { refresh(id: id) }
@@ -148,6 +150,7 @@ package final class NotificationStore {
     package func markAllRead() {
         _ = try? database.write { db in
             try db.execute("UPDATE notification_items SET read = ? WHERE read IS NULL", [self.now().timeIntervalSince1970])
+            try SyncLog.record(db, now: self.now())
         }
         refresh()
     }
@@ -160,6 +163,7 @@ package final class NotificationStore {
         _ = try? database.write { db in
             try db.execute("DELETE FROM notification_links WHERE notification IN (SELECT id FROM notification_items WHERE created < ?)", [cutoff])
             try db.execute("DELETE FROM notification_items WHERE created < ?", [cutoff])
+            try SyncLog.record(db, now: self.now())
         }
         if expired > 0 { refresh() }
     }

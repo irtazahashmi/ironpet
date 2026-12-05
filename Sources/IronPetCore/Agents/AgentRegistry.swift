@@ -239,6 +239,7 @@ package final class AgentRegistry {
                 WHERE id = ?
                 """, [record.name, record.pet, record.agentCli, record.model, Self.json(record.cliModels), record.instructions,
                       Self.json(record.permissions), Int64(record.enabled ? 1 : 0), record.voiceModel, record.updated.timeIntervalSince1970, record.id])
+            try SyncLog.record(db, now: record.updated)
         }
         return record
     }
@@ -286,6 +287,7 @@ package final class AgentRegistry {
                 """, [record.id, number, record.name, record.pet, record.agentCli, record.model, Self.json(record.cliModels),
                       record.instructions, created.timeIntervalSince1970, created.timeIntervalSince1970])
             try db.execute("UPDATE agent_counter SET value = ?", [number])
+            try SyncLog.record(db, now: created)
             return record
         }
     }
@@ -297,7 +299,10 @@ package final class AgentRegistry {
         guard record.id != Self.chatAgentID else { throw APIError.invalid("agent 1 cannot be deleted") }
         changes.send()
         clearActive(if: record.id)
-        try database.write { try $0.execute("DELETE FROM agents WHERE id = ?", [record.id]) }
+        try database.write { db in
+            try db.execute("DELETE FROM agents WHERE id = ?", [record.id])
+            try SyncLog.record(db, now: now())
+        }
     }
 
     /// The agents that should be running: the enabled ones, in number order.
@@ -325,6 +330,7 @@ package final class AgentRegistry {
             try database.write { db in
                 try db.execute("UPDATE agents SET name = ?, agent_cli = ?, model = ?, updated = ? WHERE id = ?",
                                [name, provider, model, existing.updated.timeIntervalSince1970, existing.id])
+                try SyncLog.record(db, now: existing.updated)
             }
             return existing
         }
@@ -342,6 +348,7 @@ package final class AgentRegistry {
                 VALUES(?, ?, ?, NULL, ?, ?, '{}', '', '{}', 1, ?, ?, 1, ?)
                 """, [record.id, number, name, provider, model, created.timeIntervalSince1970, created.timeIntervalSince1970, deviceID])
             try db.execute("UPDATE agent_counter SET value = ?", [number])
+            try SyncLog.record(db, now: created)
             return record
         }
     }
@@ -351,7 +358,10 @@ package final class AgentRegistry {
         for record in list() where record.deviceID.map({ !devices.contains($0) }) == true {
             changes.send()
             clearActive(if: record.id)
-            try? database.write { try $0.execute("DELETE FROM agents WHERE id = ?", [record.id]) }
+            try? database.write { db in
+                try db.execute("DELETE FROM agents WHERE id = ?", [record.id])
+                try SyncLog.record(db, now: now())
+            }
         }
     }
 
@@ -373,6 +383,7 @@ package final class AgentRegistry {
             try db.execute("""
                 UPDATE agents SET name = ?, pet = ?, agent_cli = ?, model = ?, cli_models = ?, legacy_imported = 1 WHERE id = ?
                 """, [pet.name, pet.sprite, cli, models[cli], Self.json(models), Self.chatAgentID])
+            try SyncLog.record(db, now: now())
         }
     }
 }

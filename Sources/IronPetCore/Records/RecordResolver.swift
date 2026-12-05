@@ -21,9 +21,9 @@ package struct RecordResolver {
     private let refs: RecordRefs
     private let readers: [RecordKind: Reader]
 
-    /// Kinds whose owner keeps the ref beside the record (memory pages and claims), so it is not in `record_refs` and is its own key.
-    /// Their reader says when nothing has that ref.
-    private static let ownRefs: Set<RecordKind> = [.page, .claim]
+    /// Kinds whose owner keeps the ref beside the record (memory pages and claims) or whose ref is the record's id (inbox items), so it
+    /// is not in `record_refs` and is its own key. Their reader says when nothing has that ref.
+    private static let ownRefs: Set<RecordKind> = [.page, .claim, .inbox]
 
     package init(refs: RecordRefs, readers: [RecordKind: Reader] = [:]) {
         self.refs = refs

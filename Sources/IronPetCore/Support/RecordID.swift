@@ -2,7 +2,7 @@ import Foundation
 
 /// The kinds of record that have a public id. The prefix says what the record is, so any id can be resolved without knowing where it came from.
 package enum RecordKind: String, CaseIterable {
-    case screen, meeting, chat, msg, auto, run, job, notif, page, claim
+    case screen, meeting, chat, msg, auto, run, job, notif, page, claim, inbox
 }
 
 /// A public id: the kind's prefix, an underscore and random lowercase hex digits, such as `meeting_9f3c1e5a07b2`. A new id has 12 digits

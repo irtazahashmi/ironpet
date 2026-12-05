@@ -1349,6 +1349,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             pet.showWindow(.screen)
         case .page, .claim:
             pet.showWindow(.memory)
+        case .inbox:
+            pet.showWindow(.inbox)
         }
     }
 

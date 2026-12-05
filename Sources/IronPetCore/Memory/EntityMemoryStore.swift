@@ -116,6 +116,15 @@ package final class EntityMemoryStore: MemoryStore {
         let bumped: Bool
     }
 
+    /// A `Database.write` that logs the pages, claims and links it touched in the sync change log, in the same transaction.
+    func syncedWrite<T>(_ body: (Database.Connection) throws -> T) throws -> T {
+        try database.write { db in
+            let value = try body(db)
+            try SyncLog.record(db, now: now())
+            return value
+        }
+    }
+
     // MARK: Reading
 
     /// Every entity, the user's page first, then people, projects and the rest by name.
@@ -208,7 +217,7 @@ package final class EntityMemoryStore: MemoryStore {
         let reason = MemoryNote.cleanReason(reason)
         let outcome: Result<Written, MemoryError>
         do {
-            outcome = try database.write { db -> Result<Written, MemoryError> in
+            outcome = try syncedWrite { db -> Result<Written, MemoryError> in
                 let valid = try Self.claims(db, where: "entity = ? AND invalid_at IS NULL", [target.id])
                 let removed = valid.filter { !$0.pinned && (old.contains(MemoryNote.normalized($0.text)) || refs.contains($0.ref.lowercased())) }
                 // Refused before anything is written, so a refusal leaves no page, mention or claim behind.
@@ -292,7 +301,7 @@ package final class EntityMemoryStore: MemoryStore {
         let wanted = Set(ids)
         let outcome: Result<(claim: Int64, merged: [MemoryClaim]), MemoryError>
         do {
-            outcome = try database.write { db -> Result<(claim: Int64, merged: [MemoryClaim]), MemoryError> in
+            outcome = try syncedWrite { db -> Result<(claim: Int64, merged: [MemoryClaim]), MemoryError> in
                 let valid = try Self.claims(db, where: "entity = ? AND invalid_at IS NULL", [entity])
                 let merged = valid.filter { wanted.contains($0.id) }
                 guard merged.count == wanted.count, merged.allSatisfy({ !$0.pinned }) else {
@@ -373,7 +382,7 @@ package final class EntityMemoryStore: MemoryStore {
             return .failure(MemoryError(message: "\(other.name) is a \(other.type.label.lowercased()) page and \(kept.name) is a \(kept.type.label.lowercased()) page; only pages of one type merge"))
         }
         do {
-            let outcome = try database.write { db -> (merged: [PageMerge.Merged], moved: [Int64]) in
+            let outcome = try syncedWrite { db -> (merged: [PageMerge.Merged], moved: [Int64]) in
                 var aliases = kept.aliases
                 var identifiers = kept.identifiers
                 var mentions = kept.mentions
@@ -439,7 +448,7 @@ package final class EntityMemoryStore: MemoryStore {
     package func link(from: String, to: String, type: String, source: String) -> Bool {
         let at = now().timeIntervalSince1970
         do {
-            try database.write { db in
+            try syncedWrite { db in
                 if let row = try db.rows("SELECT sources FROM memory_links WHERE from_entity = ? AND to_entity = ? AND type = ?",
                                          [from, to, type]).first {
                     let sources = Self.merged(Self.lines(row.first as? String), [source])
@@ -499,7 +508,7 @@ package final class EntityMemoryStore: MemoryStore {
             return !known.contains { $0.type == seen.type && $0.id != id && EntityMatcher.normalize($0.name) == EntityMatcher.normalize(alias) }
         }
         do {
-            try database.write { db in
+            try syncedWrite { db in
                 try Self.ensureEntity(db, Target(id: id, type: known.first { $0.id == id }?.type ?? seen.type, name: name, identifiers: identifiers, person: nil))
                 let row = try db.rows("SELECT name, aliases, sources FROM memory_entities WHERE id = ?", [id]).first
                 let own = EntityMatcher.normalize(row?[0] as? String ?? name)
@@ -545,7 +554,7 @@ package final class EntityMemoryStore: MemoryStore {
         }
         let at = now()
         do {
-            try database.write { db in
+            try syncedWrite { db in
                 for claim in matches {
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, claim.id])
                 }
@@ -575,7 +584,7 @@ package final class EntityMemoryStore: MemoryStore {
         let previous = (change.previous ?? "").split(separator: "\n").compactMap { Int64($0) }
         let touched: [Int64]
         do {
-            let result = try database.write { db -> Result<[Int64], MemoryError> in
+            let result = try syncedWrite { db -> Result<[Int64], MemoryError> in
                 func invalidate(_ id: Int64) throws -> Bool {
                     guard let row = try Self.claim(db, id: id), row.invalidAt == nil else { return false }
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, id])
@@ -645,7 +654,7 @@ package final class EntityMemoryStore: MemoryStore {
             guard move.scope.namedType != nil, !WorkItemGuard.isWorkItem(move.entity), let name = MemoryNote.personName(move.entity),
                   case .success(let target) = named(move.scope.namedType ?? .project, name) else { continue }
             let at = now()
-            let outcome = try? database.write { db -> (claim: MemoryClaim, from: String)? in
+            let outcome = try? syncedWrite { db -> (claim: MemoryClaim, from: String)? in
                 guard let claim = try Self.claim(db, id: move.claim), claim.invalidAt == nil, !claim.pinned, claim.entity != target.id else { return nil }
                 try Self.ensureEntity(db, target)
                 try db.execute("UPDATE memory_entities SET mentions = mentions + 1 WHERE id = ?", [target.id])
@@ -683,7 +692,7 @@ package final class EntityMemoryStore: MemoryStore {
         let day = MemoryNote.day(now(), calendar: calendar)
         let key = MemoryNote.normalized(text)
         do {
-            try database.write { db in
+            try syncedWrite { db in
                 let waiting = try db.rows("SELECT text FROM memory_unsorted").compactMap { $0[0] as? String }
                 guard !waiting.contains(where: { MemoryNote.normalized($0) == key }) else { return }
                 try db.execute("INSERT INTO memory_unsorted(text, date, source, folder) VALUES(?, ?, ?, ?)", [text, day, source, folder ?? ""])
@@ -713,7 +722,7 @@ package final class EntityMemoryStore: MemoryStore {
 
     /// Drops a waiting note the user does not want kept.
     package func discard(unsorted id: Int64) {
-        try? database.write { try $0.execute("DELETE FROM memory_unsorted WHERE id = ?", [id]) }
+        try? syncedWrite { try $0.execute("DELETE FROM memory_unsorted WHERE id = ?", [id]) }
     }
 
     /// Deletes a page: forgets its facts (the change log keeps them, so Undo brings them back) and its links, then removes the page when
@@ -723,7 +732,7 @@ package final class EntityMemoryStore: MemoryStore {
         guard let entity = entities().first(where: { $0.id == key || $0.ref == key }), entity.type != .me else { return false }
         guard forgetPage(entity.id, source: source) else { return false }
         guard history(of: entity.id).isEmpty else { return true }
-        _ = try? database.write { db in
+        _ = try? syncedWrite { db in
             try db.execute("DELETE FROM memory_links WHERE from_entity = ? OR to_entity = ?", [entity.id, entity.id])
             try db.execute("DELETE FROM memory_entities WHERE id = ?", [entity.id])
         }
@@ -733,7 +742,7 @@ package final class EntityMemoryStore: MemoryStore {
     /// Pins or unpins a valid claim. A pinned claim is not replaced, and a replacement is added beside it.
     @discardableResult
     package func setPinned(_ claim: Int64, _ pinned: Bool) -> Bool {
-        (try? database.write { db -> Bool in
+        (try? syncedWrite { db -> Bool in
             try db.execute("UPDATE memory_claims SET pinned = ? WHERE id = ? AND invalid_at IS NULL", [pinned ? 1 : 0, claim])
             return (try db.rows("SELECT changes()").first?.first as? Int64 ?? 0) > 0
         }) ?? false
@@ -752,7 +761,7 @@ package final class EntityMemoryStore: MemoryStore {
         let key = MemoryNote.normalized(text)
         let outcome: Result<(claim: MemoryClaim, replaced: MemoryClaim?, entity: MemoryEntity), MemoryError>
         do {
-            outcome = try database.write { db in
+            outcome = try syncedWrite { db in
                 guard let old = try Self.claims(db, where: "id = ? AND invalid_at IS NULL", [id]).first else {
                     return .failure(MemoryError(message: "that fact is no longer on this page"))
                 }
@@ -803,7 +812,7 @@ package final class EntityMemoryStore: MemoryStore {
         let key = MemoryNote.normalized(text)
         let outcome: Result<(claim: MemoryClaim, entity: MemoryEntity), MemoryError>
         do {
-            outcome = try database.write { db in
+            outcome = try syncedWrite { db in
                 guard let entity = try Self.entityRows(db).first(where: { $0.id == pageKey || $0.ref == pageKey }) else {
                     return .failure(MemoryError(message: "that page no longer exists"))
                 }
@@ -848,7 +857,7 @@ package final class EntityMemoryStore: MemoryStore {
         let newNorm = EntityMatcher.normalize(name)
         let outcome: Result<(entity: MemoryEntity, rewritten: [(old: MemoryClaim, new: MemoryClaim)], validIDs: [Int64]), MemoryError>
         do {
-            outcome = try database.write { db in
+            outcome = try syncedWrite { db in
                 let all = try Self.entityRows(db)
                 guard let entity = all.first(where: { $0.id == pageKey || $0.ref == pageKey }) else {
                     return .failure(MemoryError(message: "that page no longer exists"))
@@ -932,7 +941,7 @@ package final class EntityMemoryStore: MemoryStore {
     /// Deletes every claim, entity, link and change, and the old note files and Markdown copies that hold the same facts. Chats and
     /// meetings stay searchable.
     package func forgetEverything() {
-        try? database.write { db in
+        try? syncedWrite { db in
             try db.execute("DELETE FROM memory_links")
             try db.execute("DELETE FROM memory_claims")
             try db.execute("DELETE FROM memory_entities")
@@ -1072,7 +1081,7 @@ package final class EntityMemoryStore: MemoryStore {
     package func importPage(id: String, type: EntityType, name: String, identifiers: [String], mentions: Int, notes: [MemoryNote]) throws -> Int {
         let target = Target(id: id, type: type, name: name, identifiers: identifiers, person: type == .person ? name : nil)
         let day = now()
-        let added = try database.write { db -> [(id: Int64, text: String)] in
+        let added = try syncedWrite { db -> [(id: Int64, text: String)] in
             try Self.ensureEntity(db, target)
             try db.execute("UPDATE memory_entities SET mentions = max(mentions, ?) WHERE id = ?", [mentions, id])
             var known = Set(try Self.claims(db, where: "entity = ? AND invalid_at IS NULL", [id]).map { MemoryNote.normalized($0.text) })
@@ -1141,7 +1150,7 @@ package final class EntityMemoryStore: MemoryStore {
     // MARK: Helpers
 
     private func ensureMe() {
-        try? database.write { db in
+        try? syncedWrite { db in
             try db.execute("INSERT OR IGNORE INTO memory_entities(id, type, name, aliases, identifiers, mentions, ref) VALUES('me', 'me', 'About me', 'me\nabout me', '', 0, ?)", [try Self.reference(.page, db)])
         }
     }

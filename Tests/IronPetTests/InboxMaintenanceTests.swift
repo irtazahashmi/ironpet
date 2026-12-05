@@ -260,10 +260,10 @@ final class InboxMaintenanceTests: XCTestCase {
         add("mail-1", "Send the report")
         let first = try XCTUnwrap(store.suggestions.first)
         try store.done(first.id)
-        // A new item with the same title gets the same slug.
+        // A new item with the same title gets a new random id, never the old one.
         add("mail-2", "Send the report")
         let second = try XCTUnwrap(store.suggestions.first)
-        XCTAssertEqual(second.id, first.id)
+        XCTAssertNotEqual(second.id, first.id)
         add("mail-1", "Changed", extra: ["due": "2026-12-08"])
         XCTAssertEqual(store.suggestions.first?.title, "Send the report")
         XCTAssertNil(store.suggestions.first?.due, "the first mail's old id does not change the new item")
