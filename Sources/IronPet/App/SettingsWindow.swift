@@ -269,6 +269,59 @@ struct SettingsHeader: View {
 
 // MARK: - General
 
+/// The agent and model that write reply drafts, under the shortcut that starts them.
+private struct ReplyDraftPickers: View {
+    let spawner: ProcessSpawner
+    @ObservedObject private var store = SettingsAPI.live
+    @State private var installed: [ACPAgent] = []
+
+    private var config: Config.ReplyDraft { store.config.replyDraft }
+
+    /// The installed agents, plus the saved one so the picker never shows a blank.
+    private var agents: [ACPAgent] {
+        var list = installed
+        if let id = config.agent, !list.contains(where: { $0.id == id }), let saved = AgentCatalog.agent(id: id) { list.append(saved) }
+        return list
+    }
+
+    /// Claude Code's three aliases, any models the picked agent reported in the chat, and the saved id so it still shows.
+    private var modelChoices: [ChatModel] {
+        let agent = config.agent ?? "claude"
+        var list = ChatAPI.cachedModels(forAgent: agent).map { ChatModel(id: $0.id, name: $0.name) }
+        if agent == "claude" {
+            for alias in ["haiku", "sonnet", "opus"] where !list.contains(where: { $0.id == alias }) { list.append(ChatModel(id: alias, name: alias.capitalized)) }
+        }
+        if let saved = config.model, saved != Config.ReplyDraft.defaultModel, !list.contains(where: { $0.id == saved }) {
+            list.append(ChatModel(id: saved, name: saved))
+        }
+        return list
+    }
+
+    var body: some View {
+        Picker("Reply draft agent", selection: Binding(get: { config.agent ?? "" }, set: setAgent)) {
+            Text("Same as the chat").tag("")
+            ForEach(agents) { agent in Text(agent.name).tag(agent.id) }
+        }
+        .task { installed = await ACPProbe.installed(spawner: spawner) }
+        Picker("Reply draft model", selection: Binding(get: { config.model ?? "" },
+                                                       set: { id in store.update { $0.replyDraft.model = id.isEmpty ? nil : id } })) {
+            Text(Config.Memory.cheapModels[config.agent ?? "claude"].map { "Cheapest (\($0))" } ?? "Cheapest").tag("")
+            Text("Default").tag(Config.ReplyDraft.defaultModel)
+            ForEach(modelChoices, id: \.id) { Text($0.name).tag($0.id) }
+        }
+        .help("Without an agent, the active chat's agent writes the draft. Cheapest is Haiku for Claude Code and the agent's default for the others.")
+    }
+
+    /// A model id from one agent means nothing to another, so a change clears it.
+    private func setAgent(_ agent: String) {
+        let picked = agent.isEmpty ? nil : agent
+        store.update {
+            if $0.replyDraft.agent != picked { $0.replyDraft.model = nil }
+            $0.replyDraft.agent = picked
+        }
+    }
+}
+
 private struct GeneralSettings: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var store = SettingsAPI.live
@@ -296,6 +349,7 @@ private struct GeneralSettings: View {
                 ShortcutRow(title: "Ask about front window", path: \.captureWindow, model: model)
                 ShortcutRow(title: "Ask about a region", path: \.captureRegion, model: model)
                 ShortcutRow(title: "Draft a reply", path: \.replyDraft, model: model)
+                ReplyDraftPickers(spawner: model.platform.processes)
                 ShortcutRow(title: "Copy version", path: \.copyVersion, model: model)
             }
             Section("App") {

@@ -212,6 +212,25 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(memory.reader(for: "claude")?.model, "sonnet")
     }
 
+    func testReplyDraftSettingsRoundTripAndBlankValuesMeanDefaults() throws {
+        XCTAssertNil(Config().replyDraft.agent, "S1: no setting is the active chat agent")
+        XCTAssertNil(Config().replyDraft.model, "S1: no setting is the cheap model")
+        var config = Config()
+        config.replyDraft.model = "sonnet"
+        try config.save(to: file)
+        XCTAssertEqual(Config.load(from: file).config.replyDraft.model, "sonnet", "S2: the model survives a restart")
+        try write(#"{"replyDraft":{"model":"opus"}}"#)
+        XCTAssertEqual(Config.load(from: file).config.replyDraft.model, "opus", "S3")
+        try write(#"{"replyDraft":{"agent":" ","model":"  "}}"#)
+        let blank = Config.load(from: file).config.replyDraft
+        XCTAssertNil(blank.agent)
+        XCTAssertNil(blank.model)
+        try write(#"{"replyDraft":{"agent":"no-such-agent","model":"no-such-model"}}"#)
+        let unknown = Config.load(from: file)
+        XCTAssertNil(unknown.error, "an unknown agent or model never makes the file invalid")
+        XCTAssertEqual(unknown.config.replyDraft.agent, "no-such-agent", "kept like memory.reflectAgent; the draft names Settings when it runs")
+    }
+
     func testMemoryDigestIntervalIsClampedAndBlankValuesMeanDefaults() throws {
         try write(#"{"memory":{"digestMinutes":0,"reflectModel":"  ","reflectAgent":" "}}"#)
         var memory = Config.load(from: file).config.memory

@@ -1191,13 +1191,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// The active agent drafts the reply: a tool-less turn on its cheap model when it has one.
+    /// The agent picked in Settings (else the active one) drafts the reply: a tool-less turn on the picked model, else its cheap model.
     private func draftReply(_ prompt: String, scratch: String = "reply-draft", timeout: TimeInterval = 60) async -> Result<String, ReflectionError> {
         let agent = api.chats.activeAgentID
         let kind = api.agentRecords?.registry.list().first { $0.id == agent }?.agentCli ?? chat.agent.id
-        let reader = ReflectionReader(agent: kind, model: Config.Memory.cheapModels[kind])
+        let reader = config.config.replyDraft.reader(chatAgent: kind)
         return await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: platform.processes, scratch: scratch, feature: .replyDraft,
-                                         refusal: "Ghost's reply draft only answers", settings: "Agents", timeout: timeout)
+                                         refusal: "Ghost's reply draft only answers", settings: "General", timeout: timeout)
     }
 
     private func unregisterHotKeys() {

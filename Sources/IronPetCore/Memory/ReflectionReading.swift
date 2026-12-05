@@ -109,9 +109,13 @@ package enum ReflectionAgent {
     /// to the agent when it asks for a permission, and `settings` where the user picks the agent (for the error text).
     @MainActor
     package static func run(prompt: String, reader: ReflectionReader, spawner: ProcessSpawner, scratch: String, feature: UsageFeature,
-                            refusal: String, settings: String, timeout: TimeInterval) async -> Result<String, ReflectionError> {
+                            refusal: String, settings: String, timeout: TimeInterval,
+                            programs: [String: String] = Config.load().config.chat.agentPrograms, path: String = LoginShell.path) async -> Result<String, ReflectionError> {
         guard let agent = AgentCatalog.agent(id: reader.agent) else {
             return .failure(ReflectionError("the agent \"\(reader.agent)\" is not available. Pick another in Settings → \(settings)."))
+        }
+        guard agent.executable(programs: programs, path: path) != nil else {
+            return .failure(ReflectionError("\(agent.name) is not installed. Pick another agent in Settings → \(settings)."))
         }
         let workspace = Paths.root.appendingPathComponent("scratch/\(scratch)")
         try? FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
