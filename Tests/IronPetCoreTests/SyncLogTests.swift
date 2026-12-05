@@ -322,6 +322,7 @@ final class SyncLogTests: XCTestCase {
         let new = Array(try changes(database).dropFirst(count))
         XCTAssertEqual(Set(new.map(\.field)), ["name", "updated"])
         XCTAssertTrue(new.allSatisfy { $0.recordID == "\(try! node(database))/agent_default" })
+        XCTAssertTrue(new.allSatisfy { $0.agentID == "\(try! node(database))/agent_default" }, "agent 1 has one id in the log")
     }
 
     func testMemoryUndoRevivesAClaimAboveItsTombstone() throws {

@@ -381,7 +381,8 @@ private struct Writer {
                               after seen: FieldVersion? = nil) throws -> FieldVersion {
         let version = seen.map { clock.receive($0, wallMs: wallMs) } ?? clock.tick(wallMs: wallMs)
         sequence += 1
-        let agentID = agent?.rawValue ?? rowAgent.flatMap { $0.isEmpty ? nil : $0 } ?? AgentID.default.rawValue
+        // Agent 1 is named after this node, as its record in the log is.
+        let agentID = SyncLog.agentRecordID(agent?.rawValue ?? rowAgent.flatMap { $0.isEmpty ? nil : $0 } ?? AgentID.default.rawValue, node: node)
         try db.execute("""
             INSERT INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
             VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
