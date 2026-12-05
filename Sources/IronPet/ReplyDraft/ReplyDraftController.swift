@@ -159,7 +159,7 @@ final class ReplyDraftController: ObservableObject {
         case .success(let reply):
             let cleaned = ReplyDraft.cleaned(reply)
             // The agent's own "nothing to answer" never lands in the field.
-            if mode == .reply, ReplyDraft.isNoReply(reply) { return show(.message(ReplyDraftSkip.noConversation.message)) }
+            if mode == .reply, ReplyDraft.isNoReply(reply) { return show(.message(ReplyDraftSkip.noReplyNeeded.message)) }
             guard !cleaned.isEmpty else { return show(.message("The agent returned an empty draft.")) }
             await write(cleaned, mode: mode, app: app, text: startText, selection: startSelection)
         }
@@ -202,6 +202,6 @@ final class ReplyDraftController: ObservableObject {
         var budget = CaptureReadBudget()
         budget.maxNodes = 20_000
         budget.maxTime = 1.0
-        return AXCaptureSource().readFocusedWindow(of: app, budget: budget)
+        return AXCaptureSource().readFocusedWindowExpanding(of: app, budget: budget)
     }
 }

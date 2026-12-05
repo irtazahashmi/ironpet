@@ -95,6 +95,16 @@ final class ReplyDraftControllerTests: XCTestCase {
         return ReplyDraftController(privacy: { privacy }, dependencies: dependencies)
     }
 
+    // MARK: Nothing to reply to (#643)
+
+    func testTheAgentSayingThereIsNothingToReplyToLeavesTheFieldUnchanged() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy, answer: ReplyDraft.noReplyMarker)
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noReplyNeeded.message), "S5")
+        XCTAssertTrue(spy.delivered.isEmpty, "S5")
+    }
+
     // MARK: OCR fallback
 
     private let viber = CaptureApp(bundleId: "com.viber.osx", name: "Rakuten Viber", pid: 12)
@@ -210,7 +220,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         let drafts = viberController(spy: spy, answer: "\(ReplyDraft.noReplyMarker)\n", ocr: viberChat)
         await drafts.run()
         XCTAssertTrue(spy.delivered.isEmpty)
-        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noConversation.message))
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noReplyNeeded.message))
     }
 
     // MARK: S1
