@@ -173,6 +173,9 @@ package final class NotificationStore {
         if expired > 0 { refresh() }
     }
 
+    /// Reads the count again and tells views and the event bus, after sync wrote the table.
+    package func reload() { refresh() }
+
     /// Reads the count again and tells views and the event bus. `id` is the one notification that changed, when it is one.
     private func refresh(id: String? = nil) {
         unreadCount = countUnread()

@@ -346,6 +346,19 @@ final class RemoteServer {
         addMemoryRoutes(to: router)
         addSettingsRoutes(to: router)
         addScreenRoutes(to: router)
+        addSyncRoutes(to: router)
+    }
+
+    /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object.
+    private func addSyncRoutes(to router: Router<RemoteContext>) {
+        router.post("/v1/sync/changes") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.phoneFour(context) { api, _ in try RemoteSync(api: api).changes(body) }
+        }
+        router.post("/v1/sync/push") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.phoneFour(context) { api, _ in try RemoteSync(api: api).push(body) }
+        }
     }
 
     /// Screen captures (phase 5). Every route needs the `screen` scope, which only the Mac grants, and counts against 200 requests an hour.

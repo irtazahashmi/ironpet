@@ -47,6 +47,9 @@ package final class NotificationsAPI {
     /// Fires before anything this API reads changes.
     package let changes = ChangeSignal()
     private let store: NotificationStore
+
+    /// Reads the count again and tells views, after sync wrote the table.
+    package func reload() { store.reload() }
     private var forwarding: [ChangeToken] = []
 
     package init(store: NotificationStore) {

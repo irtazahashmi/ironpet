@@ -120,6 +120,8 @@ package final class IronPetAPI {
     package private(set) var journal: JournalAPI?
     package private(set) var assistant: AssistantAPI?
     package private(set) var memory: MemoryAPI?
+    /// The change log exchange with a paired phone. Set once the app has opened its database. Remote routes only: not in `session.hello`.
+    package private(set) var sync: SyncAPI?
     package let pet: PetAPI
     /// User-defined dashboards: a manifest and a script each, with their own storage.
     package let dashboards: DashboardsAPI
@@ -234,6 +236,17 @@ package final class IronPetAPI {
     package func attach(desktop service: DesktopService) { desktop = DesktopAPI(service: service, settings: settings) }
 
     package func attach(assistant context: AssistantContext) { assistant = AssistantAPI(context: context) }
+
+    /// After a push the inbox, notifications and agents read their tables again; memory reads its tables on every call.
+    package func attach(sync database: Database) {
+        let sync = SyncAPI(database: database)
+        sync.applied = { [weak self] in
+            self?.tasks.reload()
+            self?.notifications.reload()
+            self?.agentRecords?.registry.changes.send()
+        }
+        self.sync = sync
+    }
 
     /// `services` is asked each time a `memory_*` tool runs, since it names the chat that is open then.
     /// Resolves record ids for `get`. Attached by the app, which owns the database.

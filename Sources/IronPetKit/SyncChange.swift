@@ -136,4 +136,36 @@ public struct Change: Codable, Equatable, Sendable {
 
     /// The change id for a node's `sequence`th change.
     public static func id(node: String, sequence: Int64) -> String { "\(node):\(sequence)" }
+
+    /// The sequence of this change in its node's log, read from `id`. Nil when the id is not `<node_id>:<sequence>`.
+    public var sequence: Int64? {
+        let prefix = nodeID + ":"
+        guard id.hasPrefix(prefix), let sequence = Int64(id.dropFirst(prefix.count)), sequence > 0,
+              Change.id(node: nodeID, sequence: sequence) == id else { return nil }
+        return sequence
+    }
+
+    /// The keys on the wire are snake case, as every other remote API body is.
+    enum CodingKeys: String, CodingKey {
+        case id, field, op, entry, value, version
+        case recordType = "record_type"
+        case recordID = "record_id"
+        case nodeID = "node_id"
+        case agentID = "agent_id"
+    }
+
+    /// `entry` and `agent_id` are written as `null` when they are nil, so the phone and the Mac read the same keys every time.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(recordType, forKey: .recordType)
+        try container.encode(recordID, forKey: .recordID)
+        try container.encode(field, forKey: .field)
+        try container.encode(op, forKey: .op)
+        try container.encode(entry, forKey: .entry)
+        try container.encode(value, forKey: .value)
+        try container.encode(version, forKey: .version)
+        try container.encode(nodeID, forKey: .nodeID)
+        try container.encode(agentID, forKey: .agentID)
+    }
 }

@@ -187,7 +187,7 @@ extension SyncLog {
         guard let row = (try? db.rows("SELECT node_id, version, sequence FROM sync_clock WHERE id = 1"))?.first,
               let node = row[0] as? String else { return nil }
         let clock = HybridClock(node: node, last: (row[1] as? String).flatMap(FieldVersion.init))
-        let batch = batch.filter { sequence(of: $0) != nil }
+        let batch = batch.filter { !$0.nodeID.isEmpty && $0.sequence != nil }
 
         var state = SyncMerge.State(clock: clock)
         for chunk in stride(from: 0, to: batch.count, by: 500).map({ Array(batch[$0..<min($0 + 500, batch.count)]) }) {
@@ -206,7 +206,7 @@ extension SyncLog {
         let outcome = SyncMerge.merge(batch, into: state, wallMs: Int64((now.timeIntervalSince1970 * 1000).rounded(.down)))
         var ownSequence: Int64 = 0
         for change in outcome.recorded {
-            guard let sequence = sequence(of: change) else { continue }
+            guard let sequence = change.sequence else { continue }
             if change.nodeID == node { ownSequence = max(ownSequence, sequence) }
             try db.execute("""
                 INSERT INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
@@ -226,14 +226,6 @@ extension SyncLog {
         try db.execute("UPDATE sync_clock SET version = ?, sequence = MAX(sequence, ?) WHERE id = 1",
                        [outcome.clock.last?.description, ownSequence])
         return outcome
-    }
-
-    /// The sequence in a change's id, which must be `<node_id>:<sequence>`.
-    private static func sequence(of change: Change) -> Int64? {
-        let prefix = change.nodeID + ":"
-        guard !change.nodeID.isEmpty, change.id.hasPrefix(prefix), let sequence = Int64(change.id.dropFirst(prefix.count)), sequence > 0,
-              Change.id(node: change.nodeID, sequence: sequence) == change.id else { return nil }
-        return sequence
     }
 
     // MARK: Values

@@ -51,6 +51,9 @@ package final class TasksAPI {
     /// Fires before anything this API reads changes.
     package let changes = ChangeSignal()
     private let store: TaskStore
+
+    /// Reads the inbox again, after sync wrote its tables.
+    package func reload() { store.reload() }
     private var forwarding: [ChangeToken] = []
 
     package init(store: TaskStore) {
