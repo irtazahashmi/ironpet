@@ -66,12 +66,16 @@ private struct SyncTables {
         at = now.timeIntervalSince1970
     }
 
-    /// Pages before the claims on them, and items before nothing else, as the log orders them.
+    /// Pages before the claims on them, and items before nothing else, as the log orders them. A deleted page comes after the claims,
+    /// so a claim that moved off it (a page merge) is moved before the delete invalidates what is left on the page.
     private static let order = [SyncLog.agent, SyncLog.inboxItem, SyncLog.notification, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.memoryLink]
 
     mutating func write() throws {
         let rank = Dictionary(uniqueKeysWithValues: Self.order.enumerated().map { ($1, $0) })
-        for record in outcome.records.filter({ rank[$0.type] != nil }).sorted(by: { rank[$0.type]! < rank[$1.type]! }) {
+        var records = outcome.records.filter { rank[$0.type] != nil }.sorted { rank[$0.type]! < rank[$1.type]! }
+        let deletedPages = try records.filter { try $0.type == SyncLog.memoryEntity && tombstoned(SyncLog.memoryEntity, $0.id) }
+        records = records.filter { !deletedPages.contains($0) } + deletedPages
+        for record in records {
             switch record.type {
             case SyncLog.inboxItem: try inboxItem(record.id)
             case SyncLog.notification: try notification(record.id)
@@ -99,6 +103,10 @@ private struct SyncTables {
             if field.isEmpty { deleted = true } else { values[field] = SyncLog.value(value) }
         }
         return (values, deleted)
+    }
+
+    private func tombstoned(_ type: String, _ id: String) throws -> Bool {
+        try !db.rows("SELECT 1 FROM sync_versions WHERE record_type = ? AND record_id = ? AND field = ''", [type, id]).isEmpty
     }
 
     /// The appends that won for a record's list field.
@@ -243,7 +251,7 @@ private struct SyncTables {
     /// Agent numbers are counted on each node, so two nodes can give the same number to different agents. An agent from another node
     /// keeps its number when this node has never given it out, and takes the next free one otherwise. A row that exists keeps its
     /// number: the other node logs the number it gave the agent there, and taking it would renumber this node's agent, agent 1
-    /// included. Agent 1 of this node is never deleted or disabled from another node.
+    /// included. Agent 1 of this node is never deleted, disabled, renamed or given another pet from another node.
     private func agent(_ record: String) throws {
         let id = SyncLog.localAgentID(record, node: node)
         let (values, deleted) = try fields(SyncLog.agent, record)
@@ -253,7 +261,8 @@ private struct SyncTables {
             return
         }
         if try exists("agents", "id", id) {
-            let columns = id == AgentID.default.rawValue ? Self.agentColumns.filter { $0 != "enabled" } : Self.agentColumns
+            // This node's agent 1 takes its name and pet from `config.pet` (`AgentRecordsAPI.mirror`), and is never disabled.
+            let columns = id == AgentID.default.rawValue ? Self.agentColumns.filter { !["enabled", "name", "pet"].contains($0) } : Self.agentColumns
             try update("agents", key: "id", id, columns,
                        values.filter { $0.value != nil || ["pet", "model", "device_id", "voice_model"].contains($0.key) })
         } else if let name = Self.text(values["name"] ?? nil), let cli = Self.text(values["agent_cli"] ?? nil) {
@@ -331,8 +340,19 @@ private struct SyncTables {
                                     ["\(SyncLog.memoryEntity).claims", ref]).first?.first as? String).map(SyncLog.object) ?? [:]
         var values = merged.filter { $0.value != nil }
         if let text = appended["text"] as? String { values["text"] = text }
-        if try exists("memory_claims", "ref", ref) {
+        if let old = try db.rows("SELECT entity FROM memory_claims WHERE ref = ?", [ref]).first?.first as? String {
             try update("memory_claims", key: "ref", ref, ["entity", "text", "date", "sources", "pinned"], values)
+            // A claim with no tombstone is valid on the node that wrote it. A page delete here may have invalidated it before the move
+            // off that page arrived, so it is made valid again unless its page is deleted too.
+            let entity = Self.text(values["entity"] ?? nil) ?? old
+            if try !tombstoned(SyncLog.memoryEntity, entity) {
+                try db.execute("UPDATE memory_claims SET invalid_at = NULL WHERE ref = ? AND invalid_at IS NOT NULL", [ref])
+            }
+            // The page it left goes once it is deleted and no fact refers to it, as a page delete does.
+            if entity != old, try tombstoned(SyncLog.memoryEntity, old),
+               try db.rows("SELECT 1 FROM memory_claims WHERE entity = ? LIMIT 1", [old]).isEmpty {
+                try db.execute("DELETE FROM memory_entities WHERE id = ?", [old])
+            }
         } else if let entity = Self.text(values["entity"] ?? nil), let text = Self.text(values["text"] ?? nil) {
             let first = outcome.applied.first { $0.op == .append && $0.entry == ref }
             let args: [Database.Value] = [entity, text, Self.text(values["date"] ?? nil) ?? "", Self.text(values["sources"] ?? nil) ?? "",
@@ -351,7 +371,8 @@ private struct SyncTables {
             return
         }
         if try !db.rows("SELECT 1 FROM memory_links WHERE from_entity = ? AND type = ? AND to_entity = ?", [from, type, to]).isEmpty {
-            let present = ["first_seen", "last_seen", "count", "sources"].filter { values[$0] != nil }
+            // Only the fields with a value: a column of a link is never null, and a forgotten value is logged as `null`.
+            let present = ["first_seen", "last_seen", "count", "sources"].filter { (values[$0] ?? nil) != nil }
             guard !present.isEmpty else { return }
             try db.execute("UPDATE memory_links SET \(present.map { "\($0) = ?" }.joined(separator: ", ")) WHERE from_entity = ? AND type = ? AND to_entity = ?",
                            present.map { values[$0] ?? nil } + [from, type, to])

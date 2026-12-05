@@ -208,6 +208,51 @@ final class SyncApplyTests: XCTestCase {
         XCTAssertNotNil(AgentRegistry(database: b).get(AgentID.default.rawValue))
     }
 
+    /// A page merge moves the facts and deletes the merged page. The other Mac ends with the same facts, whether the delete comes in
+    /// the same batch as the moves or before them.
+    func testAPageMergeReachesTheOtherMac() async throws {
+        for split in [false, true] {
+            let a = try fresh(), b = try fresh()
+            let memory = EntityMemoryStore(database: a)
+            _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+            _ = try memory.remember("Lives in Lisbon", scope: .people, person: "Maya Kovac", source: "chat:a").get()
+            try sync(a, b)
+            let before = try changes(a).count
+            _ = try memory.mergePages(["person:maya kovac"], into: "person:maya").get()
+            let merge = Array(try changes(a).dropFirst(before))
+            if split {
+                let deletes = merge.filter { $0.op == .delete && $0.recordType == SyncLog.memoryEntity }
+                XCTAssertFalse(deletes.isEmpty)
+                try b.write { try SyncLog.apply($0, deletes, now: t0) }
+            }
+            try b.write { try SyncLog.apply($0, merge, now: t0) }
+
+            func facts(_ database: Database) -> [String] { EntityMemoryStore(database: database).claims(of: "person:maya").map(\.text).sorted() }
+            XCTAssertEqual(facts(b), facts(a), "split: \(split)")
+            XCTAssertEqual(facts(b), ["Leads payments", "Lives in Lisbon"], "split: \(split)")
+            XCTAssertEqual(MemoryIndex(database: b).search("Lisbon", kinds: [.note]).map(\.title), ["Person · Maya"], "split: \(split)")
+            let pages = try b.read { try $0.rows("SELECT id FROM memory_entities WHERE id = 'person:maya kovac'") }
+            XCTAssertTrue(pages.isEmpty, "split: \(split)")
+        }
+    }
+
+    /// A forgotten link value is logged as `null`. Applied to a link that exists, it leaves the column as it is.
+    func testANullLinkValueKeepsTheColumn() async throws {
+        let a = try fresh(), b = try fresh()
+        let memory = EntityMemoryStore(database: a)
+        _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+        _ = try memory.remember("Works on ironpet", scope: .people, person: "Sam", source: "chat:a").get()
+        XCTAssertTrue(memory.link(from: "person:maya", to: "person:sam", type: "works_with", source: "chat:a"))
+        try sync(a, b)
+        let nodeA = try node(a)
+        let null = Change(id: Change.id(node: nodeA, sequence: 9_999), recordType: SyncLog.memoryLink, recordID: "person:maya|works_with|person:sam",
+                          field: "last_seen", op: .set, value: "null",
+                          version: FieldVersion(wallMs: Int64(t0.timeIntervalSince1970 * 1000) + 60_000, counter: 0, node: nodeA), nodeID: nodeA, agentID: nil)
+        XCTAssertNoThrow(try b.write { try SyncLog.apply($0, [null], now: t0) })
+        let row = try b.read { try $0.rows("SELECT last_seen FROM memory_links WHERE from_entity = 'person:maya'") }.first
+        XCTAssertNotNil(row?[0] as? Double)
+    }
+
     /// The other Mac's agent 1 takes a new number here. Editing it here logs that number, and its home Mac keeps its own.
     func testEditingASyncedAgentKeepsItsNumberOnItsHomeMac() async throws {
         let a = try fresh(), b = try fresh()
@@ -219,7 +264,7 @@ final class SyncApplyTests: XCTestCase {
         try sync(a, b)
 
         let home = try XCTUnwrap(AgentRegistry(database: a).get(AgentID.default.rawValue))
-        XCTAssertEqual(home.name, "Renamed")
+        XCTAssertNotEqual(home.name, "Renamed", "the home Mac's settings name its agent 1")
         XCTAssertEqual(home.number, 1)
         XCTAssertEqual(AgentRegistry(database: b).get(theirs.id)?.number, theirs.number)
     }
