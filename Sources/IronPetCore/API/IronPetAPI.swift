@@ -144,6 +144,8 @@ package final class IronPetAPI {
         alerts = AlertsAPI(store: stores.signals)
         bubbles = BubblesAPI(store: stores.bubbles)
         stores.notifications.events = events
+        let automationList = automations
+        stores.notifications.owner = { automationList.owner(of: $0).map { AgentID($0) } }
         notifications = NotificationsAPI(store: stores.notifications)
         stores.sessions.events = events
         agents = AgentsAPI(store: stores.sessions)
@@ -193,8 +195,9 @@ package final class IronPetAPI {
             inbox: { inboxAPI.suggestions.map(DashboardSnapshots.inbox) },
             alerts: { alertsAPI.alerts.map(DashboardSnapshots.alert) },
             agents: { agentsAPI.sessions.map(DashboardSnapshots.agent) },
-            inboxDone: { try inboxAPI.done($0) },
-            inboxRemove: { try inboxAPI.remove(RemoveSuggestionRequest(id: $0, note: "removed from a dashboard")) },
+            // A dashboard's buttons are pressed by the user.
+            inboxDone: { try inboxAPI.done($0, agent: nil) },
+            inboxRemove: { try inboxAPI.remove(RemoveSuggestionRequest(id: $0, note: "removed from a dashboard"), agent: nil) },
             prompt: { text, dashboard in
                 let result = try await chatAPI.send(SendChatRequest(text: text, origin: ChatOrigin(client: ChatOrigin.dashboardClient, ref: dashboard)))
                 if result.outcome == .ignored { throw APIError.failed("the chat did not take the message") }

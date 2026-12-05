@@ -127,8 +127,14 @@ package enum MemoryMCP {
     /// `caller` names a session that is not the user's chat (from `MCPEndpoint.callerHeader`). A background job (`job:<id>`) is treated
     /// like the chat. Any other caller is an automation's session (`automation:<id>`): its notes carry it as their source, so like other
     /// outside text they may not go into `me.md`, it may not forget notes, and it has no default project.
-    package static func call(_ name: String, _ args: [String: Any], services: Services, caller: String? = nil, now: Date = Date(),
-                     calendar: Calendar = .current) -> Result<Any, Failure> {
+    /// `agent` is the agent that called, stamped on what the call writes.
+    package static func call(_ name: String, _ args: [String: Any], services: Services, caller: String? = nil, agent: AgentID = .default,
+                             now: Date = Date(), calendar: Calendar = .current) -> Result<Any, Failure> {
+        services.store.acting(as: agent) { run(name, args, services: services, caller: caller, now: now, calendar: calendar) }
+    }
+
+    private static func run(_ name: String, _ args: [String: Any], services: Services, caller: String?, now: Date,
+                            calendar: Calendar) -> Result<Any, Failure> {
         func text(_ key: String) -> String? { (args[key] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
         let caller = caller.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : String($0.prefix(80)) }
         let job = caller.flatMap { $0.hasPrefix(jobCaller) ? String($0.dropFirst(jobCaller.count)) : nil }

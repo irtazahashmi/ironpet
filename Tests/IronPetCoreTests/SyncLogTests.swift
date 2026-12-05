@@ -38,8 +38,8 @@ final class SyncLogTests: XCTestCase {
 
     func testFreshDatabase() async throws {
         let database = try fresh()
-        XCTAssertEqual(database.schemaVersion, 611)
-        XCTAssertEqual(AppMigrations.latestVersion, 611)
+        XCTAssertEqual(database.schemaVersion, 613)
+        XCTAssertEqual(AppMigrations.latestVersion, 613)
         let tables = try database.read { try $0.rows("SELECT name FROM sqlite_master WHERE type = 'table'") }.compactMap { $0[0] as? String }
         for table in ["sync_changes", "sync_versions", "sync_clock"] { XCTAssertTrue(tables.contains(table), table) }
         let clock = try database.read { try $0.rows("SELECT node_id, sequence FROM sync_clock") }
@@ -70,7 +70,7 @@ final class SyncLogTests: XCTestCase {
         }
 
         let database = try Database(path: file, migrations: AppMigrations.all)
-        XCTAssertEqual(database.schemaVersion, 611)
+        XCTAssertEqual(database.schemaVersion, 613)
         let node = try node(database)
         XCTAssertEqual(TaskStore(database: database).suggestions.map(\.id), [itemID])
         XCTAssertNotNil(NotificationStore(database: database).get(notificationID))
@@ -110,7 +110,7 @@ final class SyncLogTests: XCTestCase {
             try old.write { try $0.execute("DROP TABLE task_suggestion_notes") }
         }
         let database = try Database(path: file, migrations: AppMigrations.all)
-        XCTAssertEqual(database.schemaVersion, 611)
+        XCTAssertEqual(database.schemaVersion, 613)
         let store = TaskStore(database: database)
         let item = try self.file(store, "Reply to Maya")
         try store.addNote(item.id, text: "Logged", by: "cli")

@@ -90,6 +90,8 @@ package final class EntityMemoryStore: MemoryStore {
     package let index: MemoryIndex
     package var now: () -> Date = Date.init
     package var calendar = Calendar.current
+    /// The agent the writes are stamped with in the claims and the change log. Set only for the length of `acting(as:_:)`.
+    private var agent = AgentID.default
 
     package init(database: Database, index: MemoryIndex? = nil) {
         self.database = database
@@ -118,11 +120,20 @@ package final class EntityMemoryStore: MemoryStore {
 
     /// A `Database.write` that logs the pages, claims and links it touched in the sync change log, in the same transaction.
     func syncedWrite<T>(_ body: (Database.Connection) throws -> T) throws -> T {
-        try database.write { db in
+        let agent = agent
+        return try database.write { db in
             let value = try body(db)
-            try SyncLog.record(db, now: now())
+            try SyncLog.record(db, agent: agent, now: now())
             return value
         }
+    }
+
+    /// Runs `body` with its writes stamped as `agent`'s. The store is on the main actor, so no other write runs in between.
+    package func acting<T>(as agent: AgentID, _ body: () -> T) -> T {
+        let previous = self.agent
+        self.agent = agent
+        defer { self.agent = previous }
+        return body()
     }
 
     // MARK: Reading
@@ -252,7 +263,7 @@ package final class EntityMemoryStore: MemoryStore {
                                             target: target, bumped: true))
                 }
                 try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, 0, ?, ?, ?)",
-                               [target.id, text, day, source, try Self.reference(.claim, db)] + Provenance.current(db).columns)
+                               [target.id, text, day, source, try Self.reference(.claim, db)] + Provenance.current(db, agent: agent).columns)
                 let claim = try Self.lastID(db)
                 for stale in removed {
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, stale.id])
@@ -309,7 +320,7 @@ package final class EntityMemoryStore: MemoryStore {
                 }
                 let sources = merged.reduce([String]()) { Self.merged($0, $1.sources) }
                 try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, 0, ?, ?, ?)",
-                               [entity, text, day, Self.joined(sources), try Self.reference(.claim, db)] + Provenance.current(db).columns)
+                               [entity, text, day, Self.joined(sources), try Self.reference(.claim, db)] + Provenance.current(db, agent: agent).columns)
                 let claim = try Self.lastID(db)
                 for old in merged { try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, old.id]) }
                 return .success((claim, merged))
@@ -776,7 +787,7 @@ package final class EntityMemoryStore: MemoryStore {
                 let sources = Self.merged(old.sources, [source])
                 let ref = try Self.reference(.claim, db)
                 try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)",
-                               [old.entity, text, day, Self.joined(sources), old.pinned ? 1 : 0, ref] + Provenance.current(db).columns)
+                               [old.entity, text, day, Self.joined(sources), old.pinned ? 1 : 0, ref] + Provenance.current(db, agent: agent).columns)
                 let newID = try Self.lastID(db)
                 try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, old.id])
                 let claim = MemoryClaim(id: newID, ref: ref, entity: old.entity, text: text, date: day, sources: sources, invalidAt: nil, pinned: old.pinned)
@@ -822,7 +833,7 @@ package final class EntityMemoryStore: MemoryStore {
                 }
                 let ref = try Self.reference(.claim, db)
                 try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, 0, ?, ?, ?)",
-                               [entity.id, text, day, source, ref] + Provenance.current(db).columns)
+                               [entity.id, text, day, source, ref] + Provenance.current(db, agent: agent).columns)
                 let newID = try Self.lastID(db)
                 try db.execute("UPDATE memory_entities SET mentions = mentions + 1 WHERE id = ?", [entity.id])
                 let claim = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: text, date: day, sources: [source], invalidAt: nil, pinned: false)
@@ -891,7 +902,7 @@ package final class EntityMemoryStore: MemoryStore {
                     let sources = Self.merged(claim.sources, [source])
                     let ref = try Self.reference(.claim, db)
                     try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)",
-                                   [entity.id, cleaned, day, Self.joined(sources), claim.pinned ? 1 : 0, ref] + Provenance.current(db).columns)
+                                   [entity.id, cleaned, day, Self.joined(sources), claim.pinned ? 1 : 0, ref] + Provenance.current(db, agent: agent).columns)
                     let newID = try Self.lastID(db)
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, claim.id])
                     let updated = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: cleaned, date: day, sources: sources, invalidAt: nil, pinned: claim.pinned)
@@ -1091,7 +1102,7 @@ package final class EntityMemoryStore: MemoryStore {
             var result: [(id: Int64, text: String)] = []
             for note in notes where !known.contains(MemoryNote.normalized(note.text)) {
                 try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, 0, ?, ?, ?)",
-                               [id, note.text, note.date ?? "", note.source, try Self.reference(.claim, db)] + Provenance.current(db).columns)
+                               [id, note.text, note.date ?? "", note.source, try Self.reference(.claim, db)] + Provenance.current(db, agent: agent).columns)
                 result.append((try Self.lastID(db), note.text))
                 known.insert(MemoryNote.normalized(note.text))
             }

@@ -86,34 +86,35 @@ package final class AgentRecordsAPI {
     /// How many enabled automations an agent owns. Set by `IronPetAPI`. Deleting an agent that owns any is refused.
     package var ownedEnabledAutomations: (String) -> Int = { _ in 0 }
 
-    /// Adds an agent. It starts enabled, so the supervisor starts its process and the app shows its pet.
+    /// Adds an agent. It starts enabled, so the supervisor starts its process and the app shows its pet. `agent` is the agent that asked,
+    /// for the change log.
     @discardableResult
-    package func create(_ request: CreateAgentRequest) throws -> AgentRecord {
+    package func create(_ request: CreateAgentRequest, by agent: AgentID = .default) throws -> AgentRecord {
         try registry.create(name: request.name, pet: request.pet.flatMap { $0.isEmpty ? nil : $0 }, agentCli: request.agentCli,
-                            model: request.model.flatMap { $0.isEmpty ? nil : $0 }, instructions: request.instructions ?? "")
+                            model: request.model.flatMap { $0.isEmpty ? nil : $0 }, instructions: request.instructions ?? "", by: agent)
     }
 
     /// Changes the fields a request names.
     @discardableResult
-    package func update(_ request: UpdateAgentRequest) throws -> AgentRecord {
+    package func update(_ request: UpdateAgentRequest, by agent: AgentID = .default) throws -> AgentRecord {
         if let name = request.name, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw APIError.invalid("an agent needs a name") }
         if let cli = request.agentCli, AgentCatalog.agent(id: cli) == nil { throw APIError.invalid("unknown agent CLI \"\(cli)\"") }
         let patch = AgentRecordPatch(name: request.name?.trimmingCharacters(in: .whitespacesAndNewlines),
                                      pet: request.pet.map { $0.isEmpty ? nil : $0 }, agentCli: request.agentCli,
                                      model: request.model.map { $0.isEmpty ? nil : $0 }, instructions: request.instructions, enabled: request.enabled)
-        return try registry.update(request.id, patch)
+        return try registry.update(request.id, patch, by: agent)
     }
 
     /// Deletes an agent's record. Its threads, sessions and automations stay on disk and nothing lists them. The call is refused while the
     /// agent owns an enabled automation, so a schedule is never left running for an agent that no longer exists: disable or delete the
     /// automation first. Agent 1 cannot be deleted.
-    package func delete(_ id: String) throws {
+    package func delete(_ id: String, by agent: AgentID = .default) throws {
         let record = try get(id)
         if record.id != AgentRegistry.chatAgentID {
             let owned = ownedEnabledAutomations(record.id)
             guard owned == 0 else { throw APIError.conflict("\(record.name) owns \(owned) enabled automation\(owned == 1 ? "" : "s"). Disable or delete \(owned == 1 ? "it" : "them") first.") }
         }
-        try registry.delete(record.id)
+        try registry.delete(record.id, by: agent)
     }
 
     /// Whether the pet can be removed. The first pet always stays, so the last one left is never removable.

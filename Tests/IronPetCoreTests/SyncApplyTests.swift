@@ -1,0 +1,270 @@
+import XCTest
+import IronPetKit
+@testable import IronPetCore
+
+/// Peer sync on the Mac (#657): two databases exchange their change logs, and each writes the merged values into its inbox,
+/// notification, agent and memory tables without logging them again. Also the agent stamp of notification, agent and memory writes.
+@MainActor
+final class SyncApplyTests: XCTestCase {
+    // MARK: Helpers
+
+    private func fresh() throws -> Database { try Database(path: nil, migrations: AppMigrations.all) }
+
+    private func node(_ database: Database) throws -> String { try XCTUnwrap(NodeIdentity.nodeID(in: database)) }
+
+    private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
+
+    /// Each database applies every change the other one holds.
+    /// The clocks receive at `t0` by default, so the edits a test makes after it keep the order of their times.
+    private func sync(_ a: Database, _ b: Database, now: Date? = nil) throws {
+        let now = now ?? t0
+        let fromA = try changes(a), fromB = try changes(b)
+        try a.write { try SyncLog.apply($0, fromB, now: now) }
+        try b.write { try SyncLog.apply($0, fromA, now: now) }
+    }
+
+    /// The rows a merge can touch, to compare two databases or one database before and after.
+    private func snapshot(_ database: Database, log: Bool = true) throws -> [String] {
+        let queries = [
+            "SELECT id, title, due, notes, url, meeting, automation, automation_name, created FROM task_suggestions ORDER BY id",
+            "SELECT suggestion, kind, ref, url, label, entry FROM task_suggestion_sources ORDER BY suggestion, entry",
+            "SELECT item, at, by, text, entry FROM task_suggestion_notes ORDER BY item, entry",
+            "SELECT id, created, source, type, title, summary, description, read FROM notification_items ORDER BY id",
+            "SELECT notification, position, kind, ref, label FROM notification_links ORDER BY notification, position",
+            "SELECT type, name, aliases, identifiers, mentions, ref, sources FROM memory_entities ORDER BY id",
+            "SELECT entity, text, date, sources, pinned, ref, invalid_at IS NULL FROM memory_claims ORDER BY ref",
+        ] + (log ? ["SELECT id FROM sync_changes ORDER BY id", "SELECT record_type, record_id, field, version, value FROM sync_versions ORDER BY 1, 2, 3",
+                    "SELECT version, sequence FROM sync_clock"] : [])
+        return try database.read { db in
+            try queries.flatMap { query in try db.rows(query).map { $0.map { "\($0 ?? "nil")" }.joined(separator: "|") } }
+        }
+    }
+
+    private func file(_ store: TaskStore, _ title: String, due: String? = nil) throws -> TaskSuggestion {
+        try XCTUnwrap(store.file([TaskSuggestion.Draft(key: title, title: title, due: due)], automation: "gmail-watch", name: "Gmail").first?.item)
+    }
+
+    /// Changes one column of an item by hand and logs it, at `now`.
+    private func edit(_ database: Database, _ id: String, _ column: String, _ value: String, at now: Date) throws {
+        try database.write { db in
+            try db.execute("UPDATE task_suggestions SET \(column) = ? WHERE id = ?", [value, id])
+            try SyncLog.record(db, now: now)
+        }
+    }
+
+    private func item(_ database: Database, _ id: String) throws -> [String: String]? {
+        try database.read { try $0.rows("SELECT title, due FROM task_suggestions WHERE id = ?", [id]) }.first.map {
+            ["title": $0[0] as? String ?? "", "due": $0[1] as? String ?? ""]
+        }
+    }
+
+    // After the real clock, which a fresh database's baseline already used, so the times a test gives order its edits.
+    private let t0 = Date(timeIntervalSinceNow: 3_600)
+
+    // MARK: Scenarios
+
+    func testDifferentFieldsChangedOnTwoMacsAreBothKept() async throws {
+        let a = try fresh(), b = try fresh()
+        let created = try file(TaskStore(database: a, now: { self.t0 }), "Reply to Maya", due: "Friday")
+        try sync(a, b)
+        XCTAssertEqual(try item(b, created.id), ["title": "Reply to Maya", "due": "Friday"])
+
+        try edit(a, created.id, "due", "Monday", at: t0 + 60)
+        try edit(b, created.id, "title", "Reply to Maya today", at: t0 + 60)
+        try sync(a, b)
+        for database in [a, b] {
+            XCTAssertEqual(try item(database, created.id), ["title": "Reply to Maya today", "due": "Monday"])
+        }
+        XCTAssertEqual(try snapshot(a, log: false), try snapshot(b, log: false))
+    }
+
+    func testTheSameFieldEndsWithTheLaterVersionOnBoth() async throws {
+        let a = try fresh(), b = try fresh()
+        let created = try file(TaskStore(database: a, now: { self.t0 }), "Reply to Maya", due: "Friday")
+        try sync(a, b)
+        try edit(b, created.id, "due", "Tuesday", at: t0 + 120)
+        try edit(a, created.id, "due", "Monday", at: t0 + 60)
+        try sync(a, b)
+        XCTAssertEqual(try item(a, created.id)?["due"], "Tuesday")
+        XCTAssertEqual(try item(b, created.id)?["due"], "Tuesday")
+    }
+
+    func testADeleteBeatsAnEarlierEditAndDropsALaterOne() async throws {
+        let a = try fresh(), b = try fresh()
+        let store = TaskStore(database: a, now: { self.t0 + 120 })
+        let first = try file(TaskStore(database: a, now: { self.t0 }), "Reply to Maya")
+        let second = try file(TaskStore(database: a, now: { self.t0 }), "Book the venue")
+        try sync(a, b)
+
+        // An edit before the delete: the record is gone on both, whichever applies first.
+        try edit(b, first.id, "due", "Monday", at: t0 + 60)
+        store.reload()
+        try store.done(first.id)
+        // An edit after the delete: dropped, so the item does not come back.
+        try store.done(second.id)
+        try edit(b, second.id, "due", "Monday", at: t0 + 600)
+        try sync(a, b)
+
+        for database in [a, b] {
+            XCTAssertNil(try item(database, first.id))
+            XCTAssertNil(try item(database, second.id))
+        }
+        let later = try changes(a).first { $0.recordID == second.id && $0.field == "due" && $0.nodeID == (try? self.node(b)) }
+        XCTAssertNotNil(later, "the dropped edit is recorded, so it is not sent again")
+    }
+
+    func testABatchAppliedTwiceChangesNothing() async throws {
+        let a = try fresh(), b = try fresh()
+        let tasks = TaskStore(database: a, now: { self.t0 })
+        let created = try file(tasks, "Reply to Maya", due: "Friday")
+        try tasks.addNote(created.id, text: "She asked twice", by: "cli")
+        _ = NotificationStore(database: a).add(NotificationDraft(title: "Build failed", links: [NotificationLink(.thread, "chat_1")]))
+        _ = try EntityMemoryStore(database: a).remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+        let batch = try changes(a)
+        try b.write { try SyncLog.apply($0, batch, now: self.t0) }
+        let before = try snapshot(b)
+        let again = try b.write { try SyncLog.apply($0, batch, now: self.t0 + 60) }
+        XCTAssertEqual(again?.recorded.count, 0)
+        XCTAssertEqual(try snapshot(b), before)
+    }
+
+    func testAnAppliedChangeShowsInTheTableAndIsNotLoggedAgain() async throws {
+        let a = try fresh(), b = try fresh()
+        let nodeB = try node(b)
+        let tasks = TaskStore(database: a, now: { self.t0 })
+        let created = try file(tasks, "Reply to Maya", due: "Friday")
+        try tasks.addNote(created.id, text: "She asked twice", by: "cli")
+        try sync(a, b)
+
+        let local = { try self.changes(b).filter { $0.nodeID == nodeB } }
+        let count = try local().count
+        let mirror = TaskStore(database: b)
+        XCTAssertEqual(mirror.suggestions.map(\.title), ["Reply to Maya"])
+        XCTAssertEqual(mirror.suggestions.first?.sources.map(\.label), ["Gmail"])
+        XCTAssertEqual(mirror.notes(for: created.id).map(\.text), ["She asked twice"])
+        XCTAssertEqual(try local().count, count, "applying logs nothing of this node's")
+
+        // A later local edit logs only what it changed: the source and note from the other Mac keep their entry ids.
+        try edit(b, created.id, "due", "Monday", at: t0 + 60)
+        let new = try local().dropFirst(count)
+        XCTAssertEqual(new.map(\.field), ["due"])
+        mirror.reload()
+        XCTAssertNotNil(mirror.fill(created.id, url: nil, due: "Monday", notes: "Call first"))
+        XCTAssertEqual(try local().dropFirst(count).map(\.field), ["due", "notes"],
+                       "the source keeps its entry id when the store rewrites the sources")
+    }
+
+    func testAnItemFromThePhoneIsFiledAsAnAgentsItem() async throws {
+        let b = try fresh()
+        let phone = "node_phone"
+        func change(_ sequence: Int64, _ field: String, _ value: String) -> Change {
+            Change(id: Change.id(node: phone, sequence: sequence), recordType: SyncLog.inboxItem, recordID: "phone-1", field: field, op: .set,
+                   value: value, version: FieldVersion(wallMs: 1_796_400_000_000, counter: Int(sequence), node: phone), nodeID: phone,
+                   agentID: "\(phone)/agent_default")
+        }
+        try b.write { try SyncLog.apply($0, [change(1, "title", "\"Buy milk\""), change(2, "due", "null"), change(3, "notes", "\"\"")]) }
+        let row = try b.read { try $0.rows("SELECT title, automation, node_id, agent_id FROM task_suggestions WHERE id = 'phone-1'") }.first
+        XCTAssertEqual(row?[0] as? String, "Buy milk")
+        XCTAssertEqual(row?[1] as? String, "agent:agent")
+        XCTAssertEqual(row?[2] as? String, phone)
+        XCTAssertEqual(row?[3] as? String, "\(phone)/agent_default")
+        XCTAssertEqual(TaskStore(database: b).suggestions.map(\.id), ["phone-1"])
+    }
+
+    // MARK: Notifications, agents, memory
+
+    func testNotificationsAgentsAndMemorySyncBetweenMacs() async throws {
+        let a = try fresh(), b = try fresh()
+        let nodeA = try node(a)
+        let notifications = NotificationStore(database: a)
+        let note = try XCTUnwrap(notifications.add(NotificationDraft(title: "Build failed", links: [NotificationLink(.thread, "chat_1")])))
+        let agents = AgentRegistry(database: a)
+        let helper = try agents.create(name: "Helper", agentCli: "claude")
+        let memory = EntityMemoryStore(database: a)
+        _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+        let claim = try XCTUnwrap(memory.claims(of: "person:maya").first)
+        try sync(a, b)
+
+        XCTAssertEqual(NotificationStore(database: b).get(note.id)?.links.map(\.ref), ["chat_1"])
+        let registry = AgentRegistry(database: b)
+        XCTAssertEqual(registry.get(helper.id)?.name, "Helper")
+        // Agent 1 of the other Mac is an agent of its own here, under a number this Mac had free.
+        let theirs = try XCTUnwrap(registry.get("\(nodeA)/agent_default"))
+        XCTAssertEqual(Set(registry.list().map(\.number)).count, registry.list().count, "numbers stay unique")
+        XCTAssertNotEqual(theirs.number, 1)
+        XCTAssertEqual(registry.get(AgentID.default.rawValue)?.number, 1)
+        XCTAssertEqual(EntityMemoryStore(database: b).claims(of: "person:maya").map(\.ref), [claim.ref])
+
+        // Marking read and forgetting on one Mac reach the other.
+        notifications.markRead(note.id)
+        _ = memory.forget("payments", scope: .people, person: "Maya", project: nil, entity: nil, source: "chat:a")
+        try agents.delete(helper.id)
+        try sync(a, b)
+        XCTAssertNotNil(NotificationStore(database: b).get(note.id)?.read)
+        XCTAssertTrue(EntityMemoryStore(database: b).claims(of: "person:maya").isEmpty)
+        XCTAssertNil(AgentRegistry(database: b).get(helper.id))
+        XCTAssertNotNil(AgentRegistry(database: b).get(AgentID.default.rawValue))
+    }
+
+    // MARK: Agent stamp
+
+    func testNotificationAgentAndMemoryWritesCarryTheirAgent() async throws {
+        let database = try fresh()
+        let other = AgentID("agent_other")
+        func last(_ type: String) throws -> Change? { try changes(database).last { $0.recordType == type } }
+
+        let notifications = NotificationStore(database: database)
+        notifications.owner = { $0 == "gmail-watch" ? other : nil }
+        let raised = try XCTUnwrap(notifications.add(NotificationDraft(source: "gmail-watch", title: "New mail")))
+        XCTAssertEqual(try last(SyncLog.notification)?.agentID, other.rawValue)
+        let row = try database.read { try $0.rows("SELECT agent_id FROM notification_items WHERE id = ?", [raised.id]) }.first
+        XCTAssertEqual(row?[0] as? String, other.rawValue)
+        _ = notifications.add(NotificationDraft(title: "Named", agent: AgentID("agent_named")))
+        XCTAssertEqual(try last(SyncLog.notification)?.agentID, "agent_named")
+        notifications.markRead(raised.id)
+        XCTAssertEqual(try last(SyncLog.notification)?.op, .set)
+        XCTAssertNil(try last(SyncLog.notification)?.agentID, "the user marks read")
+
+        let records = AgentRecordsAPI(registry: AgentRegistry(database: database))
+        guard case .success(let created) = AgentMCP.call("agents_create", ["name": "Helper", "agentCli": "claude"], api: records, agent: other),
+              let id = (created as? [String: Any])?["id"] as? String else { return XCTFail("agents_create failed") }
+        XCTAssertEqual(try last(SyncLog.agent)?.agentID, other.rawValue)
+        _ = AgentMCP.call("agents_update", ["id": id, "name": "Helper two"], api: records, agent: other)
+        let renamed = try changes(database).last { $0.recordType == SyncLog.agent && $0.field == "name" }
+        XCTAssertEqual(renamed?.value, "\"Helper two\"")
+        XCTAssertEqual(renamed?.agentID, other.rawValue)
+
+        let store = EntityMemoryStore(database: database)
+        let services = MemoryMCP.Services(store: store, index: nil)
+        if case .failure(let error) = MemoryMCP.call("memory_remember", ["text": "Leads payments", "scope": "people", "person": "Maya"],
+                                                     services: services, agent: other) {
+            XCTFail(error.message)
+        }
+        let memory = try changes(database).filter { $0.recordType == SyncLog.memoryEntity && $0.recordID == "person:maya" }
+        XCTAssertFalse(memory.isEmpty)
+        XCTAssertTrue(memory.allSatisfy { $0.agentID == other.rawValue })
+        let claim = try database.read { try $0.rows("SELECT agent_id FROM memory_claims WHERE entity = 'person:maya'") }.first
+        XCTAssertEqual(claim?[0] as? String, other.rawValue)
+        // Outside the call, writes are agent 1's again.
+        _ = try store.remember("Prefers mornings", scope: .people, person: "Maya", source: "chat:a").get()
+        XCTAssertEqual(try last(SyncLog.memoryEntity)?.agentID, "\(try node(database))/agent_default")
+    }
+
+    func testTheUsersInboxDoneAndRemoveNameNoAgent() async throws {
+        let database = try fresh()
+        let store = TaskStore(database: database)
+        let api = TasksAPI(store: store)
+        let first = try file(store, "Reply to Maya"), second = try file(store, "Book the venue")
+        try api.done(first.id, agent: nil)
+        try api.remove(RemoveSuggestionRequest(id: second.id), agent: nil)
+        let deletes = try changes(database).filter { $0.op == .delete && $0.recordType == SyncLog.inboxItem }
+        XCTAssertEqual(deletes.map(\.recordID), [first.id, second.id])
+        XCTAssertTrue(deletes.allSatisfy { $0.agentID == nil })
+    }
+
+    func testALinkIDSplitsWhereBothEndsArePages() async {
+        XCTAssertEqual(SyncLog.linkParts("person:maya|works_on|project:ironpet").map { [$0.0, $0.1, $0.2] }, ["person:maya", "works_on", "project:ironpet"])
+        XCTAssertEqual(SyncLog.linkParts("person:a|b|works_on|project:x").map { [$0.0, $0.1, $0.2] }, ["person:a|b", "works_on", "project:x"])
+        XCTAssertNil(SyncLog.linkParts("nothing"))
+    }
+}

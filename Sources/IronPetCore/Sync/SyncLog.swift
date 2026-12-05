@@ -28,6 +28,9 @@ extension SyncLog {
         .init(611, "sync: log automations.json and dashboards, with a null agent for the user's hand edits") { db in
             try db.script(nullableAgent)
         },
+        .init(613, "sync: inbox sources and notes keep the entry id they were logged under") { db in
+            try entryColumns(db)
+        },
     ]
 
     // MARK: Marks
@@ -67,6 +70,17 @@ extension SyncLog {
         ALTER TABLE sync_changes_611 RENAME TO sync_changes;
         CREATE INDEX sync_changes_by_record ON sync_changes(record_type, record_id);
         """
+
+    /// A source or note that came from another node keeps the entry id it has there, so logging the item again does not append it a
+    /// second time under a local id. The rows already there get the id the log gave them.
+    private static func entryColumns(_ db: Database.Connection) throws {
+        for table in ["task_suggestion_sources", "task_suggestion_notes"] where try !TaskStore.columns(db, table).contains("entry") {
+            try db.execute("ALTER TABLE \(table) ADD COLUMN entry TEXT")
+        }
+        guard let node = NodeIdentity.nodeID(db) else { return }
+        try db.execute("UPDATE task_suggestion_sources SET entry = ? || ':' || suggestion || '/' || position WHERE entry IS NULL", [node])
+        try db.execute("UPDATE task_suggestion_notes SET entry = COALESCE(node_id, ?) || ':note-' || id WHERE entry IS NULL", [node])
+    }
 
     /// Some databases reached a version above 591 without running it (the numbering problem of #450), so they have no notes table.
     /// It is created here with 591's own statements, and each column is added only when it is missing.
@@ -127,10 +141,11 @@ extension SyncLog {
     // MARK: Recording
 
     /// Logs every record a trigger marked since the last call, then clears the marks. Call it inside the `Database.write` that changed
-    /// the records, as its last step. `agent` is the agent that made the change. Does nothing when the database has no change log, as in
-    /// a test that opens only one store's migrations.
-    package static func record(_ db: Database.Connection, agent: AgentID = .default, now: Date = Date()) throws {
+    /// the records, as its last step. `agent` is the agent that made the change, nil for the user in the app: the changes then carry a
+    /// null agent id. Does nothing when the database has no change log, as in a test that opens only one store's migrations.
+    package static func record(_ db: Database.Connection, agent: AgentID? = .default, now: Date = Date()) throws {
         guard var log = try SyncLogWriter(db, now: now) else { return }
+        log.byUser = agent == nil
         try log.flush(agent: agent)
     }
 
@@ -224,16 +239,19 @@ extension SyncLogWriter {
         }
         let rowAgent = row[columns.count] as? String
         try set(SyncLog.inboxItem, id, Array(zip(columns, row.prefix(columns.count))), rowAgent: rowAgent)
-        for source in try db.rows("SELECT position, kind, ref, url, label FROM task_suggestion_sources WHERE suggestion = ? ORDER BY position", [id]) {
+        // A source or note from another node has the entry id it was logged under there. Before migration 613 there is no such column.
+        let entries = try TaskStore.columns(db, "task_suggestion_sources").contains("entry")
+        for source in try db.rows("SELECT position, kind, ref, url, label\(entries ? ", entry" : "") FROM task_suggestion_sources WHERE suggestion = ? ORDER BY position", [id]) {
             guard let position = source[0] as? Int64 else { continue }
             let value = SyncLog.json(["kind": source[1], "ref": source[2], "url": source[3], "label": source[4]])
-            try append(SyncLog.inboxItem, id, field: "sources", entry: "\(node):\(id)/\(position)", value: value, replaceable: true, rowAgent: rowAgent)
+            let entry = (entries ? source[5] as? String : nil) ?? "\(node):\(id)/\(position)"
+            try append(SyncLog.inboxItem, id, field: "sources", entry: entry, value: value, replaceable: true, rowAgent: rowAgent)
         }
-        for note in try db.rows("SELECT id, at, by, text, node_id, agent_id FROM task_suggestion_notes WHERE item = ? ORDER BY id", [id]) {
+        for note in try db.rows("SELECT id, at, by, text, node_id, agent_id\(entries ? ", entry" : "") FROM task_suggestion_notes WHERE item = ? ORDER BY id", [id]) {
             guard let local = note[0] as? Int64 else { continue }
             let value = SyncLog.json(["at": note[1], "by": note[2], "text": note[3]])
-            try append(SyncLog.inboxItem, id, field: "added_notes", entry: "\(note[4] as? String ?? node):note-\(local)", value: value,
-                       replaceable: false, rowAgent: note[5] as? String)
+            let entry = (entries ? note[6] as? String : nil) ?? "\(note[4] as? String ?? node):note-\(local)"
+            try append(SyncLog.inboxItem, id, field: "added_notes", entry: entry, value: value, replaceable: false, rowAgent: note[5] as? String)
         }
     }
 

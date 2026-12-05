@@ -206,9 +206,10 @@ package final class AgentRegistry {
 
     // MARK: Writing
 
-    /// Applies `patch` to an agent. Nothing is written, and nothing is announced, when the patch changes no field.
+    /// Applies `patch` to an agent. Nothing is written, and nothing is announced, when the patch changes no field. `agent` is the
+    /// agent that made the change, for the change log.
     @discardableResult
-    package func update(_ id: String, _ patch: AgentRecordPatch) throws -> AgentRecord {
+    package func update(_ id: String, _ patch: AgentRecordPatch, by agent: AgentID = .default) throws -> AgentRecord {
         guard var record = get(id) else { throw APIError.notFound("no agent with id \"\(id)\"") }
         let before = record
         if let name = patch.name { record.name = name }
@@ -239,7 +240,7 @@ package final class AgentRegistry {
                 WHERE id = ?
                 """, [record.name, record.pet, record.agentCli, record.model, Self.json(record.cliModels), record.instructions,
                       Self.json(record.permissions), Int64(record.enabled ? 1 : 0), record.voiceModel, record.updated.timeIntervalSince1970, record.id])
-            try SyncLog.record(db, now: record.updated)
+            try SyncLog.record(db, agent: agent, now: record.updated)
         }
         return record
     }
@@ -268,7 +269,8 @@ package final class AgentRegistry {
 
     /// Adds an agent, enabled. Its number is the next one and is never reused, even after a delete. Its id is `agent_` and a random part.
     @discardableResult
-    package func create(name: String, pet: String? = nil, agentCli: String, model: String? = nil, instructions: String = "") throws -> AgentRecord {
+    package func create(name: String, pet: String? = nil, agentCli: String, model: String? = nil, instructions: String = "",
+                        by agent: AgentID = .default) throws -> AgentRecord {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw APIError.invalid("an agent needs a name") }
         guard AgentCatalog.agent(id: agentCli) != nil else { throw APIError.invalid("unknown agent CLI \"\(agentCli)\"") }
@@ -287,21 +289,21 @@ package final class AgentRegistry {
                 """, [record.id, number, record.name, record.pet, record.agentCli, record.model, Self.json(record.cliModels),
                       record.instructions, created.timeIntervalSince1970, created.timeIntervalSince1970])
             try db.execute("UPDATE agent_counter SET value = ?", [number])
-            try SyncLog.record(db, now: created)
+            try SyncLog.record(db, agent: agent, now: created)
             return record
         }
     }
 
     /// Removes an agent's record. Its threads, sessions and automations stay on disk under an id that no longer resolves, so nothing
     /// lists them. Agent 1 cannot be deleted.
-    package func delete(_ id: String) throws {
+    package func delete(_ id: String, by agent: AgentID = .default) throws {
         guard let record = get(id) else { throw APIError.notFound("no agent with id \"\(id)\"") }
         guard record.id != Self.chatAgentID else { throw APIError.invalid("agent 1 cannot be deleted") }
         changes.send()
         clearActive(if: record.id)
         try database.write { db in
             try db.execute("DELETE FROM agents WHERE id = ?", [record.id])
-            try SyncLog.record(db, now: now())
+            try SyncLog.record(db, agent: agent, now: now())
         }
     }
 

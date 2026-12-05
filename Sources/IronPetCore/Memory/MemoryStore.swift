@@ -50,9 +50,14 @@ package protocol MemoryStore: AnyObject {
     /// Moves the facts and links of `others` onto `keep`, keeps their names as aliases of `keep` and deletes them, in one transaction.
     /// Only pages of one type merge. It cannot be undone.
     func mergePages(_ others: [String], into keep: String) -> Result<EntityMemoryStore.PageMerge, MemoryError>
+    /// Runs `body` with its writes stamped as `agent`'s in the claims and the change log.
+    func acting<T>(as agent: AgentID, _ body: () -> T) -> T
 }
 
 extension MemoryStore {
+    /// A store that stamps no agent runs `body` as it is.
+    package func acting<T>(as agent: AgentID, _ body: () -> T) -> T { body() }
+
     package func replace(_ replacing: [String], with text: String, scope: MemoryScope, person: String?, project: ProjectKey?, entity: String?,
                          source: String) -> Result<MemoryNote, MemoryError> {
         replace(replacing, with: text, scope: scope, person: person, project: project, entity: entity, source: source, reason: nil, changeSource: nil)

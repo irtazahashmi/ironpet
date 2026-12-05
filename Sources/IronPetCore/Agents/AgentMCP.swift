@@ -43,7 +43,8 @@ package enum AgentMCP {
         }
     }
 
-    package static func call(_ name: String, _ arguments: [String: Any], api: AgentRecordsAPI) -> Result<Any, AutomationError> {
+    /// Runs a tool for `agent`, the agent the change log names for a create, update or delete.
+    package static func call(_ name: String, _ arguments: [String: Any], api: AgentRecordsAPI, agent: AgentID = .default) -> Result<Any, AutomationError> {
         switch name {
         case "agents_list":
             return .success(["agents": api.list().map(json)])
@@ -57,15 +58,15 @@ package enum AgentMCP {
         case "agents_create":
             guard let name = arguments["name"] as? String, let cli = arguments["agentCli"] as? String else { return .failure(.init(message: "name and agentCli are required")) }
             return run { json(try api.create(CreateAgentRequest(name: name, agentCli: cli, pet: arguments["pet"] as? String, model: arguments["model"] as? String,
-                                                              instructions: arguments["instructions"] as? String))) }
+                                                              instructions: arguments["instructions"] as? String), by: agent)) }
         case "agents_update":
             guard let id = arguments["id"] as? String, !id.isEmpty else { return .failure(.init(message: "id is required")) }
             return run { json(try api.update(UpdateAgentRequest(id: id, name: arguments["name"] as? String, pet: arguments["pet"] as? String,
                                                               agentCli: arguments["agentCli"] as? String, model: arguments["model"] as? String,
-                                                              instructions: arguments["instructions"] as? String, enabled: arguments["enabled"] as? Bool))) }
+                                                              instructions: arguments["instructions"] as? String, enabled: arguments["enabled"] as? Bool), by: agent)) }
         case "agents_delete":
             guard let id = arguments["id"] as? String, !id.isEmpty else { return .failure(.init(message: "id is required")) }
-            return run { try api.delete(id); return ["deleted": id] }
+            return run { try api.delete(id, by: agent); return ["deleted": id] }
         default:
             return .failure(.init(message: "unknown agent tool \(name)"))
         }
