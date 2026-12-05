@@ -322,6 +322,67 @@ final class SyncApplyTests: XCTestCase {
         XCTAssertTrue(try state(a).contains("person:maya|Lives in Lisbon"))
     }
 
+    // MARK: Memory records made again
+
+    private func page(_ database: Database, _ id: String) throws -> String? {
+        try database.read { try $0.rows("SELECT name FROM memory_entities WHERE id = ?", [id]) }.first?.first as? String
+    }
+
+    /// Writes a page row by hand and logs it, at `now`: nil deletes it.
+    private func writePage(_ database: Database, _ id: String, name: String?, at now: Date) throws {
+        try database.write { db in
+            if let name, try !db.rows("SELECT 1 FROM memory_entities WHERE id = ?", [id]).isEmpty {
+                try db.execute("UPDATE memory_entities SET name = ? WHERE id = ?", [name, id])
+            } else if let name {
+                try db.execute("""
+                    INSERT INTO memory_entities(id, type, name, aliases, identifiers, mentions, ref, sources) VALUES(?, 'person', ?, '', '', 0, NULL, '')
+                    """, [id, name])
+            } else {
+                try db.execute("DELETE FROM memory_entities WHERE id = ?", [id])
+            }
+            try SyncLog.record(db, now: now)
+        }
+    }
+
+    /// A page deleted and then made again under the same id is back on the other Mac. One edit from a Mac that had not seen the
+    /// delete leaves it deleted on both.
+    func testAMemoryPageMadeAgainComesBackAndAStrayEditDoesNot() async throws {
+        let a = try fresh(), b = try fresh()
+        try writePage(a, "person:sam", name: "Sam", at: t0)
+        try sync(a, b)
+        XCTAssertEqual(try page(b, "person:sam"), "Sam")
+
+        try writePage(a, "person:sam", name: nil, at: t0 + 60)
+        try writePage(b, "person:sam", name: "Sam Lee", at: t0 + 120)
+        try sync(a, b, now: t0 + 180)
+        XCTAssertNil(try page(a, "person:sam"))
+        XCTAssertNil(try page(b, "person:sam"))
+        XCTAssertEqual(try snapshot(a, log: false), try snapshot(b, log: false))
+
+        try writePage(a, "person:sam", name: "Sam", at: t0 + 240)
+        try sync(a, b, now: t0 + 300)
+        XCTAssertEqual(try page(a, "person:sam"), "Sam")
+        XCTAssertEqual(try page(b, "person:sam"), "Sam")
+        XCTAssertEqual(try snapshot(a, log: false), try snapshot(b, log: false))
+    }
+
+    /// Undo of Forget on one Mac brings the fact back on the other, in its page and in the search index.
+    func testAnUndoneForgetComesBackOnTheOtherMac() async throws {
+        let a = try fresh(), b = try fresh()
+        let memory = EntityMemoryStore(database: a)
+        _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+        let claim = try XCTUnwrap(memory.claims(of: "person:maya").first)
+        try sync(a, b)
+        XCTAssertTrue(memory.forgetClaim(claim.id, source: "chat:a"))
+        try sync(a, b)
+        XCTAssertTrue(EntityMemoryStore(database: b).claims(of: "person:maya").isEmpty)
+
+        _ = try memory.undo(try XCTUnwrap(memory.recentChanges(limit: 1).first)).get()
+        try sync(a, b)
+        XCTAssertEqual(EntityMemoryStore(database: b).claims(of: "person:maya").map(\.text), ["Leads payments"])
+        XCTAssertEqual(MemoryIndex(database: b).search("payments", kinds: [.note]).map(\.title), ["Person · Maya"])
+    }
+
     /// A forgotten link value is logged as `null`. Applied to a link that exists, it leaves the column as it is.
     func testANullLinkValueKeepsTheColumn() async throws {
         let a = try fresh(), b = try fresh()

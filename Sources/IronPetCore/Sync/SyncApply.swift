@@ -94,20 +94,20 @@ private struct SyncTables {
 
     // MARK: Merged values
 
-    /// The merged fields of a record as column values, and whether it has a tombstone.
+    /// The merged fields of a record as column values, and whether it is deleted (`SyncLog.deleted`).
     private func fields(_ type: String, _ id: String) throws -> (values: [String: Database.Value], deleted: Bool) {
         var values: [String: Database.Value] = [:]
-        var deleted = false
-        for row in try db.rows("SELECT field, value FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
-            guard let field = row[0] as? String, let value = row[1] as? String else { continue }
-            if field.isEmpty { deleted = true } else { values[field] = SyncLog.value(value) }
+        var versions: [String: FieldVersion] = [:]
+        var tombstone: FieldVersion?
+        for row in try db.rows("SELECT field, value, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
+            guard let field = row[0] as? String, let value = row[1] as? String, let version = (row[2] as? String).flatMap(FieldVersion.init) else { continue }
+            if field.isEmpty { tombstone = version } else { values[field] = SyncLog.value(value); versions[field] = version }
         }
-        return (values, deleted)
+        return (values, SyncLog.deleted(type, tombstone: tombstone) { versions[$0] })
     }
 
-    private func tombstoned(_ type: String, _ id: String) throws -> Bool {
-        try !db.rows("SELECT 1 FROM sync_versions WHERE record_type = ? AND record_id = ? AND field = ''", [type, id]).isEmpty
-    }
+    /// Whether a record is deleted: it has a tombstone, and is not a memory record a full re-create brought back.
+    private func tombstoned(_ type: String, _ id: String) throws -> Bool { try fields(type, id).deleted }
 
     /// The appends that won for a record's list field.
     private func appends(_ type: String, _ id: String, _ field: String) -> [Change] {

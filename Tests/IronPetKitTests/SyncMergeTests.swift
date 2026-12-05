@@ -46,7 +46,15 @@ final class SyncMergeTests: XCTestCase {
             versions[SyncMerge.Key(type, id, field)]?.value
         }
 
-        func deleted(_ id: String, type: String = SyncLog.inboxItem) -> Bool { versions[.tombstone(type, id)] != nil }
+        func deleted(_ id: String, type: String = SyncLog.inboxItem) -> Bool {
+            SyncLog.deleted(type, tombstone: versions[.tombstone(type, id)]?.version) { versions[SyncMerge.Key(type, id, $0)]?.version }
+        }
+
+        /// Sets every field of a revivable record, as a page made again under the same id or an Undo of Forget logs it.
+        @discardableResult
+        mutating func recreate(_ id: String, type: String, at wallMs: Int64) -> [Change] {
+            (SyncLog.revivable[type] ?? []).map { make(.set, id, $0, value: "\"\($0) again\"", at: wallMs, type: type) }
+        }
     }
 
     // MARK: Scenarios
@@ -169,6 +177,90 @@ final class SyncMergeTests: XCTestCase {
         let third = a.make(.append, "item", "sources", entry: "node_a:item/0", value: "{\"label\":\"Newest\"}", at: 3_000)
         XCTAssertEqual(b.receive([third]).applied, [third])
         XCTAssertEqual(b.versions[.entry(SyncLog.inboxItem, "sources", "node_a:item/0")]?.value, "{\"label\":\"Newest\"}")
+    }
+
+    // MARK: Memory records made again
+
+    /// A memory page deleted on one node and made again under the same id on another that saw the delete is back on every node,
+    /// whichever of the delete and the re-create arrives first.
+    func testAFullReCreateBringsAMemoryPageBackInEitherOrder() {
+        let type = SyncLog.memoryEntity
+        var origin = Replica("node_a")
+        let create = origin.recreate("person:maya", type: type, at: 1_000)
+        let delete = origin.make(.delete, "person:maya", at: 2_000, type: type)
+        let again = origin.recreate("person:maya", type: type, at: 3_000)
+        XCTAssertFalse(origin.deleted("person:maya", type: type))
+
+        var deleteFirst = Replica("node_b"), againFirst = Replica("node_c")
+        deleteFirst.receive(create + [delete])
+        XCTAssertTrue(deleteFirst.deleted("person:maya", type: type))
+        deleteFirst.receive(again)
+        againFirst.receive(create + again)
+        againFirst.receive([delete])
+        for replica in [deleteFirst, againFirst] {
+            XCTAssertFalse(replica.deleted("person:maya", type: type), replica.node)
+            XCTAssertEqual(replica.value("person:maya", "name", type: type), "\"name again\"", replica.node)
+        }
+        XCTAssertEqual(deleteFirst.versions, againFirst.versions)
+    }
+
+    /// One edit from a node that had not seen the delete leaves the page deleted on every node, in either order. A full re-create
+    /// later still brings it back.
+    func testASingleEditAfterAMemoryDeleteLeavesItDeleted() {
+        let type = SyncLog.memoryEntity
+        var origin = Replica("node_a")
+        let create = origin.recreate("person:maya", type: type, at: 1_000)
+        var editor = Replica("node_b"), deleter = Replica("node_c")
+        editor.receive(create)
+        deleter.receive(create)
+        let delete = deleter.make(.delete, "person:maya", at: 2_000, type: type)
+        let edit = editor.make(.set, "person:maya", "name", value: "\"Maya K\"", at: 9_000, type: type)
+        XCTAssertGreaterThan(edit.version, delete.version)
+
+        var deleteFirst = Replica("node_d"), editFirst = Replica("node_e")
+        deleteFirst.receive(create + [delete])
+        deleteFirst.receive([edit])
+        editFirst.receive(create + [edit])
+        editFirst.receive([delete])
+        editor.receive([delete])
+        deleter.receive([edit])
+        for replica in [deleteFirst, editFirst, editor, deleter] {
+            XCTAssertTrue(replica.deleted("person:maya", type: type), replica.node)
+        }
+        XCTAssertEqual(deleteFirst.versions, editFirst.versions)
+
+        let again = deleter.recreate("person:maya", type: type, at: 10_000)
+        deleteFirst.receive(again)
+        XCTAssertFalse(deleteFirst.deleted("person:maya", type: type))
+    }
+
+    /// Every field set above the tombstone does not bring back an inbox item: its delete stays final.
+    func testAFullReCreateDoesNotBringBackAnInboxItem() {
+        var origin = Replica("node_a"), other = Replica("node_b")
+        let create = origin.make(.set, "item", "title", value: "\"Reply\"", at: 1_000)
+        let delete = origin.make(.delete, "item", at: 2_000)
+        let again = ["title", "due", "notes", "url"].map { origin.make(.set, "item", $0, value: "\"again\"", at: 3_000) }
+        other.receive([create, delete])
+        XCTAssertTrue(other.receive(again).applied.isEmpty)
+        XCTAssertTrue(other.deleted("item"))
+    }
+
+    /// Undo of Forget sets every field of the claim above its tombstone: the claim is back, and so is its text from the append.
+    func testAnUndoneForgetBringsAClaimBack() {
+        let type = SyncLog.memoryClaim
+        var a = Replica("node_a"), b = Replica("node_b")
+        let append = a.make(.append, "person:maya", "claims", entry: "claim_1",
+                            value: "{\"date\":\"\",\"entity\":\"person:maya\",\"pinned\":0,\"sources\":\"chat:a\",\"text\":\"Leads payments\"}",
+                            at: 1_000, type: SyncLog.memoryEntity)
+        let forget = a.make(.delete, "claim_1", at: 2_000, type: type)
+        b.receive([append, forget])
+        XCTAssertTrue(b.deleted("claim_1", type: type))
+        let pin = a.make(.set, "claim_1", "pinned", value: "1", at: 2_500, type: type)
+        b.receive([pin])
+        XCTAssertTrue(b.deleted("claim_1", type: type), "one field is not a re-create")
+        b.receive(a.recreate("claim_1", type: type, at: 3_000))
+        XCTAssertFalse(b.deleted("claim_1", type: type))
+        XCTAssertNotNil(b.versions[.entry(SyncLog.memoryEntity, "claims", "claim_1")])
     }
 
     func testAClaimAppendFillsTheClaimRecordAndALaterSetKeepsItsValue() {
