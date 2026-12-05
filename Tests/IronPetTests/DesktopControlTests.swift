@@ -256,6 +256,64 @@ final class DesktopControlTests: XCTestCase {
         XCTAssertEqual((out["windows"] as? [[String: Any]])?.first?["title"] as? String, "Draft")
     }
 
+    // MARK: full_text
+
+    private func addLongText(_ text: String) {
+        ax.window.children.append(FakeEl(AXNode(role: "StaticText", value: text)))
+    }
+
+    func testFullTextReturnsAnElementsWholeTextWithNewlines() async throws {
+        let text = String(repeating: "a", count: 90) + "\n" + String(repeating: "b", count: 110)
+        addLongText(text)
+        let out = try await value("desktop_snapshot", ["app": "Notes", "role": "statictext", "full_text": true])
+        let found = try XCTUnwrap(out["elements_found"] as? String)
+        XCTAssertTrue(found.contains("\"" + text + "\""), found)
+    }
+
+    func testFullTextCutsAnElementAt2000Characters() async throws {
+        addLongText(String(repeating: "x", count: 2_500))
+        let out = try await value("desktop_snapshot", ["app": "Notes", "role": "statictext", "full_text": true])
+        let found = try XCTUnwrap(out["elements_found"] as? String)
+        XCTAssertTrue(found.contains(String(repeating: "x", count: 1_999) + "…"), found)
+        XCTAssertFalse(found.contains(String(repeating: "x", count: 2_000)), found)
+    }
+
+    func testRootOfASingleElementReturnsItsWholeTextWithoutTheFlag() async throws {
+        addLongText(String(repeating: "y", count: 300))
+        let found = try await value("desktop_snapshot", ["app": "Notes", "role": "statictext"])
+        let ref = try refFor("statictext \"yyyy", in: found)
+        let out = try await value("desktop_snapshot", ["root": ref])
+        let outline = try XCTUnwrap(out["outline"] as? String)
+        XCTAssertTrue(outline.contains(String(repeating: "y", count: 300)), outline)
+    }
+
+    func testPlainSnapshotStillClipsAt100Characters() async throws {
+        addLongText(String(repeating: "z", count: 300))
+        let plain = try await value("desktop_snapshot", ["app": "Notes"])
+        let outline = try XCTUnwrap(plain["outline"] as? String)
+        XCTAssertTrue(outline.contains(String(repeating: "z", count: 99) + "…"), outline)
+        XCTAssertFalse(outline.contains(String(repeating: "z", count: 100)), outline)
+        let byRole = try await value("desktop_snapshot", ["app": "Notes", "role": "statictext"])
+        let found = try XCTUnwrap(byRole["elements_found"] as? String)
+        XCTAssertFalse(found.contains(String(repeating: "z", count: 100)), found)
+    }
+
+    func testFullTextKeepsASecureFieldUnreadable() async throws {
+        let out = try await value("desktop_snapshot", ["app": "Notes", "role": "textfield", "full_text": true])
+        XCTAssertFalse(try XCTUnwrap(out["elements_found"] as? String).contains("hunter2"))
+        let whole = try await value("desktop_snapshot", ["app": "Notes", "full_text": true])
+        let outline = try XCTUnwrap(whole["outline"] as? String)
+        XCTAssertFalse(outline.contains("hunter2"), outline)
+    }
+
+    func testSnapshotDescriptionExplainsFullText() throws {
+        let tool = try XCTUnwrap(DesktopMCP.tools.first { $0["name"] as? String == "desktop_snapshot" })
+        let description = try XCTUnwrap(tool["description"] as? String)
+        XCTAssertTrue(description.contains("full_text") && description.contains("100 characters"), description)
+        let properties = try XCTUnwrap((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        XCTAssertEqual((properties["full_text"] as? [String: Any])?["type"] as? String, "boolean")
+    }
+
     func testSecureFieldReturnsRoleOnly() async throws {
         let out = try await value("desktop_snapshot", ["app": "Notes"])
         let outline = try XCTUnwrap(out["outline"] as? String)

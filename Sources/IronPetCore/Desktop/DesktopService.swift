@@ -89,7 +89,7 @@ package final class DesktopService: @unchecked Sendable {
         switch name {
         case "desktop_snapshot":
             return await onQueue { self.snapshot(app: text("app"), window: text("window"), root: text("root"), role: text("role"), text: text("text"),
-                                                 depth: (args["depth"] as? Int).map { max(1, min($0, 20)) }) }
+                                                 depth: (args["depth"] as? Int).map { max(1, min($0, 20)) }, fullText: args["full_text"] as? Bool ?? false) }
         case "desktop_find":
             return await onQueue { self.find(app: text("app"), window: text("window"), role: text("role"), name: text("name"), value: text("value")) }
         case "desktop_screenshot":
@@ -225,7 +225,7 @@ package final class DesktopService: @unchecked Sendable {
         return CaptureTree.hash(fields.joined(separator: "\u{1}"))
     }
 
-    private func snapshot(app: String?, window: String?, root: String?, role: String?, text: String?, depth: Int?) -> Result<DesktopOutput, Failure> {
+    private func snapshot(app: String?, window: String?, root: String?, role: String?, text: String?, depth: Int?, fullText: Bool) -> Result<DesktopOutput, Failure> {
         let result: Result<Snapshot, Failure>
         if let root, app == nil {
             guard let entry = lookup(root) else { return .failure(staleRef(root)) }
@@ -248,13 +248,14 @@ package final class DesktopService: @unchecked Sendable {
         }
         if let role {
             out["role"] = role
-            out["elements_found"] = lines(CaptureView.search(shot.tree, role: role, text: text))
+            out["elements_found"] = lines(CaptureView.search(shot.tree, role: role, text: text, fullText: fullText))
         } else if let root {
             guard let node = CaptureView.find(shot.tree, ref: root) else { return .failure(staleRef(root)) }
             out["root"] = root
-            out["outline"] = lines(CaptureView.outline(node, depth: depth ?? 8, maxChildren: 40, allRefs: true))
+            // A ref to one element without children is a request to read that element, so its whole text comes back without the flag.
+            out["outline"] = lines(CaptureView.outline(node, depth: depth ?? 8, maxChildren: 40, allRefs: true, fullText: fullText || node.children.isEmpty))
         } else {
-            out["outline"] = lines(CaptureView.outline(shot.tree, depth: depth ?? 4, allRefs: true))
+            out["outline"] = lines(CaptureView.outline(shot.tree, depth: depth ?? 4, allRefs: true, fullText: fullText))
         }
         return .success(.value(out))
     }

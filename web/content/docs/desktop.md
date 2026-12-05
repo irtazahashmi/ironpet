@@ -21,7 +21,7 @@ Agents get fourteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill t
 
 | Tool | What it does |
 | --- | --- |
-| `desktop_snapshot(app, window?, root?, role?, text?, depth?)` | Reads a window live and returns an outline, one element per line, with a ref on every line. `root` (a ref) reads a subtree, and `role` lists the elements with that role |
+| `desktop_snapshot(app, window?, root?, role?, text?, depth?, full_text?)` | Reads a window live and returns an outline, one element per line, with a ref on every line. `root` (a ref) reads a subtree, and `role` lists the elements with that role. The outline cuts each element's text at 100 characters. `full_text` returns up to 2,000 characters per element with the line breaks kept, and a `root` that is a single element returns its whole text without it. Use `full_text` with `role` or `root` so the result stays small |
 | `desktop_find(app, window?, role?, name?, value?)` | Lists the elements that match, each with a ref |
 | `desktop_press(ref)` | Performs the element's press action, or its default action (confirm, pick, open) |
 | `desktop_set_value(ref, text)` | Sets the value of a text field or other settable element. Like `desktop_type`, it reads the value back and falls back to key events when a web page ignores the write |
