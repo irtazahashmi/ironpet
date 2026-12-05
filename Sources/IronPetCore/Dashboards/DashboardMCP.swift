@@ -74,7 +74,9 @@ package enum DashboardMCP {
         ]
     }
 
-    package static func call(_ name: String, _ args: [String: Any], api: DashboardsAPI, by: String = "agent:mcp") -> Result<Any, APIError> {
+    /// `agent` is the calling agent, logged in the change log with what it changed.
+    package static func call(_ name: String, _ args: [String: Any], api: DashboardsAPI, by: String = "agent:mcp",
+                             agent: AgentID = .default) -> Result<Any, APIError> {
         do {
             switch name {
             case "dashboards_list":
@@ -88,21 +90,21 @@ package enum DashboardMCP {
                 let request = CreateDashboardRequest(id: args["id"] as? String, title: try string(args, "title"), icon: args["icon"] as? String,
                                                      color: args["color"] as? String, count: args["count"] as? Bool,
                                                      capabilities: try capabilities(args), script: try string(args, "script"), by: by)
-                let created = try api.create(request)
+                let created = try api.create(request, agent: agent)
                 return .success(withNote(created, api))
             case "dashboards_update":
                 let id = try string(args, "id")
                 let request = UpdateDashboardRequest(id: id, title: args["title"] as? String, icon: args["icon"] as? String, color: args["color"] as? String,
                                                      count: args["count"] as? Bool, capabilities: try capabilities(args), script: args["script"] as? String, by: by)
-                return .success(withNote(try api.update(request), api))
+                return .success(withNote(try api.update(request, agent: agent), api))
             case "dashboards_delete":
-                try api.delete(try string(args, "id"))
+                try api.delete(try string(args, "id"), agent: agent)
                 return .success(["deleted": true])
             case "dashboards_post":
                 guard let data = args["data"] as? [String: Any], let text = (try? JSONSerialization.data(withJSONObject: data)).map({ String(decoding: $0, as: UTF8.self) }) else {
                     throw APIError.invalid("data must be an object")
                 }
-                return .success(describe(try api.post(DashboardPostRequest(id: try string(args, "id"), data: text, by: by))))
+                return .success(describe(try api.post(DashboardPostRequest(id: try string(args, "id"), data: text, by: by), agent: agent)))
             default:
                 return .failure(.invalid("unknown tool \(name)"))
             }

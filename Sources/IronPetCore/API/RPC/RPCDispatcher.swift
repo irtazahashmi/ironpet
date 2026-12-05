@@ -302,7 +302,7 @@ package final class RPCDispatcher {
         add("dashboards.create", "none", params: "CreateDashboardRequest", result: "RemoteDashboard") { (p: CreateDashboardRequest) in try dashboards.create(p) }
         add("dashboards.update", "none", params: "UpdateDashboardRequest", result: "RemoteDashboard") { (p: UpdateDashboardRequest) in try dashboards.update(p) }
         addVoid("dashboards.setAppearance", "PATCH /v1/dashboards/:id", params: "DashboardAppearanceRequest") { (p: DashboardAppearanceRequest) in
-            try dashboards.setAppearance(id: p.id, icon: p.icon, color: p.color)
+            try dashboards.setAppearance(id: p.id, icon: p.icon, color: p.color, agent: .default)
         }
         addVoid("dashboards.delete", "none", params: "ID") { (p: ID) in try dashboards.delete(p.id) }
         addVoid("dashboards.approve", "none", params: "ID") { (p: ID) in try dashboards.approve(p.id) }
@@ -324,9 +324,9 @@ package final class RPCDispatcher {
         add("automations.logs", "GET /v1/automations/:id/log", params: "AutomationLogRequest", result: "[AutomationLogEntry]") { (p: AutomationLogRequest) in automations.logs(p) }
         add("automations.create", "POST /v1/automations", params: "CreateAutomationRequest", result: "Automation") { (p: CreateAutomationRequest) in try automations.create(p) }
         add("automations.update", "PATCH /v1/automations/:id", params: "UpdateAutomationRequest", result: "Automation") { (p: UpdateAutomationRequest) in try automations.update(p) }
-        addVoid("automations.setEnabled", "POST /v1/automations/:id/pause, POST /v1/automations/:id/resume", params: "SetEnabled") { (p: SetEnabled) in try automations.setEnabled(p.id, p.enabled) }
-        addVoid("automations.setSchedule", "none", params: "SetAutomationScheduleRequest") { (p: SetAutomationScheduleRequest) in try automations.setSchedule(p) }
-        addVoid("automations.delete", "DELETE /v1/automations/:id", params: "ID") { (p: ID) in try automations.delete(p.id) }
+        addVoid("automations.setEnabled", "POST /v1/automations/:id/pause, POST /v1/automations/:id/resume", params: "SetEnabled") { (p: SetEnabled) in try automations.setEnabled(p.id, p.enabled, agent: .default) }
+        addVoid("automations.setSchedule", "none", params: "SetAutomationScheduleRequest") { (p: SetAutomationScheduleRequest) in try automations.setSchedule(p, agent: .default) }
+        addVoid("automations.delete", "DELETE /v1/automations/:id", params: "ID") { (p: ID) in try automations.delete(p.id, agent: .default) }
         add("automations.runNow", "POST /v1/automations/:id/run-now", params: "ID", result: "AutomationRunResult") { (p: ID) in try await automations.runNow(p.id) }
         addVoid("automations.approve", "none", params: "ID") { (p: ID) in try automations.approve(p.id) }
         addVoid("automations.reject", "none", params: "ID") { (p: ID) in try automations.reject(p.id) }

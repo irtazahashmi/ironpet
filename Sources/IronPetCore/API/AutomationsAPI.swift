@@ -265,24 +265,26 @@ package final class AutomationsAPI {
         if let problem = service.saveEdited(id: id, json: definition) { throw APIError.invalid(problem) }
     }
 
-    package func setEnabled(_ id: String, _ enabled: Bool) throws {
+    /// `agent` is logged as the one that made the change, here and in `setSchedule` and `delete`: nil, the default, is the user in the
+    /// app; the CLI and the phone pass agent 1, as their creates and updates are logged.
+    package func setEnabled(_ id: String, _ enabled: Bool, agent: AgentID? = nil) throws {
         _ = try get(id)
-        try run { try service.store.update(id) { $0.enabled = enabled } }
+        try run { try service.store.update(id, agent: agent) { $0.enabled = enabled } }
     }
 
-    package func setSchedule(_ request: SetAutomationScheduleRequest) throws {
+    package func setSchedule(_ request: SetAutomationScheduleRequest, agent: AgentID? = nil) throws {
         _ = try get(request.id)
         try run {
-            try service.store.update(request.id) {
+            try service.store.update(request.id, agent: agent) {
                 if let times = request.times { $0.trigger.times = times }
                 if request.everyDay { $0.trigger.weekdays = nil } else if let weekdays = request.weekdays { $0.trigger.weekdays = weekdays }
             }
         }
     }
 
-    package func delete(_ id: String) throws {
+    package func delete(_ id: String, agent: AgentID? = nil) throws {
         let a = try get(id)
-        try run { try service.store.replace(service.store.automations.filter { $0.id != a.id }) }
+        try run { try service.store.replace(service.store.automations.filter { $0.id != a.id }, agent: agent) }
         service.engine.state.forget(a.id)
         service.dismissNotice(AutomationService.approvalID(a.id))
     }

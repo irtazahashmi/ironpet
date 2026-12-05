@@ -22,7 +22,7 @@ package struct RemoteDashboards {
     package func setAppearance(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
         let icon = body["icon"] as? String, color = body["color"] as? String
         guard icon != nil || color != nil else { throw RemoteFailure.invalid("send icon, color or both") }
-        try api.dashboards.setAppearance(id: id, icon: icon, color: color)
+        try api.dashboards.setAppearance(id: id, icon: icon, color: color, agent: .default)
         guard let updated = api.dashboards.list().first(where: { $0.id == id }) else { throw APIError.notFound("no dashboard \(id)") }
         return RemoteWire.object(updated)
     }

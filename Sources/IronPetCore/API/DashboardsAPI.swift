@@ -233,8 +233,9 @@ package final class DashboardsAPI {
 
     // MARK: Writing
 
+    /// `agent` is logged as the one that made the change, here and in `update` and `post`; nil is the user.
     @discardableResult
-    package func create(_ request: CreateDashboardRequest) throws -> RemoteDashboard {
+    package func create(_ request: CreateDashboardRequest, agent: AgentID? = .default) throws -> RemoteDashboard {
         var manifest = DashboardManifest(title: request.title, icon: request.icon ?? "square.grid.2x2", color: request.color ?? "blue",
                                          count: request.count ?? false, capabilities: request.capabilities ?? DashboardCapabilities())
         manifest.title = manifest.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -248,11 +249,11 @@ package final class DashboardsAPI {
             }
         }
         if let problem = DashboardRuntime.check(request.script) { throw APIError.invalid("the script does not work: \(problem)") }
-        return summary(try store.create(id: id, manifest: manifest, script: request.script))
+        return summary(try store.create(id: id, manifest: manifest, script: request.script, agent: agent))
     }
 
     @discardableResult
-    package func update(_ request: UpdateDashboardRequest) throws -> RemoteDashboard {
+    package func update(_ request: UpdateDashboardRequest, agent: AgentID? = .default) throws -> RemoteDashboard {
         guard let current = store.dashboard(request.id) else { throw APIError.notFound("no dashboard \(request.id)") }
         var manifest = current.manifest
         if let title = request.title { manifest.title = title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -261,21 +262,23 @@ package final class DashboardsAPI {
         if let count = request.count { manifest.count = count }
         if let capabilities = request.capabilities { manifest.capabilities = capabilities }
         if let script = request.script, let problem = DashboardRuntime.check(script) { throw APIError.invalid("the script does not work: \(problem)") }
-        try store.update(request.id, manifest: manifest, script: request.script)
+        try store.update(request.id, manifest: manifest, script: request.script, agent: agent)
         return summary(store.dashboard(request.id) ?? current)
     }
 
-    /// The user picked another icon or colour. Not a change to the code, so it never asks for approval.
-    package func setAppearance(id: String, icon: String?, color: String?) throws {
+    /// The user picked another icon or colour. Not a change to the code, so it never asks for approval. `agent` nil, the default, is
+    /// the user in the app; the CLI and the phone pass agent 1.
+    package func setAppearance(id: String, icon: String?, color: String?, agent: AgentID? = nil) throws {
         guard let current = store.dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
         var manifest = current.manifest
         if let icon { manifest.icon = icon }
         if let color { manifest.color = color }
-        try store.update(id, manifest: manifest)
+        try store.update(id, manifest: manifest, agent: agent)
     }
 
-    package func delete(_ id: String) throws {
-        try store.delete(id)
+    /// `agent` is logged as the one that deleted it; nil is the user, from the dashboard's menu.
+    package func delete(_ id: String, agent: AgentID? = .default) throws {
+        try store.delete(id, agent: agent)
         counts[id] = nil
     }
 
@@ -289,19 +292,19 @@ package final class DashboardsAPI {
     /// Merges `data` into the storage of a dashboard. An automation or an agent posts through this. A dashboard that does not exist
     /// refuses the post, which is how a deleted dashboard's automations stop feeding it.
     @discardableResult
-    package func post(_ request: DashboardPostRequest) throws -> DashboardData {
+    package func post(_ request: DashboardPostRequest, agent: AgentID? = .default) throws -> DashboardData {
         guard store.dashboard(request.id) != nil else { throw APIError.notFound("no dashboard \(request.id)") }
         guard let patch = (try? JSONSerialization.jsonObject(with: Data(request.data.utf8))) as? [String: Any] else {
             throw APIError.invalid("data must be a JSON object")
         }
-        try store.merge(request.id, patch)
+        try store.merge(request.id, patch, agent: agent)
         return try data(request.id)
     }
 
-    /// Posts an object from a script automation's `dashboard` action.
-    package func post(id: String, patch: [String: Any]) throws {
+    /// Posts an object from a script automation's `dashboard` action. `agent` is the automation's owner.
+    package func post(id: String, patch: [String: Any], agent: AgentID? = .default) throws {
         guard store.dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
-        try store.merge(id, patch)
+        try store.merge(id, patch, agent: agent)
     }
 
     // MARK: Running
@@ -332,7 +335,8 @@ package final class DashboardsAPI {
         var effects: [RemoteDashboardEffect] = []
         var problem: String?
         if !clicked.patch.isEmpty {
-            do { try store.merge(request.id, clicked.patch) } catch { problem = error.localizedDescription }
+            // The user clicked, so the data change is the user's.
+            do { try store.merge(request.id, clicked.patch, agent: nil) } catch { problem = error.localizedDescription }
         }
         for effect in clicked.effects {
             if effect.kind == "prompt", let text = effect.value {
