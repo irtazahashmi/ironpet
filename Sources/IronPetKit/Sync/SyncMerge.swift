@@ -9,8 +9,9 @@ import Foundation
 /// - An `append` adds its entry, or replaces the entry with the same id when its version is higher.
 /// - A `delete` keeps a tombstone at the highest delete version seen. Deletes are final: a `set` or `append` to a record with a
 ///   tombstone is dropped, whatever its version, so a late edit never brings a record back. A memory page, claim or link
-///   (`SyncLog.revivable`) keeps a `set` above its tombstone, and comes back once every one of its fields is above it: a full re-create
-///   or an Undo of Forget. A single later edit is kept but leaves it deleted (`SyncLog.deleted`).
+///   (`SyncLog.revivable`) keeps every `set` and `append`, so its log is the same whichever order changes arrive in, and comes back
+///   once every one of its fields is above its tombstone: a full re-create or an Undo of Forget. A single later edit leaves it deleted
+///   (`SyncLog.deleted`).
 /// - A change id already in the log is skipped, so applying a batch twice changes nothing.
 ///
 /// Every new change is recorded in the log, the ones that lost too, so the node's vector moves past them and no peer sends them again.
@@ -92,20 +93,17 @@ package enum SyncMerge {
 
     /// The keys whose stored rows `merge` reads for `change`.
     package static func keys(_ change: Change) -> [Key] {
-        // The tombstone, and the fields that decide whether a revivable record is deleted.
-        func record(_ type: String, _ id: String) -> [Key] {
-            [.tombstone(type, id)] + (SyncLog.revivable[type] ?? []).map { Key(type, id, $0) }
-        }
         switch change.op {
         case .delete:
             return [.tombstone(change.recordType, change.recordID)]
         case .set:
-            return record(change.recordType, change.recordID) + [Key(change.recordType, change.recordID, change.field)]
+            return [.tombstone(change.recordType, change.recordID), Key(change.recordType, change.recordID, change.field)]
         case .append:
             guard let entry = change.entry else { return [] }
-            var keys = record(change.recordType, change.recordID) + [.entry(change.recordType, change.field, entry)]
+            var keys: [Key] = [.tombstone(change.recordType, change.recordID), .entry(change.recordType, change.field, entry)]
             if let linked = SyncLog.entryRecords["\(change.recordType).\(change.field)"] {
-                keys += record(linked.type, entry) + linked.fields.map { Key(linked.type, entry, $0) }
+                keys.append(.tombstone(linked.type, entry))
+                keys += linked.fields.map { Key(linked.type, entry, $0) }
             }
             return keys
         }
@@ -120,9 +118,8 @@ package enum SyncMerge {
         var highest: FieldVersion?
 
         func newer(_ key: Key, _ version: FieldVersion) -> Bool { versions[key].map { $0.version < version } ?? true }
-        func deleted(_ type: String, _ id: String) -> Bool {
-            SyncLog.deleted(type, tombstone: versions[.tombstone(type, id)]?.version) { versions[Key(type, id, $0)]?.version }
-        }
+        /// A record whose delete is final drops every change once it has a tombstone. A revivable one keeps them all.
+        func final(_ type: String, _ id: String) -> Bool { SyncLog.revivable[type] == nil && versions[.tombstone(type, id)] != nil }
         func write(_ key: Key, _ version: FieldVersion, _ value: String) {
             versions[key] = Stored(version, value)
             outcome.writes[key] = Stored(version, value)
@@ -143,15 +140,12 @@ package enum SyncMerge {
                 write(key, change.version, "null")
             case .set:
                 let key = Key(type, id, change.field)
-                guard newer(key, change.version) else { continue }
-                // Above a revivable record's tombstone, a field is kept: with the record's other fields it can make a full re-create.
-                if let tombstone = versions[.tombstone(type, id)]?.version,
-                   SyncLog.revivable[type] == nil || change.version <= tombstone { continue }
+                guard !final(type, id), newer(key, change.version) else { continue }
                 write(key, change.version, change.value)
             case .append:
-                guard let entry = change.entry, !deleted(type, id) else { continue }
+                guard let entry = change.entry, !final(type, id) else { continue }
                 let linked = SyncLog.entryRecords["\(type).\(change.field)"]
-                if let linked, deleted(linked.type, entry) { continue }
+                if let linked, final(linked.type, entry) { continue }
                 let key = Key.entry(type, change.field, entry)
                 guard newer(key, change.version) else { continue }
                 write(key, change.version, change.value)

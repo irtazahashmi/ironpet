@@ -366,6 +366,127 @@ final class SyncApplyTests: XCTestCase {
         XCTAssertEqual(try snapshot(a, log: false), try snapshot(b, log: false))
     }
 
+    /// A link and a fact one Mac added to a page another Mac had deleted stay gone once that page is made again, on every Mac and
+    /// whichever order the delete, the edits and the re-create arrive in: they were edits to the deleted page.
+    func testALinkAndAFactOnADeletedPageStayGoneWhenThePageIsMadeAgain() async throws {
+        let a = try fresh(), b = try fresh(), c = try fresh(), d = try fresh()
+        try writePage(a, "person:sam", name: "Sam", at: t0)
+        try writePage(a, "person:kim", name: "Kim", at: t0)
+        for other in [b, c, d] { try sync(a, other) }
+
+        try writePage(a, "person:sam", name: nil, at: t0 + 60)
+        let deleted = try changes(a)
+        try b.write { db in
+            try db.execute("""
+                INSERT INTO memory_links(from_entity, to_entity, type, first_seen, last_seen, count, sources)
+                VALUES('person:sam', 'person:kim', 'knows', ?, ?, 1, 'chat:b')
+                """, [(t0 + 120).timeIntervalSince1970, (t0 + 120).timeIntervalSince1970])
+            try SyncLog.record(db, now: self.t0 + 120)
+        }
+        _ = try EntityMemoryStore(database: b).remember("Plays chess", scope: .people, person: "Sam", source: "chat:b").get()
+        try writePage(a, "person:sam", name: "Sam", at: t0 + 240)
+
+        // c sees the delete, then the link while the page is deleted, then the re-create. d sees the link first.
+        try c.write { try SyncLog.apply($0, deleted, now: self.t0 + 300) }
+        try c.write { try SyncLog.apply($0, try self.changes(b), now: self.t0 + 300) }
+        try c.write { try SyncLog.apply($0, try self.changes(a), now: self.t0 + 300) }
+        try d.write { try SyncLog.apply($0, try self.changes(b), now: self.t0 + 300) }
+        try d.write { try SyncLog.apply($0, try self.changes(a), now: self.t0 + 300) }
+        try sync(a, b, now: t0 + 300)
+
+        func links(_ database: Database) throws -> [String] {
+            try database.read { try $0.rows("SELECT from_entity, type, to_entity FROM memory_links ORDER BY 1, 2, 3") }.map { "\($0[0] ?? "")|\($0[1] ?? "")|\($0[2] ?? "")" }
+        }
+        for (name, database) in [("a", a), ("b", b), ("c", c), ("d", d)] {
+            XCTAssertEqual(try page(database, "person:sam"), "Sam", name)
+            XCTAssertEqual(try links(database), [], name)
+            XCTAssertTrue(EntityMemoryStore(database: database).claims(of: "person:sam").isEmpty, name)
+            XCTAssertEqual(try snapshot(database, log: false), try snapshot(a, log: false), name)
+        }
+    }
+
+    /// A fact that was invalid before sync has no log rows. Making its page again on another Mac leaves it invalid.
+    func testAPageMadeAgainLeavesAnUnloggedOldFactInvalid() async throws {
+        let a = try fresh(), b = try fresh()
+        try writePage(a, "person:sam", name: "Sam", at: t0)
+        try sync(a, b)
+        try b.write { db in
+            try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref) VALUES('person:sam', 'Old fact', '', '', 1, 0, 'claim_old')")
+            try SyncLog.record(db, now: self.t0 + 30)
+        }
+        XCTAssertEqual(try b.read { try $0.rows("SELECT COUNT(*) FROM sync_versions WHERE record_id = 'claim_old'") }.first?.first as? Int64, 0)
+        try writePage(a, "person:sam", name: nil, at: t0 + 60)
+        try sync(a, b, now: t0 + 60)
+        try writePage(a, "person:sam", name: "Sam", at: t0 + 120)
+        try sync(a, b, now: t0 + 120)
+        XCTAssertEqual(try b.read { try $0.rows("SELECT invalid_at IS NULL FROM memory_claims WHERE ref = 'claim_old'") }.first?.first as? Int64, 0)
+    }
+
+    /// A fact added to a page by a Mac that had not seen its delete leaves the same rows on both Macs: the fact, invalid, and the
+    /// page kept for its history.
+    func testAFactOnADeletedPageLeavesTheSameRowsOnBothMacs() async throws {
+        let a = try fresh(), b = try fresh()
+        try writePage(a, "person:sam", name: "Sam", at: t0)
+        try sync(a, b)
+        try writePage(a, "person:sam", name: nil, at: t0 + 60)
+        _ = try EntityMemoryStore(database: b).remember("Plays chess", scope: .people, person: "Sam", source: "chat:b").get()
+        try sync(a, b, now: t0 + 120)
+        XCTAssertEqual(try snapshot(a, log: false), try snapshot(b, log: false))
+        XCTAssertTrue(EntityMemoryStore(database: a).claims(of: "person:sam").isEmpty)
+    }
+
+    /// Facts a Mac adds to a page before it sees the page's delete leave the same page row on every Mac, whether they arrive in one
+    /// batch or one at a time.
+    func testAPageKeptForItsFactsEndsTheSameInAnyBatching() async throws {
+        let a = try fresh(), b = try fresh(), c = try fresh(), d = try fresh()
+        try writePage(a, "person:sam", name: "Sam", at: t0)
+        for other in [b, c, d] { try sync(a, other) }
+        try writePage(a, "person:sam", name: nil, at: t0 + 60)
+        let memory = EntityMemoryStore(database: b)
+        _ = try memory.remember("Plays chess", scope: .people, person: "Sam", source: "chat:b").get()
+        let first = try changes(b)
+        _ = try memory.remember("Lives in Porto", scope: .people, person: "Sam", source: "chat:b2").get()
+
+        // c gets the delete, then b's facts one at a time. d gets them all at once.
+        try c.write { try SyncLog.apply($0, try self.changes(a), now: self.t0 + 120) }
+        try c.write { try SyncLog.apply($0, first, now: self.t0 + 120) }
+        try c.write { try SyncLog.apply($0, try self.changes(b), now: self.t0 + 120) }
+        try d.write { try SyncLog.apply($0, try self.changes(a) + self.changes(b), now: self.t0 + 120) }
+        try sync(a, b, now: t0 + 120)
+        for (name, database) in [("a", a), ("c", c), ("d", d)] {
+            XCTAssertEqual(try snapshot(database, log: false), try snapshot(b, log: false), name)
+        }
+        XCTAssertEqual(try page(c, "person:sam"), "Sam")
+    }
+
+    /// A fact moved onto a page by a Mac that had not seen the page's delete brings the page row back on a Mac that had removed it,
+    /// though the move logs nothing on the page itself.
+    func testAFactMovedOntoADeletedPageBringsItsRowBack() async throws {
+        let a = try fresh(), b = try fresh(), c = try fresh()
+        try writePage(a, "person:sam", name: "Sam", at: t0)
+        try writePage(a, "person:kim", name: "Kim", at: t0)
+        _ = try EntityMemoryStore(database: a).remember("Plays chess", scope: .people, person: "Kim", source: "chat:a").get()
+        for other in [b, c] { try sync(a, other) }
+        try writePage(a, "person:sam", name: nil, at: t0 + 60)
+        try b.write { db in
+            try db.execute("UPDATE memory_claims SET entity = 'person:sam' WHERE entity = 'person:kim'")
+            try SyncLog.record(db, now: self.t0 + 120)
+        }
+        let moved = try changes(b).filter { $0.recordType == SyncLog.memoryClaim }
+
+        try c.write { try SyncLog.apply($0, try self.changes(a), now: self.t0 + 120) }
+        XCTAssertNil(try page(c, "person:sam"))
+        try c.write { try SyncLog.apply($0, moved, now: self.t0 + 120) }
+        XCTAssertEqual(try page(c, "person:sam"), "Sam")
+        let once = try snapshot(c, log: false)
+        try c.write { try SyncLog.apply($0, moved, now: self.t0 + 200) }
+        try c.write { try SyncLog.apply($0, moved, now: self.t0 + 200, replay: true) }
+        XCTAssertEqual(try snapshot(c, log: false), once)
+        try sync(a, b, now: t0 + 120)
+        XCTAssertEqual(try snapshot(c, log: false), try snapshot(b, log: false), "c")
+        XCTAssertEqual(try snapshot(a, log: false), try snapshot(b, log: false), "a")
+    }
+
     /// Undo of Forget on one Mac brings the fact back on the other, in its page and in the search index.
     func testAnUndoneForgetComesBackOnTheOtherMac() async throws {
         let a = try fresh(), b = try fresh()

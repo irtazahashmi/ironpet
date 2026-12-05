@@ -94,20 +94,44 @@ private struct SyncTables {
 
     // MARK: Merged values
 
-    /// The merged fields of a record as column values, and whether it is deleted (`SyncLog.deleted`).
-    private func fields(_ type: String, _ id: String) throws -> (values: [String: Database.Value], deleted: Bool) {
+    /// The merged fields of a record in `sync_versions`: their column values and versions, and its tombstone.
+    private struct Merged {
         var values: [String: Database.Value] = [:]
         var versions: [String: FieldVersion] = [:]
         var tombstone: FieldVersion?
+    }
+
+    private func merged(_ type: String, _ id: String) throws -> Merged {
+        var record = Merged()
         for row in try db.rows("SELECT field, value, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
             guard let field = row[0] as? String, let value = row[1] as? String, let version = (row[2] as? String).flatMap(FieldVersion.init) else { continue }
-            if field.isEmpty { tombstone = version } else { values[field] = SyncLog.value(value); versions[field] = version }
+            if field.isEmpty { record.tombstone = version } else { record.values[field] = SyncLog.value(value); record.versions[field] = version }
         }
-        return (values, SyncLog.deleted(type, tombstone: tombstone) { versions[$0] })
+        return record
+    }
+
+    /// The merged fields of a record as column values, and whether it is deleted (`SyncLog.deleted`).
+    private func fields(_ type: String, _ id: String) throws -> (values: [String: Database.Value], deleted: Bool) {
+        let record = try merged(type, id)
+        return (record.values, SyncLog.deleted(type, tombstone: record.tombstone) { record.versions[$0] })
     }
 
     /// Whether a record is deleted: it has a tombstone, and is not a memory record a full re-create brought back.
     private func tombstoned(_ type: String, _ id: String) throws -> Bool { try fields(type, id).deleted }
+
+    /// Whether a page hides a fact or link whose fields were last written at `version`: the page is deleted, or it was deleted and
+    /// made again after that write. The write then went to the deleted page from a node that had not seen the delete, and the node
+    /// that made the page again never shows it, so no node does, whichever order the changes arrive in.
+    private func hides(page id: String, _ version: FieldVersion?) throws -> Bool {
+        let page = try merged(SyncLog.memoryEntity, id)
+        guard let tombstone = page.tombstone else { return false }
+        if SyncLog.deleted(SyncLog.memoryEntity, tombstone: tombstone, field: { page.versions[$0] }) { return true }
+        guard let version, let madeAgain = (SyncLog.revivable[SyncLog.memoryEntity] ?? []).compactMap({ page.versions[$0] }).min() else { return false }
+        return version < madeAgain
+    }
+
+    /// The version of a record's latest field write.
+    private func latest(_ type: String, _ id: String) throws -> FieldVersion? { try merged(type, id).versions.values.max() }
 
     /// The appends that won for a record's list field.
     private func appends(_ type: String, _ id: String, _ field: String) -> [Change] {
@@ -303,29 +327,63 @@ private struct SyncTables {
     /// facts' search documents follow: dropped when it goes, retitled when it is renamed.
     private func memoryEntity(_ id: String) throws {
         let (values, deleted) = try fields(SyncLog.memoryEntity, id)
+        // A ref another page has here stays with that page.
+        let ref = try Self.text(values["ref"] ?? nil).flatMap { ref in
+            try db.rows("SELECT 1 FROM memory_entities WHERE ref = ? AND id <> ?", [ref, id]).isEmpty ? ref : nil
+        }
         if deleted {
             try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE entity = ? AND invalid_at IS NULL", [at, id])
             try db.execute("DELETE FROM memory_links WHERE from_entity = ? OR to_entity = ?", [id, id])
             if try db.rows("SELECT 1 FROM memory_claims WHERE entity = ? LIMIT 1", [id]).isEmpty {
                 try db.execute("DELETE FROM memory_entities WHERE id = ?", [id])
+            } else {
+                // The page stays for its facts' history. A fact a node added before it saw the delete can arrive after the page went
+                // here, so the row comes back, and it takes the merged fields, so it ends the same whatever order the edits came in.
+                try writeEntity(id, values, ref: ref)
             }
             return
         }
-        // A ref another page has here stays with that page.
-        let ref = try Self.text(values["ref"] ?? nil).flatMap { ref in
-            try db.rows("SELECT 1 FROM memory_entities WHERE ref = ? AND id <> ?", [ref, id]).isEmpty ? ref : nil
+        // A page made again: its logged facts and its links show again or stay hidden by when they were written (`hides`). A fact
+        // with no log rows (one already invalid before sync) stays as it is.
+        if try merged(SyncLog.memoryEntity, id).tombstone != nil {
+            let claims = try db.rows("""
+                SELECT c.ref FROM memory_claims c
+                WHERE c.entity = ? AND EXISTS (SELECT 1 FROM sync_versions v WHERE v.record_type = ? AND v.record_id = c.ref)
+                """, [id, SyncLog.memoryClaim])
+            for row in claims {
+                if let ref = row[0] as? String { try memoryClaim(ref) }
+            }
+            let links = try db.rows("""
+                SELECT DISTINCT record_id FROM sync_versions
+                WHERE record_type = ?1 AND (substr(record_id, 1, length(?2)) = ?2 OR substr(record_id, length(record_id) - length(?3) + 1) = ?3)
+                """, [SyncLog.memoryLink, "\(id)|", "|\(id)"])
+            for row in links {
+                guard let key = row[0] as? String, let (from, _, to) = SyncLog.linkParts(key), from == id || to == id else { continue }
+                try memoryLink(key)
+            }
         }
+        try writeEntity(id, values, ref: ref)
+    }
+
+    /// Writes a page row from its merged fields: updates the columns that have a value, or inserts the row.
+    private func writeEntity(_ id: String, _ values: [String: Database.Value], ref: String?) throws {
         if try exists("memory_entities", "id", id) {
             var present = values.filter { $0.value != nil }
             present["ref"] = ref
             try update("memory_entities", key: "id", id, Self.entityColumns + (ref == nil ? [] : ["ref"]), present)
-        } else if let type = Self.text(values["type"] ?? nil), let name = Self.text(values["name"] ?? nil) {
-            let args: [Database.Value] = [id, type, name, Self.text(values["aliases"] ?? nil) ?? "", Self.text(values["identifiers"] ?? nil) ?? "",
-                      values["mentions"] as? Int64 ?? 0, ref, Self.text(values["sources"] ?? nil) ?? ""]
-            try db.execute("""
-                INSERT INTO memory_entities(id, type, name, aliases, identifiers, mentions, ref, sources) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-                """, args)
+        } else {
+            try insertEntity(id, values, ref: ref)
         }
+    }
+
+    /// Inserts a page row from its merged fields. A page needs a type and a name.
+    private func insertEntity(_ id: String, _ values: [String: Database.Value], ref: String?) throws {
+        guard let type = Self.text(values["type"] ?? nil), let name = Self.text(values["name"] ?? nil) else { return }
+        let args: [Database.Value] = [id, type, name, Self.text(values["aliases"] ?? nil) ?? "", Self.text(values["identifiers"] ?? nil) ?? "",
+                  values["mentions"] as? Int64 ?? 0, ref, Self.text(values["sources"] ?? nil) ?? ""]
+        try db.execute("""
+            INSERT INTO memory_entities(id, type, name, aliases, identifiers, mentions, ref, sources) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+            """, args)
     }
 
     /// A claim takes its text from the append that added it and its other fields from its own record. A deleted claim is invalidated,
@@ -346,7 +404,7 @@ private struct SyncTables {
             // off that page arrived, so it is made valid again. A claim on a deleted page is invalid, as the page delete leaves it, also
             // when it moved there on another node that had not seen the delete yet.
             let entity = Self.text(values["entity"] ?? nil) ?? old
-            if try tombstoned(SyncLog.memoryEntity, entity) {
+            if try hides(page: entity, latest(SyncLog.memoryClaim, ref)) {
                 try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE ref = ? AND invalid_at IS NULL", [at, ref])
             } else {
                 try db.execute("UPDATE memory_claims SET invalid_at = NULL WHERE ref = ? AND invalid_at IS NOT NULL", [ref])
@@ -360,10 +418,17 @@ private struct SyncTables {
             let first = outcome.applied.first { $0.op == .append && $0.entry == ref }
             let args: [Database.Value] = [entity, text, Self.text(values["date"] ?? nil) ?? "", Self.text(values["sources"] ?? nil) ?? "",
                       values["pinned"] as? Int64 ?? 0, ref, first?.nodeID, first?.agentID.map { SyncLog.localAgentID($0, node: node) },
-                      try tombstoned(SyncLog.memoryEntity, entity) ? at : nil]
+                      try hides(page: entity, latest(SyncLog.memoryClaim, ref)) ? at : nil]
             try db.execute("""
                 INSERT INTO memory_claims(entity, text, date, sources, pinned, ref, node_id, agent_id, invalid_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, args)
+        }
+        // A claim that lands on a deleted page whose row went here brings the row back for its history, also when this batch does not
+        // touch the page itself.
+        if let entity = try db.rows("SELECT entity FROM memory_claims WHERE ref = ?", [ref]).first?.first as? String,
+           try tombstoned(SyncLog.memoryEntity, entity), try !exists("memory_entities", "id", entity) {
+            try memoryEntity(entity)
+            try indexClaims(where: "entity", entity)
         }
     }
 
@@ -371,7 +436,8 @@ private struct SyncTables {
         guard let (from, type, to) = SyncLog.linkParts(key) else { return }
         let (values, deleted) = try fields(SyncLog.memoryLink, key)
         // A link to a deleted page goes with the page, as a page delete removes it, also when another node linked it before it saw the delete.
-        if try deleted || tombstoned(SyncLog.memoryEntity, from) || tombstoned(SyncLog.memoryEntity, to) {
+        let version = try latest(SyncLog.memoryLink, key)
+        if try deleted || hides(page: from, version) || hides(page: to, version) {
             try db.execute("DELETE FROM memory_links WHERE from_entity = ? AND type = ? AND to_entity = ?", [from, type, to])
             return
         }

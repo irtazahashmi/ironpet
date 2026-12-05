@@ -263,6 +263,43 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertNotNil(b.versions[.entry(SyncLog.memoryEntity, "claims", "claim_1")])
     }
 
+    /// A fact added to a deleted page by a node that had not seen the delete lands in the same log on every node, whether it arrives
+    /// while the page is deleted or after it was made again.
+    func testAFactOnADeletedPageMergesTheSameInEitherOrder() {
+        let type = SyncLog.memoryEntity
+        var origin = Replica("node_a"), stray = Replica("node_b")
+        let create = origin.recreate("person:maya", type: type, at: 1_000)
+        stray.receive(create)
+        let delete = origin.make(.delete, "person:maya", at: 2_000, type: type)
+        let fact = stray.make(.append, "person:maya", "claims", entry: "claim_1",
+                              value: "{\"date\":\"\",\"entity\":\"person:maya\",\"pinned\":0,\"sources\":\"chat:b\",\"text\":\"Leads payments\"}",
+                              at: 5_000, type: type)
+        let again = origin.recreate("person:maya", type: type, at: 6_000)
+
+        var deletedFirst = Replica("node_c"), madeAgainFirst = Replica("node_d")
+        deletedFirst.receive(create + [delete])
+        deletedFirst.receive([fact])
+        deletedFirst.receive(again)
+        madeAgainFirst.receive(create + [delete] + again)
+        madeAgainFirst.receive([fact])
+        XCTAssertEqual(deletedFirst.versions, madeAgainFirst.versions)
+    }
+
+    /// A phone memory page has no re-create: an edit, or every field set again, after the Mac deleted it is dropped (spec scenario 4).
+    func testAnEditToADeletedPhonePageIsDropped() {
+        let type = SyncLog.memoryPage
+        var phone = Replica("node_phone"), mac = Replica("node_mac")
+        let create = ["title", "body"].map { phone.make(.set, "page-1", $0, value: "\"text\"", at: 1_000, type: type) }
+        mac.receive(create)
+        let delete = mac.make(.delete, "page-1", at: 2_000, type: type)
+        let edits = ["title", "body"].map { phone.make(.set, "page-1", $0, value: "\"edited\"", at: 3_000, type: type) }
+        XCTAssertTrue(mac.receive(edits).applied.isEmpty)
+        phone.receive([delete])
+        for replica in [mac, phone] {
+            XCTAssertTrue(replica.deleted("page-1", type: type), replica.node)
+        }
+    }
+
     func testAClaimAppendFillsTheClaimRecordAndALaterSetKeepsItsValue() {
         var a = Replica("node_a"), b = Replica("node_b")
         let append = a.make(.append, "person:maya", "claims", entry: "claim_1",
@@ -275,11 +312,15 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertEqual(b.value("claim_1", "entity", type: SyncLog.memoryClaim), "\"person:maya\"")
         XCTAssertEqual(b.value("claim_1", "sources", type: SyncLog.memoryClaim), "\"chat:a\"")
 
-        // A deleted claim is not appended again.
-        var c = Replica("node_c")
+        // An append that arrives after the claim was deleted leaves it deleted, and the log ends as if it had come first.
+        var c = Replica("node_c"), d = Replica("node_d")
         let forget = a.make(.delete, "claim_1", at: 3_000, type: SyncLog.memoryClaim)
         c.receive([forget])
-        XCTAssertTrue(c.receive([append]).applied.isEmpty)
+        c.receive([append])
+        d.receive([append])
+        d.receive([forget])
+        XCTAssertTrue(c.deleted("claim_1", type: SyncLog.memoryClaim))
+        XCTAssertEqual(c.versions, d.versions)
     }
 
     // MARK: Log
