@@ -3,7 +3,6 @@ import SwiftUI
 import UIKit
 
 struct PairingView: View {
-    @Environment(\.macAccent) private var macAccent
     let app: AppModel
     @State private var pairing: PairingModel
     @State private var scanning = false
@@ -29,9 +28,7 @@ struct PairingView: View {
                             .chromeGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .accessibilityIdentifier("pairing-notice")
                     }
-                    steps
-                    actions
-                    status
+                    PairingControls(pairing: pairing, scanning: $scanning)
                     demo
                 }
                 .padding()
@@ -69,6 +66,43 @@ struct PairingView: View {
         .padding(.top, 12)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("pairing-hero")
+    }
+
+    /// For someone without a Mac at hand, and for App Review: every tab with sample data, inside the app.
+    private var demo: some View {
+        VStack(spacing: 8) {
+            Divider().padding(.bottom, 8)
+            Button { app.startDemo() } label: {
+                Label("Try the demo", systemImage: "play.circle")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.bordered)
+            .disabled(pairing.isBusy)
+            .accessibilityIdentifier("demo-button")
+            Text("No Mac yet? Look around with sample data. Nothing leaves this phone.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+}
+
+/// The steps on the Mac, Scan, the pasted link and the pairing status. The first launch's pairing screen and "Pair a new device" in
+/// Settings both show it.
+struct PairingControls: View {
+    @Environment(\.macAccent) private var macAccent
+    @Bindable var pairing: PairingModel
+    @Binding var scanning: Bool
+
+    var body: some View {
+        VStack(spacing: 28) {
+            steps
+            actions
+            status
+        }
     }
 
     private var steps: some View {
@@ -122,26 +156,6 @@ struct PairingView: View {
                     .disabled(pairing.linkText.trimmingCharacters(in: .whitespaces).isEmpty || pairing.isBusy)
                     .accessibilityIdentifier("pair-button")
             }
-        }
-    }
-
-    /// For someone without a Mac at hand, and for App Review: every tab with sample data, inside the app.
-    private var demo: some View {
-        VStack(spacing: 8) {
-            Divider().padding(.bottom, 8)
-            Button { app.startDemo() } label: {
-                Label("Try the demo", systemImage: "play.circle")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.bordered)
-            .disabled(pairing.isBusy)
-            .accessibilityIdentifier("demo-button")
-            Text("No Mac yet? Look around with sample data. Nothing leaves this phone.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
         }
     }
 

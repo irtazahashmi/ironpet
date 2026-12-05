@@ -7,25 +7,15 @@ struct StandaloneRoot: View {
     @State private var agent: StandaloneAgentModel
     @State private var voice: VoiceModel
     @State private var progress: OnboardingProgress? = StandaloneSettings().onboarding
-    /// Syncs the phone's data with the Mac it was paired with, when there is one. Pairing from standalone mode comes with sync step 3c.
-    @State private var sync: SyncLoop?
+    /// Syncs the phone's data with each Mac it is paired with, one loop per Mac. Settings pairs more and removes them.
+    @State private var sync: StandaloneSync
     @Environment(\.scenePhase) private var scenePhase
 
     init(model: AppModel) {
         self.model = model
         let agent = StandaloneAgentModel()
         _agent = State(initialValue: agent)
-        _sync = State(initialValue: model.syncDevice.map { [weak model] device in
-            let database = agent.database
-            // The Mac is in the phone's list of peers from the start when its node id is known; a pairing from before node ids were
-            // exchanged is added after the first sync names it.
-            if let record = device.peerRecord { try? database.peers.upsert(record) }
-            let peer = IronPetClient(endpoint: device.endpoint, token: device.token, node: database.nodeID)
-            let loop = SyncLoop(local: database, peer: peer, registration: SyncLoop.Registration(store: database.peers, device: device))
-            loop.onSynced = { [weak agent] report in if report.applied > 0 { agent?.refreshInboxCount() } }
-            loop.onPeerNode = { node in model?.learnedNode(node, deviceID: device.deviceID) }
-            return loop
-        })
+        _sync = State(initialValue: StandaloneSync(model: model, database: agent.database, applied: { [weak agent] in agent?.refreshInboxCount() }))
         // The same voice code the paired phone runs, with a socket that runs the speech models on this phone.
         _voice = State(initialValue: VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
@@ -38,7 +28,7 @@ struct StandaloneRoot: View {
         ZStack {
             if progress?.finished == true {
                 NavigationStack {
-                    StandaloneChatView(agent: agent, voice: voice, switchToRemote: { model.choose(.remote) })
+                    StandaloneChatView(agent: agent, voice: voice, sync: sync, switchToRemote: { model.choose(.remote) })
                 }
             } else {
                 StandaloneOnboardingView(agent: agent, model: model, finished: { progress = $0 })
@@ -46,12 +36,14 @@ struct StandaloneRoot: View {
         }
         // On connect: when standalone mode opens and each time the app comes back to the front. The loop also runs every 60 s and
         // shortly after each change made on the phone.
-        .onAppear { sync?.start() }
-        .onDisappear { sync?.stop() }
+        .onAppear { sync.start() }
+        .onDisappear { sync.stop() }
+        // A Mac paired or removed in Settings, or a token renewed, gets its loop started or stopped here.
+        .onChange(of: model.syncDevices) { _, devices in sync.follow(devices) }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: sync?.start()
-            case .background: sync?.stop()
+            case .active: sync.start()
+            case .background: sync.stop()
             default: break
             }
         }
@@ -62,6 +54,7 @@ struct StandaloneRoot: View {
 struct StandaloneChatView: View {
     let agent: StandaloneAgentModel
     let voice: VoiceModel
+    let sync: StandaloneSync
     let switchToRemote: () -> Void
     @State private var draft = ""
     @State private var showsSettings = false
@@ -109,7 +102,7 @@ struct StandaloneChatView: View {
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityIdentifier("standalone-menu")
             }
         }
-        .sheet(isPresented: $showsSettings) { StandaloneSettingsView(agent: agent, switchToRemote: switchToRemote) }
+        .sheet(isPresented: $showsSettings) { StandaloneSettingsView(agent: agent, sync: sync, switchToRemote: switchToRemote) }
         .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent) }
         .navigationDestination(for: StandaloneDestination.self) { _ in StandaloneMeetingsView(agent: agent) }
         .onAppear {
