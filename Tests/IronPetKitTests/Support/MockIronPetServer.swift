@@ -22,6 +22,9 @@ final class MockIronPetServer: @unchecked Sendable {
     let code = "mock-pairing-code"
     let token = "ipt_mock-token"
     let deviceID = "device-1"
+    /// The node id and name the mock Mac hands out with a token.
+    let macNodeID = "node_mockmac000000001"
+    let macName = "Mock Mac"
 
     private let queue = DispatchQueue(label: "mock-ironpet-server")
     private let lock = NSLock()
@@ -499,7 +502,7 @@ final class MockIronPetServer: @unchecked Sendable {
         lock.unlock()
         if waiting { return respond(connection, 200, PairPoll(status: .pending)) }
         switch result {
-        case .allow: respond(connection, 200, PairPoll(status: .allowed, token: token, deviceID: deviceID))
+        case .allow: respond(connection, 200, PairPoll(status: .allowed, token: token, deviceID: deviceID, nodeID: macNodeID, name: macName))
         case .deny: respond(connection, 200, PairPoll(status: .denied))
         case .expire: respond(connection, 200, PairPoll(status: .expired))
         }

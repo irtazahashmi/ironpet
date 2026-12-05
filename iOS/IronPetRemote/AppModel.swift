@@ -60,11 +60,19 @@ final class AppModel {
         }
     }
 
-    /// The Mac the standalone phone syncs its data with: the one it was paired with, if any. Nil in remote mode, which keeps no data and
-    /// runs no sync.
-    var syncPeer: IronPetClient? {
-        guard phase == .standalone, let device = store.load() else { return nil }
-        return IronPetClient(endpoint: device.endpoint, token: device.token)
+    /// The Mac the standalone phone syncs its data with: the current one of its pairings, if any. Nil in remote mode, which keeps no
+    /// data and runs no sync. A loop per Mac comes with sync step 3c.
+    var syncDevice: PairedDevice? {
+        guard phase == .standalone else { return nil }
+        return store.load()
+    }
+
+    /// A sync named the node id of the Mac paired as `deviceID`, which a pairing made before node ids were exchanged lacks. It is kept
+    /// with the pairing in the Keychain.
+    func learnedNode(_ nodeID: String, deviceID: String) {
+        guard var device = store.loadAll().devices.first(where: { $0.deviceID == deviceID }), device.nodeID != nodeID else { return }
+        device.nodeID = nodeID
+        store.update(device)
     }
 
     var device: PairedDevice? {

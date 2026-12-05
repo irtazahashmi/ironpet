@@ -49,8 +49,9 @@ package final class Database {
     package final class Connection {
         fileprivate var handle: OpaquePointer?
 
-        fileprivate init(path: String, readOnly: Bool) throws {
-            let flags = (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) | SQLITE_OPEN_FULLMUTEX
+        /// `uri` opens `path` as an SQLite URI (`file:...?immutable=1`).
+        fileprivate init(path: String, readOnly: Bool, uri: Bool = false) throws {
+            let flags = (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) | SQLITE_OPEN_FULLMUTEX | (uri ? SQLITE_OPEN_URI : 0)
             guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK else {
                 let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
                 sqlite3_close(handle)
@@ -146,6 +147,27 @@ package final class Database {
             fallback.unavailablePath = path
             return (fallback, error.localizedDescription)
         }
+    }
+
+    /// Runs `body` on a read-only connection to the file at `path`, without migrating it and without creating it. Nil when the file
+    /// does not exist or cannot be opened. The phone in remote mode reads its node id this way, so pairing stores nothing.
+    ///
+    /// A plain read-only open of a WAL database creates its `-shm` file when it is missing. So when the write-ahead log and its index
+    /// are both there (the app was stopped without closing the database) it opens read-only and reads the log too; otherwise every
+    /// change is in the main file and it opens `immutable`, which touches no other file.
+    package static func peek<T>(path: URL, _ body: (Connection) throws -> T) -> T? {
+        let files = FileManager.default
+        guard files.fileExists(atPath: path.path) else { return nil }
+        let wal = (try? files.attributesOfItem(atPath: path.path + "-wal")[.size] as? Int) ?? 0
+        let connection: Connection?
+        if wal > 0 {
+            guard files.fileExists(atPath: path.path + "-shm") else { return nil }
+            connection = try? Connection(path: path.path, readOnly: true)
+        } else {
+            connection = try? Connection(path: URL(fileURLWithPath: path.path).absoluteString + "?immutable=1", readOnly: true, uri: true)
+        }
+        guard let connection else { return nil }
+        return try? body(connection)
     }
 
     /// The version the schema is at.

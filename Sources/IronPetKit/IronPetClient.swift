@@ -42,15 +42,18 @@ public enum ClientError: Error, Equatable, LocalizedError {
 public final class IronPetClient: @unchecked Sendable {
     public let endpoint: ServerEndpoint
     public let token: String?
+    /// This device's node id, sent on the sync routes (`X-IronPet-Node`) so the Mac knows which node calls. Nil outside sync.
+    public let node: String?
     let session: URLSession
     let decoder = WireJSON.makeDecoder()
     private let encoder = WireJSON.makeEncoder()
 
     /// `protocolClasses`, when given, replaces the session's protocols, so those classes answer every request and nothing reaches the
     /// network. The phone's demo mode passes its sample Mac this way. Sockets do not go through them.
-    public init(endpoint: ServerEndpoint, token: String? = nil, protocolClasses: [AnyClass] = []) {
+    public init(endpoint: ServerEndpoint, token: String? = nil, node: String? = nil, protocolClasses: [AnyClass] = []) {
         self.endpoint = endpoint
         self.token = token
+        self.node = node
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
 #if canImport(Darwin)

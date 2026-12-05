@@ -40,14 +40,25 @@ final class StandaloneModeTests: XCTestCase {
     func testOnlyAStandalonePhoneWithAPairedMacSyncs() {
         let remote = app(device: device)
         XCTAssertEqual(remote.phase, .paired(device))
-        XCTAssertNil(remote.syncPeer, "remote mode keeps no data and runs no sync")
+        XCTAssertNil(remote.syncDevice, "remote mode keeps no data and runs no sync")
         remote.choose(.standalone)
-        XCTAssertEqual(remote.syncPeer?.endpoint, device.endpoint)
-        XCTAssertEqual(remote.syncPeer?.token, device.token)
+        XCTAssertEqual(remote.syncDevice, device)
 
         let alone = app()
         alone.choose(.standalone)
-        XCTAssertNil(alone.syncPeer)
+        XCTAssertNil(alone.syncDevice)
+    }
+
+    /// #664: a Mac paired before node ids were exchanged gets its node id when a sync names it, and keeps it with the pairing.
+    func testANodeIDLearnedFromASyncIsKeptWithThePairing() {
+        let store = MemoryCredentialStore(device)
+        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
+        model.choose(.standalone)
+        model.learnedNode("node_00000000000000aa", deviceID: "d")
+        XCTAssertEqual(store.load()?.nodeID, "node_00000000000000aa")
+        XCTAssertEqual(store.load()?.token, device.token, "the token stays")
+        model.learnedNode("node_00000000000000bb", deviceID: "unknown")
+        XCTAssertEqual(store.loadAll().devices.count, 1)
     }
 
     func testTheChoiceIsRememberedAcrossLaunches() {

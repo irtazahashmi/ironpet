@@ -139,6 +139,75 @@ final class SyncLoopTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(peer.calls, calls, "a stopped loop makes no more requests")
     }
+
+    // MARK: The peer registry (#664)
+
+    private func pairedMac(_ mac: StandaloneDatabase, node: Bool) throws -> PairedDevice {
+        PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.2:47380")!, pin: String(repeating: "a", count: 64)),
+                     token: "ipt_x", deviceID: "d1", nodeID: node ? try XCTUnwrap(mac.nodeID) : nil, name: "Studio")
+    }
+
+    /// A run that works records the Mac's last success on the phone; a failure marks it unreachable since that success.
+    @MainActor
+    func testTheLoopRecordsEachRunForThePeer() async throws {
+        let phone = try database(), mac = try database()
+        let device = try pairedMac(mac, node: true)
+        let peer = DatabasePeer(mac)
+        let loop = SyncLoop(local: phone, peer: peer, interval: .milliseconds(100), debounce: .seconds(3600),
+                            registration: SyncLoop.Registration(store: phone.peers, device: device))
+        loop.start()
+        await poll { phone.peers.all().first?.lastSuccess != nil }
+        let record = try XCTUnwrap(phone.peers.all().first)
+        XCTAssertEqual(record.nodeID, device.nodeID)
+        XCTAssertEqual(record.kind, .mac)
+        XCTAssertEqual(record.direction, .outbound)
+        XCTAssertEqual(record.endpoint, device.endpoint.baseURL)
+        XCTAssertEqual(record.pin, device.endpoint.pin)
+        XCTAssertEqual(record.deviceID, "d1")
+        XCTAssertEqual(record.name, "Studio")
+        XCTAssertEqual(record.state(), .reachable)
+        let success = try XCTUnwrap(record.lastSuccess)
+
+        peer.unreachable = true
+        await poll { phone.peers.all().first?.unreachableSince != nil }
+        loop.stop()
+        let failed = try XCTUnwrap(phone.peers.all().first)
+        XCTAssertEqual(failed.unreachableSince, success, "unreachable since the last success")
+        XCTAssertEqual(failed.lastSuccess, success)
+        XCTAssertEqual(failed.state(now: success.addingTimeInterval(121)), .unreachable(since: success))
+    }
+
+    /// A Mac paired before node ids were exchanged is learned from its first page, added to the peers and handed to the app to keep.
+    @MainActor
+    func testTheLoopLearnsTheNodeOfAMacPairedBeforeNodeIDs() async throws {
+        let phone = try database(), mac = try database()
+        let device = try pairedMac(mac, node: false)
+        let peer = DatabasePeer(mac)
+        peer.unreachable = true
+        let loop = SyncLoop(local: phone, peer: peer, interval: .milliseconds(100), debounce: .seconds(3600),
+                            registration: SyncLoop.Registration(store: phone.peers, device: device))
+        var learned: [String] = []
+        loop.onPeerNode = { learned.append($0) }
+        loop.start()
+        await poll { loop.lastError != nil }
+        XCTAssertTrue(phone.peers.all().isEmpty, "a failure with no known node records nothing")
+
+        peer.unreachable = false
+        await poll { loop.lastSynced != nil }
+        loop.stop()
+        XCTAssertEqual(learned, [try XCTUnwrap(mac.nodeID)])
+        XCTAssertEqual(phone.peers.all().map(\.nodeID), [try XCTUnwrap(mac.nodeID)])
+        XCTAssertNotNil(phone.peers.all().first?.lastSuccess)
+    }
+
+    /// A Mac before sync step 3 names no node: the run works and nothing is learned.
+    func testARunAgainstAPeerThatNamesNoNodeLearnsNothing() async throws {
+        let phone = try database(), mac = try database()
+        let report = try await PeerSync.run(local: phone, peer: DatabasePeer(mac, namesNode: false))
+        XCTAssertNil(report.peerNode)
+        let named = try await PeerSync.run(local: phone, peer: DatabasePeer(mac))
+        XCTAssertEqual(named.peerNode, mac.nodeID)
+    }
 }
 
 /// Lines collected from any thread.
@@ -152,10 +221,15 @@ private final class Lines: @unchecked Sendable { // `stored` is touched only und
 /// A peer on a second database, with the checks `SyncAPI.push` makes. It counts requests and can fail one, or all while unreachable.
 private final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched only under `lock`.
     private let database: StandaloneDatabase
+    /// Whether its pages name its node, as a Mac from sync step 3 on does.
+    private let namesNode: Bool
     private let lock = NSLock()
     private var state = (calls: 0, served: 0, pushSizes: [Int](), failAtCall: Int?.none, unreachable: false)
 
-    init(_ database: StandaloneDatabase) { self.database = database }
+    init(_ database: StandaloneDatabase, namesNode: Bool = true) {
+        self.database = database
+        self.namesNode = namesNode
+    }
 
     var calls: Int { lock.withLock { state.calls } }
     var served: Int { lock.withLock { state.served } }
@@ -179,7 +253,8 @@ private final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is 
 
     func syncChanges(since vector: SyncVector, limit: Int?) async throws -> SyncPage {
         try call()
-        let page = try database.syncPage(since: vector, limit: limit ?? SyncExchange.defaultLimit, maxBytes: SyncExchange.maxPageBytes)
+        var page = try database.syncPage(since: vector, limit: limit ?? SyncExchange.defaultLimit, maxBytes: SyncExchange.maxPageBytes)
+        if namesNode { page.node = database.nodeID }
         lock.withLock { state.served += page.changes.count }
         return page
     }

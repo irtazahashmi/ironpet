@@ -15,12 +15,15 @@ public struct SyncPage: Codable, Equatable, Sendable {
     public var more: Bool
     /// What the answering node holds now. The asker sends it the changes it lacks against this vector.
     public var have: SyncVector
+    /// The answering node's id, so a device paired before node ids were exchanged learns its peer's. A Mac before sync step 3 sends none.
+    public var node: String?
 
-    public init(changes: [Change], vector: SyncVector, more: Bool, have: SyncVector) {
+    public init(changes: [Change], vector: SyncVector, more: Bool, have: SyncVector, node: String? = nil) {
         self.changes = changes
         self.vector = vector
         self.more = more
         self.have = have
+        self.node = node
     }
 }
 
