@@ -36,7 +36,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S1
 
-    func testFreshDatabase() throws {
+    func testFreshDatabase() async throws {
         let database = try fresh()
         XCTAssertEqual(database.schemaVersion, 609)
         XCTAssertEqual(AppMigrations.latestVersion, 609)
@@ -51,7 +51,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S2
 
-    func testUpgradeBackfillsBaseline() throws {
+    func testUpgradeBackfillsBaseline() async throws {
         let file = dir.appendingPathComponent("ironpet.db")
         var itemID = ""
         var notificationID = ""
@@ -103,7 +103,7 @@ final class SyncLogTests: XCTestCase {
     }
 
     /// A real install reached 604 without migration 591, so it had no notes table, and 609 must still open it.
-    func testUpgradeWithoutTheNotesTableStillOpens() throws {
+    func testUpgradeWithoutTheNotesTableStillOpens() async throws {
         let file = dir.appendingPathComponent("ironpet.db")
         do {
             let old = try Database(path: file, migrations: AppMigrations.all.filter { $0.version <= 608 })
@@ -119,7 +119,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S3
 
-    func testCreateStampsNodeAndAgent() throws {
+    func testCreateStampsNodeAndAgent() async throws {
         let database = try fresh()
         let before = try changes(database).count
         let store = TaskStore(database: database)
@@ -138,7 +138,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S4
 
-    func testEditLogsOnlyChangedField() throws {
+    func testEditLogsOnlyChangedField() async throws {
         let database = try fresh()
         let store = TaskStore(database: database)
         let item = try file(store, "Reply to Maya", due: "Friday")
@@ -162,7 +162,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S5
 
-    func testNoOpWriteLogsNothing() throws {
+    func testNoOpWriteLogsNothing() async throws {
         let database = try fresh()
         let store = TaskStore(database: database)
         let item = try file(store, "Reply to Maya", due: "Friday")
@@ -181,7 +181,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S6
 
-    func testNotesAppend() throws {
+    func testNotesAppend() async throws {
         let database = try fresh()
         let store = TaskStore(database: database)
         let item = try file(store, "Reply to Maya")
@@ -202,7 +202,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S7
 
-    func testDeleteLeavesTombstone() throws {
+    func testDeleteLeavesTombstone() async throws {
         let database = try fresh()
         let tasks = TaskStore(database: database)
         let notifications = NotificationStore(database: database, now: { Date(timeIntervalSince1970: 1_000_000) })
@@ -235,7 +235,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S8
 
-    func testRollbackKeepsNoLog() throws {
+    func testRollbackKeepsNoLog() async throws {
         let database = try fresh()
         let before = try changes(database)
         let last = try database.read { try $0.rows("SELECT sequence FROM sync_clock") }.first?[0] as? Int64 ?? 0
@@ -261,7 +261,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S10
 
-    func testInboxIdsAreDeviceSafe() throws {
+    func testInboxIdsAreDeviceSafe() async throws {
         // Each simulated node files "Reply to Maya" with its own random digits and an empty inbox.
         var ids = Set<String>()
         for _ in 0..<10_000 {
@@ -293,7 +293,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: S11
 
-    func testRestartContinuesSequence() throws {
+    func testRestartContinuesSequence() async throws {
         let file = dir.appendingPathComponent("ironpet.db")
         var first: [Change] = []
         var clock: FieldVersion?
@@ -317,7 +317,7 @@ final class SyncLogTests: XCTestCase {
 
     // MARK: Memory and agents
 
-    func testAgentEditsAreFieldLevel() throws {
+    func testAgentEditsAreFieldLevel() async throws {
         let database = try fresh()
         let agents = AgentRegistry(database: database)
         let count = try changes(database).count
@@ -328,7 +328,7 @@ final class SyncLogTests: XCTestCase {
         XCTAssertTrue(new.allSatisfy { $0.agentID == "\(try! node(database))/agent_default" }, "agent 1 has one id in the log")
     }
 
-    func testMemoryUndoRevivesAClaimAboveItsTombstone() throws {
+    func testMemoryUndoRevivesAClaimAboveItsTombstone() async throws {
         let database = try fresh()
         let memory = EntityMemoryStore(database: database)
         _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
@@ -343,7 +343,7 @@ final class SyncLogTests: XCTestCase {
     }
 
     /// Forget Everything keeps the deletes in the log but none of the text the log copied from memory.
-    func testForgetEverythingDropsMemoryTextFromTheLog() throws {
+    func testForgetEverythingDropsMemoryTextFromTheLog() async throws {
         let database = try fresh()
         let memory = EntityMemoryStore(database: database)
         _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
@@ -398,7 +398,7 @@ final class SyncLogTests: XCTestCase {
     }
 
     /// A link from a page whose name holds a `|` is still logged.
-    func testLinkFromAPageNamedWithABarIsLogged() throws {
+    func testLinkFromAPageNamedWithABarIsLogged() async throws {
         let database = try fresh()
         let memory = EntityMemoryStore(database: database)
         _ = try memory.remember("Owns the API", scope: .people, person: "Web | Platform", source: "chat:a").get()
