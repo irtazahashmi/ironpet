@@ -83,11 +83,11 @@ final class RemoteSyncTests: XCTestCase {
             let reply = try await h.request("POST", "/v1/sync/changes", token: token, body: body)
             XCTAssertEqual(reply.status, 400, "\(body)")
         }
-        for body: [String: Any] in [[:], ["changes": [["id": "x"]]], ["changes": [], "since": [1]]] {
+        for body: [String: Any] in [[:], ["changes": [["id": "x"]]], ["changes": [], "since": [1]], ["changes": []]] {
             let reply = try await h.request("POST", "/v1/sync/push", token: token, body: body)
             XCTAssertEqual(reply.status, 400, "\(body)")
         }
-        let empty = try await h.request("POST", "/v1/sync/push", token: token, body: ["changes": []])
+        let empty = try await h.request("POST", "/v1/sync/push", token: token, body: ["changes": [], "since": [String: Any]()])
         XCTAssertEqual(empty.status, 200)
         XCTAssertEqual(empty.json["accepted"] as? Int, 0)
     }

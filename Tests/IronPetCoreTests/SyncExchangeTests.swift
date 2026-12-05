@@ -188,9 +188,10 @@ final class SyncExchangeTests: XCTestCase {
                 XCTAssertTrue((error as? APIError)?.message.contains(text) == true, "\(error)", line: line)
             }
         }
-        func edit(_ change: Change, id: String? = nil, type: String? = nil, field: String? = nil, op: Change.Op? = nil, node: String? = nil) -> Change {
+        func edit(_ change: Change, id: String? = nil, type: String? = nil, field: String? = nil, op: Change.Op? = nil, node: String? = nil,
+                  value: String? = nil) -> Change {
             Change(id: id ?? change.id, recordType: type ?? change.recordType, recordID: change.recordID, field: field ?? change.field,
-                   op: op ?? change.op, entry: change.entry, value: change.value, version: change.version, nodeID: node ?? change.nodeID,
+                   op: op ?? change.op, entry: change.entry, value: value ?? change.value, version: change.version, nodeID: node ?? change.nodeID,
                    agentID: change.agentID)
         }
         refused(SyncPush(since: [:], changes: changes.reversed()), "out of order")
@@ -199,6 +200,16 @@ final class SyncExchangeTests: XCTestCase {
         refused(SyncPush(since: [:], changes: [edit(changes[0], id: "nonsense")]), "not a change id")
         refused(SyncPush(since: [:], changes: [edit(changes[0], op: .delete)]), "delete with a field")
         refused(SyncPush(since: ["phone": 1], changes: []), "not a node id")
+        refused(SyncPush(since: [:], changes: [edit(changes[0], value: "not json")]), "not JSON")
+        let first = try XCTUnwrap(changes[0].sequence)
+        refused(SyncPush(since: [:], changes: [edit(changes[0], id: "\(changes[0].nodeID):0\(first)")]), "not a change id")
+        // A batch may not make the Mac's vector name more nodes than a request may.
+        let many = (0...SyncExchange.maxNodes).map { index in
+            let node = "node_many\(index)"
+            return Change(id: Change.id(node: node, sequence: 1), recordType: SyncLog.inboxItem, recordID: "inbox_\(index)", field: "title",
+                          op: .set, value: "\"Item\"", version: FieldVersion(wallMs: 1, counter: 0, node: node), nodeID: node, agentID: nil)
+        }
+        refused(SyncPush(since: [:], changes: many), "more than \(SyncExchange.maxNodes) nodes")
         XCTAssertEqual(try exchanged(mac).filter { $0.nodeID != own }, [])
     }
 

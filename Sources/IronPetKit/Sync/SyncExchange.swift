@@ -160,14 +160,26 @@ package enum SyncExchange {
             guard change.version.node == node else { throw Invalid("\(change.id) has a version of another node") }
             guard !unsentTypes.contains(change.recordType) else { throw Invalid("\(change.recordType) changes are not exchanged yet") }
             guard !change.recordType.isEmpty, !change.recordID.isEmpty else { throw Invalid("\(change.id) names no record") }
+            guard (try? JSONSerialization.jsonObject(with: Data(change.value.utf8), options: .fragmentsAllowed)) != nil else {
+                throw Invalid("\(change.id) has a value that is not JSON")
+            }
             switch change.op {
             case .set: guard !change.field.isEmpty, change.entry == nil else { throw Invalid("\(change.id) is a set without a field") }
             case .append: guard !change.field.isEmpty, change.entry?.isEmpty == false else { throw Invalid("\(change.id) is an append without an entry") }
-            case .delete: guard change.field.isEmpty, change.entry == nil else { throw Invalid("\(change.id) is a delete with a field") }
+            case .delete:
+                guard change.field.isEmpty, change.entry == nil, change.value == "null" else { throw Invalid("\(change.id) is a delete with a field or a value") }
             }
             let floor = last[node] ?? push.since[node] ?? 0
             guard sequence > floor else { throw Invalid("\(change.id) is out of order") }
             last[node] = sequence
+        }
+    }
+
+    /// Throws when keeping `push` would make the receiver's vector (`have`) name more than `maxNodes` nodes, which every later request
+    /// would then be refused for.
+    package static func checkNodes(_ push: SyncPush, have: SyncVector) throws {
+        guard Set(have.keys).union(push.changes.map(\.nodeID)).count <= maxNodes else {
+            throw Invalid("the batch would make this node's vector name more than \(maxNodes) nodes")
         }
     }
 

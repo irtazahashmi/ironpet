@@ -140,7 +140,8 @@ public struct Change: Codable, Equatable, Sendable {
     /// The sequence of this change in its node's log, read from `id`. Nil when the id is not `<node_id>:<sequence>`.
     public var sequence: Int64? {
         let prefix = nodeID + ":"
-        guard id.hasPrefix(prefix), let sequence = Int64(id.dropFirst(prefix.count)), sequence > 0 else { return nil }
+        guard id.hasPrefix(prefix), let sequence = Int64(id.dropFirst(prefix.count)), sequence > 0,
+              Change.id(node: nodeID, sequence: sequence) == id else { return nil }
         return sequence
     }
 

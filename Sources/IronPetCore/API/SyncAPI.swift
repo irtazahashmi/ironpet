@@ -35,7 +35,9 @@ package final class SyncAPI {
             return try database.write { db in
                 let own = try Self.node(db)
                 try SyncExchange.check(push, own: own)
-                if let node = SyncExchange.gap(push, have: try SyncExchange.vector(db)) {
+                let have = try SyncExchange.vector(db)
+                try SyncExchange.checkNodes(push, have: have)
+                if let node = SyncExchange.gap(push, have: have) {
                     throw APIError.conflict("the batch starts past what this Mac has of \(node); ask for its vector again")
                 }
                 let accepted = push.changes.isEmpty ? 0 : try apply(db, push.changes)

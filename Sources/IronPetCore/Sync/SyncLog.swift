@@ -139,9 +139,10 @@ extension SyncLog {
     /// when the database has no change log.
     package static func forgetMemoryValues(_ db: Database.Connection) throws {
         guard (try? db.rows("SELECT 1 FROM sync_clock WHERE id = 1"))?.isEmpty == false else { return }
-        let types = [memoryEntity, memoryClaim, memoryLink]
-        try db.execute("UPDATE sync_changes SET value = 'null' WHERE record_type IN (?, ?, ?)", types)
-        try db.execute("UPDATE sync_versions SET value = 'null' WHERE record_type IN (?, ?, ?, ?)", types + ["\(memoryEntity).claims"])
+        // `memoryPage` rows are the phone's, kept here by a push (`SyncExchange.keep`).
+        let types = [memoryEntity, memoryClaim, memoryLink, memoryPage]
+        try db.execute("UPDATE sync_changes SET value = 'null' WHERE record_type IN (?, ?, ?, ?)", types)
+        try db.execute("UPDATE sync_versions SET value = 'null' WHERE record_type IN (?, ?, ?, ?, ?)", types + ["\(memoryEntity).claims"])
     }
 
     /// Blanks the logged text of captures that are no longer stored, for a prune and Delete all captures: their entries stay in the
