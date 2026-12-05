@@ -299,6 +299,9 @@ package final class SyncFiles: @unchecked Sendable {
     private func record(_ record: SyncLog.Snapshot, path: String, stamp: String, recheck: (() -> String)?, agent: AgentID) {
         do {
             try database.write { db in
+                // A file or folder removed since it was read is not logged again. `removed` has logged, or will log, its delete, and a
+                // folder that is emptied file by file (`removeItem` on Linux) can still look unchanged to `recheck` once it is empty.
+                guard FileManager.default.fileExists(atPath: path) else { return }
                 if let recheck, recheck() != stamp { return }
                 try SyncLog.log(db, record, agent: agent)
                 guard (try? db.rows("SELECT 1 FROM sync_clock WHERE id = 1"))?.isEmpty == false else { return }

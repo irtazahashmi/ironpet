@@ -274,7 +274,17 @@ final class SyncAppendLogTests: XCTestCase {
         files.wait()
         try assertDeleted(database, SyncLog.meeting, ref)
         let deletes = try changes(database).filter { $0.op == .delete }
-        XCTAssertEqual(deletes.count, 2, "each record is deleted once")
+        XCTAssertEqual(deletes.count, 2, "each record is deleted once: \(deletes.map { "\($0.recordType)/\($0.recordID)" })")
+    }
+
+    func testAThreadWrittenAfterItsFileIsGoneIsNotLoggedAgain() throws {
+        let database = try logged()
+        let files = try XCTUnwrap(SyncFiles.shared)
+        let file = meetings.appendingPathComponent("gone.json")
+        files.thread(ChatThread(id: "gone", title: "Gone", workspace: "/tmp", updatedAt: Date(timeIntervalSince1970: 1), items: [],
+                                agent: "claude"), file: file)
+        let logged = try changes(database).filter { $0.recordType == SyncLog.chatThread }
+        XCTAssertTrue(logged.isEmpty, "a file that does not exist is not logged, so no row outlives its delete")
     }
 
     private func assertDeleted(_ database: Database, _ type: String, _ id: String, file: StaticString = #filePath, line: UInt = #line) throws {
