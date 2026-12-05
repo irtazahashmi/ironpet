@@ -10,9 +10,9 @@ import IronPetKit
 /// called by the store at the end of its `Database.write`, compares those records with `sync_versions` and logs only what differs. The
 /// log is written in the store's transaction, so a rollback drops the data and the log together.
 package enum SyncLog {
-    /// Numbered above every migration in the app (review's 607 was the highest).
+    /// Numbered above every migration in the app (the journal's 608 was the highest).
     package static let migrations: [Database.Migration] = [
-        .init(608, "sync: a change log with field versions for the inbox, notifications, agents and memory") { db in
+        .init(609, "sync: a change log with field versions for the inbox, notifications, agents and memory") { db in
             try db.script(schema)
             try inboxColumns(db)
             try db.script(triggers)

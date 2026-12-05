@@ -5,7 +5,7 @@ import Foundation
 /// `TaskJSON.call`, `ScreenAPI`, `MemoryAPI` and the other namespaces, which validate.
 @MainActor
 package enum MCPEndpoint {
-    package static var tools: [[String: Any]] { AutomationMCP.tools + TaskMCP.tools + NotificationMCP.tools + ScreenMCP.tools + DesktopMCP.tools + MemoryMCP.tools + AssistantMCP.tools + RecordMCP.tools + AgentMCP.tools + ChatMCP.tools + DashboardMCP.tools }
+    package static var tools: [[String: Any]] { AutomationMCP.tools + TaskMCP.tools + NotificationMCP.tools + ScreenMCP.tools + JournalMCP.tools + DesktopMCP.tools + MemoryMCP.tools + AssistantMCP.tools + RecordMCP.tools + AgentMCP.tools + ChatMCP.tools + DashboardMCP.tools }
 
     /// Who started the `IronPet mcp` bridge when it is not the user's chat, as `automation:<id>` or `job:<id>`. The bridge reads the
     /// variable and sends the header.
@@ -46,7 +46,7 @@ package enum MCPEndpoint {
     package static let instructions = """
         Create and manage ironpet automations (reminders, watchers and scheduled jobs) and add things you found for the user to ironpet's inbox, \
         read the text the user's screen showed \
-        (screen_search, screen_window) and, when the user has turned it on, read and operate other apps (desktop_snapshot, \
+        (screen_search, screen_window), look up what they did on a day in their journal (journal_get) and, when the user has turned it on, read and operate other apps (desktop_snapshot, \
         desktop_press and the rest), and keep Ghost's memory: save and forget notes about the user, their projects and people \
         (memory_remember, memory_forget) and search past chats, meetings, notes and the screen (memory_search, memory_get). \
         Build dashboards (a sidebar icon with a view, saved data and buttons) with dashboards_create and read their data with dashboards_data. \
@@ -60,7 +60,7 @@ package enum MCPEndpoint {
                        caller: String? = nil, jobScope: Bool = false,
                        notifications: NotificationsAPI? = nil, records: RecordResolver? = nil,
                        agentRecords: AgentRecordsAPI? = nil, agent: String? = nil, chat: ChatAPI? = nil,
-                       dashboards: DashboardsAPI? = nil) async -> (status: String, body: Data) {
+                       dashboards: DashboardsAPI? = nil, journal: JournalAPI? = nil) async -> (status: String, body: Data) {
         guard let message = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let method = message["method"] as? String else {
             return ("400 Bad Request", encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "parse error"]]))
         }
@@ -175,6 +175,13 @@ package enum MCPEndpoint {
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }
             }
+            if JournalMCP.names.contains(name) {
+                guard let journal else { return toolResult("ironpet's journal is not available right now", isError: true) }
+                switch journal.callTool(name, arguments) {
+                case .success(let value): return toolResult(text(value), isError: false)
+                case .failure(let error): return toolResult(error.message, isError: true)
+                }
+            }
             if DesktopMCP.names.contains(name) {
                 guard let desktop else { return toolResult("ironpet's desktop control is not available right now", isError: true) }
                 switch await desktop.callTool(name, arguments) {
@@ -207,6 +214,7 @@ package enum MCPEndpoint {
                                   agentRecords: @escaping @MainActor () -> AgentRecordsAPI? = { nil },
                                   chat: @escaping @MainActor () -> ChatAPI? = { nil },
                                   dashboards: @escaping @MainActor () -> DashboardsAPI? = { nil },
+                                  journal: @escaping @MainActor () -> JournalAPI? = { nil },
                                   respond: @escaping (String, Data) -> Void) {
         let path = request.path, body = request.body, caller = request.header(callerHeader), agent = request.header(agentHeader)
         Task { @MainActor in
@@ -216,7 +224,7 @@ package enum MCPEndpoint {
                 result = await handle(body, automations: automations(), tasks: tasks(), screen: screen(), desktop: desktop(),
                                       memory: memory(), assistant: assistant(), caller: caller, jobScope: path == jobPath,
                                       notifications: notifications(), records: records(), agentRecords: agentRecords(),
-                                      agent: agent, chat: chat(), dashboards: dashboards())
+                                      agent: agent, chat: chat(), dashboards: dashboards(), journal: journal())
             case "/notifications":
                 guard let api = notifications() else { return respond("503 Service Unavailable", Data()) }
                 result = NotificationMCP.handleCLI(body, api: api)

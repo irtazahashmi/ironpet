@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var activeAgentToken: ChangeToken?
     var spokenSpeechToken: ChangeToken?
     private var capture: CaptureService?
+    private var journal: JournalService?
     /// Brings the weekly review automation in line with Settings and screen capture. Set up with the review.
     private var syncReview: (() -> Void)?
     private var desktop: DesktopService?
@@ -438,6 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         taskStore = tasks
         let service = AutomationService(store: store, engine: engine, database: database)
         tasks.onAdded = { [weak service] items in service?.inboxItemsAdded(items) }
+        tasks.onDone = { [weak self] item in self?.activity?.record(.taskDone(item)) }
         let notificationStore = NotificationStore(database: database)
         // Agent 1 takes over the chat settings an older build kept in UserDefaults and config.json, once, before anything reads them.
         let agentRegistry = AgentRegistry(database: database)
@@ -504,6 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpScreenCapture(database)
         setUpDesktopControl()
         setUpMemory(database)
+        setUpJournal(database)
         setUpInboxScan(tasks)
         setUpJobs(database, tasks: tasks)
         setUpReview(database, tasks: tasks, service: service)
@@ -790,6 +793,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak reflector] in reflector?.tick() }
         }
+    }
+
+    /// The daily journal: an hourly pass over what ironpet already keeps. It reads the capture store, the meeting folders, the activity log,
+    /// the resolved inbox items and the saved chats, and sends them only to the active agent, restricted, on its cheap model for the hourly
+    /// update and its default model for the end-of-day entry.
+    private func setUpJournal(_ database: Database) {
+        let store = JournalStore(database: database)
+        meetings.loadIfNeeded()
+        var sources = JournalSources()
+        sources.captures = { [weak self] range in self?.capture?.store.captures(in: range) ?? [] }
+        sources.captureEnabled = { ConfigStore.shared.config.screenCapture.enabled }
+        sources.excludedApps = { ConfigStore.shared.config.screenCapture.excludedApps }
+        // Time per project from the active-time ledger, which already leaves out paused, locked, excluded and private-window time.
+        sources.ledger = { [weak self] range in
+            guard ConfigStore.shared.config.screenCapture.enabled, let ledger = self?.capture?.ledger else { return [] }
+            let report = ledger.report(since: range.start, until: range.end, groupBy: .project, rules: ConfigStore.shared.config.review.projectRules)
+            return report.groups.prefix(8).filter { $0.minutes > 0 }.map { JournalTime(name: $0.name, minutes: $0.minutes) }
+        }
+        sources.meetings = { [weak self] range in
+            (self?.meetings.meetings ?? []).filter { range.contains($0.date) }.map { record in
+                let text = record.hasSummary ? (try? String(contentsOf: record.summaryURL, encoding: .utf8)) ?? record.preview : record.preview
+                return JournalMeeting(id: record.id, start: record.date, title: record.title, summary: text)
+            }
+        }
+        sources.events = { [weak self] range in
+            self?.activity?.events(in: range, kinds: [.sessionDone, .sessionFailed, .automationBubble, .taskSuggested, .taskDone]) ?? []
+        }
+        sources.resolvedTasks = { [weak self] range in
+            (self?.taskStore?.resolved(limit: 200) ?? []).filter { range.contains($0.resolved) }
+                .map { JournalTaskLine(title: $0.title, at: $0.resolved, detail: $0.reason) }
+        }
+        sources.chat = { range in
+            ThreadStore.recent(limit: 50, automationLimit: 0).filter { !$0.isAutomationRun && $0.job == nil }.flatMap { thread in
+                thread.items.compactMap { item -> JournalChatLine? in
+                    guard case .user(let text) = item.kind, item.origin != ChatSession.automationOrigin, let at = item.date, range.contains(at) else { return nil }
+                    return JournalChatLine(at: at, text: text)
+                }
+            }
+        }
+        let service = JournalService(store: store, sources: sources) { [weak self] prompt, tier in
+            guard let self else { return .failure(ReflectionError("ironpet is closing")) }
+            return await runJournal(prompt, tier: tier)
+        }
+        service.automatic = !TestControl.isEnabled
+        journal = service
+        let journalAPI = JournalAPI(store: store, service: service)
+        api.attach(journal: journalAPI)
+        pet.journal = JournalTimelineModel(api: journalAPI)
+        settingsModel.journal = journalAPI
+        pet.onJournalSummary = { [weak self] text in self?.sendToChat(text, show: true, title: "Journal", busyBody: "Send the summary request to the chat?") }
+        // A minute after launch it checks once, so the agent is not started while the app is still coming up.
+        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak service] _ in
+            MainActor.assumeIsolated { service?.tick() }
+        })
+        if !TestControl.isEnabled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak service] in service?.tick() }
+        }
+    }
+
+    /// The active agent writes the entry: a tool-less turn, on its cheap model for the hourly update.
+    private func runJournal(_ prompt: String, tier: JournalService.Tier) async -> Result<String, ReflectionError> {
+        let agent = api.chats.activeAgentID
+        let kind = api.agentRecords?.registry.list().first { $0.id == agent }?.agentCli ?? chat.agent.id
+        let reader = ReflectionReader(agent: kind, model: tier == .cheap ? Config.Memory.cheapModels[kind] : nil)
+        return await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: platform.processes, scratch: "journal", feature: .journal,
+                                         refusal: "Ghost's journal only answers", settings: "Agents", timeout: 180)
     }
 
     /// The Inbox scan: every `tasks.inboxScanMinutes` it reads the new chat messages and, when asked, the new screen text, and files what the
@@ -1525,7 +1594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             MCPEndpoint.route(request, automations: { self?.api?.automations }, tasks: { self?.api?.tasks }, screen: { self?.api?.screen },
                               desktop: { self?.api?.desktop }, memory: { self?.api?.memory }, assistant: { self?.api?.assistant },
                               notifications: { self?.api?.notifications }, records: { self?.api?.records }, agentRecords: { self?.api?.agentRecords },
-                              chat: { self?.api?.chat }, dashboards: { self?.api?.dashboards }, respond: respond)
+                              chat: { self?.api?.chat }, dashboards: { self?.api?.dashboards }, journal: { self?.api?.journal }, respond: respond)
         }
         try server.start()
         self.server = server

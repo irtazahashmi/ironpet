@@ -21,6 +21,8 @@ package struct ActivityEvent: Equatable {
         package static let alertResolved = Kind("alert.resolved")
         package static let automationBubble = Kind("automation.bubble")
         package static let taskSuggested = Kind("task.suggested")
+        /// The user (or an agent) marked an inbox item done.
+        package static let taskDone = Kind("task.done")
         package static let meetingSummary = Kind("meeting.summary")
         package static let chatFinished = Kind("chat.finished")
 
@@ -123,6 +125,10 @@ extension ActivityEvent {
 
     package static func taskSuggested(_ suggestion: TaskSuggestion, at: Date = Date()) -> ActivityEvent {
         ActivityEvent(at: at, kind: .taskSuggested, ref: suggestion.id, title: suggestion.title, detail: suggestion.originLabel)
+    }
+
+    package static func taskDone(_ suggestion: TaskSuggestion, at: Date = Date()) -> ActivityEvent {
+        ActivityEvent(at: at, kind: .taskDone, ref: suggestion.id, title: suggestion.title, detail: suggestion.originLabel)
     }
 
     package static func meetingSummary(_ summary: URL, at: Date = Date()) -> ActivityEvent {

@@ -249,6 +249,8 @@ package final class TaskStore {
     package var onChange: (() -> Void)?
     /// Called with the items a call added, after they are stored. Not called when a launch loads the items already there.
     package var onAdded: (([TaskSuggestion]) -> Void)?
+    /// Called with an item that was marked done, before it leaves the list, so the activity log can keep what was finished.
+    package var onDone: ((TaskSuggestion) -> Void)?
     /// Where changes are published for API clients: `suggestions.changed`.
     package weak var events: APIEventBus?
 
@@ -260,7 +262,7 @@ package final class TaskStore {
     let database: Database
     let now: () -> Date
     private var lastPrune = Date.distantPast
-    /// Whether the inbox tables have `node_id` and `agent_id` (migration 608). A test that opens only this store's migrations has neither.
+    /// Whether the inbox tables have `node_id` and `agent_id` (migration 609). A test that opens only this store's migrations has neither.
     private let provenanceColumns: Bool
 
     package init(database: Database, now: @escaping () -> Date = Date.init) {
@@ -543,7 +545,8 @@ package final class TaskStore {
 
     /// Takes an item off the list because the user (or an agent) is done with it. Nothing else is created.
     package func done(_ suggestionID: String, by agentID: AgentID = .default) throws {
-        guard suggestions.contains(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
+        guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
+        onDone?(item)
         try removeSuggestion(suggestionID, agentID: agentID)
     }
 

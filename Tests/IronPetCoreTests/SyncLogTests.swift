@@ -38,8 +38,8 @@ final class SyncLogTests: XCTestCase {
 
     func testFreshDatabase() throws {
         let database = try fresh()
-        XCTAssertEqual(database.schemaVersion, 608)
-        XCTAssertEqual(AppMigrations.latestVersion, 608)
+        XCTAssertEqual(database.schemaVersion, 609)
+        XCTAssertEqual(AppMigrations.latestVersion, 609)
         let tables = try database.read { try $0.rows("SELECT name FROM sqlite_master WHERE type = 'table'") }.compactMap { $0[0] as? String }
         for table in ["sync_changes", "sync_versions", "sync_clock"] { XCTAssertTrue(tables.contains(table), table) }
         let clock = try database.read { try $0.rows("SELECT node_id, sequence FROM sync_clock") }
@@ -57,8 +57,8 @@ final class SyncLogTests: XCTestCase {
         var notificationID = ""
         var claimRef = ""
         do {
-            let old = try Database(path: file, migrations: AppMigrations.all.filter { $0.version <= 607 })
-            XCTAssertEqual(old.schemaVersion, 607)
+            let old = try Database(path: file, migrations: AppMigrations.all.filter { $0.version <= 608 })
+            XCTAssertEqual(old.schemaVersion, 608)
             let tasks = TaskStore(database: old)
             itemID = try self.file(tasks, "Reply to Maya", due: "Friday").id
             try tasks.addNote(itemID, text: "She asked twice", by: "cli")
@@ -70,7 +70,7 @@ final class SyncLogTests: XCTestCase {
         }
 
         let database = try Database(path: file, migrations: AppMigrations.all)
-        XCTAssertEqual(database.schemaVersion, 608)
+        XCTAssertEqual(database.schemaVersion, 609)
         let node = try node(database)
         XCTAssertEqual(TaskStore(database: database).suggestions.map(\.id), [itemID])
         XCTAssertNotNil(NotificationStore(database: database).get(notificationID))
@@ -102,15 +102,15 @@ final class SyncLogTests: XCTestCase {
         XCTAssertTrue(claims[0].value.contains("Leads payments"))
     }
 
-    /// A real install reached 604 without migration 591, so it had no notes table, and 608 must still open it.
+    /// A real install reached 604 without migration 591, so it had no notes table, and 609 must still open it.
     func testUpgradeWithoutTheNotesTableStillOpens() throws {
         let file = dir.appendingPathComponent("ironpet.db")
         do {
-            let old = try Database(path: file, migrations: AppMigrations.all.filter { $0.version <= 607 })
+            let old = try Database(path: file, migrations: AppMigrations.all.filter { $0.version <= 608 })
             try old.write { try $0.execute("DROP TABLE task_suggestion_notes") }
         }
         let database = try Database(path: file, migrations: AppMigrations.all)
-        XCTAssertEqual(database.schemaVersion, 608)
+        XCTAssertEqual(database.schemaVersion, 609)
         let store = TaskStore(database: database)
         let item = try self.file(store, "Reply to Maya")
         try store.addNote(item.id, text: "Logged", by: "cli")

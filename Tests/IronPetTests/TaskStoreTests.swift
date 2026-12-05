@@ -196,7 +196,7 @@ final class TaskStoreTests: XCTestCase {
         let versions = AppMigrations.all.map(\.version)
         XCTAssertEqual(versions.count, Set(versions).count)
         XCTAssertEqual(TaskStore.migrations.map(\.version).max(), 604)
-        XCTAssertEqual(AppMigrations.latestVersion, 608)
+        XCTAssertEqual(AppMigrations.latestVersion, 609)
     }
 
     // MARK: Migration 590 (S1)

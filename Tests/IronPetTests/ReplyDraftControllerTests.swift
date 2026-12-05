@@ -11,6 +11,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         var selectedText: String?
         var accepts = true
         var canSelectAll = true
+        var prefersPaste = false
         private(set) var inserted: [String] = []
         private(set) var replaced: [String] = []
         private(set) var selectedAll = 0
@@ -21,7 +22,11 @@ final class ReplyDraftControllerTests: XCTestCase {
             selectedText = selection
         }
 
+        /// When set, a write changes the text but reports failure, like an app whose read-back does not match.
+        var writesButReportsFailure = false
+
         func insert(_ text: String) -> Bool {
+            if writesButReportsFailure { self.text = (self.text ?? "") + text; return false }
             guard accepts else { return false }
             inserted.append(text)
             if let selected = selectedText, !selected.isEmpty, let range = self.text?.range(of: selected) { self.text?.replaceSubrange(range, with: text) }
@@ -29,6 +34,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         }
 
         func replaceAll(_ text: String) -> Bool {
+            if writesButReportsFailure { self.text = text + " "; return false }
             guard accepts else { return false }
             replaced.append(text)
             self.text = text
@@ -207,6 +213,75 @@ final class ReplyDraftControllerTests: XCTestCase {
         XCTAssertEqual(outcome, .copied(.pasteBlocked))
         XCTAssertEqual(pasted, 0, "a paste without a selection would add to the text, so none is sent")
         XCTAssertEqual(field.text, "tell him yes")
+    }
+
+    func testWebEditorSelectionDeliveryPastesAndNeverWritesThroughAccessibility() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let field = Field(text: "", selection: "")
+        field.prefersPaste = true
+        var pasted = 0
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: {
+            pasted += 1
+            _ = board.string(forType: .string)
+            return true
+        }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.")
+        XCTAssertEqual(outcome, .pasted)
+        XCTAssertEqual(pasted, 1)
+        XCTAssertTrue(field.inserted.isEmpty)
+        XCTAssertTrue(field.replaced.isEmpty)
+        XCTAssertEqual(board.string(forType: .string), "before", "the clipboard comes back")
+    }
+
+    func testWebEditorWholeFieldDeliverySelectsAllThenPastes() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let field = Field(text: "tell him yes", selection: "")
+        field.prefersPaste = true
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: {
+            _ = board.string(forType: .string)
+            return true
+        }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.", replacing: .wholeField)
+        XCTAssertEqual(outcome, .pasted)
+        XCTAssertEqual(field.selectedAll, 1)
+        XCTAssertTrue(field.inserted.isEmpty)
+        XCTAssertTrue(field.replaced.isEmpty)
+    }
+
+    func testNativeFieldInsertsThroughAccessibilityAndLeavesTheClipboardAlone() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let count = board.changeCount
+        let field = Field(text: "", selection: "")
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: { XCTFail("no paste"); return true }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.")
+        XCTAssertEqual(outcome, .inserted)
+        XCTAssertEqual(board.changeCount, count)
+    }
+
+    func testAWriteThatChangedTheFieldButFailedItsReadBackIsNotPastedAgain() async {
+        for target in [DictationDelivery.Target.selection, .wholeField] {
+            let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+            defer { board.releaseGlobally() }
+            let field = Field(text: "tell him yes", selection: "")
+            field.writesButReportsFailure = true
+            let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: { XCTFail("no paste"); return true }, settle: {})
+            let outcome = await delivery.deliver("Yes, Friday.", replacing: target)
+            XCTAssertEqual(outcome, .inserted)
+            XCTAssertEqual(field.selectedAll, 0)
+        }
+    }
+
+    func testOnlyChromiumWebAreasCountAsWebEditors() {
+        XCTAssertTrue(WebEditor.isChromiumWebEditor(ancestorRoles: ["AXGroup", "AXWebArea"], frameworks: ["Electron Framework.framework"]))
+        XCTAssertFalse(WebEditor.isChromiumWebEditor(ancestorRoles: ["AXGroup", "AXWebArea"], frameworks: ["Mail.framework"]), "a WebKit view in a native app")
+        XCTAssertFalse(WebEditor.isChromiumWebEditor(ancestorRoles: ["AXGroup", "AXScrollArea"], frameworks: ["Electron Framework.framework"]))
     }
 
     // MARK: S3

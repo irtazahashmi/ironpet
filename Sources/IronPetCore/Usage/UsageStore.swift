@@ -4,7 +4,7 @@ import Foundation
 /// (Band agents, Claude Code or Codex sessions reported through hooks, automation shell commands) has no feature here, so it
 /// cannot be recorded.
 package enum UsageFeature: String, CaseIterable, Codable {
-    case chat, automations, jobs, voiceMode, meetingSummary, voiceTranscription, meetingTranscription, memory, taskScan, replyDraft
+    case chat, automations, jobs, voiceMode, meetingSummary, voiceTranscription, meetingTranscription, memory, taskScan, replyDraft, journal
 
     package var title: String {
         switch self {
@@ -18,6 +18,7 @@ package enum UsageFeature: String, CaseIterable, Codable {
         case .memory: return "Memory"
         case .taskScan: return "Task scan"
         case .replyDraft: return "Reply drafts"
+        case .journal: return "Journal"
         }
     }
 
@@ -283,7 +284,7 @@ package final class UsageStore: @unchecked Sendable {
 /// `MigrationOrderTests` fails on a duplicate or an out-of-order list.
 package enum AppMigrations {
     package static let all = AutomationState.migrations + UsageStore.migrations + TaskStore.migrations + CaptureStore.migrations + TimeLedger.migrations + ReviewStore.migrations + ActivityLog.migrations
-        + JobService.migrations + MemoryIndex.migrations + NotificationStore.migrations + RemoteStore.migrations + RecordRefs.migrations + NodeIdentity.migrations + AgentRegistry.migrations
+        + JobService.migrations + MemoryIndex.migrations + NotificationStore.migrations + RemoteStore.migrations + RecordRefs.migrations + NodeIdentity.migrations + AgentRegistry.migrations + JournalStore.migrations
         + SyncLog.migrations
 
     /// The schema version a database reaches once every migration ran. A release records it in Info.plist (`IronPetSchemaVersion`),

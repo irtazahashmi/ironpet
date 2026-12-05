@@ -21,12 +21,15 @@ package enum DesktopMCP {
             ["name": "desktop_snapshot",
              "description": "Read an app's window live. Returns an outline, one element per line: its role, its text, the number of children and a ref on every element. "
                 + "With root (a ref): the outline of that subtree, deeper. With role (such as button, textfield, row): the elements with that role, optionally only those whose text contains text. "
-                + "Lists the app's windows too, so window can pick another one. Start with the outline and read a subtree only when you need it.\n\n" + guide,
+                + "Lists the app's windows too, so window can pick another one. Start with the outline and read a subtree only when you need it. "
+                + "The outline clips each element's text at 100 characters and joins its lines. To read a long message or document element whole, set full_text (up to 2,000 characters per element, newlines kept) "
+                + "together with role or root, so the result stays small. A root that is a single element without children returns its whole text without the flag.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["app": text("The app, by name or bundle id. Needed unless root is given"), "window": text("A part of the window title. Default: the focused window"),
                                             "root": text("A ref: read that subtree"), "role": text("List the elements with this role"),
                                             "text": text("With role: only elements whose text contains this"),
-                                            "depth": ["type": "integer", "minimum": 1, "maximum": 20, "description": "Levels to show. Default 4, or 8 with root"]]]],
+                                            "depth": ["type": "integer", "minimum": 1, "maximum": 20, "description": "Levels to show. Default 4, or 8 with root"],
+                                            "full_text": ["type": "boolean", "description": "Return each element's whole text (up to 2,000 characters, newlines kept) instead of the first 100. Use it with role or root"]]]],
             ["name": "desktop_find",
              "description": "Find elements in an app's window by role, name (title or description) and value. Returns one line per match with a ref. Give at least one of role, name, value.\n\n" + guide,
              "inputSchema": ["type": "object",

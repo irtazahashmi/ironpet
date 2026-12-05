@@ -228,6 +228,18 @@ package final class CaptureStore: @unchecked Sendable {
         return rows.reversed().map(capture)
     }
 
+    /// The captures of a time range for the journal, oldest first, each with at most `textLimit` characters of text and no tree.
+    /// `list` stops at `maxListedCaptures`, which suits a tool reply. A day holds far more, and the newest `limit` are kept.
+    package func captures(in range: DateInterval, textLimit: Int = 600, limit: Int = 5_000) -> [StoredCapture] {
+        let rows = (try? database.read {
+            try $0.rows("""
+                SELECT id, at, app, app_name, title, url, trigger, substr(text, 1, ?), NULL FROM capture
+                WHERE at >= ? AND at < ? ORDER BY at DESC, id DESC LIMIT ?
+                """, [textLimit, range.start.timeIntervalSince1970, range.end.timeIntervalSince1970, limit])
+        }) ?? []
+        return rows.reversed().map(capture)
+    }
+
     package static func likeEscaped(_ text: String) -> String {
         text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
     }
