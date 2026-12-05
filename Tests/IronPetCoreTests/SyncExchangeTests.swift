@@ -113,6 +113,19 @@ final class SyncExchangeTests: XCTestCase {
         XCTAssertTrue(alone.more)
     }
 
+    func testAPageOfRowsThatDoNotReadBackStillMovesTheVector() async throws {
+        let mac = try macDatabase()
+        try log(mac, 3)
+        let macNode = try node(mac)
+        try mac.write { try $0.execute("UPDATE sync_changes SET version = 'broken' WHERE node_id = ? AND sequence <= 2", [macNode]) }
+        let first = try page(mac, since: [:], limit: 2)
+        XCTAssertEqual(first.changes, [])
+        XCTAssertEqual(first.vector[macNode], 2, "the rows that do not read back are passed over")
+        XCTAssertTrue(first.more)
+        let second = try page(mac, since: first.vector, limit: 2)
+        XCTAssertEqual(second.changes.first?.id, Change.id(node: macNode, sequence: 3))
+    }
+
     // MARK: Scenario 3: chats, meetings and screen text stay home
 
     func testChatMeetingAndScreenRowsAreNotSentOrCounted() async throws {

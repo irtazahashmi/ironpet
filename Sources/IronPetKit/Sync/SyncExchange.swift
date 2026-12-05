@@ -110,7 +110,12 @@ package enum SyncExchange {
         var bytes = 0
         var more = rows.count > limit
         for row in rows.prefix(limit) {
-            guard let change = SyncLog.change(row), let sequence = row[10] as? Int64 else { continue }
+            guard let sequence = row[10] as? Int64, let node = row[8] as? String else { continue }
+            // A row that does not read back is passed over, not asked for again: a page of only such rows must still move the vector.
+            guard let change = SyncLog.change(row) else {
+                vector[node] = max(vector[node] ?? 0, sequence)
+                continue
+            }
             let size = (try? encoder.encode(change).count) ?? change.value.utf8.count
             if !changes.isEmpty && bytes + size > maxBytes {
                 more = true
