@@ -110,7 +110,7 @@ package final class AgentRecordsAPI {
     /// automation first. Agent 1 cannot be deleted.
     package func delete(_ id: String, by agent: AgentID = .default) throws {
         let record = try get(id)
-        if record.id != AgentRegistry.chatAgentID {
+        if !AgentRegistry.isAgentOne(record.id) {
             let owned = ownedEnabledAutomations(record.id)
             guard owned == 0 else { throw APIError.conflict("\(record.name) owns \(owned) enabled automation\(owned == 1 ? "" : "s"). Disable or delete \(owned == 1 ? "it" : "them") first.") }
         }
@@ -118,7 +118,7 @@ package final class AgentRecordsAPI {
     }
 
     /// Whether the pet can be removed. The first pet always stays, so the last one left is never removable.
-    package func canRemove(_ id: String) -> Bool { id != AgentRegistry.chatAgentID && list().count > 1 && registry.get(id) != nil }
+    package func canRemove(_ id: String) -> Bool { !AgentRegistry.isAgentOne(id) && list().count > 1 && registry.get(id) != nil }
 
     /// Copies the pet's name and sprite from the settings onto agent 1 when they differ.
     package func mirror(pet: Config.Pet) {

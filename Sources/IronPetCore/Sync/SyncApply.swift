@@ -243,7 +243,7 @@ private struct SyncTables {
     /// Agent numbers are counted on each node, so two nodes can give the same number to different agents. An agent from another node
     /// keeps its number when this node has no agent with it, and takes the next free one otherwise. A row that exists keeps its
     /// number: the other node logs the number it gave the agent there, and taking it would renumber this node's agent, agent 1
-    /// included. Agent 1 of this node is never deleted from another node.
+    /// included. Agent 1 of this node is never deleted or disabled from another node.
     private func agent(_ record: String) throws {
         let id = SyncLog.localAgentID(record, node: node)
         let (values, deleted) = try fields(SyncLog.agent, record)
@@ -253,7 +253,8 @@ private struct SyncTables {
             return
         }
         if try exists("agents", "id", id) {
-            try update("agents", key: "id", id, Self.agentColumns,
+            let columns = id == AgentID.default.rawValue ? Self.agentColumns.filter { $0 != "enabled" } : Self.agentColumns
+            try update("agents", key: "id", id, columns,
                        values.filter { $0.value != nil || ["pet", "model", "device_id", "voice_model"].contains($0.key) })
         } else if let name = Self.text(values["name"] ?? nil), let cli = Self.text(values["agent_cli"] ?? nil) {
             let wanted = values["number"] as? Int64

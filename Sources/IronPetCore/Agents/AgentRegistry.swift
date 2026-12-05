@@ -119,6 +119,10 @@ package final class AgentRegistry {
     /// The chat runs on this agent. Until agents can be added there is only this one.
     package static let chatAgentID = AgentID.default.rawValue
 
+    /// Whether `id` is agent 1 of this node or, synced from another node, `<node>/agent_default`. Neither can be disabled or deleted,
+    /// so no node logs a change that would disable or delete agent 1 on its home node.
+    package static func isAgentOne(_ id: String) -> Bool { id == chatAgentID || id.hasSuffix("/" + chatAgentID) }
+
     package nonisolated static let migrations: [Database.Migration] = [
         .init(570, "agents: the chat agent becomes agent 1", sql: """
             CREATE TABLE agents(
@@ -227,7 +231,7 @@ package final class AgentRegistry {
         if let voiceModel = patch.voiceModel { record.voiceModel = voiceModel }
         if let instructions = patch.instructions { record.instructions = instructions }
         if let enabled = patch.enabled {
-            guard enabled || record.id != Self.chatAgentID else { throw APIError.invalid("agent 1 cannot be disabled") }
+            guard enabled || !Self.isAgentOne(record.id) else { throw APIError.invalid("agent 1 cannot be disabled") }
             record.enabled = enabled
         }
         guard record != before else { return before }
@@ -298,7 +302,7 @@ package final class AgentRegistry {
     /// lists them. Agent 1 cannot be deleted.
     package func delete(_ id: String, by agent: AgentID = .default) throws {
         guard let record = get(id) else { throw APIError.notFound("no agent with id \"\(id)\"") }
-        guard record.id != Self.chatAgentID else { throw APIError.invalid("agent 1 cannot be deleted") }
+        guard !Self.isAgentOne(record.id) else { throw APIError.invalid("agent 1 cannot be deleted") }
         changes.send()
         clearActive(if: record.id)
         try database.write { db in

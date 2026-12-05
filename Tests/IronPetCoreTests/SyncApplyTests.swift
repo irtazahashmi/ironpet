@@ -224,6 +224,26 @@ final class SyncApplyTests: XCTestCase {
         XCTAssertEqual(AgentRegistry(database: b).get(theirs.id)?.number, theirs.number)
     }
 
+    /// Agent 1 of another Mac is agent 1 here too: it cannot be disabled or deleted, and an `enabled = false` that reaches its home
+    /// Mac anyway is not taken.
+    func testAnotherMacCannotDisableOrDeleteAgentOne() async throws {
+        let a = try fresh(), b = try fresh()
+        let nodeA = try node(a)
+        try sync(a, b)
+        let theirs = "\(nodeA)/agent_default"
+        let registry = AgentRegistry(database: b)
+        XCTAssertThrowsError(try registry.update(theirs, AgentRecordPatch(enabled: false)))
+        XCTAssertThrowsError(try registry.delete(theirs))
+        XCTAssertFalse(AgentRecordsAPI(registry: registry).canRemove(theirs))
+
+        try b.write { db in
+            try db.execute("UPDATE agents SET enabled = 0 WHERE id = ?", [theirs])
+            try SyncLog.record(db, now: t0.addingTimeInterval(60))
+        }
+        try sync(a, b)
+        XCTAssertEqual(AgentRegistry(database: a).get(AgentID.default.rawValue)?.enabled, true)
+    }
+
     // MARK: Agent stamp
 
     func testNotificationAgentAndMemoryWritesCarryTheirAgent() async throws {
