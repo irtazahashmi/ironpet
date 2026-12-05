@@ -31,6 +31,14 @@ extension SyncLog {
         .init(613, "sync: inbox sources and notes keep the entry id they were logged under") { db in
             try entryColumns(db)
         },
+        // Before the merge engine, a push from the phone was only kept in `sync_changes` (the exchange's stand-in). Those rows count in
+        // this Mac's vector, so the phone never sends them again: they are merged here once.
+        .init(614, "sync: merge the changes a push kept before the merge engine") { db in
+            guard let own = NodeIdentity.nodeID(db) else { return }
+            let kept = try changes(db).filter { $0.nodeID != own }
+            guard !kept.isEmpty else { return }
+            try apply(db, kept, replay: true)
+        },
     ]
 
     // MARK: Marks

@@ -171,6 +171,36 @@ final class SyncApplyTests: XCTestCase {
         XCTAssertEqual(TaskStore(database: b).suggestions.map(\.id), ["phone-1"])
     }
 
+    /// Rows a push kept before the merge engine (`sync_changes` only) are merged once by migration 614.
+    func testMigration614MergesRowsAPushKeptBeforeTheEngine() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-sync-614-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("ironpet.db")
+        let phone = "node_phone"
+        let version = FieldVersion(wallMs: Int64(t0.timeIntervalSince1970 * 1000), counter: 0, node: phone)
+        let kept = Change(id: Change.id(node: phone, sequence: 1), recordType: SyncLog.inboxItem, recordID: "phone-1", field: "title",
+                          op: .set, value: "\"Buy milk\"", version: version, nodeID: phone, agentID: "\(phone)/agent_default")
+        var localCount = 0
+        do {
+            let old = try Database(path: file, migrations: AppMigrations.all.filter { $0.version <= 613 })
+            localCount = try changes(old).count
+            // What the exchange's stand-in wrote: the row, and nothing else.
+            try old.write { db in
+                try db.execute("""
+                    INSERT INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
+                    VALUES(?, ?, 1, ?, ?, ?, 'set', NULL, ?, ?, ?, 0)
+                    """, [kept.id, phone, kept.recordType, kept.recordID, kept.field, kept.value, version.description, kept.agentID])
+            }
+        }
+        let database = try Database(path: file, migrations: AppMigrations.all)
+        XCTAssertEqual(database.schemaVersion, 614)
+        XCTAssertEqual(TaskStore(database: database).suggestions.map(\.title), ["Buy milk"])
+        XCTAssertEqual(try database.read { try SyncLog.version($0, SyncLog.inboxItem, "phone-1", "title") }, version)
+        let log = try changes(database)
+        XCTAssertEqual(log.count, localCount + 1, "the kept row is not logged twice, and nothing is logged as this Mac's")
+    }
+
     // MARK: Notifications, agents, memory
 
     func testNotificationsAgentsAndMemorySyncBetweenMacs() async throws {

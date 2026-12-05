@@ -183,14 +183,17 @@ extension SyncLog {
     /// `sync_changes` under their own node and sequence, writes the winning values to `sync_versions`, and saves the clock. The caller
     /// writes `Outcome.records` into its own tables. A change whose id is not `<node_id>:<sequence>` is skipped. Nil when the database
     /// has no change log.
-    package static func merge(_ db: Database.Connection, _ batch: [Change], now: Date = Date()) throws -> SyncMerge.Outcome? {
+    ///
+    /// `replay` merges changes the log already holds as if they were new, for rows that reached `sync_changes` without being merged.
+    /// Merging a change twice writes nothing the first merge did not, so a replay of rows that were merged changes nothing.
+    package static func merge(_ db: Database.Connection, _ batch: [Change], now: Date = Date(), replay: Bool = false) throws -> SyncMerge.Outcome? {
         guard let row = (try? db.rows("SELECT node_id, version, sequence FROM sync_clock WHERE id = 1"))?.first,
               let node = row[0] as? String else { return nil }
         let clock = HybridClock(node: node, last: (row[1] as? String).flatMap(FieldVersion.init))
         let batch = batch.filter { !$0.nodeID.isEmpty && $0.sequence != nil }
 
         var state = SyncMerge.State(clock: clock)
-        for chunk in stride(from: 0, to: batch.count, by: 500).map({ Array(batch[$0..<min($0 + 500, batch.count)]) }) {
+        for chunk in replay ? [] : stride(from: 0, to: batch.count, by: 500).map({ Array(batch[$0..<min($0 + 500, batch.count)]) }) {
             let marks = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
             for row in try db.rows("SELECT id FROM sync_changes WHERE id IN (\(marks))", chunk.map(\.id)) {
                 if let id = row[0] as? String { state.known.insert(id) }
@@ -209,7 +212,7 @@ extension SyncLog {
             guard let sequence = change.sequence else { continue }
             if change.nodeID == node { ownSequence = max(ownSequence, sequence) }
             try db.execute("""
-                INSERT INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
+                INSERT OR IGNORE INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [change.id, change.nodeID, sequence, change.recordType, change.recordID, change.field, change.op.rawValue, change.entry,
                       change.value, change.version.description, change.agentID, Double(change.version.wallMs) / 1000])

@@ -10,11 +10,11 @@ import IronPetKit
 /// dashboards are merged into the log only: their files are written by later steps of sync.
 extension SyncLog {
     /// Applies a batch of changes from other nodes. Call it in a `Database.write` of its own. Returns what the merge did, or nil when
-    /// the database has no change log. The stores read their tables again afterwards.
+    /// the database has no change log. The stores read their tables again afterwards. `replay` is `merge`'s.
     @discardableResult
-    package static func apply(_ db: Database.Connection, _ batch: [Change], now: Date = Date()) throws -> SyncMerge.Outcome? {
+    package static func apply(_ db: Database.Connection, _ batch: [Change], now: Date = Date(), replay: Bool = false) throws -> SyncMerge.Outcome? {
         let marked = try marks(db)
-        guard let outcome = try merge(db, batch, now: now), let node = NodeIdentity.nodeID(db) else { return nil }
+        guard let outcome = try merge(db, batch, now: now, replay: replay), let node = NodeIdentity.nodeID(db) else { return nil }
         var tables = SyncTables(db: db, node: node, outcome: outcome, now: now)
         try tables.write()
         for mark in try marks(db) where !marked.contains(mark) {
