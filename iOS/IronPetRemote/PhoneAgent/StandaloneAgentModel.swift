@@ -188,6 +188,11 @@ final class StandaloneAgentModel {
         return reply
     }
 
+    /// Reads the inbox count again, after a sync brought items from the Mac.
+    func refreshInboxCount() {
+        Task { inboxCount = (try? await inbox.items().count) ?? 0 }
+    }
+
     func cancelRun() { approvals.answer(false); task?.cancel() }
 
     /// Starts a new conversation. The one that was open stays in the history.

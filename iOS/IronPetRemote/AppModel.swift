@@ -60,6 +60,13 @@ final class AppModel {
         }
     }
 
+    /// The Mac the standalone phone syncs its data with: the one it was paired with, if any. Nil in remote mode, which keeps no data and
+    /// runs no sync.
+    var syncPeer: IronPetClient? {
+        guard phase == .standalone, let device = store.load() else { return nil }
+        return IronPetClient(endpoint: device.endpoint, token: device.token)
+    }
+
     var device: PairedDevice? {
         if case .paired(let device) = phase { return device }
         return nil

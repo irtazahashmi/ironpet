@@ -91,4 +91,31 @@ final class RemoteSyncTests: XCTestCase {
         XCTAssertEqual(empty.status, 200)
         XCTAssertEqual(empty.json["accepted"] as? Int, 0)
     }
+
+    /// The standalone phone's sync (#661) over the real routes: a change just under the size limit goes, one over it stays on the phone
+    /// with the rest still sent, and the next run finds nothing to send.
+    func testThePhonesSyncRunPushesUnderTheBodyLimitAndSkipsALargerChange() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("remote-sync-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let standalone = StandaloneDatabase(directory: directory)
+        try log(h.database, 3, type: SyncLog.dashboard)
+        let inbox = LocalInboxRemote(database: standalone)
+        // The notes change's JSON is the notes plus its id, names and version, so these notes put it just under the limit.
+        try await inbox.deliver(QueuedInboxItem(id: "near", title: "Near", notes: String(repeating: "n", count: PeerSync.maxChangeBytes - 400)))
+        try await inbox.deliver(QueuedInboxItem(id: "over", title: "Over", notes: String(repeating: "o", count: PeerSync.maxBodyBytes)))
+        try await inbox.deliver(QueuedInboxItem(id: "after", title: "After"))
+
+        let report = try await PeerSync.run(local: standalone, peer: client)
+        let over = try XCTUnwrap(standalone.changes().first { $0.recordID == "over" && $0.field == "notes" })
+        XCTAssertEqual(report.skipped, [over.id])
+        let mac = try h.database.read { try $0.rows("SELECT id, length(notes) FROM task_suggestions ORDER BY id") }
+        XCTAssertEqual(mac.map { $0[0] as? String }, ["after", "near", "over"])
+        XCTAssertEqual(mac[1][1] as? Int64, Int64(PeerSync.maxChangeBytes - 400))
+        XCTAssertEqual(mac[2][1] as? Int64, 0, "the notes too large to push stay on the phone")
+        XCTAssertGreaterThanOrEqual(report.pulled, 3)
+
+        let again = try await PeerSync.run(local: standalone, peer: client)
+        XCTAssertEqual([again.pulled, again.pushed], [0, 0])
+    }
 }
