@@ -941,11 +941,14 @@ package final class EntityMemoryStore: MemoryStore {
     /// Deletes every claim, entity, link and change, and the old note files and Markdown copies that hold the same facts. Chats and
     /// meetings stay searchable.
     package func forgetEverything() {
-        try? syncedWrite { db in
+        try? database.write { db in
             try db.execute("DELETE FROM memory_links")
             try db.execute("DELETE FROM memory_claims")
             try db.execute("DELETE FROM memory_entities")
             try db.execute("DELETE FROM memory_unsorted")
+            // The change log keeps the deletes, but not the facts and names it logged before.
+            try SyncLog.record(db, now: now())
+            try SyncLog.forgetMemoryValues(db)
         }
         index.clearNotes()
         for folder in [LegacyMemoryFiles.directory, Self.exportDirectory] {

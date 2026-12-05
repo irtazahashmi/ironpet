@@ -97,6 +97,16 @@ package enum SyncLog {
         try log.flush(agent: agent)
     }
 
+    /// Drops the text memory's changes carried, for Forget Everything: the pages, claims and links stay in the log as changes and
+    /// tombstones, with `null` for every value. Call it in the same `Database.write`, after `record` logged the deletes. Does nothing
+    /// when the database has no change log.
+    package static func forgetMemoryValues(_ db: Database.Connection) throws {
+        guard (try? db.rows("SELECT 1 FROM sync_clock WHERE id = 1"))?.isEmpty == false else { return }
+        let types = [memoryEntity, memoryClaim, memoryLink]
+        try db.execute("UPDATE sync_changes SET value = 'null' WHERE record_type IN (?, ?, ?)", types)
+        try db.execute("UPDATE sync_versions SET value = 'null' WHERE record_type IN (?, ?, ?, ?)", types + ["\(memoryEntity).claims"])
+    }
+
     /// Logs one baseline `set` per field of every record already there, and one `append` per entry, stamped with this node.
     private static func backfill(_ db: Database.Connection) throws {
         let marks = """

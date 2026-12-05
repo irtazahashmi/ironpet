@@ -336,4 +336,59 @@ final class SyncLogTests: XCTestCase {
         let entity = try XCTUnwrap(version(database, SyncLog.memoryClaim, claim.ref, "entity"))
         XCTAssertGreaterThan(entity, tombstone)
     }
+
+    /// Forget Everything keeps the deletes in the log but none of the text the log copied from memory.
+    func testForgetEverythingDropsMemoryTextFromTheLog() throws {
+        let database = try fresh()
+        let memory = EntityMemoryStore(database: database)
+        _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+        let claim = try XCTUnwrap(memory.claims(of: "person:maya").first)
+        memory.forgetEverything()
+        let hits = try database.read { db in
+            try db.rows("SELECT value FROM sync_changes WHERE value LIKE '%Leads payments%' OR value LIKE '%Maya%'").count
+                + db.rows("SELECT value FROM sync_versions WHERE value LIKE '%Leads payments%' OR value LIKE '%Maya%'").count
+        }
+        XCTAssertEqual(hits, 0)
+        XCTAssertNotNil(try version(database, SyncLog.memoryClaim, claim.ref, ""), "the claim keeps its tombstone")
+        XCTAssertNotNil(try version(database, SyncLog.memoryEntity, "person:maya", ""), "the page keeps its tombstone")
+    }
+
+    /// The `get` tool reads an inbox item by its `inbox_` id and by the slug of an item filed before.
+    func testGetReadsInboxIdsAndOldSlugs() async throws {
+        let database = try fresh()
+        let store = TaskStore(database: database)
+        let filed = try file(store, "Reply to Maya")
+        try database.write { db in
+            try db.execute("""
+                INSERT INTO task_suggestions(id, title, notes, automation, automation_name, created) VALUES('reply-to-sam', 'Reply to Sam', '', 'gmail-watch', 'Gmail', 1)
+                """)
+        }
+        store.reload()
+        let api = TasksAPI(store: store)
+        let resolver = RecordResolver(refs: RecordRefs(database: database))
+        for (id, title) in [(filed.id, "Reply to Maya"), ("reply-to-sam", "Reply to Sam")] {
+            let body = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                                   "params": ["name": "get", "arguments": ["id": id]]])
+            let (_, data) = await MCPEndpoint.handle(body, automations: nil, tasks: api, records: resolver)
+            let result = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["result"] as? [String: Any])
+            XCTAssertEqual(result["isError"] as? Bool, false, id)
+            let text = try XCTUnwrap(((result["content"] as? [[String: Any]])?.first)?["text"] as? String)
+            XCTAssertTrue(text.contains(title), text)
+        }
+    }
+
+    /// An inbox write over MCP is logged under the agent that called the tool.
+    func testMCPInboxWriteNamesTheCallingAgent() async throws {
+        let database = try fresh()
+        let api = TasksAPI(store: TaskStore(database: database))
+        let body = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": ["name": "inbox_add", "arguments": ["id": "mail:1", "title": "Call Ana", "origin": ["kind": "email", "ref": "mail:1", "reason": "asked"]]],
+        ])
+        _ = await MCPEndpoint.handle(body, automations: nil, tasks: api, agent: "agent_x")
+        let item = try XCTUnwrap(api.suggestions.first)
+        let logged = try changes(database).filter { $0.recordID == item.id }
+        XCTAssertFalse(logged.isEmpty)
+        XCTAssertTrue(logged.allSatisfy { $0.agentID == "agent_x" }, "\(logged.map(\.agentID))")
+    }
 }

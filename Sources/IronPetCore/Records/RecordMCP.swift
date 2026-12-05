@@ -9,8 +9,8 @@ package enum RecordMCP {
         ["name": name,
          "description": "Get one record by its id, whatever its kind: a background job (job_…), an automation (auto_…), "
             + "one automation run (run_…), a saved quick filter (filter_…), a screen capture (screen_…), a meeting (meeting_…), a chat "
-            + "(chat_…), a chat message (msg_…), a notification (notif_…), a memory page (page_…) or a memory claim (claim_…). Old ids also "
-            + "work: a task's slug, a job's job-… id, an automation's id or a filter's id. Returns the record as the tool for its kind would.",
+            + "(chat_…), a chat message (msg_…), a notification (notif_…), an inbox item (inbox_…), a memory page (page_…) or a memory claim "
+            + "(claim_…). Old ids also work: an inbox item's or a task's slug, a job's job-… id, an automation's id or a filter's id. Returns the record as the tool for its kind would.",
          "inputSchema": ["type": "object",
                          "properties": ["id": ["type": "string", "minLength": 1, "description": "A record id, such as job_9f3c1e"]],
                          "required": ["id"]]],
@@ -21,6 +21,7 @@ package enum RecordMCP {
         switch kind {
         case .job: return ("jobs_get", ["id": key])
         case .auto: return ("automations_get", ["id": key])
+        case .inbox: return ("inbox_get", ["id": key])
         default: return nil
         }
     }
