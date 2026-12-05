@@ -264,6 +264,12 @@ package struct Automation: Codable, Equatable, Identifiable {
     /// The id of the agent that owns the automation: its runs use that agent's CLI, model and permissions and report to that agent's
     /// chat. Missing in a file written before agents owned automations, which is agent 1's.
     package var agentId: String?
+    /// The node (device) that runs it, `node_…`. Set to the node that created it, so a synced automation runs on one device only.
+    /// Missing until the store fills it in, which it does on its next read or write.
+    package var host: String?
+
+    /// Whether it runs on the node `node`: its host is that node, or it has none yet. Every automation runs where there is no node id.
+    package func runs(on node: String?) -> Bool { host == nil || node == nil || host == node }
 
     /// The owning agent's id. A missing `agentId` is agent 1.
     package var ownerAgentID: String? { AgentOwner.id(agentId) }
@@ -277,7 +283,7 @@ package struct Automation: Codable, Equatable, Identifiable {
     package var isBreakReminder: Bool { trigger.countsKeyboardTime && action.type == "bubble" }
 
     package init(id: String, name: String, enabled: Bool = true, trigger: Trigger, action: Action, presentation: Presentation = Presentation(),
-         createdBy: String = "user", note: String? = nil, until: String? = nil, agentId: String? = nil) {
+         createdBy: String = "user", note: String? = nil, until: String? = nil, agentId: String? = nil, host: String? = nil) {
         self.id = id
         self.name = name
         self.enabled = enabled
@@ -288,9 +294,10 @@ package struct Automation: Codable, Equatable, Identifiable {
         self.note = note
         self.until = until
         self.agentId = agentId
+        self.host = host
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, enabled, trigger, action, presentation, createdBy, note, until, agentId }
+    private enum CodingKeys: String, CodingKey { case id, name, enabled, trigger, action, presentation, createdBy, note, until, agentId, host }
 
     /// A script automation has no `action`: the script returns its own actions.
     package func encode(to encoder: Encoder) throws {
@@ -305,6 +312,7 @@ package struct Automation: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(note, forKey: .note)
         try c.encodeIfPresent(until, forKey: .until)
         try c.encodeIfPresent(agentId, forKey: .agentId)
+        try c.encodeIfPresent(host, forKey: .host)
     }
 
     /// `enabled`, `presentation` and `createdBy` may be left out of the file.
@@ -320,6 +328,7 @@ package struct Automation: Codable, Equatable, Identifiable {
         note = try c.decodeIfPresent(String.self, forKey: .note)
         until = try c.decodeIfPresent(String.self, forKey: .until)
         agentId = try c.decodeIfPresent(String.self, forKey: .agentId)
+        host = try c.decodeIfPresent(String.self, forKey: .host)
     }
 
     /// The session settings of a prompt, which decide what it may do. Empty for the default, so an automation written before
@@ -369,7 +378,7 @@ package enum AutomationValidator {
     package static let buttons = ["done", "snooze"]
 
     private static let keys: [String: Set<String>] = [
-        "automation": ["id", "name", "enabled", "trigger", "action", "presentation", "createdBy", "note", "until", "agentId"],
+        "automation": ["id", "name", "enabled", "trigger", "action", "presentation", "createdBy", "note", "until", "agentId", "host"],
         "trigger": ["type", "minutes", "clock", "times", "weekdays", "at", "source", "mode", "items", "id", "version", "script", "cooldownMinutes", "catchUpMinutes", "command", "when", "debounceSeconds", "throttleSeconds"],
         "source": ["type", "command", "timeoutSeconds", "url", "headers"],
         "action": ["type", "title", "body", "prompt", "agent", "model", "command", "timeoutSeconds", "digest", "quiet", "session", "report", "allowedTools", "disallowedTools"],
