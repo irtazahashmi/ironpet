@@ -359,9 +359,10 @@ package final class AgentRegistry {
         }
     }
 
-    /// Removes the agents of devices that are no longer paired. `devices` are the ids that still are.
+    /// Removes the agents of devices that are no longer paired. `devices` are the ids that still are. An agent another node paired
+    /// (synced here with its device) is that node's to remove: this node never saw the pairing, so its absence means nothing.
     package func prune(devices: Set<String>) {
-        for record in list() where record.deviceID.map({ !devices.contains($0) }) == true {
+        for record in list() where record.deviceID.map({ !devices.contains($0) }) == true && pairedHere(record.id) {
             changes.send()
             clearActive(if: record.id)
             try? database.write { db in
@@ -369,6 +370,18 @@ package final class AgentRegistry {
                 try SyncLog.record(db, now: now())
             }
         }
+    }
+
+    /// Whether this node set the agent's device: the last logged change of its `device_id` is this node's, or nothing logged it.
+    private func pairedHere(_ id: String) -> Bool {
+        let setters = try? database.read { db -> (node: String, setter: String)? in
+            guard let node = NodeIdentity.nodeID(db), let setter = try db.rows("""
+                SELECT node_id FROM sync_changes WHERE record_type = ? AND record_id = ? AND field = 'device_id' ORDER BY version DESC LIMIT 1
+                """, [SyncLog.agent, id]).first?.first as? String else { return nil }
+            return (node, setter)
+        }
+        guard let setters else { return true }
+        return setters.setter == setters.node
     }
 
     // MARK: Settings from before agents existed

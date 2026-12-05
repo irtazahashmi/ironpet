@@ -244,6 +244,33 @@ final class SyncApplyTests: XCTestCase {
         XCTAssertEqual(AgentRegistry(database: a).get(AgentID.default.rawValue)?.enabled, true)
     }
 
+    /// A phone paired with one Mac reaches the other with its agent. The other Mac never paired it, so it does not remove the agent.
+    func testAnotherMacKeepsAPhoneAgentItDidNotPair() async throws {
+        let a = try fresh(), b = try fresh()
+        let phone = try AgentRegistry(database: a).registerDevice("device_1", name: "iPhone", provider: "openai", model: nil)
+        try sync(a, b)
+        XCTAssertEqual(AgentRegistry(database: b).get(phone.id)?.deviceID, "device_1")
+
+        AgentRegistry(database: b).prune(devices: [])
+        try sync(a, b)
+        XCTAssertNotNil(AgentRegistry(database: a).get(phone.id))
+        XCTAssertNotNil(AgentRegistry(database: b).get(phone.id))
+        AgentRegistry(database: a).prune(devices: [])
+        XCTAssertNil(AgentRegistry(database: a).get(phone.id), "the Mac that paired it removes it")
+    }
+
+    /// A number this Mac gave out once is not taken by a synced agent, even after its own agent with it was deleted.
+    func testASyncedAgentDoesNotReuseADeletedNumber() async throws {
+        let a = try fresh(), b = try fresh()
+        let theirs = try AgentRegistry(database: a).create(name: "Helper", agentCli: "claude")
+        let ours = try AgentRegistry(database: b).create(name: "Gone", agentCli: "claude")
+        XCTAssertEqual(theirs.number, ours.number)
+        try AgentRegistry(database: b).delete(ours.id)
+        try sync(a, b)
+        let synced = try XCTUnwrap(AgentRegistry(database: b).get(theirs.id))
+        XCTAssertGreaterThan(synced.number, ours.number)
+    }
+
     // MARK: Agent stamp
 
     func testNotificationAgentAndMemoryWritesCarryTheirAgent() async throws {

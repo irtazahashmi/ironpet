@@ -241,7 +241,7 @@ private struct SyncTables {
                                        "voice_model", "created", "updated"]
 
     /// Agent numbers are counted on each node, so two nodes can give the same number to different agents. An agent from another node
-    /// keeps its number when this node has no agent with it, and takes the next free one otherwise. A row that exists keeps its
+    /// keeps its number when this node has never given it out, and takes the next free one otherwise. A row that exists keeps its
     /// number: the other node logs the number it gave the agent there, and taking it would renumber this node's agent, agent 1
     /// included. Agent 1 of this node is never deleted or disabled from another node.
     private func agent(_ record: String) throws {
@@ -257,11 +257,11 @@ private struct SyncTables {
             try update("agents", key: "id", id, columns,
                        values.filter { $0.value != nil || ["pet", "model", "device_id", "voice_model"].contains($0.key) })
         } else if let name = Self.text(values["name"] ?? nil), let cli = Self.text(values["agent_cli"] ?? nil) {
-            let wanted = values["number"] as? Int64
-            let taken = try wanted.map { try !db.rows("SELECT 1 FROM agents WHERE number = ?", [$0]).isEmpty } ?? true
             let counter = (try db.rows("SELECT MAX(value) FROM agent_counter").first?.first as? Int64) ?? 0
             let highest = (try db.rows("SELECT MAX(number) FROM agents").first?.first as? Int64) ?? 0
-            let number = !taken ? wanted! : max(counter, highest) + 1
+            // A number at or below the counter was given out here once, and numbers are never reused, even after a delete.
+            let wanted = (values["number"] as? Int64).flatMap { $0 > max(counter, highest) ? $0 : nil }
+            let number = wanted ?? max(counter, highest) + 1
             let created = Self.real(values["created"] ?? nil) ?? at
             let args: [Database.Value] = [id, number, name, values["pet"] ?? nil, cli, values["model"] ?? nil, Self.text(values["cli_models"] ?? nil) ?? "{}",
                       Self.text(values["instructions"] ?? nil) ?? "", Self.text(values["permissions"] ?? nil) ?? "{}",
