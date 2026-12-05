@@ -8,6 +8,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
     case denied(CaptureSkip)
     case noWindow
     case noConversation
+    case cannotRead
 
     package var message: String {
         switch self {
@@ -22,6 +23,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
         case .denied: return "ironpet may not read this window."
         case .noWindow: return "There is no window to read."
         case .noConversation: return "ironpet found no text to answer in this window."
+        case .cannotRead: return "ironpet cannot read this window. Allow Screen Recording for ironpet in System Settings."
         }
     }
 
@@ -66,9 +68,36 @@ package enum ReplyDraft {
     /// Nil when the window has no text.
     package static func conversation(in read: WindowRead) -> String? {
         let parsed = CaptureText.read(in: read.root)
-        var inputs = parsed.inputs
+        return conversation(lines: parsed.lines, excluding: parsed.inputs)
+    }
+
+    /// Where the conversation of a draft came from. Logged for every draft.
+    package enum ConversationSource: String, Equatable, Sendable {
+        case accessibility
+        case ocr
+    }
+
+    /// Fewest characters of conversation that count as "Accessibility read the messages". Below it the window shows only controls (title,
+    /// buttons, a sidebar), and the controller reads a screenshot instead.
+    package static let minimumConversationCharacters = 300
+
+    /// Whether `conversation` is too short to hold messages.
+    package static func isThin(_ conversation: String?) -> Bool {
+        (conversation?.trimmingCharacters(in: .whitespacesAndNewlines).count ?? 0) < minimumConversationCharacters
+    }
+
+    /// The conversation from the lines of a screenshot, with secrets redacted as the capture does and the text of the input field left out.
+    /// Nil when nothing is left.
+    package static func conversation(fromOCR lines: [String], excluding fieldTexts: [String]) -> String? {
+        let redacted = lines.map { CaptureRedactor.redact($0).text }
+        let fields = fieldTexts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return conversation(lines: redacted, excluding: fields)
+    }
+
+    private static func conversation(lines all: [String], excluding inputs: [String]) -> String? {
+        var inputs = inputs
         var lines: [String] = []
-        for line in parsed.lines {
+        for line in all {
             if let at = inputs.firstIndex(of: line) {
                 inputs.remove(at: at)
                 continue
@@ -84,6 +113,14 @@ package enum ReplyDraft {
         }
         let text = kept.reversed().joined(separator: "\n")
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    /// The answer the prompt asks for when the conversation holds no message to answer. The controller writes nothing for it.
+    package static let noReplyMarker = "NO_REPLY"
+
+    /// Whether the agent said there is nothing to answer.
+    package static func isNoReply(_ answer: String) -> Bool {
+        cleaned(answer) == noReplyMarker
     }
 
     /// What the hotkey does with the focused field, decided from its text and selection.
@@ -154,6 +191,7 @@ package enum ReplyDraft {
                 - Write in the same language as the conversation. If it is in German, the reply is in German.
                 - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
                 - Answer only the last message that needs an answer. Do not summarise the conversation.
+                \(mode == .reply ? "- If the text holds no message from another person to answer, answer with exactly \(noReplyMarker) and nothing else.\n" : "")\
                 - Answer with the text to put in the field only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
                 - You cannot send anything. Do not offer to, and do not use tools.
                 """)

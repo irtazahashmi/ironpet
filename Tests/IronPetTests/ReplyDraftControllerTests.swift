@@ -48,6 +48,7 @@ final class ReplyDraftControllerTests: XCTestCase {
 
     private final class Spy: @unchecked Sendable {
         var reads = 0
+        var ocrCalls = 0
         var prompts: [String] = []
         var delivered: [(text: String, target: DictationDelivery.Target)] = []
     }
@@ -86,6 +87,124 @@ final class ReplyDraftControllerTests: XCTestCase {
             return outcome
         }
         return ReplyDraftController(privacy: { privacy }, dependencies: dependencies)
+    }
+
+    // MARK: OCR fallback
+
+    private let viber = CaptureApp(bundleId: "com.viber.osx", name: "Rakuten Viber", pid: 12)
+    private let viberChat = (1...12).map { "Ana: message number \($0) about the slides for tomorrow" } + ["Kannst du morgen die Folien schicken?"]
+
+    /// A window that gives only chrome through Accessibility, with a window id, and an OCR that returns `lines`.
+    private func viberController(spy: Spy, app: CaptureApp? = nil, field: Field = Field(), privacy: CapturePrivacy = CapturePrivacy(),
+                                 focus: DictationFocus? = nil, answer: String = "Ja, mache ich.", ocr: [String]?) -> ReplyDraftController {
+        let app = app ?? viber
+        let drafts = controller(app: app, focus: focus, field: field, privacy: privacy, spy: spy, lines: ["Rakuten Viber", "Search"], answer: answer)
+        drafts.setDependencies {
+            $0.read = { _ in
+                spy.reads += 1
+                var read = Self.window(app, ["Rakuten Viber", "Search"])
+                read.windowID = 42
+                return read
+            }
+            $0.ocr = { _, _ in
+                spy.ocrCalls += 1
+                return ocr
+            }
+        }
+        return drafts
+    }
+
+    func testThinAccessibilityTextFallsBackToTheOCRTextOfTheWindow() async {
+        let spy = Spy()
+        let drafts = viberController(spy: spy, ocr: viberChat)
+        await drafts.run()
+        XCTAssertEqual(spy.ocrCalls, 1)
+        XCTAssertEqual(spy.delivered.map(\.text), ["Ja, mache ich."])
+        XCTAssertTrue(spy.prompts.first?.contains("Kannst du morgen die Folien schicken?") == true)
+        XCTAssertEqual(drafts.lastSource, .ocr, "S5: the source is recorded")
+    }
+
+    func testAnAccessibilityConversationAboveTheThresholdNeverCallsOCR() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy, lines: viberChat)
+        drafts.setDependencies {
+            $0.read = { _ in
+                var read = Self.window(self.slack, self.viberChat)
+                read.windowID = 42
+                return read
+            }
+            $0.ocr = { _, _ in spy.ocrCalls += 1; return ["x"] }
+        }
+        await drafts.run()
+        XCTAssertEqual(spy.ocrCalls, 0)
+        XCTAssertEqual(drafts.lastSource, .accessibility)
+        XCTAssertEqual(spy.delivered.count, 1)
+    }
+
+    func testNoScreenshotIsTakenForADeniedAppAPrivateWindowOrAPasswordField() async {
+        let denied = CapturePrivacy()
+        denied.setExcluded([viber.bundleId])
+        let cases: [(CapturePrivacy, DictationFocus?, String)] = [
+            (denied, nil, ReplyDraftSkip.denied(.deniedApp(viber.bundleId)).message),
+            (CapturePrivacy(), .secure, ReplyDraftSkip.secureField.message),
+        ]
+        for (privacy, focus, expected) in cases {
+            let spy = Spy()
+            let drafts = viberController(spy: spy, privacy: privacy, focus: focus, ocr: viberChat)
+            await drafts.run()
+            XCTAssertEqual(spy.ocrCalls, 0)
+            XCTAssertTrue(spy.delivered.isEmpty)
+            XCTAssertEqual(drafts.state, .message(expected))
+        }
+    }
+
+    func testNoScreenshotIsTakenForAPrivateWindowWithThinAccessibilityText() async {
+        let spy = Spy()
+        let safari = CaptureApp(bundleId: "com.apple.Safari", name: "Safari", pid: 13)
+        let drafts = viberController(spy: spy, app: safari, ocr: viberChat)
+        drafts.setDependencies {
+            $0.read = { app in
+                var read = WindowRead(app: app, title: "Private Browsing", url: "https://example.com/", root: AXNode(role: "Window", children: [AXNode(role: "StaticText", value: "tab")]))
+                read.windowID = 42
+                return read
+            }
+        }
+        await drafts.run()
+        XCTAssertEqual(spy.ocrCalls, 0)
+        XCTAssertTrue(spy.delivered.isEmpty)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.privateWindow).message))
+    }
+
+    func testAWindowWithNoMessagesAnywhereLeavesTheFieldAlone() async {
+        let spy = Spy()
+        let field = Field()
+        let drafts = viberController(spy: spy, field: field, ocr: [])
+        await drafts.run()
+        XCTAssertEqual(spy.ocrCalls, 1)
+        XCTAssertTrue(spy.prompts.isEmpty, "chrome only: the agent is not asked")
+        XCTAssertTrue(spy.delivered.isEmpty)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noConversation.message))
+    }
+
+    func testWithoutAScreenshotAndWithoutTextTheOverlaySaysItCannotReadTheWindow() async {
+        let spy = Spy()
+        let drafts = viberController(spy: spy, ocr: nil)
+        drafts.setDependencies { $0.read = { _ in
+            var read = WindowRead(app: self.viber, title: nil, url: nil, root: AXNode(role: "Window", children: []))
+            read.windowID = 42
+            return read
+        } }
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.cannotRead.message))
+        XCTAssertTrue(spy.delivered.isEmpty)
+    }
+
+    func testTheAgentsNoReplyMarkerIsNeverWrittenIntoTheField() async {
+        let spy = Spy()
+        let drafts = viberController(spy: spy, answer: "\(ReplyDraft.noReplyMarker)\n", ocr: viberChat)
+        await drafts.run()
+        XCTAssertTrue(spy.delivered.isEmpty)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noConversation.message))
     }
 
     // MARK: S1
