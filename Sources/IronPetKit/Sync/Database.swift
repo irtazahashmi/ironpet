@@ -118,6 +118,8 @@ package final class Database {
     private let reader: Connection?
     private let writeQueue = DispatchQueue(label: "ironpet.database.write")
     private let readQueue = DispatchQueue(label: "ironpet.database.read", attributes: .concurrent)
+    /// Called after each committed write, on the write queue. Read and changed only on that queue.
+    private var commitObservers: [@Sendable () -> Void] = []
 
     /// Opens (creating it if needed), switches to WAL and applies the migrations that are due.
     /// Throws, leaving the file as it was before the failing migration, when one fails or the file is from a newer ironpet.
@@ -164,12 +166,19 @@ package final class Database {
             do {
                 let value = try body(writer)
                 try writer.script("COMMIT")
+                for observer in commitObservers { observer() }
                 return value
             } catch {
                 try? writer.script("ROLLBACK")
                 throw error
             }
         }
+    }
+
+    /// Calls `observer` after every write that commits, on the write queue, so it must return at once and must not write. The standalone
+    /// phone's sync loop uses it to learn of a local change.
+    package func observeCommits(_ observer: @escaping @Sendable () -> Void) {
+        writeQueue.sync { commitObservers.append(observer) }
     }
 
     /// Runs `body` on the read connection. Several reads can run at once.

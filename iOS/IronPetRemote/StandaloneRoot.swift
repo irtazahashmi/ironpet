@@ -7,11 +7,19 @@ struct StandaloneRoot: View {
     @State private var agent: StandaloneAgentModel
     @State private var voice: VoiceModel
     @State private var progress: OnboardingProgress? = StandaloneSettings().onboarding
+    /// Syncs the phone's data with the Mac it was paired with, when there is one. Pairing from standalone mode comes with sync step 3.
+    @State private var sync: SyncLoop?
+    @Environment(\.scenePhase) private var scenePhase
 
     init(model: AppModel) {
         self.model = model
         let agent = StandaloneAgentModel()
         _agent = State(initialValue: agent)
+        _sync = State(initialValue: model.syncPeer.map { peer in
+            let loop = SyncLoop(local: agent.database, peer: peer)
+            loop.onSynced = { [weak agent] report in if report.applied > 0 { agent?.refreshInboxCount() } }
+            return loop
+        })
         // The same voice code the paired phone runs, with a socket that runs the speech models on this phone.
         _voice = State(initialValue: VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
@@ -19,12 +27,27 @@ struct StandaloneRoot: View {
     }
 
     var body: some View {
-        if progress?.finished == true {
-            NavigationStack {
-                StandaloneChatView(agent: agent, voice: voice, switchToRemote: { model.choose(.remote) })
+        // A ZStack, not a Group: a Group would give each branch its own onAppear and onDisappear, and when onboarding finishes the
+        // old branch's onDisappear could stop the loop after the new branch's onAppear started it.
+        ZStack {
+            if progress?.finished == true {
+                NavigationStack {
+                    StandaloneChatView(agent: agent, voice: voice, switchToRemote: { model.choose(.remote) })
+                }
+            } else {
+                StandaloneOnboardingView(agent: agent, model: model, finished: { progress = $0 })
             }
-        } else {
-            StandaloneOnboardingView(agent: agent, model: model, finished: { progress = $0 })
+        }
+        // On connect: when standalone mode opens and each time the app comes back to the front. The loop also runs every 60 s and
+        // shortly after each change made on the phone.
+        .onAppear { sync?.start() }
+        .onDisappear { sync?.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: sync?.start()
+            case .background: sync?.stop()
+            default: break
+            }
         }
     }
 }
