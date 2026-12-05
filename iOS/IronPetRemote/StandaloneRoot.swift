@@ -27,7 +27,9 @@ struct StandaloneRoot: View {
     }
 
     var body: some View {
-        Group {
+        // A ZStack, not a Group: a Group would give each branch its own onAppear and onDisappear, and when onboarding finishes the
+        // old branch's onDisappear could stop the loop after the new branch's onAppear started it.
+        ZStack {
             if progress?.finished == true {
                 NavigationStack {
                     StandaloneChatView(agent: agent, voice: voice, switchToRemote: { model.choose(.remote) })

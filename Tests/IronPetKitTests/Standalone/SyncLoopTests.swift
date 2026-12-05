@@ -142,7 +142,7 @@ final class SyncLoopTests: XCTestCase {
 }
 
 /// Lines collected from any thread.
-private final class Lines: @unchecked Sendable {
+private final class Lines: @unchecked Sendable { // `stored` is touched only under `lock`.
     private let lock = NSLock()
     private var stored: [String] = []
     func append(_ line: String) { lock.withLock { stored.append(line) } }
@@ -150,7 +150,7 @@ private final class Lines: @unchecked Sendable {
 }
 
 /// A peer on a second database, with the checks `SyncAPI.push` makes. It counts requests and can fail one, or all while unreachable.
-private final class DatabasePeer: SyncPeer, @unchecked Sendable {
+private final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched only under `lock`.
     private let database: StandaloneDatabase
     private let lock = NSLock()
     private var state = (calls: 0, served: 0, pushSizes: [Int](), failAtCall: Int?.none, unreachable: false)

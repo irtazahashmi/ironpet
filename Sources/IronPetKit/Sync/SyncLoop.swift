@@ -46,17 +46,23 @@ public final class SyncLoop {
     /// Whether a run is going on now.
     public var isSyncing: Bool { running != nil }
 
-    /// Syncs now and then every `interval`, until `stop`. Called again while started, it only syncs now.
+    /// Syncs now and then every `interval`, until `stop`. Called again while started, it only syncs now, unless a run is going on
+    /// (at launch `onAppear` and the scene becoming active both call it).
     public func start() {
-        guard !started else { return syncNow() }
+        guard !started else {
+            if !isSyncing { syncNow() }
+            return
+        }
         started = true
+        // The first run sends everything logged until now, so a write it applies is not taken for a change still to send.
+        pushedThrough = ownSequence()
         syncNow()
         let interval = interval
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
-                guard !Task.isCancelled else { return }
-                self?.syncNow()
+                guard !Task.isCancelled, let self else { return }
+                self.syncNow()
             }
         }
     }

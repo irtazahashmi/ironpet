@@ -270,7 +270,7 @@ final class SyncTwoNodeTests: XCTestCase {
 
 /// The Mac as the phone sees it: `SyncAPI` behind a JSON round trip of each page and push. It counts what it served and can fail one
 /// request.
-private final class MacPeer: SyncPeer, @unchecked Sendable {
+private final class MacPeer: SyncPeer, @unchecked Sendable { // `state` is touched only under `lock`.
     private let api: SyncAPI
     private let lock = NSLock()
     private var state = (calls: 0, pages: 0, served: 0, pushSizes: [Int](), failAt: Int?.none)
