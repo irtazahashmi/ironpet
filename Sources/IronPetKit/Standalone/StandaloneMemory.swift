@@ -78,10 +78,10 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
             NSLog("ironpet: cannot save a memory page: \(reason)")
             return ""
         }
-        let date = Self.day(now())
+        let at = now()
         do {
             return try database.write { db in
-                try Self.save(title: title, body: body, date: date, replace: true, db, now: now())
+                try Self.save(title: title, body: body, date: Self.day(at), replace: true, db, now: at)
             }
         } catch {
             NSLog("ironpet: cannot save a memory page: \(error.localizedDescription)")
@@ -94,16 +94,16 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
         let at = now()
         try database.write { db in
             guard let entity = try Self.resolve(id, db) else { throw AgentError("There is no memory page with that id.") }
-            guard var log = try SyncLogWriter(db, now: at) else { return }
-            log.agent = .default
+            var log = try SyncLogWriter(db, now: at)
+            log?.agent = .default
             for row in try db.rows("SELECT ref FROM standalone_memory_claims WHERE entity = ? AND invalid_at IS NULL", [entity]) {
                 guard let ref = row[0] as? String else { continue }
                 try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE ref = ?", [at.timeIntervalSince1970, ref])
-                try log.delete(SyncLog.memoryClaim, ref)
+                try log?.delete(SyncLog.memoryClaim, ref)
             }
             try db.execute("DELETE FROM standalone_memory_entities WHERE id = ?", [entity])
-            try log.delete(SyncLog.memoryEntity, entity)
-            try log.save()
+            try log?.delete(SyncLog.memoryEntity, entity)
+            try log?.save()
         }
     }
 
@@ -133,8 +133,10 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
     static func save(title: String, body: String, date: String, replace: Bool, legacy: String? = nil, _ db: Database.Connection,
                      now: Date) throws -> String {
         let normalized = normalize(title)
+        // A page whose name is this title, or the page this title would make: a page renamed on another device keeps its id.
         let existing = try db.rows("SELECT id, name FROM standalone_memory_entities ORDER BY rowid")
-            .first { ($0[1] as? String).map(normalize) == normalized }?.first as? String
+            .first { ($0[1] as? String).map(normalize) == normalized || (!normalized.isEmpty && ($0[0] as? String) == pageID(title)) }?
+            .first as? String
         var log = try SyncLogWriter(db, now: now)
         log?.agent = .default
         let id: String
@@ -152,18 +154,19 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
         }
         let lines = facts(body)
         let held = try db.rows("SELECT ref, text FROM standalone_memory_claims WHERE entity = ? AND invalid_at IS NULL ORDER BY rowid", [id])
-            .compactMap { row -> (ref: String, text: String)? in
+            .compactMap { row -> (ref: String, lines: [String])? in
                 guard let ref = row[0] as? String, let text = row[1] as? String else { return nil }
-                return (ref, text)
+                // A fact from another device may hold several lines or spaces at its ends; it stays while each of its lines does.
+                return (ref, facts(text))
             }
         if replace {
-            for claim in held where !lines.contains(claim.text) {
+            for claim in held where !claim.lines.allSatisfy(lines.contains) {
                 try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE ref = ?", [now.timeIntervalSince1970, claim.ref])
                 try log?.delete(SyncLog.memoryClaim, claim.ref)
             }
         }
         let node = log?.node
-        for text in lines where !held.contains(where: { $0.text == text }) {
+        for text in lines where !held.contains(where: { $0.lines.contains(text) }) {
             let ref = try newRef("claim", db)
             try db.execute("""
                 INSERT INTO standalone_memory_claims(ref, entity, text, date, sources, pinned, node_id, agent_id) VALUES(?, ?, ?, ?, '', 0, ?, ?)

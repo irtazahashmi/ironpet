@@ -197,6 +197,23 @@ final class StandaloneApplyTests: XCTestCase {
         XCTAssertEqual(added.last?.agentID, "\(try XCTUnwrap(database.nodeID))/agent_default")
     }
 
+    func testWritingTheOldTitleOfAPageRenamedOnTheMacAddsToThatPage() async throws {
+        let database = try phone()
+        try database.apply(macPage("topic:oslo", name: "Oslo office", facts: [("claim_000000000001", "Opens at nine.")]))
+        let memory = LocalMemory(database: database)
+        XCTAssertEqual(memory.write(title: "Oslo", body: "Opens at nine.\nHas a gym."), "topic:oslo")
+        let page = try await memory.page("topic:oslo")
+        XCTAssertEqual(page, "# Oslo office\n\nOpens at nine.\nHas a gym.")
+    }
+
+    func testRewritingAPageAsReadKeepsAFactOfSeveralLinesFromTheMac() throws {
+        let database = try phone()
+        try database.apply(macPage("topic:oslo", name: "Oslo", facts: [("claim_000000000001", "Opens at nine.\nCloses at five. ")]))
+        let before = try database.changes().count
+        XCTAssertEqual(LocalMemory(database: database).write(title: "Oslo", body: "Opens at nine.\nCloses at five."), "topic:oslo")
+        XCTAssertEqual(try database.changes().count, before, "nothing changed, so nothing is logged")
+    }
+
     /// A phone from before migration 616, with pages in `standalone_memory` logged as `memory_page` records.
     func testExistingPagesBecomePagesWithFactsLoggedForSyncOnce() async throws {
         let directory = try newDirectory()
