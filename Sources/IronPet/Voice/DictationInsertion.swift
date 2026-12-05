@@ -28,6 +28,10 @@ protocol DictationField {
     func replaceAll(_ text: String) -> Bool
     /// Selects the whole text, so a paste replaces all of it. False when the app did not take it.
     func selectAll() -> Bool
+    /// True for a rich-text editor inside a Chromium or Electron web view, such as Discord's message box. Setting its
+    /// value through Accessibility leaves the editor's own selection state stale, so arrow keys and Backspace stop
+    /// working. A paste goes through the editor's input handling and keeps it consistent.
+    var prefersPaste: Bool { get }
 }
 
 extension DictationField {
@@ -35,6 +39,7 @@ extension DictationField {
     var selectedText: String? { nil }
     func replaceAll(_ text: String) -> Bool { false }
     func selectAll() -> Bool { false }
+    var prefersPaste: Bool { false }
 }
 
 protocol DictationFocusReader {
@@ -102,16 +107,32 @@ struct DictationDelivery {
         case .noAccess: return copy(text, because: .noAccess)
         case .none: return await paste(text, unread: .noField)
         case .field(let field):
+            let web = field.prefersPaste
+            let before = web ? nil : field.text
             switch target {
             case .selection:
-                if field.insert(text) { return .inserted }
+                if !web {
+                    if field.insert(text) { return .inserted }
+                    // A write that changed the field but failed its own read-back has still put text in. Pasting now
+                    // would write it twice.
+                    if changed(field, since: before) { return .inserted }
+                }
             case .wholeField:
-                if field.replaceAll(text) { return .inserted }
+                if !web {
+                    if field.replaceAll(text) { return .inserted }
+                    if changed(field, since: before) { return .inserted }
+                }
                 // Select everything and paste over it. If the selection did not take, the field is left as it was.
                 guard field.selectAll() else { return copy(text, because: .pasteBlocked) }
             }
             return await paste(text, unread: .pasteBlocked)
         }
+    }
+
+    /// True when the field's text differs from `before`. A field whose text cannot be read counts as unchanged.
+    private func changed(_ field: DictationField, since before: String?) -> Bool {
+        guard let before, let after = field.text else { return false }
+        return after != before
     }
 
     private func copy(_ text: String, because reason: DictationOutcome.Reason) -> DictationOutcome {
@@ -230,9 +251,37 @@ struct AXFocusReader: DictationFocusReader {
         return value as? String
     }
 
+    /// The roles of the element's parents, nearest first. Stops after 40 levels or when a parent cannot be read.
+    fileprivate static func ancestorRoles(of element: AXUIElement) -> [String] {
+        var roles: [String] = []
+        var current = element
+        for _ in 0..<40 {
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            current = parent as! AXUIElement
+            if let role = string(current, kAXRoleAttribute) { roles.append(role) }
+        }
+        return roles
+    }
+
     fileprivate static func settable(_ element: AXUIElement, _ attribute: String) -> Bool {
         var flag = DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(element, attribute as CFString, &flag) == .success && flag.boolValue
+    }
+}
+
+/// Tells a Chromium or Electron rich-text editor from a native field. Native WebKit views, such as the Mail compose
+/// body, also sit under an AXWebArea but take Accessibility inserts correctly, so the web area alone is not enough.
+enum WebEditor {
+    static let webAreaRole = "AXWebArea"
+
+    static func isChromiumWebEditor(ancestorRoles: [String], frameworks: [String]) -> Bool {
+        guard ancestorRoles.contains(webAreaRole) else { return false }
+        return frameworks.contains { name in
+            name.hasPrefix("Electron Framework") || name.hasPrefix("Chromium Embedded Framework")
+                || (name.hasSuffix("Framework.framework") && ["Chrome", "Chromium", "Edge", "Brave"].contains { name.contains($0) })
+        }
     }
 }
 
@@ -263,6 +312,16 @@ struct AXField: DictationField {
         guard AXFocusReader.settable(element, kAXValueAttribute),
               AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString) == .success else { return false }
         return AXFocusReader.string(element, kAXValueAttribute) == text
+    }
+
+    var prefersPaste: Bool {
+        let roles = AXFocusReader.ancestorRoles(of: element)
+        guard roles.contains(WebEditor.webAreaRole) else { return false }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success,
+              let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
+        let frameworks = (try? FileManager.default.contentsOfDirectory(atPath: bundle.appendingPathComponent("Contents/Frameworks").path)) ?? []
+        return WebEditor.isChromiumWebEditor(ancestorRoles: roles, frameworks: frameworks)
     }
 
     func selectAll() -> Bool {
