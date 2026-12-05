@@ -236,6 +236,32 @@ final class SyncApplyTests: XCTestCase {
         }
     }
 
+    /// Two Macs merge pages at once: one deletes a page the other moves a fact and a link onto. Both end with the same valid facts
+    /// and links: what landed on the deleted page goes with it.
+    func testConcurrentPageMergesEndTheSame() async throws {
+        let a = try fresh(), b = try fresh()
+        let memoryA = EntityMemoryStore(database: a)
+        _ = try memoryA.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+        _ = try memoryA.remember("Lives in Lisbon", scope: .people, person: "Kovac", source: "chat:a").get()
+        _ = try memoryA.remember("Plays chess", scope: .people, person: "Sam", source: "chat:a").get()
+        try sync(a, b)
+
+        _ = try memoryA.mergePages(["person:kovac"], into: "person:maya").get()
+        let memoryB = EntityMemoryStore(database: b)
+        _ = try memoryB.mergePages(["person:sam"], into: "person:kovac").get()
+        XCTAssertTrue(memoryB.link(from: "person:kovac", to: "person:maya", type: "works_with", source: "chat:b"))
+        try sync(a, b)
+
+        func state(_ database: Database) throws -> [String] {
+            try database.read { db in
+                try db.rows("SELECT entity, text FROM memory_claims WHERE invalid_at IS NULL ORDER BY text").map { "\($0[0] ?? "")|\($0[1] ?? "")" }
+                    + db.rows("SELECT from_entity, type, to_entity FROM memory_links ORDER BY 1, 2, 3").map { "\($0[0] ?? "")|\($0[1] ?? "")|\($0[2] ?? "")" }
+            }
+        }
+        XCTAssertEqual(try state(a), try state(b))
+        XCTAssertTrue(try state(a).contains("person:maya|Lives in Lisbon"))
+    }
+
     /// A forgotten link value is logged as `null`. Applied to a link that exists, it leaves the column as it is.
     func testANullLinkValueKeepsTheColumn() async throws {
         let a = try fresh(), b = try fresh()

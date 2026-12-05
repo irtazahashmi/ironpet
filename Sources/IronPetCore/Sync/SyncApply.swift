@@ -343,9 +343,12 @@ private struct SyncTables {
         if let old = try db.rows("SELECT entity FROM memory_claims WHERE ref = ?", [ref]).first?.first as? String {
             try update("memory_claims", key: "ref", ref, ["entity", "text", "date", "sources", "pinned"], values)
             // A claim with no tombstone is valid on the node that wrote it. A page delete here may have invalidated it before the move
-            // off that page arrived, so it is made valid again unless its page is deleted too.
+            // off that page arrived, so it is made valid again. A claim on a deleted page is invalid, as the page delete leaves it, also
+            // when it moved there on another node that had not seen the delete yet.
             let entity = Self.text(values["entity"] ?? nil) ?? old
-            if try !tombstoned(SyncLog.memoryEntity, entity) {
+            if try tombstoned(SyncLog.memoryEntity, entity) {
+                try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE ref = ? AND invalid_at IS NULL", [at, ref])
+            } else {
                 try db.execute("UPDATE memory_claims SET invalid_at = NULL WHERE ref = ? AND invalid_at IS NOT NULL", [ref])
             }
             // The page it left goes once it is deleted and no fact refers to it, as a page delete does.
@@ -356,9 +359,10 @@ private struct SyncTables {
         } else if let entity = Self.text(values["entity"] ?? nil), let text = Self.text(values["text"] ?? nil) {
             let first = outcome.applied.first { $0.op == .append && $0.entry == ref }
             let args: [Database.Value] = [entity, text, Self.text(values["date"] ?? nil) ?? "", Self.text(values["sources"] ?? nil) ?? "",
-                      values["pinned"] as? Int64 ?? 0, ref, first?.nodeID, first?.agentID.map { SyncLog.localAgentID($0, node: node) }]
+                      values["pinned"] as? Int64 ?? 0, ref, first?.nodeID, first?.agentID.map { SyncLog.localAgentID($0, node: node) },
+                      try tombstoned(SyncLog.memoryEntity, entity) ? at : nil]
             try db.execute("""
-                INSERT INTO memory_claims(entity, text, date, sources, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO memory_claims(entity, text, date, sources, pinned, ref, node_id, agent_id, invalid_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, args)
         }
     }
@@ -366,7 +370,8 @@ private struct SyncTables {
     private func memoryLink(_ key: String) throws {
         guard let (from, type, to) = SyncLog.linkParts(key) else { return }
         let (values, deleted) = try fields(SyncLog.memoryLink, key)
-        if deleted {
+        // A link to a deleted page goes with the page, as a page delete removes it, also when another node linked it before it saw the delete.
+        if try deleted || tombstoned(SyncLog.memoryEntity, from) || tombstoned(SyncLog.memoryEntity, to) {
             try db.execute("DELETE FROM memory_links WHERE from_entity = ? AND type = ? AND to_entity = ?", [from, type, to])
             return
         }
