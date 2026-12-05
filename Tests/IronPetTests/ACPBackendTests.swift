@@ -917,6 +917,18 @@ final class ACPBackendTests: XCTestCase {
         XCTAssertNil(UsagePricing.cost(for: UsageEvent(feature: .chat, model: "claude-opus-5-5", inputTokens: 5)))
     }
 
+    func testAReplyDraftRecordCarriesTheModelThatWasSet() async throws {
+        let store = try usageStore()
+        let backend = ACPBackend(agent: agent, spawner: POSIXProcessSpawner())
+        backend.usageFeature = .replyDraft
+        backend.usageStore = store
+        _ = await run(backend, turn("draft", model: "m2"))
+        let row = try XCTUnwrap(recorded(store).rows.first)
+        XCTAssertEqual(row.feature, .replyDraft)
+        XCTAssertEqual(row.model, "m2", "the usage row names the model the draft ran on, not the session default m1")
+        backend.shutdown()
+    }
+
     func testTurnWithReportedUsageStoresOneChatRecord() async throws {
         setenv("FAKE_MODE", "usage", 1)
         let store = try usageStore()

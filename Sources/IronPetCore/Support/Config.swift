@@ -32,6 +32,7 @@ package struct Config: Codable, Equatable {
         review: Review = Review(),
         desktopControl: DesktopControl = DesktopControl(),
         memory: Memory = Memory(),
+        replyDraft: ReplyDraft = ReplyDraft(),
         journal: Journal = Journal(),
         remote: Remote = Remote(),
         updates: Updates = Updates()
@@ -59,6 +60,7 @@ package struct Config: Codable, Equatable {
         self.review = review
         self.desktopControl = desktopControl
         self.memory = memory
+        self.replyDraft = replyDraft
         self.journal = journal
         self.remote = remote
         self.updates = updates
@@ -871,6 +873,32 @@ package struct Config: Codable, Equatable {
         }
     }
 
+    /// Who writes the reply drafts of the reply shortcut, and the weekly reply voice job, which resolve the same way.
+    package struct ReplyDraft: Codable, Equatable {
+        package init(agent: String? = nil, model: String? = nil) {
+            self.agent = agent
+            self.model = model
+        }
+
+        /// nil: the agent of the active chat. An ACP agent id: that agent writes the drafts.
+        package var agent: String?
+        /// nil: the agent's cheap model when it has one (`Memory.cheapModels`), else its default. `defaultModel`: the agent's own
+        /// default. Any other value is a model id for the agent that writes the draft.
+        package var model: String?
+
+        package static let defaultModel = "default"
+
+        /// The agent and model that write a draft when the active chat's agent is `chatAgent`.
+        package func reader(chatAgent: String) -> ReflectionReader {
+            let agent = self.agent ?? chatAgent
+            switch model {
+            case nil: return ReflectionReader(agent: agent, model: Memory.cheapModels[agent])
+            case Self.defaultModel?: return ReflectionReader(agent: agent, model: nil)
+            case let id?: return ReflectionReader(agent: agent, model: id)
+            }
+        }
+    }
+
     /// The ironpet window (chat, agents, tasks and the other sections).
     package struct Window: Codable, Equatable {
         /// Preset text sizes for the Mac ironpet window. `medium` keeps the app's baseline sizes.
@@ -964,6 +992,7 @@ package struct Config: Codable, Equatable {
     package var review = Review()
     package var desktopControl = DesktopControl()
     package var memory = Memory()
+    package var replyDraft = ReplyDraft()
     package var journal = Journal()
     package var remote = Remote()
     package var updates = Updates()
@@ -971,7 +1000,7 @@ package struct Config: Codable, Equatable {
     package static let file = Paths.root.appendingPathComponent("config.json")
 
     /// Settings that have no value until set, so the encoded defaults leave them out. `SettingsAPI.patch` accepts these.
-    package static let optionalKeys: Set<String> = ["pet.sprite", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel"]
+    package static let optionalKeys: Set<String> = ["pet.sprite", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel", "replyDraft.agent", "replyDraft.model"]
 
     /// Reads the file, laying it over the defaults. An unreadable or invalid file gives the defaults plus an error.
     package static func load(from file: URL = Config.file) -> (config: Config, error: String?) {
@@ -1072,6 +1101,10 @@ package struct Config: Codable, Equatable {
         if c.memory.reflectAgent?.isEmpty == true { c.memory.reflectAgent = nil }
         c.memory.reflectModel = c.memory.reflectModel?.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.memory.reflectModel?.isEmpty == true || c.memory.reflectAgent == nil { c.memory.reflectModel = nil }
+        c.replyDraft.agent = c.replyDraft.agent?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if c.replyDraft.agent?.isEmpty == true { c.replyDraft.agent = nil }
+        c.replyDraft.model = c.replyDraft.model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if c.replyDraft.model?.isEmpty == true { c.replyDraft.model = nil }
         if !Remote.portRange.contains(c.remote.port) || Remote.reservedPorts.contains(c.remote.port) { c.remote.port = Remote.defaultPort }
         c.remote.baseUrl = c.remote.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.remote.address.trimmingCharacters(in: .whitespaces).isEmpty { c.remote.address = c.remote.baseUrl }
