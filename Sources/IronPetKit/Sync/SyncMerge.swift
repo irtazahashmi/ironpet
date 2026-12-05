@@ -185,7 +185,8 @@ extension SyncLog {
     /// has no change log.
     ///
     /// `replay` merges changes the log already holds as if they were new, for rows that reached `sync_changes` without being merged.
-    /// Merging a change twice writes nothing the first merge did not, so a replay of rows that were merged changes nothing.
+    /// Merging a change twice writes no version or table row the first merge did not, so a replay of rows that were merged changes
+    /// nothing but the clock, which receives them again.
     package static func merge(_ db: Database.Connection, _ batch: [Change], now: Date = Date(), replay: Bool = false) throws -> SyncMerge.Outcome? {
         guard let row = (try? db.rows("SELECT node_id, version, sequence FROM sync_clock WHERE id = 1"))?.first,
               let node = row[0] as? String else { return nil }
@@ -212,7 +213,7 @@ extension SyncLog {
             guard let sequence = change.sequence else { continue }
             if change.nodeID == node { ownSequence = max(ownSequence, sequence) }
             try db.execute("""
-                INSERT OR IGNORE INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
+                INSERT\(replay ? " OR IGNORE" : "") INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [change.id, change.nodeID, sequence, change.recordType, change.recordID, change.field, change.op.rawValue, change.entry,
                       change.value, change.version.description, change.agentID, Double(change.version.wallMs) / 1000])

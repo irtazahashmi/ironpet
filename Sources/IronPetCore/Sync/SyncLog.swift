@@ -34,10 +34,7 @@ extension SyncLog {
         // Before the merge engine, a push from the phone was only kept in `sync_changes` (the exchange's stand-in). Those rows count in
         // this Mac's vector, so the phone never sends them again: they are merged here once.
         .init(614, "sync: merge the changes a push kept before the merge engine") { db in
-            guard let own = NodeIdentity.nodeID(db) else { return }
-            let kept = try changes(db).filter { $0.nodeID != own }
-            guard !kept.isEmpty else { return }
-            try apply(db, kept, replay: true)
+            try replayKept(db)
         },
     ]
 
@@ -78,6 +75,23 @@ extension SyncLog {
         ALTER TABLE sync_changes_611 RENAME TO sync_changes;
         CREATE INDEX sync_changes_by_record ON sync_changes(record_type, record_id);
         """
+
+    /// Merges every other node's row in the log once (migration 614). It runs today's merge and table code, which later migrations may
+    /// change, so it runs in a savepoint: a failure rolls the replay back and is logged, and the database still opens. Only a database
+    /// that received a push before the merge engine has such rows, so the others read one row.
+    static func replayKept(_ db: Database.Connection) throws {
+        guard let own = NodeIdentity.nodeID(db),
+              try !db.rows("SELECT 1 FROM sync_changes WHERE node_id <> ? LIMIT 1", [own]).isEmpty else { return }
+        try db.execute("SAVEPOINT sync_replay")
+        do {
+            try apply(db, try changes(db).filter { $0.nodeID != own }, replay: true)
+            try db.execute("RELEASE sync_replay")
+        } catch {
+            try db.execute("ROLLBACK TO sync_replay")
+            try db.execute("RELEASE sync_replay")
+            NSLog("ironpet: could not merge the changes kept before the merge engine: \(error.localizedDescription)")
+        }
+    }
 
     /// A source or note that came from another node keeps the entry id it has there, so logging the item again does not append it a
     /// second time under a local id. The rows already there get the id the log gave them.

@@ -201,6 +201,36 @@ final class SyncApplyTests: XCTestCase {
         XCTAssertEqual(log.count, localCount + 1, "the kept row is not logged twice, and nothing is logged as this Mac's")
     }
 
+    /// A replay of rows that were merged already writes no table, version or log row, and leaves no mark to log later.
+    func testReplayingMergedRowsChangesNothing() async throws {
+        let a = try fresh(), b = try fresh()
+        let tasks = TaskStore(database: a, now: { self.t0 })
+        let created = try file(tasks, "Reply to Maya", due: "Friday")
+        try tasks.addNote(created.id, text: "She asked twice", by: "cli")
+        let gone = try file(tasks, "Book the venue")
+        try tasks.done(gone.id)
+        _ = try AgentRegistry(database: a).create(name: "Helper", agentCli: "claude")
+        _ = try EntityMemoryStore(database: a).remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
+        try sync(a, b)
+        try edit(b, created.id, "due", "Monday", at: t0 + 60)
+
+        func agentNumbers(_ database: Database) throws -> [String] {
+            try database.read { db in
+                try db.rows("SELECT id, number FROM agents ORDER BY id").map { "\($0[0] ?? "")|\($0[1] ?? "")" }
+            }
+        }
+        let before = try snapshot(b, log: false), agents = try agentNumbers(b)
+        let versions = try b.read { try $0.rows("SELECT record_type, record_id, field, version, value FROM sync_versions ORDER BY 1, 2, 3") }.count
+        let count = try changes(b).count
+        try b.write { try SyncLog.replayKept($0) }
+        XCTAssertEqual(try snapshot(b, log: false), before)
+        XCTAssertEqual(try agentNumbers(b), agents)
+        XCTAssertEqual(try changes(b).count, count)
+        XCTAssertEqual(try b.read { try $0.rows("SELECT 1 FROM sync_versions") }.count, versions)
+        XCTAssertEqual(try b.read { try $0.rows("SELECT 1 FROM sync_dirty") }.count, 0)
+        XCTAssertEqual(try item(b, created.id)?["due"], "Monday", "the later local edit stays")
+    }
+
     // MARK: Notifications, agents, memory
 
     func testNotificationsAgentsAndMemorySyncBetweenMacs() async throws {
