@@ -196,6 +196,46 @@ final class SyncMacToMacTests: XCTestCase {
         XCTAssertFalse(service.engine.automations.contains { $0.id == "stretch" }, "B's runner leaves it to A")
     }
 
+    /// Scenario 1, the file-backed types: a dashboard made on A shows on B, and a memory page and an automation made on B reach A, the
+    /// automation hosted on B. Both Macs share one process, so `SyncFiles.shared` is set to whichever Mac writes its files.
+    func testDashboardsGoFromAToBAndMemoryAndAutomationsFromBToA() async throws {
+        let dashboards = { (name: String) in DashboardPaths(root: self.dir.appendingPathComponent("\(name)/dashboards")) }
+        let automations = { (name: String) in
+            AutomationPaths(file: self.dir.appendingPathComponent("\(name)/automations.json"), directory: self.dir.appendingPathComponent("\(name)/automations"))
+        }
+        SyncFiles.shared = SyncFiles(database: a)
+        let dashboardsA = DashboardStore(paths: dashboards("a"), watch: false)
+        try dashboardsA.create(id: "work", manifest: DashboardManifest(title: "Work", icon: "chart.bar", color: "blue", capabilities: DashboardCapabilities()),
+                               script: "function render() { return 'a' }")
+        let automationsA = AutomationStore(paths: automations("a"), watch: false)
+
+        SyncFiles.shared = SyncFiles(database: b)
+        let dashboardsB = DashboardStore(paths: dashboards("b"), watch: false)
+        let automationsB = AutomationStore(paths: automations("b"), watch: false)
+        try automationsB.replace([Automation(id: "tea", name: "Tea", enabled: true, trigger: .init(type: "interval", minutes: 60, clock: "wall"),
+                                             action: .init(type: "bubble", title: "Tea", body: "Make tea."), createdBy: "user", agentId: "agent_default")],
+                                 agent: .default)
+        _ = try EntityMemoryStore(database: b).remember("Runs the Berlin office", scope: .people, person: "Jonas", source: "chat:b").get()
+        reloadB = { [weak self] in
+            self?.tasksB.reload()
+            dashboardsB.applySynced()
+        }
+
+        try clients.add(try pairing())
+        try await poll { dashboardsB.dashboard("work") != nil }
+        XCTAssertEqual(dashboardsB.dashboard("work")?.manifest.title, "Work")
+        XCTAssertEqual(dashboardsB.dashboard("work")?.script, "function render() { return 'a' }")
+
+        try await poll { (try? self.vector(self.a)) == (try? self.vector(self.b)) }
+        let pagesA = try a.read { try $0.rows("SELECT name FROM memory_entities") }.compactMap { $0[0] as? String }
+        XCTAssertTrue(pagesA.contains("Jonas"), "B's memory page reached A")
+        // A's own process writes its automations file after the push; here A's log becomes the shared one for that.
+        SyncFiles.shared = SyncFiles(database: a)
+        automationsA.applySynced()
+        let tea = try XCTUnwrap(automationsA.automations.first { $0.id == "tea" })
+        XCTAssertEqual(tea.host, try node(b), "an automation made on B is hosted on B, on A too")
+    }
+
     // MARK: One connection per pair, and launch
 
     func testAMacThatPairedToThisOneOrThisMacItselfIsRefused() async throws {
