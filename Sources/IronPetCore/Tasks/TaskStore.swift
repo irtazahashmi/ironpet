@@ -291,8 +291,8 @@ package final class TaskStore {
     /// Stores what a watcher automation proposed. A key this automation suggested before updates its item while the item is in the
     /// inbox, and is left out after the item was marked done, removed or resolved. Returns the new items.
     @discardableResult
-    package func suggest(_ drafts: [TaskSuggestion.Draft], automation id: String, name: String) -> [TaskSuggestion] {
-        Self.added(file(drafts, automation: id, name: name))
+    package func suggest(_ drafts: [TaskSuggestion.Draft], automation id: String, name: String, by agentID: AgentID = .default) -> [TaskSuggestion] {
+        Self.added(file(drafts, automation: id, name: name, by: agentID))
     }
 
     /// `suggest` with what happened to each draft.
