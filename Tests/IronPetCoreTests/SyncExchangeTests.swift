@@ -53,7 +53,7 @@ final class SyncExchangeTests: XCTestCase {
 
     // MARK: Scenario 1: 500 changes in pages
 
-    func testFiveHundredChangesArriveInPagesAndTheVectorsMatch() throws {
+    func testFiveHundredChangesArriveInPagesAndTheVectorsMatch() async throws {
         let mac = try macDatabase(), phone = try phoneDatabase()
         try log(mac, 500)
         let wanted = try exchanged(mac)
@@ -74,7 +74,7 @@ final class SyncExchangeTests: XCTestCase {
 
     // MARK: Scenario 2: a cut-off request resumes
 
-    func testACutOffExchangeResumesWithNoChangeTwiceOrSkipped() throws {
+    func testACutOffExchangeResumesWithNoChangeTwiceOrSkipped() async throws {
         let mac = try macDatabase(), phone = try phoneDatabase(), other = try phoneDatabase()
         try log(mac, 150)
         // The Mac also holds changes of a second node, so pages cross from one node to the next.
@@ -101,7 +101,7 @@ final class SyncExchangeTests: XCTestCase {
         XCTAssertEqual(try vector(phone).filter { $0.key != (try? node(phone)) }, try vector(mac))
     }
 
-    func testAPageCutAtTheByteLimitStillMakesProgress() throws {
+    func testAPageCutAtTheByteLimitStillMakesProgress() async throws {
         let mac = try macDatabase()
         try log(mac, 6, value: { String(repeating: "\($0)", count: 4000) })
         let first = try page(mac, since: [:], limit: 100, maxBytes: 9000)
@@ -115,7 +115,7 @@ final class SyncExchangeTests: XCTestCase {
 
     // MARK: Scenario 3: chats, meetings and screen text stay home
 
-    func testChatMeetingAndScreenRowsAreNotSentOrCounted() throws {
+    func testChatMeetingAndScreenRowsAreNotSentOrCounted() async throws {
         let mac = try macDatabase()
         try log(mac, 3)
         let sentVector = try vector(mac)
@@ -137,7 +137,7 @@ final class SyncExchangeTests: XCTestCase {
 
     // MARK: Push
 
-    func testAPushIsKeptOnceAndRaisesTheVector() throws {
+    func testAPushIsKeptOnceAndRaisesTheVector() async throws {
         let mac = try macDatabase(), phone = try phoneDatabase()
         try log(phone, 5, type: SyncLog.inboxItem)
         let api = SyncAPI(database: mac)
@@ -152,7 +152,7 @@ final class SyncExchangeTests: XCTestCase {
         XCTAssertEqual(try exchanged(mac).filter { $0.nodeID == (try? node(phone)) }, batch.changes)
     }
 
-    func testAPushThatWouldLeaveAGapIsAConflict() throws {
+    func testAPushThatWouldLeaveAGapIsAConflict() async throws {
         let mac = try macDatabase(), phone = try phoneDatabase()
         try log(phone, 6, type: SyncLog.inboxItem)
         let node = try node(phone)
@@ -163,7 +163,7 @@ final class SyncExchangeTests: XCTestCase {
         XCTAssertEqual(try exchanged(mac).filter { $0.nodeID == node }, [], "nothing of the batch is kept")
     }
 
-    func testAMalformedPushIsRefused() throws {
+    func testAMalformedPushIsRefused() async throws {
         let mac = try macDatabase(), phone = try phoneDatabase()
         try log(phone, 2, type: SyncLog.inboxItem)
         let changes = try page(phone, since: [:], limit: 10).changes
@@ -189,7 +189,7 @@ final class SyncExchangeTests: XCTestCase {
         XCTAssertEqual(try exchanged(mac).filter { $0.nodeID != own }, [])
     }
 
-    func testADatabaseWithoutAChangeLogIsUnavailable() throws {
+    func testADatabaseWithoutAChangeLogIsUnavailable() async throws {
         let bare = try Database(path: nil, migrations: NodeIdentity.migrations)
         XCTAssertThrowsError(try SyncAPI(database: bare).vector()) { XCTAssertEqual(($0 as? APIError)?.code, .unavailable) }
         XCTAssertThrowsError(try SyncAPI(database: bare).push(SyncPush(since: [:], changes: []))) {
@@ -199,7 +199,7 @@ final class SyncExchangeTests: XCTestCase {
 
     // MARK: Wire
 
-    func testAChangeCrossesTheWireUnchangedWithSnakeCaseKeys() throws {
+    func testAChangeCrossesTheWireUnchangedWithSnakeCaseKeys() async throws {
         let change = Change(id: "node_ab:7", recordType: SyncLog.inboxItem, recordID: "item-1", field: "title", op: .set, value: #""Hi""#,
                             version: FieldVersion(wallMs: 1_800_000_000_000, counter: 2, node: "node_ab"), nodeID: "node_ab", agentID: nil)
         let data = try WireJSON.makeEncoder().encode(change)
