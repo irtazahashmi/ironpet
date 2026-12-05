@@ -1,0 +1,62 @@
+import Foundation
+import IronPetKit
+
+/// The change log exchange routes, as calls on `IronPetAPI.sync`. Any paired device may call them; the phone's sync uses them in
+/// standalone mode only.
+@MainActor
+package struct RemoteSync {
+    package init(api: IronPetAPI) { self.api = api }
+
+    package let api: IronPetAPI
+
+    private var sync: SyncAPI {
+        get throws {
+            guard let sync = api.sync else { throw APIError.unavailable("sync is not available") }
+            return sync
+        }
+    }
+
+    /// `{"vector": {node: sequence}, "limit": n}`. A missing vector is the empty one: everything.
+    package func changes(_ body: [String: Any]) throws -> [String: Any] {
+        let vector = try Self.vector(body["vector"], name: "vector")
+        let limit: Int?
+        switch body["limit"] {
+        case nil, is NSNull: limit = nil
+        case let number as NSNumber where Self.isInteger(number) && number.intValue > 0: limit = number.intValue
+        default: throw RemoteFailure.invalid("limit must be a whole number above 0")
+        }
+        return RemoteWire.object(try sync.changes(since: vector, limit: limit))
+    }
+
+    /// A `SyncPush` as JSON.
+    package func push(_ body: [String: Any]) throws -> [String: Any] {
+        guard body["changes"] is [Any] else { throw RemoteFailure.invalid("changes must be a list") }
+        let since = try Self.vector(body["since"], name: "since")
+        let push: SyncPush
+        do {
+            let data = try JSONSerialization.data(withJSONObject: ["since": since, "changes": body["changes"] ?? []])
+            push = try WireJSON.makeDecoder().decode(SyncPush.self, from: data)
+        } catch {
+            throw RemoteFailure.invalid("changes must be change log entries")
+        }
+        return RemoteWire.object(try sync.push(push))
+    }
+
+    private static func vector(_ value: Any?, name: String) throws -> SyncVector {
+        switch value {
+        case nil, is NSNull: return [:]
+        case let object as [String: Any]:
+            return try object.mapValues { value in
+                guard let number = value as? NSNumber, isInteger(number) else { throw RemoteFailure.invalid("\(name) maps node ids to whole numbers") }
+                return number.int64Value
+            }
+        default: throw RemoteFailure.invalid("\(name) must be an object of node ids and sequences")
+        }
+    }
+
+    /// A JSON number with no fraction. A boolean is not one, though `JSONSerialization` hands both over as `NSNumber`.
+    private static func isInteger(_ number: NSNumber) -> Bool {
+        guard !number.isJSONBoolean else { return false }
+        return number.doubleValue == number.doubleValue.rounded() && abs(number.doubleValue) < 9e15
+    }
+}

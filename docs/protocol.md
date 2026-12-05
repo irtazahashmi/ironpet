@@ -561,6 +561,17 @@ The remote event socket does not serve it, because a device's `screen` scope all
 
 Not yet on the wire. Served by `GET /v1/usage`.
 
+### `sync`
+
+`SyncAPI.vector()`, `changes(since:limit:)` and `push(_:)` exchange the change log with a paired phone. It exists once the host attaches its database.
+
+Not on the RPC wire. Served by `POST /v1/sync/changes` and `POST /v1/sync/push`, both with snake-case JSON bodies.
+
+- `POST /v1/sync/changes` takes `{"vector": {node_id: sequence}, "limit": n}` and answers a `SyncPage`: `changes` (ordered by node id, then sequence), `vector` (the request's vector raised to the last change of each node on the page), `more`, and `have`, the host's own vector. `limit` defaults to 200 and is held to 1000; a page also stops at 512 KiB of changes, but always carries one. Asking again with the page's `vector` repeats and skips nothing.
+- `POST /v1/sync/push` takes `{"since": vector, "changes": [...]}`, where `since` is the host's `have` the client read. It answers `{"accepted", "have"}`. A malformed batch, one with a change of the host's own node, or one out of sequence order fails with `invalid`; a batch whose `since` is past what the host has of a node fails with `conflict` and nothing of it is kept.
+- A change is `id` (`<node_id>:<sequence>`), `record_type`, `record_id`, `field`, `op` (`set`, `append`, `delete`), `entry`, `value` (JSON text), `version`, `node_id` and `agent_id`.
+- Chat, meeting and screen text changes are not exchanged yet: they are left out of pages and vectors, and refused in a push.
+
 ### `voice`
 
 `VoiceAPI.status` returns `VoiceStatus`. `speak(_:)` and `preview(_:)` read text aloud on the Mac. `audio(_:)` returns an `AsyncThrowingStream` of audio chunks, and `transcribe(_:)` takes recorded audio.
@@ -640,6 +651,8 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/settings/pet` | none |
 | `POST /v1/settings/background` | none |
 | `GET /v1/usage` | none |
+| `POST /v1/sync/changes` | none |
+| `POST /v1/sync/push` | none |
 | `GET /v1/chat/current` | `chat.snapshot` |
 | `GET /v1/chat/messages/:id` | none |
 | `GET /v1/chat/messages/:id/file` | none |

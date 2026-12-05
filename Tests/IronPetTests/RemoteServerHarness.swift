@@ -58,6 +58,7 @@ final class RemoteServerHarness {
         api = APITestSupport.makeAPI(events: events, database: database, automations: automations, signals: signals, bubbles: bubbles, sessions: sessions, chat: chat,
                                      meeting: meeting, meetingLibrary: meetingLibrary, config: config, petAssets: petAssets, usage: usage,
                                      configureAutomations: configureAutomations)
+        api.attach(sync: database)
         let clock = clock
         controller = RemoteController(api: api, settings: api.settings, database: database, bubbles: bubbles, activity: nil,
                                       storage: MemoryKeyStorage(), now: { clock.now },

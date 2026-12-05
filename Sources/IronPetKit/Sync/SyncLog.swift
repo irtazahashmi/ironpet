@@ -78,16 +78,22 @@ package enum SyncLog {
     /// The changes in log order. For tests and for the peer sync that will read them.
     package static func changes(_ db: Database.Connection, after sequence: Int64 = 0) throws -> [Change] {
         try db.rows("""
-            SELECT id, record_type, record_id, field, op, entry, value, version, node_id, agent_id FROM sync_changes
+            SELECT \(changeColumns) FROM sync_changes
             WHERE sequence > ? ORDER BY sequence
-            """, [sequence]).compactMap { row in
-            guard let id = row[0] as? String, let type = row[1] as? String, let record = row[2] as? String, let field = row[3] as? String,
-                  let op = (row[4] as? String).flatMap(Change.Op.init(rawValue:)), let value = row[6] as? String,
-                  let version = (row[7] as? String).flatMap(FieldVersion.init), let node = row[8] as? String
-            else { return nil }
-            return Change(id: id, recordType: type, recordID: record, field: field, op: op, entry: row[5] as? String, value: value,
-                          version: version, nodeID: node, agentID: row[9] as? String)
-        }
+            """, [sequence]).compactMap(change)
+    }
+
+    /// The columns `change(_:)` reads, in its order.
+    package static let changeColumns = "id, record_type, record_id, field, op, entry, value, version, node_id, agent_id"
+
+    /// A `sync_changes` row selected with `changeColumns`. Nil for a row that does not read back.
+    package static func change(_ row: [Database.Value]) -> Change? {
+        guard let id = row[0] as? String, let type = row[1] as? String, let record = row[2] as? String, let field = row[3] as? String,
+              let op = (row[4] as? String).flatMap(Change.Op.init(rawValue:)), let value = row[6] as? String,
+              let version = (row[7] as? String).flatMap(FieldVersion.init), let node = row[8] as? String
+        else { return nil }
+        return Change(id: id, recordType: type, recordID: record, field: field, op: op, entry: row[5] as? String, value: value,
+                      version: version, nodeID: node, agentID: row[9] as? String)
     }
 
     /// The current version of a field, or of the tombstone when `field` is empty.
