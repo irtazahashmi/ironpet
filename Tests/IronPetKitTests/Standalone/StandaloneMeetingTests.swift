@@ -58,7 +58,7 @@ final class StandaloneMeetingTests: XCTestCase {
 
     private func processor(transport: ScriptedTransport? = nil, routing: ModelRouting = ModelRouting(chat: AgentConfig(provider: .anthropic, model: "chat-model")),
                            diarizer: (any SpeakerDiarizing)? = nil, voices: Bool = false) -> (LocalMeetingProcessor, LocalMeetingStore) {
-        let store = LocalMeetingStore(url: directory.appendingPathComponent("meetings.json"))
+        let store = LocalMeetingStore(database: StandaloneDatabase(directory: directory))
         let key = Data(repeating: 7, count: 32)
         let voicesURL: URL? = voices ? directory.appendingPathComponent("voices.enc") : nil
         var voiceKey: (@Sendable () -> Data?)?
@@ -109,6 +109,18 @@ final class StandaloneMeetingTests: XCTestCase {
         XCTAssertNotNil(meeting.summaryError)
     }
 
+    /// A database that could not be opened runs on memory, so the meeting would be gone at the next launch: the recording stays queued.
+    func testARecordingStaysQueuedWhenTheDatabaseCannotBeOpened() async throws {
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent(StandaloneDatabase.fileName), withIntermediateDirectories: true)
+        let (processor, store) = processor(transport: nil)
+        let (queue, id) = try recording(chunks: 1)
+        let completed = await queue.drain(using: processor)
+        XCTAssertEqual(completed, 0)
+        XCTAssertEqual(queue.pending.map(\.id), [id], "the recording is completed again at a later launch")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("work/\(id)").path), "the chunks' text stays")
+        XCTAssertFalse(store.save(LocalMeeting(id: "m", startedAt: Date(), duration: 1, lines: [], speakers: [])))
+    }
+
     func testAChunkThatCannotBeDiarizedKeepsItsTextUnderTheRoomLabel() async throws {
         struct Failing: SpeakerDiarizing { func diarize(wav: URL) async throws -> ChunkDiarization { throw OnDeviceSpeechError.notSetUp } }
         let (processor, store) = processor(diarizer: Failing())
@@ -142,21 +154,21 @@ final class StandaloneMeetingTests: XCTestCase {
 
 final class LocalChatStoreTests: XCTestCase {
     func testAConversationIsStillThereAfterTheStoreIsOpenedAgain() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("chats-\(UUID().uuidString).json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("chats-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: url) }
         let conversation = StoredConversation(messages: [.init(role: .user, text: "What is on today?"), .init(role: .tool, text: "Reading the calendar"),
                                                          .init(role: .assistant, text: "A dentist visit at nine.")])
-        LocalChatStore(url: url).save(conversation)
-        let reopened = try XCTUnwrap(LocalChatStore(url: url).current())
+        LocalChatStore(database: StandaloneDatabase(directory: url)).save(conversation)
+        let reopened = try XCTUnwrap(LocalChatStore(database: StandaloneDatabase(directory: url)).current())
         XCTAssertEqual(reopened.messages, conversation.messages)
         XCTAssertEqual(reopened.title, "What is on today?")
         XCTAssertEqual(reopened.turns, [.user("What is on today?"), .assistant(text: "A dentist visit at nine.", calls: [])], "the model sees both sides, not the tool rows")
     }
 
     func testANewConversationKeepsTheOldOneAndAnEmptyOneIsNotSaved() {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("chats-\(UUID().uuidString).json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("chats-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: url) }
-        let store = LocalChatStore(url: url)
+        let store = LocalChatStore(database: StandaloneDatabase(directory: url))
         let old = StoredConversation(messages: [.init(role: .user, text: "one")])
         store.save(old)
         store.save(StoredConversation(messages: []))

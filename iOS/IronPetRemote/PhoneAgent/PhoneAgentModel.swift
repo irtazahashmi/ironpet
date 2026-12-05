@@ -8,7 +8,8 @@ import Observation
 final class PhoneAgentModel: SocketModel {
     struct Message: Identifiable, Equatable {
         enum Role: Equatable { case user, assistant, tool, error }
-        let id = UUID()
+        /// Kept with the stored line, so a reopened conversation logs each line once (`LocalChatStore`).
+        var id = UUID()
         var role: Role
         var text: String
     }

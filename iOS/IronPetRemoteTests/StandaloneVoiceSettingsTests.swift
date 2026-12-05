@@ -72,6 +72,46 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertEqual(second.chats.conversations().map(\.id), ["old"], "the old conversation stays in the history")
     }
 
+    /// The JSON files of an earlier version open in the screens as they were, from the phone's database, and a reopened conversation
+    /// logs no line twice.
+    func testAnUpdatedPhoneShowsItsJSONDataFromTheDatabase() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let chats = #"[{"id":"c1","updated":800000000,"messages":[{"role":"user","text":"Plan my week"},{"role":"assistant","text":"Here is a plan."}]}]"#
+        try Data(chats.utf8).write(to: directory.appendingPathComponent("standalone-chats.json"))
+        try JSONEncoder().encode([LocalMemoryPage(id: "page-1", title: "Anna", body: "Leads the Oslo team.")])
+            .write(to: directory.appendingPathComponent("standalone-memory.json"))
+        try JSONEncoder().encode([LocalInboxRecord(id: "phone-1", title: "Call Anna")]).write(to: directory.appendingPathComponent("standalone-inbox.json"))
+        try JSONEncoder().encode([LocalMeeting(id: "m1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 60, lines: [], speakers: [],
+                                               summary: "Ship it.")]).write(to: directory.appendingPathComponent("standalone-meetings.json"))
+
+        let model = agent()
+        XCTAssertEqual(model.messages.map(\.text), ["Plan my week", "Here is a plan."])
+        XCTAssertEqual(model.meetingsModel.meetings.map(\.summary), ["Ship it."])
+        let items = try await model.inbox.items()
+        XCTAssertEqual(items.map(\.title), ["Call Anna"])
+        let page = try await model.memory.page("page-1")
+        XCTAssertTrue(page.contains("Oslo"))
+        XCTAssertNotNil(model.database.nodeID)
+
+        let logged = try model.database.changes().count
+        model.saveConversation()
+        XCTAssertEqual(try agent().database.changes().count, logged, "the lines keep their ids, so saving again logs nothing")
+    }
+
+    /// Erasing the standalone data removes the database with its log, so the next launch starts empty as a new node.
+    func testRemovingTheFilesRemovesTheDatabaseAndItsLog() throws {
+        var model: StandaloneAgentModel? = agent()
+        model?.chats.save(StoredConversation(messages: [.init(role: .user, text: "one")]))
+        let node = model?.database.nodeID
+        model = nil
+        StandaloneAgentModel.removeFiles(in: directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent(StandaloneDatabase.fileName).path))
+        let fresh = agent()
+        XCTAssertTrue(fresh.chats.conversations().isEmpty)
+        XCTAssertTrue(try fresh.database.changes().isEmpty)
+        XCTAssertNotEqual(fresh.database.nodeID, node)
+    }
+
     /// S11: the voice settings and the app connections change, persist and take effect.
     func testVoiceSettingsPersistAndReachTheVoiceChannel() async throws {
         let first = agent()
