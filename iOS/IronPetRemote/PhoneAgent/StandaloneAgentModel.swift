@@ -67,6 +67,8 @@ final class StandaloneAgentModel {
     @ObservationIgnored let inbox: PhoneInbox
     @ObservationIgnored let settings: StandaloneSettings
     @ObservationIgnored let speech: SpeechModelsModel
+    /// The phone's node id and its chats, meetings, memory and inbox, with their change log.
+    @ObservationIgnored let database: StandaloneDatabase
     @ObservationIgnored let chats: LocalChatStore
     @ObservationIgnored let meetings: LocalMeetingStore
     @ObservationIgnored let recordings: MeetingRecordingQueue
@@ -94,20 +96,22 @@ final class StandaloneAgentModel {
         voiceSettings = settings.voice
         self.directory = directory
         self.speech = speech ?? SpeechModelsModel()
-        chats = LocalChatStore(url: directory.appendingPathComponent("standalone-chats.json"))
-        meetings = LocalMeetingStore(url: directory.appendingPathComponent("standalone-meetings.json"))
+        database = StandaloneDatabase(directory: directory)
+        chats = LocalChatStore(database: database)
+        meetings = LocalMeetingStore(database: database)
         recordings = MeetingRecordingQueue(folder: directory.appendingPathComponent("standalone-recordings", isDirectory: true))
-        memory = LocalMemory(store: JSONFileStore(url: directory.appendingPathComponent("standalone-memory.json"), empty: []))
-        inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(store: JSONFileStore(url: directory.appendingPathComponent("standalone-inbox.json"), empty: [])))
+        memory = LocalMemory(database: database)
+        inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(database: database))
         openLastConversation()
     }
 
-    /// The files of the standalone phone. Tests that start from nothing remove them.
+    /// The files of the standalone phone: its database with the change log, the JSON files it imported or has yet to import, and the
+    /// recordings. Tests that start from nothing remove them.
     nonisolated static func removeFiles(in directory: URL = defaultDirectory) {
-        for name in ["standalone-memory.json", "standalone-inbox.json", "standalone-chats.json", "standalone-meetings.json", "standalone-recordings",
-                     "standalone-meeting-work", "standalone-voices.enc"] {
+        for name in StandaloneDatabase.legacyFiles + ["standalone-recordings", "standalone-meeting-work", "standalone-voices.enc"] {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
+        StandaloneDatabase.removeFiles(in: directory)
     }
 
     nonisolated static var defaultDirectory: URL {
@@ -201,7 +205,7 @@ final class StandaloneAgentModel {
         approvals.answer(false)
         task?.cancel()
         conversationID = conversation.id
-        messages = conversation.messages.map { .init(role: Self.role($0.role), text: $0.text) }
+        messages = conversation.messages.map { .init(id: UUID(uuidString: $0.id) ?? UUID(), role: Self.role($0.role), text: $0.text) }
         history = conversation.turns
     }
 
@@ -211,7 +215,7 @@ final class StandaloneAgentModel {
 
     /// Writes the open conversation to disk, so a restart or a trip through the computer mode finds it again.
     func saveConversation() {
-        chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map { .init(role: Self.storedRole($0.role), text: $0.text) }))
+        chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map { .init(id: $0.id.uuidString, role: Self.storedRole($0.role), text: $0.text) }))
     }
 
     private static func role(_ stored: StoredChatMessage.Role) -> PhoneAgentModel.Message.Role {
@@ -227,8 +231,7 @@ final class StandaloneAgentModel {
         var saved = 0
         for question in AboutYouQuestion.allCases {
             guard let answer = answers[question], !answer.isEmpty else { continue }
-            _ = memory.write(title: "About me: \(question.rawValue)", body: answer.fact(for: question))
-            saved += 1
+            if !memory.write(title: "About me: \(question.rawValue)", body: answer.fact(for: question)).isEmpty { saved += 1 }
         }
         return saved
     }

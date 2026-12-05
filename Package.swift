@@ -54,13 +54,15 @@ let package = Package(
     ] + macDependencies,
     targets: [
         // The wire types, the client and the sprite atlas that the iOS app and the Mac app share. Every Apple-only import (CryptoKit, Security, CoreGraphics, ImageIO, SwiftUI, AppKit) sits behind `canImport`, so it builds for iOS and for Linux.
-        .target(name: "IronPetKit", dependencies: [.product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))] + kitSpeechDependencies, path: "Sources/IronPetKit"),
+        // SQLite (`Database`, the change log and the standalone phone's data) comes from the SDK on Apple platforms and from CSQLite on Linux and Windows.
+        .target(name: "IronPetKit", dependencies: [.product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
+                                                   .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows]))] + kitSpeechDependencies, path: "Sources/IronPetKit"),
         // SQLite for Linux and Windows. Apple platforms use the SQLite3 module from the SDK, so nothing links this there.
         .systemLibrary(name: "CSQLite", path: "Sources/CSQLite", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
         // The half of ironpet that needs no UI and no Mac framework: stores, the agent client, automations, tasks, the API layer
         // and the platform protocols. Tests/IronPetCoreTests/ImportAllowListTests.swift fails when a file here imports a framework
         // outside its allow list. A feature with no UI lands here, and UI code calls only IronPetAPI.
-        .target(name: "IronPetCore", dependencies: ["IronPetKit", .product(name: "JMESPath", package: "jmespath.swift"), .product(name: "QuickJS", package: "QuickJS-Swift"), .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])), .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows]))], path: "Sources/IronPetCore"),
+        .target(name: "IronPetCore", dependencies: ["IronPetKit", .product(name: "JMESPath", package: "jmespath.swift"), .product(name: "QuickJS", package: "QuickJS-Swift"), .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))], path: "Sources/IronPetCore"),
         .testTarget(name: "IronPetCoreTests", dependencies: ["IronPetCore", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))], path: "Tests/IronPetCoreTests", exclude: ["Contract/Fixtures"], resources: [.copy("Fixtures")]),
     ] + macTargets
 )

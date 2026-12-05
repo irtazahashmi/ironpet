@@ -281,7 +281,8 @@ package final class UsageStore: @unchecked Sendable {
 ///
 /// All stores share one database and one `user_version`, so a version number is global. A new migration takes the next number above
 /// the highest one in any list (`latestVersion`), never a free number in the middle: a database already at a higher version skips it.
-/// `MigrationOrderTests` fails on a duplicate or an out-of-order list.
+/// `MigrationOrderTests` fails on a duplicate or an out-of-order list. The standalone iPhone's database (`StandaloneDatabase.migrations`)
+/// uses the same numbers, so a new Mac migration also goes above the phone's highest, and the test fails when one reuses a phone number.
 package enum AppMigrations {
     package static let all = AutomationState.migrations + UsageStore.migrations + TaskStore.migrations + CaptureStore.migrations + TimeLedger.migrations + ReviewStore.migrations + ActivityLog.migrations
         + JobService.migrations + MemoryIndex.migrations + NotificationStore.migrations + RemoteStore.migrations + RecordRefs.migrations + NodeIdentity.migrations + AgentRegistry.migrations + JournalStore.migrations

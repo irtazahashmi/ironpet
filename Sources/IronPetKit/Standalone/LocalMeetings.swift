@@ -55,35 +55,98 @@ public struct LocalMeeting: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// The meetings of a standalone phone, newest first.
+/// The meetings of a standalone phone, newest first, in `StandaloneDatabase`.
+///
+/// Each meeting is a `meeting` record in the change log, as on the Mac: the transcript (`transcript.md` as the Mac writes it) and the
+/// summary are text fields, with the start and the length. The speakers' voices and the recording are kept on the phone and never logged.
+// @unchecked Sendable: the only state is the `Database`, which runs every write on its own serial queue.
 public final class LocalMeetingStore: @unchecked Sendable {
-    private let store: JSONFileStore<[LocalMeeting]>
-    private let lock = NSLock()
+    private let database: Database
 
-    public init(url: URL) { store = JSONFileStore(url: url, empty: []) }
+    public init(database: StandaloneDatabase) { self.database = database.database }
 
-    public func meetings() -> [LocalMeeting] { lock.withLock { store.load() }.sorted { $0.startedAt > $1.startedAt } }
-
-    public func save(_ meeting: LocalMeeting) {
-        lock.withLock {
-            var all = store.load()
-            all.removeAll { $0.id == meeting.id }
-            all.append(meeting)
-            store.save(all)
+    public func meetings() -> [LocalMeeting] {
+        do {
+            return try database.read { db in
+                try db.rows("SELECT id, started_at, duration, lines, speakers, summary, summary_error FROM standalone_meetings ORDER BY started_at DESC")
+                    .compactMap(Self.meeting)
+            }
+        } catch {
+            NSLog("ironpet: cannot read the standalone meetings: \(error.localizedDescription)")
+            return []
         }
     }
 
-    public func delete(id: String) { lock.withLock { store.save(store.load().filter { $0.id != id }) } }
+    /// False when the database runs on memory only, because its file could not be opened.
+    var isAvailable: Bool { database.unavailableReason == nil }
 
-    /// Updates one meeting under the lock.
-    func update(id: String, _ change: (inout LocalMeeting) -> Void) -> LocalMeeting? {
-        lock.withLock {
-            var all = store.load()
-            guard let index = all.firstIndex(where: { $0.id == id }) else { return nil }
-            change(&all[index])
-            store.save(all)
-            return all[index]
+    /// Returns false when the meeting is not on disk: the write failed, or the database runs on memory only because its file could not
+    /// be opened.
+    @discardableResult
+    public func save(_ meeting: LocalMeeting) -> Bool {
+        guard perform("save a meeting", { try Self.write(meeting, $0) }) else { return false }
+        return isAvailable
+    }
+
+    public func delete(id: String) {
+        perform("delete a meeting") { db in
+            guard try StandaloneDatabase.exists(db, "standalone_meetings", id) else { return }
+            try db.execute("DELETE FROM standalone_meetings WHERE id = ?", [id])
+            try SyncLog.logDelete(db, SyncLog.meeting, id, agent: .default)
         }
+    }
+
+    /// Updates one meeting in one transaction.
+    func update(id: String, _ change: (inout LocalMeeting) -> Void) -> LocalMeeting? {
+        var updated: LocalMeeting?
+        perform("update a meeting") { db in
+            guard let row = try db.rows("SELECT id, started_at, duration, lines, speakers, summary, summary_error FROM standalone_meetings WHERE id = ?", [id]).first,
+                  var meeting = Self.meeting(row) else { return }
+            change(&meeting)
+            try Self.write(meeting, db)
+            updated = meeting
+        }
+        return updated
+    }
+
+    @discardableResult
+    private func perform(_ what: String, _ body: (Database.Connection) throws -> Void) -> Bool {
+        do {
+            try database.write(body)
+            return true
+        } catch {
+            NSLog("ironpet: cannot \(what): \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    static func write(_ meeting: LocalMeeting, _ db: Database.Connection) throws {
+        let encoder = JSONEncoder()
+        guard let lines = String(data: try encoder.encode(meeting.lines), encoding: .utf8),
+              let speakers = String(data: try encoder.encode(meeting.speakers), encoding: .utf8) else { return }
+        try db.execute("""
+            INSERT INTO standalone_meetings(id, started_at, duration, lines, speakers, summary, summary_error) VALUES(?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET started_at = excluded.started_at, duration = excluded.duration, lines = excluded.lines,
+                speakers = excluded.speakers, summary = excluded.summary, summary_error = excluded.summary_error
+            """, [meeting.id, meeting.startedAt.timeIntervalSince1970, meeting.duration, lines, speakers, meeting.summary, meeting.summaryError])
+        try SyncLog.log(db, snapshot(meeting), agent: .default)
+    }
+
+    /// `summary_error` is a message for this phone's screen and is not logged.
+    static func snapshot(_ meeting: LocalMeeting) -> SyncLog.Snapshot {
+        SyncLog.Snapshot(type: SyncLog.meeting, id: meeting.id, fields: [
+            ("started_at", meeting.startedAt.timeIntervalSince1970), ("duration", meeting.duration),
+            ("transcript", meeting.transcript), ("summary", meeting.summary),
+        ])
+    }
+
+    private static func meeting(_ row: [Database.Value]) -> LocalMeeting? {
+        let decoder = JSONDecoder()
+        guard let id = row[0] as? String, let started = row[1] as? Double, let duration = row[2] as? Double,
+              let lines = (row[3] as? String).flatMap({ try? decoder.decode([LocalMeeting.Line].self, from: Data($0.utf8)) }),
+              let speakers = (row[4] as? String).flatMap({ try? decoder.decode([LocalMeeting.Speaker].self, from: Data($0.utf8)) }) else { return nil }
+        return LocalMeeting(id: id, startedAt: Date(timeIntervalSince1970: started), duration: duration, lines: lines, speakers: speakers,
+                            summary: row[5] as? String, summaryError: row[6] as? String)
     }
 }
 
@@ -137,6 +200,8 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     }
 
     public func completeRecording(id: String, count: Int, startedAt: Date) async throws {
+        // Checked first, so a retry while the database is unavailable makes no summary request.
+        guard meetings.isAvailable else { throw AgentError("The meeting could not be saved on the phone.") }
         let folder = work.appendingPathComponent(id, isDirectory: true)
         var table = MeetingSpeakerTable()
         var lines: [MeetingLine] = []
@@ -173,7 +238,9 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         } else {
             meeting.summaryError = "Connect a model in Settings to get a summary."
         }
-        meetings.save(meeting)
+        // The chunks' text goes only once the meeting is on disk. A database that could not be opened (or a failed write) throws, so the
+        // queue keeps the recording and completes it again later, as it does when the Mac is unreachable.
+        guard meetings.save(meeting) else { throw AgentError("The meeting could not be saved on the phone.") }
         try? FileManager.default.removeItem(at: folder)
     }
 

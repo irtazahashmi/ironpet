@@ -1,4 +1,5 @@
 import XCTest
+import IronPetKit
 @testable import IronPetCore
 
 /// All stores share one database and one `user_version`, so a migration numbered below one that already ran is skipped on
@@ -50,6 +51,20 @@ final class MigrationOrderTests: XCTestCase {
     func testTheListsAreTheOnesAppMigrationsJoins() async {
         XCTAssertEqual(lists.flatMap(\.migrations).map(\.version).sorted(), AppMigrations.all.map(\.version).sorted(),
                        "a list is missing from this test or from AppMigrations.all")
+    }
+
+    /// The standalone iPhone's database shares the numbering: it reuses the Mac's node identity, and its own migrations take numbers the
+    /// Mac never uses. A new Mac migration goes above the phone's too.
+    func testThePhonesOwnMigrationsUseNumbersTheMacDoesNot() async {
+        let mac = Dictionary(AppMigrations.all.map { ($0.version, $0.name) }, uniquingKeysWith: { a, _ in a })
+        for migration in StandaloneDatabase.migrations {
+            if let name = mac[migration.version] {
+                XCTAssertEqual(name, migration.name, "version \(migration.version) is the Mac's \(name) and the phone's \(migration.name)")
+            }
+        }
+        let phoneOnly = StandaloneDatabase.migrations.filter { mac[$0.version] == nil }.map(\.version)
+        XCTAssertFalse(phoneOnly.isEmpty)
+        XCTAssertGreaterThan(phoneOnly.min() ?? 0, 611, "the phone's own numbers start above the Mac's highest when they were written")
     }
 
     func testADatabaseAtVersion603GetsTheResolvedByColumnAndCanResolve() async throws {
