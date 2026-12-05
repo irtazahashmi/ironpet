@@ -314,7 +314,7 @@ extension EntityMemoryStore {
     package func forgetPage(_ key: String, source: String) -> Bool {
         guard let entity = entities().first(where: { $0.id == key || $0.ref == key }) else { return false }
         let valid = claims(of: entity.id)
-        _ = try? database.write { db in
+        _ = try? syncedWrite { db in
             try db.execute("DELETE FROM memory_links WHERE from_entity = ? OR to_entity = ?", [entity.id, entity.id])
             // A page that only records where it was mentioned leaves the list too.
             try db.execute("UPDATE memory_entities SET sources = '' WHERE id = ?", [entity.id])
@@ -335,7 +335,7 @@ extension EntityMemoryStore {
         let at = now()
         let all = entities()
         do {
-            try database.write { db in
+            try syncedWrite { db in
                 for claim in claims {
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, claim.id])
                 }

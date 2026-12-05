@@ -92,9 +92,15 @@ package enum MCPEndpoint {
             // so it is read from the list here.
             if name == RecordMCP.name {
                 guard let records else { return toolResult("ironpet's record ids are not available right now", isError: true) }
-                switch records.resolve(arguments["id"] as? String ?? "") {
+                let id = arguments["id"] as? String ?? ""
+                switch records.resolve(id) {
                 case .failure(let error):
-                    return toolResult(error.message, isError: true)
+                    // An inbox item filed before `inbox_` ids keeps its slug, which is not in `record_refs`.
+                    guard RecordID.parse(id) == nil, let tasks, tasks.suggestions.contains(where: { $0.id == id }) else {
+                        return toolResult(error.message, isError: true)
+                    }
+                    name = "inbox_get"
+                    arguments = ["id": id]
                 case .success(let found):
                     if let target = RecordMCP.target(found.kind, key: found.key) {
                         name = target.tool
@@ -128,7 +134,8 @@ package enum MCPEndpoint {
             }
             if name.hasPrefix("inbox_") {
                 guard let tasks else { return toolResult("ironpet's inbox is not available right now", isError: true) }
-                switch TaskJSON.call(tasks, String(name.dropFirst("inbox_".count)), arguments, by: "agent:mcp") {
+                switch TaskJSON.call(tasks, String(name.dropFirst("inbox_".count)), arguments, by: "agent:mcp",
+                                      agent: callingAgent.map { AgentID($0) } ?? .default) {
                 case .success(let value): return toolResult(text(value), isError: false)
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }

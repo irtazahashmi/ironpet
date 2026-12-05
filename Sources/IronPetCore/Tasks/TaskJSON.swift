@@ -97,7 +97,9 @@ package enum TaskJSON {
 
     /// One entry for the MCP tools (`inbox_<op>`) and tests. Arguments are JSON objects; results are JSON values.
     @MainActor
-    package static func call(_ api: TasksAPI, _ op: String, _ args: [String: Any], by: String, now: Date = Date()) -> Result<Any, TaskError> {
+    /// `agent` is the agent the change log names for a write.
+    package static func call(_ api: TasksAPI, _ op: String, _ args: [String: Any], by: String, agent: AgentID = .default,
+                             now: Date = Date()) -> Result<Any, TaskError> {
         if let reason = api.unavailable { return .failure(TaskError(message: DatabaseNotice.toolError(reason))) }
         do {
             switch op {
@@ -122,7 +124,7 @@ package enum TaskJSON {
             case "add":
                 let draft = try TaskSuggestion.Draft(action: args)
                 let origin = by == "cli" && args["origin"] == nil ? cliOrigin() : try validOrigin(args["origin"])
-                let filing = api.file(SuggestTaskRequest(draft: draft, kind: origin.kind, sourceRef: origin.ref))
+                let filing = api.file(SuggestTaskRequest(draft: draft, kind: origin.kind, sourceRef: origin.ref), agent: agent)
                 switch filing.change {
                 case .added: return .success(["added": true, "item": json(try unwrap(filing))])
                 case .updated:
@@ -140,21 +142,21 @@ package enum TaskJSON {
             case "note":
                 guard let id = args["id"] as? String else { throw TaskError(message: "id is required") }
                 guard let text = args["text"] as? String else { throw TaskError(message: "text is required") }
-                try api.addNote(id, text: text, by: by)
+                try api.addNote(id, text: text, by: by, agent: agent)
                 guard let item = api.suggestions.first(where: { $0.id == id }) else { throw TaskError(message: "no inbox item \"\(id)\"") }
                 return .success(["noted": id, "item": detail(item, api: api)])
             case "resolve":
                 guard let name = args["id"] as? String else { throw TaskError(message: "id is required") }
                 guard let reason = args["reason"] as? String else { throw TaskError(message: TaskValidator.reasonRequired) }
-                let record = try api.resolve(ResolveSuggestionRequest(id: name, reason: reason, by: resolver(args["resolved_by"], by: by)))
+                let record = try api.resolve(ResolveSuggestionRequest(id: name, reason: reason, by: resolver(args["resolved_by"], by: by)), agent: agent)
                 return .success(["resolved": json(record)])
             case "done":
                 guard let id = args["id"] as? String else { throw TaskError(message: "id is required") }
-                try api.done(id)
+                try api.done(id, agent: agent)
                 return .success(["done": id])
             case "remove":
                 guard let id = args["id"] as? String else { throw TaskError(message: "id is required") }
-                try api.remove(RemoveSuggestionRequest(id: id, note: try TaskValidator.notes(args["note"])))
+                try api.remove(RemoveSuggestionRequest(id: id, note: try TaskValidator.notes(args["note"])), agent: agent)
                 return .success(["removed": id])
             default:
                 return .failure(TaskError(message: "unknown operation \"\(op)\""))

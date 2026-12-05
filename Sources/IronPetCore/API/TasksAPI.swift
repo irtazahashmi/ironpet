@@ -72,13 +72,13 @@ package final class TasksAPI {
     /// The item the request ended up in: a new item, an item that took the new text, or an item that gained a source. None when it
     /// was ignored (the id's item is gone, or the title is already in the inbox).
     @discardableResult
-    package func suggest(_ request: SuggestTaskRequest) -> [TaskSuggestion] {
-        store.suggest(request.draft, agent: request.kind, sourceRef: request.sourceRef)
+    package func suggest(_ request: SuggestTaskRequest, agent: AgentID = .default) -> [TaskSuggestion] {
+        store.suggest(request.draft, agent: request.kind, sourceRef: request.sourceRef, by: agent)
     }
 
     /// `suggest` with what happened to the request.
-    package func file(_ request: SuggestTaskRequest) -> SuggestFiling {
-        store.file(request.draft, agent: request.kind, sourceRef: request.sourceRef).first ?? SuggestFiling(change: .ignored("nothing was filed"))
+    package func file(_ request: SuggestTaskRequest, agent: AgentID = .default) -> SuggestFiling {
+        store.file(request.draft, agent: request.kind, sourceRef: request.sourceRef, by: agent).first ?? SuggestFiling(change: .ignored("nothing was filed"))
     }
 
     /// Items that left the list because their source settled them, newest first, with the reason.
@@ -86,12 +86,12 @@ package final class TasksAPI {
 
     /// Takes the item off the list and keeps the reason. The id is an item id or the id an agent added the item under.
     @discardableResult
-    package func resolve(_ request: ResolveSuggestionRequest) throws -> ResolvedSuggestion {
+    package func resolve(_ request: ResolveSuggestionRequest, agent: AgentID = .default) throws -> ResolvedSuggestion {
         try run {
             guard let item = store.item(named: request.id, scopes: store.agentScopes) else {
                 throw TaskError(message: "no inbox item \"\(request.id)\"")
             }
-            return try store.resolve(item.id, reason: request.reason, by: request.by ?? "API client")
+            return try store.resolve(item.id, reason: request.reason, by: request.by ?? "API client", agent: agent)
         }
     }
 
@@ -105,18 +105,18 @@ package final class TasksAPI {
     package func notes(for id: String) -> [InboxNote] { store.notes(for: id) }
 
     /// Adds a note to an item. `by` says who wrote it, such as `cli` or `agent:mcp`.
-    package func addNote(_ id: String, text: String, by: String) throws {
-        try run { try store.addNote(id, text: text, by: by) }
+    package func addNote(_ id: String, text: String, by: String, agent: AgentID = .default) throws {
+        try run { try store.addNote(id, text: text, by: by, agent: agent) }
     }
 
     /// Takes the item off the list. Nothing else is created.
-    package func done(_ id: String) throws {
-        try run { try store.done(id) }
+    package func done(_ id: String, agent: AgentID = .default) throws {
+        try run { try store.done(id, by: agent) }
     }
 
     /// Takes a wrong or duplicate item off the list.
-    package func remove(_ request: RemoveSuggestionRequest) throws {
-        try run { try store.remove(request.id, note: request.note) }
+    package func remove(_ request: RemoveSuggestionRequest, agent: AgentID = .default) throws {
+        try run { try store.remove(request.id, note: request.note, by: agent) }
     }
 
     // MARK: Errors

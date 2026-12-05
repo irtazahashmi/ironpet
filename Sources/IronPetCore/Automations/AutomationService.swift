@@ -812,7 +812,7 @@ package final class AutomationService {
         guard !key.isEmpty else { return "a resolve_task needs an id" }
         do {
             let reason = try TaskStore.validReason((action["reason"] as? String) ?? "")
-            if let item = tasks.item(named: key, scopes: [a.id]) { try tasks.resolve(item.id, reason: reason, by: a.name) }
+            if let item = tasks.item(named: key, scopes: [a.id]) { try tasks.resolve(item.id, reason: reason, by: a.name, agent: AgentID(a.ownerAgentID ?? AgentOwner.defaultID)) }
             return nil
         } catch {
             return error.localizedDescription
@@ -826,7 +826,7 @@ package final class AutomationService {
     /// them quietly, like alerts.
     private func suggestTasks(_ drafts: [TaskSuggestion.Draft], _ a: Automation, firstRun: Bool) {
         guard let tasks else { return record(a.id, "failed", "suggest_task: the inbox is not available") }
-        let added = tasks.suggest(drafts, automation: a.id, name: a.name)
+        let added = tasks.suggest(drafts, automation: a.id, name: a.name, by: AgentID(a.ownerAgentID ?? AgentOwner.defaultID))
         if !added.isEmpty && !firstRun { suggested(added) }
     }
 

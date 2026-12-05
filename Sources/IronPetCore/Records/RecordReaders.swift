@@ -1,7 +1,7 @@
 import Foundation
 
 /// The readers behind `get`, one per kind that has an owner to ask. Each goes through the API that owns the kind, never a store, so a
-/// record reads the same way it does in its own tool. A kind with no reader here (tasks, jobs, automations, filters) is read by the
+/// record reads the same way it does in its own tool. A kind with no reader here (jobs, automations, filters) is read by the
 /// tool that already exists for it. Memory pages and claims are read by the ref the memory store keeps, which is their key.
 package enum RecordReaders {
     /// The readers, looking each owner up when a record is read: the screen API is attached after the database, so a reader holds a
@@ -9,8 +9,22 @@ package enum RecordReaders {
     @MainActor package static func make(screen: @escaping @MainActor () -> ScreenAPI?, notifications: @escaping @MainActor () -> NotificationsAPI?,
                                         meetings: @escaping @MainActor () -> MeetingsAPI?, chat: @escaping @MainActor () -> ChatAPI?,
                                         memory: @escaping @MainActor () -> MemoryAPI? = { nil },
-                                        automations: @escaping @MainActor () -> AutomationsAPI? = { nil }) -> [RecordKind: RecordResolver.Reader] {
+                                        automations: @escaping @MainActor () -> AutomationsAPI? = { nil },
+                                        tasks: @escaping @MainActor () -> TasksAPI? = { nil }) -> [RecordKind: RecordResolver.Reader] {
         [
+            // An inbox item's id is its key, so this reader is what says that no item has it.
+            .inbox: { key in
+                guard let tasks = tasks() else { return .failure(RecordError(message: "the inbox is not available")) }
+                switch TaskJSON.call(tasks, "get", ["id": key], by: "get") {
+                case .success(let value):
+                    guard let item = (value as? [String: Any])?["item"] as? [String: Any] else {
+                        return .failure(RecordError(message: "no inbox item with id \(key)"))
+                    }
+                    return .success(item)
+                case .failure:
+                    return .failure(RecordError(message: "no inbox item with id \(key)"))
+                }
+            },
             .page: { key in
                 guard let memory = memory() else { return .failure(RecordError(message: "Ghost's memory is not available right now")) }
                 guard let page = memory.pageRecord(ref: key) else { return .failure(RecordError(message: "no memory page with id \(key)")) }

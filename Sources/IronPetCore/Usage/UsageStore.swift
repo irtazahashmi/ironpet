@@ -285,6 +285,7 @@ package final class UsageStore: @unchecked Sendable {
 package enum AppMigrations {
     package static let all = AutomationState.migrations + UsageStore.migrations + TaskStore.migrations + CaptureStore.migrations + TimeLedger.migrations + ReviewStore.migrations + ActivityLog.migrations
         + JobService.migrations + MemoryIndex.migrations + NotificationStore.migrations + RemoteStore.migrations + RecordRefs.migrations + NodeIdentity.migrations + AgentRegistry.migrations + JournalStore.migrations
+        + SyncLog.migrations
 
     /// The schema version a database reaches once every migration ran. A release records it in Info.plist (`IronPetSchemaVersion`),
     /// so the update check can tell an older build from a newer one by its data, not only by its version number.

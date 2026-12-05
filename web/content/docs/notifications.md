@@ -50,7 +50,7 @@ Nothing is copied or attached. A link of another kind, or a `url` that isn't htt
 
 ### Where notifications are kept
 
-Notifications are in `~/.ironpet/ironpet.db`, in the `notification_items` and `notification_links` tables. Rows older than 90 days are deleted; nothing else is deleted.
+Notifications are in `~/.ironpet/ironpet.db`, in the `notification_items` and `notification_links` tables. Rows older than 90 days are deleted; nothing else is deleted. Each notification's text is also copied into the change log (the `sync_*` tables), which stays on this Mac and is not pruned yet. See [Your data](/docs/your-data/).
 
 ### Reading notifications from agents and the terminal
 

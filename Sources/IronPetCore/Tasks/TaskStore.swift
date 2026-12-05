@@ -262,10 +262,13 @@ package final class TaskStore {
     let database: Database
     let now: () -> Date
     private var lastPrune = Date.distantPast
+    /// Whether the inbox tables have `node_id` and `agent_id` (migration 609). A test that opens only this store's migrations has neither.
+    private let provenanceColumns: Bool
 
     package init(database: Database, now: @escaping () -> Date = Date.init) {
         self.database = database
         self.now = now
+        provenanceColumns = (try? database.read { try Self.columns($0, "task_suggestions").contains("node_id") }) ?? false
         prune()
         reload()
     }
@@ -290,29 +293,30 @@ package final class TaskStore {
     /// Stores what a watcher automation proposed. A key this automation suggested before updates its item while the item is in the
     /// inbox, and is left out after the item was marked done, removed or resolved. Returns the new items.
     @discardableResult
-    package func suggest(_ drafts: [TaskSuggestion.Draft], automation id: String, name: String) -> [TaskSuggestion] {
-        Self.added(file(drafts, automation: id, name: name))
+    package func suggest(_ drafts: [TaskSuggestion.Draft], automation id: String, name: String, by agentID: AgentID = .default) -> [TaskSuggestion] {
+        Self.added(file(drafts, automation: id, name: name, by: agentID))
     }
 
     /// `suggest` with what happened to each draft.
-    package func file(_ drafts: [TaskSuggestion.Draft], automation id: String, name: String) -> [SuggestFiling] {
+    package func file(_ drafts: [TaskSuggestion.Draft], automation id: String, name: String, by agentID: AgentID = .default) -> [SuggestFiling] {
         let name = TaskSuggestion.Draft.clean(name, limit: 100, newlines: false)
-        return file(drafts, origin: .automation(id: id, name: name.isEmpty ? id : name), scope: id, sourceRef: nil, kind: .automation, ref: id)
+        return file(drafts, origin: .automation(id: id, name: name.isEmpty ? id : name), scope: id, sourceRef: nil, kind: .automation, ref: id,
+                    agentID: agentID)
     }
 
     /// Stores what an agent proposed through `inbox_add`. It goes through the same path as a watcher's `suggest_task`, so the
     /// same dedupe and limits apply. Agent suggestions share one scope per origin kind (`agent:email`, `agent:pr`), so an id from
     /// mail never collides with an automation's id or with an id from another kind. `sourceRef` is the origin the agent gave.
     @discardableResult
-    package func suggest(_ draft: TaskSuggestion.Draft, agent kind: TaskSource, sourceRef: String) -> [TaskSuggestion] {
-        file(draft, agent: kind, sourceRef: sourceRef).compactMap { $0.change.keepsItem ? $0.item : nil }
+    package func suggest(_ draft: TaskSuggestion.Draft, agent kind: TaskSource, sourceRef: String, by agentID: AgentID = .default) -> [TaskSuggestion] {
+        file(draft, agent: kind, sourceRef: sourceRef, by: agentID).compactMap { $0.change.keepsItem ? $0.item : nil }
     }
 
     /// `suggest(_:agent:sourceRef:)` with what happened.
-    package func file(_ draft: TaskSuggestion.Draft, agent kind: TaskSource, sourceRef: String) -> [SuggestFiling] {
+    package func file(_ draft: TaskSuggestion.Draft, agent kind: TaskSource, sourceRef: String, by agentID: AgentID = .default) -> [SuggestFiling] {
         let ref = (TaskJSON.refValue(sourceRef) as? [String: Any])?["ref"] as? String ?? ""
         return file([draft], origin: .automation(id: "agent:\(kind.rawValue)", name: "\(kind.rawValue) agent"), scope: "agent:\(kind.rawValue)",
-                    sourceRef: sourceRef, kind: kind, ref: ref)
+                    sourceRef: sourceRef, kind: kind, ref: ref, agentID: agentID)
     }
 
     private static func added(_ filings: [SuggestFiling]) -> [TaskSuggestion] {
@@ -320,8 +324,9 @@ package final class TaskStore {
     }
 
     /// The one path every draft takes. `scope` is the automation id or `agent:<kind>` the draft's id belongs to, nil for meetings.
+    /// `agentID` is the agent the change log names as the writer.
     private func file(_ drafts: [TaskSuggestion.Draft], origin: TaskSuggestion.Origin, scope: String?, sourceRef: String?, kind: TaskSource,
-                      ref: String) -> [SuggestFiling] {
+                      ref: String, agentID: AgentID = .default) -> [SuggestFiling] {
         // Compared by `ActionItems.normalized`, so a regenerated summary that words an item with another case, spacing or
         // closing full stop does not offer it a second time.
         let time = now()
@@ -400,7 +405,8 @@ package final class TaskStore {
                 filings.append(SuggestFiling(change: .ignored("this source already has \(Self.maxPendingPerAutomation) items waiting")))
                 continue
             }
-            let id = AutomationValidator.slug(title, taken: taken)
+            // A random id, so two devices that file the same title never pick the same id. Items from before keep their slug ids.
+            let id = RecordID.make(.inbox, taken: { taken.contains($0) })
             taken.insert(id)
             let waitingOn = draft.waitingOn.flatMap { try? TaskValidator.waitingOn(String($0.prefix(TaskValidator.maxWaitingOn))) }
             let reference: [String: Any]
@@ -427,9 +433,11 @@ package final class TaskStore {
                     try db.execute("INSERT OR REPLACE INTO task_suggestion_keys(automation, key, at, item) VALUES(?, ?, ?, ?)",
                                    [scope, key, time.timeIntervalSince1970, item])
                 }
+                let provenance = provenanceColumns ? Provenance.current(db, agent: agentID) : nil
                 for (item, isNew, _) in writes {
-                    if isNew { try Self.insert(item, db) } else { try Self.update(item, db) }
+                    if isNew { try Self.insert(item, provenance, db) } else { try Self.update(item, provenance, db) }
                 }
+                try SyncLog.record(db, agent: agentID, now: time)
             }
         } catch {
             NSLog("ironpet: could not store inbox items: \(error.localizedDescription)")
@@ -490,7 +498,8 @@ package final class TaskStore {
         return result
     }
 
-    private static func insert(_ s: TaskSuggestion, _ db: Database.Connection) throws {
+    /// `provenance` is nil when the table has no node and agent columns.
+    private static func insert(_ s: TaskSuggestion, _ provenance: Provenance?, _ db: Database.Connection) throws {
         var meeting: String?, automation: String?, name: String?
         switch s.origin {
         case .meeting(let folder): meeting = folder.path
@@ -501,13 +510,27 @@ package final class TaskStore {
             VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [s.id, s.title, s.due, s.notes, s.url?.absoluteString, meeting, automation, name, s.created.timeIntervalSince1970,
                   s.waitingOn, s.sourceRef])
+        if provenance != nil { try number(s.id, db) }
+        try stamp(s.id, provenance, db)
         try writeSources(s, db)
     }
 
-    private static func update(_ s: TaskSuggestion, _ db: Database.Connection) throws {
+    /// The node and agent columns name the last writer, as on the other stores' tables.
+    private static func update(_ s: TaskSuggestion, _ provenance: Provenance?, _ db: Database.Connection) throws {
         try db.execute("UPDATE task_suggestions SET title = ?, due = ?, notes = ?, url = ? WHERE id = ?",
                        [s.title, s.due, s.notes, s.url?.absoluteString, s.id])
+        try stamp(s.id, provenance, db)
         try writeSources(s, db)
+    }
+
+    private static func stamp(_ id: String, _ provenance: Provenance?, _ db: Database.Connection) throws {
+        guard let provenance else { return }
+        try db.execute("UPDATE task_suggestions SET node_id = ?, agent_id = ? WHERE id = ?", provenance.columns + [id])
+    }
+
+    /// Numbers a new item after every other, so items filed in one call keep their order. Ids are random and cannot order them.
+    private static func number(_ id: String, _ db: Database.Connection) throws {
+        try db.execute("UPDATE task_suggestions SET filed = (SELECT COALESCE(MAX(filed), 0) + 1 FROM task_suggestions) WHERE id = ?", [id])
     }
 
     private static func writeSources(_ s: TaskSuggestion, _ db: Database.Connection) throws {
@@ -521,37 +544,36 @@ package final class TaskStore {
     // MARK: Done, remove, resolve
 
     /// Takes an item off the list because the user (or an agent) is done with it. Nothing else is created.
-    package func done(_ suggestionID: String) throws {
+    package func done(_ suggestionID: String, by agentID: AgentID = .default) throws {
         guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         onDone?(item)
-        removeSuggestion(suggestionID)
+        try removeSuggestion(suggestionID, agentID: agentID)
     }
 
     /// Takes an item off the list because it is wrong or a duplicate. `note` is checked and not kept.
-    package func remove(_ suggestionID: String, note: String? = nil) throws {
+    package func remove(_ suggestionID: String, note: String? = nil, by agentID: AgentID = .default) throws {
         guard suggestions.contains(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         _ = try note.map { try TaskValidator.notes($0) }
-        removeSuggestion(suggestionID)
+        try removeSuggestion(suggestionID, agentID: agentID)
     }
 
     /// Takes an item off the list because its source settled it (the mail was answered, the event passed). The reason and the resolver
     /// `by` are kept in a resolved record with the item's title, due date and sources, and the item's id stays ignored like a removed one.
     @discardableResult
-    package func resolve(_ suggestionID: String, reason: String, by: String) throws -> ResolvedSuggestion {
+    package func resolve(_ suggestionID: String, reason: String, by: String, agent agentID: AgentID = .default) throws -> ResolvedSuggestion {
         guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         let reason = try Self.validReason(reason)
         let resolver = Self.resolverName(by)
         let record = ResolvedSuggestion(id: item.id, title: item.title, reason: reason, resolved: now(), created: item.created, due: item.due,
                                         sources: item.sources, resolvedBy: resolver)
         let sources = String(data: (try? JSONEncoder().encode(item.sources)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
-        try database.write { db in
+        try removeSuggestion(item.id, agentID: agentID) { db in
             try db.execute("""
                 INSERT INTO task_suggestion_resolved(item, title, due, notes, created, resolved, reason, sources, resolved_by)
                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [item.id, item.title, item.due, item.notes, item.created.timeIntervalSince1970, record.resolved.timeIntervalSince1970,
                       reason, sources, resolver])
         }
-        removeSuggestion(item.id)
         return record
     }
 
@@ -572,7 +594,7 @@ package final class TaskStore {
     /// later message cannot overwrite what the user or another source wrote. A url fills the item's first source too, so the page is
     /// listed as a source. Returns the item, or nil when it is not in the inbox.
     @discardableResult
-    package func fill(_ suggestionID: String, url: URL?, due: String?, notes: String?) -> TaskSuggestion? {
+    package func fill(_ suggestionID: String, url: URL?, due: String?, notes: String?, by agentID: AgentID = .default) -> TaskSuggestion? {
         guard var item = suggestions.first(where: { $0.id == suggestionID }) else { return nil }
         let before = item
         if item.url == nil, let url { item.url = url }
@@ -581,7 +603,10 @@ package final class TaskStore {
         if let url = item.url, let index = item.sources.indices.first, item.sources[index].url == nil { item.sources[index].url = url }
         guard item != before else { return item }
         do {
-            try database.write { db in try Self.update(item, db) }
+            try database.write { db in
+                try Self.update(item, provenanceColumns ? Provenance.current(db, agent: agentID) : nil, db)
+                try SyncLog.record(db, agent: agentID, now: now())
+            }
         } catch {
             NSLog("ironpet: could not update an inbox item: \(error.localizedDescription)")
             return nil
@@ -621,14 +646,18 @@ package final class TaskStore {
     /// The scopes of every kind of agent, for resolving an item by the id the agent added it under.
     package var agentScopes: [String] { TaskSource.originKinds.map { "agent:\($0.rawValue)" } }
 
-    private func removeSuggestion(_ id: String) {
-        try? database.write { db in
+    /// Deletes an item, its sources and notes, and logs the delete, in one transaction with `before` (the resolved record).
+    private func removeSuggestion(_ id: String, agentID: AgentID, before: (Database.Connection) throws -> Void = { _ in }) throws {
+        let time = now()
+        try database.write { db in
+            try before(db)
             try db.execute("DELETE FROM task_suggestions WHERE id = ?", [id])
             try db.execute("DELETE FROM task_suggestion_sources WHERE suggestion = ?", [id])
             try db.execute("DELETE FROM task_suggestion_notes WHERE item = ?", [id])
             // The keys stay, so the same id arriving again is ignored. They stop naming the item, so a later item that gets the
             // same id is not changed by an old key.
             try db.execute("UPDATE task_suggestion_keys SET item = NULL WHERE item = ?", [id])
+            try SyncLog.record(db, agent: agentID, now: time)
         }
         reload()
         didChange()
@@ -648,7 +677,7 @@ package final class TaskStore {
     }
 
     /// Adds a note to an item. The text is cleaned like any text from outside and must not be empty.
-    package func addNote(_ suggestionID: String, text: String, by: String) throws {
+    package func addNote(_ suggestionID: String, text: String, by: String, agent agentID: AgentID = .default) throws {
         guard suggestions.contains(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         var clean = TaskSuggestion.Draft.clean(text, limit: TaskValidator.maxNotes, newlines: true)
         while clean.utf8.count > TaskValidator.maxNotes { clean.removeLast() }
@@ -658,6 +687,11 @@ package final class TaskStore {
             try database.write { db in
                 try db.execute("INSERT INTO task_suggestion_notes(item, at, by, text) VALUES(?, ?, ?, ?)",
                                [suggestionID, time.timeIntervalSince1970, by, clean])
+                if self.provenanceColumns {
+                    try db.execute("UPDATE task_suggestion_notes SET node_id = ?, agent_id = ? WHERE id = last_insert_rowid()",
+                                   Provenance.current(db, agent: agentID).columns)
+                }
+                try SyncLog.record(db, agent: agentID, now: time)
             }
         } catch {
             throw TaskError(message: "could not save the note: \(error.localizedDescription)")
@@ -694,7 +728,7 @@ package final class TaskStore {
                 }
                 return try db.rows("""
                     SELECT id, title, due, notes, url, meeting, automation, automation_name, created, waiting_on, source_ref
-                    FROM task_suggestions ORDER BY created, id
+                    FROM task_suggestions ORDER BY created, \(provenanceColumns ? "COALESCE(filed, 0), " : "")id
                     """).compactMap { row -> TaskSuggestion? in
                     guard let id = row[0] as? String, let title = row[1] as? String, let created = row[8] as? Double else { return nil }
                     let origin: TaskSuggestion.Origin

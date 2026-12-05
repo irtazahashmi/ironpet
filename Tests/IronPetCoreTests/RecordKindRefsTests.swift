@@ -84,6 +84,26 @@ final class RecordKindRefsTests: XCTestCase {
         XCTAssertTrue(text.contains("\"title\" : \"Hi\""), text)
     }
 
+    func testAnInboxIdReadsItsItemAndAMissingOneFails() async throws {
+        let database = Database.open(path: nil, migrations: AppMigrations.all).database
+        let store = TaskStore(database: database)
+        let api = TasksAPI(store: store)
+        let item = try XCTUnwrap(store.file([TaskSuggestion.Draft(key: "a", title: "Reply to Maya")], automation: "gmail-watch", name: "Gmail")
+            .first?.item)
+        let readers = RecordReaders.make(screen: { nil }, notifications: { nil }, meetings: { nil }, chat: { nil }, tasks: { api })
+        let resolver = RecordResolver(refs: RecordRefs(database: database), readers: readers)
+
+        let found = try XCTUnwrap(resolver.resolve(item.id).resultValue)
+        let reading = await resolver.read(found)
+        let read = try XCTUnwrap(reading?.resultValue)
+        XCTAssertEqual(read["kind"] as? String, "inbox")
+        XCTAssertEqual(read["title"] as? String, "Reply to Maya")
+
+        let missing = try XCTUnwrap(resolver.resolve("inbox_000000000000").resultValue)
+        let gone = await resolver.read(missing)
+        XCTAssertNil(try XCTUnwrap(gone).resultValue)
+    }
+
     func testAKindWithoutAReaderIsNotReadByTheResolver() async throws {
         let database = Database.open(path: nil, migrations: AppMigrations.all).database
         let resolver = RecordResolver(refs: RecordRefs(database: database), readers: [:])

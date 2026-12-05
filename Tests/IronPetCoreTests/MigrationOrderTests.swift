@@ -19,7 +19,8 @@ final class MigrationOrderTests: XCTestCase {
         [("AutomationState", AutomationState.migrations), ("UsageStore", UsageStore.migrations), ("TaskStore", TaskStore.migrations),
          ("CaptureStore", CaptureStore.migrations), ("TimeLedger", TimeLedger.migrations), ("ReviewStore", ReviewStore.migrations), ("ActivityLog", ActivityLog.migrations), ("JobService", JobService.migrations),
          ("MemoryIndex", MemoryIndex.migrations), ("NotificationStore", NotificationStore.migrations), ("RemoteStore", RemoteStore.migrations),
-         ("RecordRefs", RecordRefs.migrations), ("NodeIdentity", NodeIdentity.migrations), ("AgentRegistry", AgentRegistry.migrations), ("JournalStore", JournalStore.migrations)]
+         ("RecordRefs", RecordRefs.migrations), ("NodeIdentity", NodeIdentity.migrations), ("AgentRegistry", AgentRegistry.migrations), ("JournalStore", JournalStore.migrations),
+         ("SyncLog", SyncLog.migrations)]
     }
 
     private func columns(_ database: Database) throws -> Set<String> {

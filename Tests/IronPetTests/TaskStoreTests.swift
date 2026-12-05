@@ -29,6 +29,11 @@ final class TaskStoreTests: XCTestCase {
         return store
     }
 
+    /// The id of the item with this title. New items get random `inbox_` ids.
+    private func id(_ title: String) -> String {
+        store.suggestions.first { $0.title == title }?.id ?? "missing \(title)"
+    }
+
     private func draft(_ key: String, _ title: String, url: URL? = nil) -> TaskSuggestion.Draft {
         TaskSuggestion.Draft(key: key, title: title, url: url)
     }
@@ -39,7 +44,7 @@ final class TaskStoreTests: XCTestCase {
         let added = store.suggest([("Book the room", "2026-11-20", nil), ("book the room", nil, nil), ("Email Sam", "next Tuesday", nil),
                                    ("   ", nil, nil)], meeting: meeting)
         XCTAssertEqual(added.map(\.title), ["Book the room", "Email Sam"])
-        XCTAssertEqual(added.map(\.id), ["book-the-room", "email-sam"])
+        XCTAssertTrue(added.allSatisfy { RecordID.parse($0.id)?.kind == .inbox }, "new items get inbox_ ids")
         XCTAssertEqual(store.suggestions, added)
         XCTAssertEqual(store.suggestions.first?.meeting, meeting)
         XCTAssertEqual(changes, 1)
@@ -60,12 +65,12 @@ final class TaskStoreTests: XCTestCase {
     func testDoneAndRemoveTakeItemsOffTheList() throws {
         store.suggest([("One", nil, nil), ("Two", nil, nil), ("Three", nil, nil)], meeting: meeting)
         changes = 0
-        try store.done("two")
-        XCTAssertEqual(store.suggestions.map(\.id), ["one", "three"])
-        try store.remove("one", note: "wrong")
-        XCTAssertEqual(store.suggestions.map(\.id), ["three"])
+        try store.done(id("Two"))
+        XCTAssertEqual(store.suggestions.map(\.title), ["One", "Three"])
+        try store.remove(id("One"), note: "wrong")
+        XCTAssertEqual(store.suggestions.map(\.title), ["Three"])
         XCTAssertEqual(changes, 2)
-        XCTAssertEqual(makeStore().suggestions.map(\.id), ["three"], "the removal is stored")
+        XCTAssertEqual(makeStore().suggestions.map(\.title), ["Three"], "the removal is stored")
     }
 
     func testDoneAndRemoveOfAnUnknownItemThrowAndChangeNothing() {
@@ -73,8 +78,8 @@ final class TaskStoreTests: XCTestCase {
         changes = 0
         XCTAssertThrowsError(try store.done("nope")) { XCTAssertEqual(($0 as? TaskError)?.message, "no inbox item \"nope\"") }
         XCTAssertThrowsError(try store.remove("nope"))
-        XCTAssertThrowsError(try store.remove("one", note: String(repeating: "x", count: 5000)), "the note is checked")
-        XCTAssertEqual(store.suggestions.map(\.id), ["one"])
+        XCTAssertThrowsError(try store.remove(id("One"), note: String(repeating: "x", count: 5000)), "the note is checked")
+        XCTAssertEqual(store.suggestions.map(\.title), ["One"])
         XCTAssertEqual(changes, 0)
     }
 
@@ -113,8 +118,8 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(added.first?.originLabel, "From Gmail watcher")
 
         XCTAssertEqual(store.suggest([draft("m1", "Reply to Sam")], automation: "gmail", name: "Gmail"), [], "already waiting")
-        try store.remove("reply-to-sam")
-        try store.done("book-flights")
+        try store.remove(id("Reply to Sam"))
+        try store.done(id("Book flights"))
         XCTAssertEqual(store.suggest([draft("m1", "Reply to Sam"), draft("m2", "Book flights, renamed")], automation: "gmail", name: "Gmail"), [],
                        "removed and done keys stay remembered")
         XCTAssertEqual(makeStore().suggest([draft("m1", "Reply to Sam")], automation: "gmail", name: "Gmail"), [], "also after a restart")
@@ -126,7 +131,7 @@ final class TaskStoreTests: XCTestCase {
         let many = (1...60).map { draft("k\($0)", "Item \($0)") }
         XCTAssertEqual(store.suggest(many, automation: "w", name: "W").count, TaskStore.maxPendingPerAutomation)
         XCTAssertEqual(store.suggest([draft("k60", "Item 60")], automation: "w", name: "W"), [], "no room")
-        try store.done("item-1")
+        try store.done(id("Item 1"))
         XCTAssertEqual(store.suggest([draft("k60", "Item 60")], automation: "w", name: "W").map(\.title), ["Item 60"],
                        "a capped one was not remembered, so it comes when there is room")
     }
@@ -191,7 +196,7 @@ final class TaskStoreTests: XCTestCase {
         let versions = AppMigrations.all.map(\.version)
         XCTAssertEqual(versions.count, Set(versions).count)
         XCTAssertEqual(TaskStore.migrations.map(\.version).max(), 604)
-        XCTAssertEqual(AppMigrations.latestVersion, 608)
+        XCTAssertEqual(AppMigrations.latestVersion, 609)
     }
 
     // MARK: Migration 590 (S1)

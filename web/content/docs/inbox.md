@@ -111,7 +111,7 @@ The iPhone's Inbox tab shows the same list. When the Mac runs an older version t
 
 ## Where items are kept
 
-Items, and the ids each automation has added (kept for a year), are in `~/.ironpet/ironpet.db`, in the `task_suggestions`, `task_suggestion_sources`, `task_suggestion_keys` and `task_suggestion_resolved` tables.
+Items, and the ids each automation has added (kept for a year), are in `~/.ironpet/ironpet.db`, in the `task_suggestions`, `task_suggestion_sources`, `task_suggestion_notes`, `task_suggestion_keys` and `task_suggestion_resolved` tables. Every change to an item, its notes and its sources is also copied into the change log (the `sync_*` tables), so an item that is done, removed or resolved stays there. The change log stays on this Mac and is not pruned yet. See [Your data](/docs/your-data/).
 
 ## Upgrading from an earlier version
 

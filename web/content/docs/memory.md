@@ -107,7 +107,7 @@ Project notes from a chat that named no project wait for it instead of landing o
 - The learning switch (**Learn from chats**), the agent and model it uses, how often it learns (every N minutes) and whether it reads the screen.
 - A button that opens the Memory section.
 - **Export to Markdown** writes a copy of every page to `~/.ironpet/memory-export/` and opens it. Nothing reads that copy back.
-- **Forget Everything…** deletes the claims, links, their index, the old note files and the Markdown copies after you confirm. Chats and meetings stay.
+- **Forget Everything…** deletes the claims, links, their index, the old note files and the Markdown copies after you confirm, and blanks the facts in the change log. Chats and meetings stay.
 
 The memory settings keys are listed in [Configuration](/docs/configuration/#memory).
 
