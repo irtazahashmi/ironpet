@@ -465,6 +465,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(memory: { [weak self] in self?.memoryServices })
         api.attach(records: RecordRefs(database: database))
         api.attach(sync: database)
+        // After `attach(sync:)`. `--test-mode` keeps the peer tokens in memory, where a Keychain dialog would block an automated run.
+        api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database)
         pet.agents = api.agents
         chatModel = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events)
         chatModel.voice.voiceKey = voiceKey

@@ -27,6 +27,7 @@ private struct RemoteSettingsBody: View {
     @State private var customMode = false
     @State private var confirmRotate = false
     @State private var copied = false
+    @State private var pairingMac = false
 
     private var config: Config.Remote { store.config.remote }
 
@@ -171,6 +172,15 @@ private struct RemoteSettingsBody: View {
                 Text("A device with Screen text on can read what screen capture stored, with secrets redacted as pets see it, and can pause capture. It makes at most 200 requests an hour.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if remote.canPairWithMac {
+                LabeledContent {
+                    Button("Pair…") { pairingMac = true }
+                } label: {
+                    Text("Pair with another Mac")
+                    Text("Paste the pairing link from the other Mac's Devices page. The two Macs then keep each other up to date.")
+                }
+                .sheet(isPresented: $pairingMac) { PairMacSheet(remote: remote) }
+            }
             if !remote.devices.isEmpty {
                 Button("Revoke all and rotate", role: .destructive) { confirmRotate = true }
                     .confirmationDialog("Revoke every device and make a new certificate?", isPresented: $confirmRotate) {
@@ -197,5 +207,89 @@ private struct RemoteSettingsBody: View {
         let image = NSImage(size: rep.size)
         image.addRepresentation(rep)
         return image
+    }
+}
+
+/// The sheet of Pair with another Mac: a field for the other Mac's pairing link, then the wait for Allow on that Mac.
+struct PairMacSheet: View {
+    enum Phase: Equatable {
+        case editing
+        case connecting
+        case waiting
+        case paired(String)
+        case failed(String)
+    }
+
+    @ObservedObject var remote: RemoteController
+    @Environment(\.dismiss) private var dismiss
+    @State private var link: String
+    @State private var phase: Phase
+    @State private var task: Task<Void, Never>?
+
+    /// `link` and `phase` start the sheet in a given state, for the screenshot renderer.
+    init(remote: RemoteController, link: String = "", phase: Phase = .editing) {
+        self.remote = remote
+        _link = State(initialValue: link)
+        _phase = State(initialValue: phase)
+    }
+
+    private var busy: Bool { phase == .connecting || phase == .waiting }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pair with another Mac").font(.headline)
+            Text("On the other Mac, open Settings › Devices, turn on the Remote API and press Copy pairing link. Paste the link here.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("Pairing link", text: $link, prompt: Text("ironpet://pair?…"))
+                .textFieldStyle(.roundedBorder)
+                .disabled(busy)
+                .onSubmit(pair)
+                .accessibilityIdentifier("pair-mac-link")
+            status
+            HStack {
+                Spacer()
+                if case .paired = phase {
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel") { task?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Pair", action: pair).keyboardShortcut(.defaultAction)
+                        .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onDisappear { task?.cancel() }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch phase {
+        case .editing: EmptyView()
+        case .connecting:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Connecting…") }.font(.caption)
+        case .waiting:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Press Allow on the other Mac.") }.font(.caption)
+        case .paired(let name):
+            Label("Paired with \(name). The two Macs now sync.", systemImage: SharedSymbols.done).font(.caption).foregroundStyle(.green)
+        case .failed(let message):
+            Label(message, systemImage: SharedSymbols.warning).font(.caption).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func pair() {
+        guard !busy, !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        phase = .connecting
+        let text = link
+        task = Task {
+            do {
+                let name = try await remote.pairWithMac(link: text) { Task { @MainActor in if phase == .connecting { phase = .waiting } } }
+                phase = .paired(name)
+            } catch is CancellationError {
+                phase = .editing
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+        }
     }
 }

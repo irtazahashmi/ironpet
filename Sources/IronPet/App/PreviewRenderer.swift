@@ -344,6 +344,12 @@ enum PreviewRenderer {
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(RemoteSettings(model: settingsModel).frame(width: 560, height: 900).panel(), to: dir, "settings-devices" + suffix, scheme: scheme)
             }
+            // Pair with another Mac: waiting for Allow, and a refusal.
+            let link = "ironpet://pair?u=https://192.168.68.60:47833&c=KX7P-29QD&f=3f9a"
+            for (name, phase) in [("waiting", PairMacSheet.Phase.waiting),
+                                  ("failed", .failed("Studio Mac already syncs with this Mac, because it paired to this Mac."))] {
+                render(PairMacSheet(remote: controller, link: link, phase: phase).panel(), to: dir, "settings-devices-pair-mac-" + name, scheme: .light)
+            }
         }
         // Settings → Memory with sample notes and recent changes, and with nothing learned yet.
         ConfigStore.shared.usePreview(patterned)

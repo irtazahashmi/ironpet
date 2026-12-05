@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// The in-process API every client uses: the ironpet window and its views, the MCP endpoint, the `IronPet` CLI, Telegram, and
 /// later a remote client. It is the only code that reads or writes the app's stores.
@@ -122,6 +123,8 @@ package final class IronPetAPI {
     package private(set) var memory: MemoryAPI?
     /// The change log exchange with a paired phone. Set once the app has opened its database. Remote routes only: not in `session.hello`.
     package private(set) var sync: SyncAPI?
+    /// The sync loops to the Macs this Mac paired to. Set by the app after `attach(sync:)`.
+    package private(set) var syncClients: SyncClients?
     package let pet: PetAPI
     /// User-defined dashboards: a manifest and a script each, with their own storage.
     package let dashboards: DashboardsAPI
@@ -239,15 +242,31 @@ package final class IronPetAPI {
 
     /// After a push the inbox, notifications and agents read their tables again; memory reads its tables on every call. Automations
     /// and dashboards write what came in into their files, here at launch too, for a push whose files were not written before the app quit.
+    /// A push that brought new changes also gives every sync loop of this Mac a run, so a change a phone or a Mac sent here goes on to
+    /// the Macs this one paired to.
     package func attach(sync database: Database) {
         let sync = SyncAPI(database: database)
         sync.applied = { [weak self] in
-            self?.tasks.reload()
-            self?.notifications.reload()
-            self?.agentRecords?.registry.changes.send()
-            self?.applySyncedFiles()
+            self?.syncedChanges()
+            self?.syncClients?.syncAll()
         }
         self.sync = sync
+        applySyncedFiles()
+    }
+
+    /// Starts the loops to the Macs this Mac paired to. A pull that brought new changes reloads the stores as a push does.
+    package func attach(syncClients secrets: any SecretStore, database: Database) {
+        syncClients?.stop()
+        let clients = SyncClients(database: database, secrets: secrets, reload: { [weak self] in self?.syncedChanges() })
+        syncClients = clients
+        clients.start()
+    }
+
+    /// Changes from another node were applied: the stores read their tables again.
+    private func syncedChanges() {
+        tasks.reload()
+        notifications.reload()
+        agentRecords?.registry.changes.send()
         applySyncedFiles()
     }
 
