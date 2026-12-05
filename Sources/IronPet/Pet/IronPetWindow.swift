@@ -435,7 +435,7 @@ struct IronPetWindowView: View {
         }
         .confirmationDialog("Delete \(deleting?.title ?? "dashboard")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             presenting: deleting) { row in
-            Button("Delete dashboard", role: .destructive) { if let id = row.dashboardID { try? dashboards.delete(id) } }
+            Button("Delete dashboard", role: .destructive) { if let id = row.dashboardID { try? dashboards.delete(id, agent: nil) } }
         } message: { _ in
             Text("Its icon and its saved data are removed. Automations that post to it stop working.")
         }

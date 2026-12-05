@@ -156,7 +156,7 @@ package enum MCPEndpoint {
             }
             if DashboardMCP.names.contains(name) {
                 guard let dashboards else { return toolResult("ironpet's dashboards are not available right now", isError: true) }
-                switch DashboardMCP.call(name, arguments, api: dashboards) {
+                switch DashboardMCP.call(name, arguments, api: dashboards, agent: callingAgent.map { AgentID($0) } ?? .default) {
                 case .success(let value): return toolResult(text(value), isError: false)
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }

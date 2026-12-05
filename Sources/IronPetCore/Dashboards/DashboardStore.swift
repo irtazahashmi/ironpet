@@ -41,6 +41,13 @@ package final class DashboardStore {
 
     private var approvals: [String: DashboardApproval] = [:]
     private var stamps: [String: [Date?]] = [:]
+    /// Dashboards the change log missed, with the author of the missed change (nil inside: the user). The next reload logs them,
+    /// even when their files did not change, as that author's while the files are still the ones logged.
+    private var pendingAuthors: [String: AgentID?] = [:]
+    /// The last log write failed, so a delete may be missing: the next reload logs the deletes even when nothing changed.
+    private var deletesPending = false
+    /// Deletes by the store that the change log missed, with their author (nil inside: the user).
+    private var missedDeletes: [String: AgentID?] = [:]
     private var timer: Timer?
 
     package init(paths: DashboardPaths = .standard, watch: Bool = true) {
@@ -59,12 +66,19 @@ package final class DashboardStore {
 
     package func dashboard(_ id: String) -> Dashboard? { dashboards.first { $0.id == id } }
 
-    /// Reads every dashboard folder whose files changed since the last look.
-    package func reload(force: Bool = false) {
+    /// Reads every dashboard folder whose files changed since the last look, and logs what changed in the change log as the user's.
+    package func reload(force: Bool = false) { reload(force: force, write: nil) }
+
+    /// `write` is the dashboard the store just wrote and the agent that wrote it, which the change log records instead of the user.
+    private func reload(force: Bool, write: (id: String, agent: AgentID?)?) {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: paths.root.path)) ?? [])
             .filter { DashboardValidator.isID($0) && Self.isDirectory(paths.folder($0)) }.sorted()
         var list = dashboards
         var changed: [String] = []
+        // Valid dashboards whose files changed, for the change log. A folder that does not validate is logged once it does.
+        var toLog: [Dashboard] = []
+        // Authors of dashboards whose log write failed and whose files did not change since: the retry logs the change as theirs.
+        var retry: [String: AgentID?] = [:]
         for gone in dashboards.map(\.id) where !names.contains(gone) {
             list.removeAll { $0.id == gone }
             stamps[gone] = nil
@@ -78,16 +92,27 @@ package final class DashboardStore {
         }
         for id in names {
             let stamp = [paths.manifest(id), paths.script(id), paths.storage(id)].map(Self.modificationDate)
-            guard force || stamps[id] != stamp else { continue }
+            let pending = pendingAuthors.keys.contains(id)
+            guard force || stamps[id] != stamp || pending else { continue }
+            if pending, stamps[id] == stamp, let author = pendingAuthors[id] {
+                retry[id] = author
+                // Only the log missed it: the dashboard itself did not change, so nothing is published.
+                if !force {
+                    if problems[id] == nil, let current = list.first(where: { $0.id == id }) { toLog.append(current) }
+                    continue
+                }
+            }
             let storageOnly = stamps[id].map { $0[0] == stamp[0] && $0[1] == stamp[1] } ?? false
             stamps[id] = stamp
-            if storageOnly, list.contains(where: { $0.id == id }) {
+            if storageOnly, let current = list.first(where: { $0.id == id }) {
+                if problems[id] == nil { toLog.append(current) }
                 changed.append(id)
                 continue
             }
             switch Self.read(paths, id) {
             case .success(let dashboard):
                 problems[id] = nil
+                toLog.append(dashboard)
                 if let index = list.firstIndex(where: { $0.id == id }) {
                     if list[index] != dashboard { list[index] = dashboard }
                 } else {
@@ -101,6 +126,30 @@ package final class DashboardStore {
         list.sort { $0.id < $1.id }
         if list != dashboards { dashboards = list } else if !changed.isEmpty { changes.send() }
         for id in changed { events?.publish(.dashboardsChanged, id: id) }
+        if force || !changed.isEmpty || !toLog.isEmpty || deletesPending {
+            logChanges(toLog, present: Set(names), author: { id in
+                if let write, write.id == id { return write.agent }
+                if let author = retry[id] { return author }
+                // A folder edited by hand since the failed write is the user's; a missed delete keeps the author of the delete.
+                return names.contains(id) ? nil : self.missedDeletes[id] ?? nil
+            }, write: write)
+        }
+    }
+
+    /// Logs `list` and the delete of every logged dashboard whose folder is gone. `author` gives who changed each dashboard, a deleted
+    /// one included; nil is the user. Without a change log (`SyncFiles.shared` unset) nothing is logged.
+    private func logChanges(_ list: [Dashboard], present: Set<String>, author: (String) -> AgentID?, write: (id: String, agent: AgentID?)?) {
+        guard let log = SyncFiles.shared else { return }
+        let ids = Set(list.map(\.id))
+        if log.dashboards(list, root: paths.root, present: present, agent: author) {
+            pendingAuthors = pendingAuthors.filter { present.contains($0.key) && !ids.contains($0.key) }
+            deletesPending = false
+            missedDeletes = [:]
+        } else {
+            for id in ids { pendingAuthors[id] = .some(author(id)) }
+            if let write, !present.contains(write.id) { missedDeletes[write.id] = .some(write.agent) }
+            deletesPending = true
+        }
     }
 
     private enum ReadResult {
@@ -128,34 +177,44 @@ package final class DashboardStore {
     // MARK: Writing
 
     /// Writes a new dashboard. `id` must be free. Nothing is approved: a dashboard that declares capabilities waits for the user.
+    /// `agent` made the change and is logged with it; nil is the user. The same holds for the other writes.
     @discardableResult
-    package func create(id: String, manifest: DashboardManifest, script: String) throws -> Dashboard {
+    package func create(id: String, manifest: DashboardManifest, script: String, agent: AgentID? = .default) throws -> Dashboard {
         guard DashboardValidator.isID(id) else { throw APIError.invalid("id must be lowercase letters, digits and dashes, up to 40 characters") }
         guard dashboard(id) == nil, !FileManager.default.fileExists(atPath: paths.folder(id).path) else { throw APIError.conflict("a dashboard with id \(id) exists") }
         if let problem = DashboardValidator.problem(manifest: manifest, script: script) { throw APIError.invalid(problem) }
+        // A missed delete of the same id is logged first, so the new dashboard does not continue the old record.
+        if deletesPending { reload() }
         try write(id: id, manifest: manifest, script: script)
-        reload()
+        reload(force: false, write: (id, agent))
         guard let created = dashboard(id) else { throw APIError.failed("the dashboard could not be read back") }
         return created
     }
 
     /// Replaces the manifest, the script or both. A new capability in the manifest waits for the user.
-    package func update(_ id: String, manifest: DashboardManifest? = nil, script: String? = nil) throws {
+    package func update(_ id: String, manifest: DashboardManifest? = nil, script: String? = nil, agent: AgentID? = .default) throws {
         guard let current = dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
         let newManifest = manifest ?? current.manifest, newScript = script ?? current.script
         if let problem = DashboardValidator.problem(manifest: newManifest, script: newScript) { throw APIError.invalid(problem) }
+        logMissed(id)
         try write(id: id, manifest: newManifest, script: newScript)
-        reload()
+        reload(force: false, write: (id, agent))
     }
 
     /// Removes the folder, with its storage, and the user's decisions about it.
-    package func delete(_ id: String) throws {
+    package func delete(_ id: String, agent: AgentID? = .default) throws {
         guard dashboard(id) != nil || FileManager.default.fileExists(atPath: paths.folder(id).path) else { throw APIError.notFound("no dashboard \(id)") }
         guard DashboardValidator.isID(id) else { throw APIError.invalid("bad id") }
+        logMissed(id)
         try FileManager.default.removeItem(at: paths.folder(id))
         approvals[id] = nil
         try? writeApprovals()
-        reload()
+        reload(force: false, write: (id, agent))
+    }
+
+    /// Logs a change to `id` that the change log missed before the store writes over it, so the new write does not take it over.
+    private func logMissed(_ id: String) {
+        if pendingAuthors.keys.contains(id) { reload() }
     }
 
     private func write(id: String, manifest: DashboardManifest, script: String) throws {
@@ -176,24 +235,25 @@ package final class DashboardStore {
     }
 
     /// Replaces the saved state.
-    package func setData(_ id: String, _ value: [String: Any]) throws {
+    package func setData(_ id: String, _ value: [String: Any], agent: AgentID? = .default) throws {
         guard dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
         guard JSONSerialization.isValidJSONObject(value) else { throw APIError.invalid("the data is not JSON") }
         let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
         guard data.count <= Self.maxStorageBytes else { throw APIError.invalid("the data is larger than \(Self.maxStorageBytes / 1024) KiB") }
         guard data != (try? Data(contentsOf: paths.storage(id))) else { return }
+        logMissed(id)
         try data.write(to: paths.storage(id), options: .atomic)
-        reload()
+        reload(force: false, write: (id, agent))
     }
 
     /// Sets the keys in `patch` on the saved state. A key whose value is null is removed. Returns the new state.
     @discardableResult
-    package func merge(_ id: String, _ patch: [String: Any]) throws -> [String: Any] {
+    package func merge(_ id: String, _ patch: [String: Any], agent: AgentID? = .default) throws -> [String: Any] {
         var state = data(id)
         for (key, value) in patch {
             if value is NSNull { state[key] = nil } else { state[key] = value }
         }
-        try setData(id, state)
+        try setData(id, state, agent: agent)
         return state
     }
 
@@ -236,7 +296,7 @@ package final class DashboardStore {
         case .run: if !manifest.capabilities.run.contains(need.value) { manifest.capabilities.run.append(need.value) }
         case .network: if !manifest.capabilities.network.map({ $0.lowercased() }).contains(need.value) { manifest.capabilities.network.append(need.value) }
         }
-        try update(id, manifest: manifest)
+        try update(id, manifest: manifest, agent: nil)
         var decision = approvals[id] ?? DashboardApproval()
         decision.approved.insert(need.token)
         decision.denied.remove(need.token)

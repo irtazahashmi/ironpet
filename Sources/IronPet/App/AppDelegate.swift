@@ -437,6 +437,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
+        // The automation store read its file before the change log was open: this read logs what changed since the last launch.
+        store.reload(force: true)
         let log = ActivityLog(database: database)
         activity = log
         let tasks = TaskStore(database: database)
@@ -2155,7 +2157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func toggleAutomation(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        try? automations.store.update(id) { $0.enabled.toggle() }
+        try? automations.store.update(id, agent: nil) { $0.enabled.toggle() }
     }
 
     @objc private func toggleMCPSharing() {

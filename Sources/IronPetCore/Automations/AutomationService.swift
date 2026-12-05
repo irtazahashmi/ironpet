@@ -403,7 +403,7 @@ package final class AutomationService {
         engine.state.setRejected(id, AutomationState.hash(risk))
         pending[id] = nil
         dismissNotice(Self.approvalID(id))
-        try? store.update(id) { $0.enabled = false }
+        try? store.update(id, agent: nil) { $0.enabled = false }
         store.events?.publish(.automationsChanged, id: id)
         record(id, "skipped", "rejected by the user, turned off")
     }
@@ -672,7 +672,7 @@ package final class AutomationService {
     /// `finished` is false for a run that goes on elsewhere, such as a prompt sent to the chat. Its end calls `cleanup`.
     private func afterRun(_ a: Automation, ok: Bool = true, finished: Bool = true) {
         if finished, deleteIfDone(a, ok: ok) { return }
-        if a.trigger.type == "once" { try? store.update(a.id) { $0.enabled = false } }
+        if a.trigger.type == "once" { try? store.update(a.id, agent: Self.owner(a)) { $0.enabled = false } }
     }
 
     private func cleanup(_ id: String, ok: Bool) {
@@ -698,7 +698,7 @@ package final class AutomationService {
             return false
         }
         engine.keepHistoryOnRemoval.insert(a.id)
-        do { try store.replace(store.automations.filter { $0.id != a.id }) } catch {
+        do { try store.replace(store.automations.filter { $0.id != a.id }, agent: Self.owner(a)) } catch {
             engine.keepHistoryOnRemoval.remove(a.id)
             record(a.id, "failed", "could not delete: \(error.localizedDescription)")
             return false
@@ -799,7 +799,7 @@ package final class AutomationService {
         guard let patch = action["data"] as? [String: Any] else { return "a dashboard action needs data: an object" }
         guard let dashboards else { return "dashboards are not available" }
         do {
-            try dashboards.post(id: id, patch: patch)
+            try dashboards.post(id: id, patch: patch, agent: Self.owner(a))
             record(a.id, "ok", "posted to dashboard \(id)")
             return nil
         } catch {
@@ -971,17 +971,17 @@ package final class AutomationService {
                     if raw["agentId"] == nil { raw["agentId"] = agent }
                     if args["automation"] != nil { args["automation"] = raw } else { args = raw }
                 }
-                return .success(withApprovalNote(try create(args, by: by)))
-            case "update": return .success(withApprovalNote(try update(args, by: by)))
+                return .success(withApprovalNote(try create(args, by: by, agent: agent)))
+            case "update": return .success(withApprovalNote(try update(args, by: by, agent: agent)))
             case "delete":
                 let a = try find(args)
-                try store.replace(store.automations.filter { $0.id != a.id })
+                try store.replace(store.automations.filter { $0.id != a.id }, agent: Self.author(by: by, agent: agent))
                 engine.state.forget(a.id)
                 dismissNotice(Self.approvalID(a.id))
                 return .success(["deleted": a.id])
             case "pause", "resume":
                 let a = try find(args)
-                try store.update(a.id) { $0.enabled = op == "resume" }
+                try store.update(a.id, agent: Self.author(by: by, agent: agent)) { $0.enabled = op == "resume" }
                 return .success(detail(try find(["id": a.id])))
             case "run_now":
                 let a = try find(args)
@@ -1026,7 +1026,15 @@ package final class AutomationService {
         return a
     }
 
-    package func create(_ args: [String: Any], by: String) throws -> Automation {
+    /// Who the change log names for a change from `by`: nil for the user, else the calling agent, or agent 1 when the caller is not known.
+    package static func author(by: String, agent: String?) -> AgentID? {
+        by == "user" ? nil : AgentID(agent ?? AgentID.default.rawValue)
+    }
+
+    /// The agent ironpet's own changes to an automation are logged as, such as turning off a `once` automation after its run.
+    private static func owner(_ a: Automation) -> AgentID { AgentID(a.ownerAgentID ?? AgentID.default.rawValue) }
+
+    package func create(_ args: [String: Any], by: String, agent: String? = nil) throws -> Automation {
         var raw = (args["automation"] as? [String: Any]) ?? args
         let name = raw["name"] as? String ?? ""
         if raw["id"] == nil { raw["id"] = AutomationValidator.slug(name, taken: Set(store.automations.map(\.id))) }
@@ -1039,11 +1047,11 @@ package final class AutomationService {
             if store.automations.contains(where: { $0.id == a.id }) { errors.append("an automation with id \"\(a.id)\" already exists") }
         }
         guard errors.isEmpty, let a = parsed else { throw AutomationError(message: errors.joined(separator: "\n")) }
-        try store.replace(store.automations + [a])
+        try store.replace(store.automations + [a], agent: Self.author(by: by, agent: agent))
         return a
     }
 
-    package func update(_ args: [String: Any], by: String) throws -> Automation {
+    package func update(_ args: [String: Any], by: String, agent: String? = nil) throws -> Automation {
         let existing = try find(args)
         let changes = (args["changes"] as? [String: Any]) ?? args.filter { $0.key != "id" }
         guard !changes.isEmpty else { throw AutomationError(message: "changes is empty") }
@@ -1060,7 +1068,7 @@ package final class AutomationService {
         a.createdBy = a.riskText == existing.riskText && changes["createdBy"] == nil ? existing.createdBy : by
         let errors = parseErrors + AutomationValidator.validate(a, now: engine.env.now())
         guard errors.isEmpty else { throw AutomationError(message: errors.joined(separator: "\n")) }
-        try store.replace(store.automations.map { $0.id == a.id ? a : $0 })
+        try store.replace(store.automations.map { $0.id == a.id ? a : $0 }, agent: Self.author(by: by, agent: agent))
         return a
     }
 
@@ -1087,7 +1095,7 @@ package final class AutomationService {
         guard let a = parsed else { return parseErrors.joined(separator: "\n") }
         let errors = parseErrors + AutomationValidator.validate(a, now: engine.env.now())
         guard errors.isEmpty else { return errors.joined(separator: "\n") }
-        do { try store.replace(store.automations.map { $0.id == id ? a : $0 }) } catch { return error.localizedDescription }
+        do { try store.replace(store.automations.map { $0.id == id ? a : $0 }, agent: nil) } catch { return error.localizedDescription }
         return nil
     }
 

@@ -72,7 +72,7 @@ package struct RemoteAutomations {
     package func resume(_ id: String) throws -> [String: Any] { try setEnabled(id, true) }
 
     private func setEnabled(_ id: String, _ enabled: Bool) throws -> [String: Any] {
-        try automations.setEnabled(id, enabled)
+        try automations.setEnabled(id, enabled, agent: .default)
         return RemoteWire.object(dto(try automations.get(id)))
     }
 
@@ -82,7 +82,7 @@ package struct RemoteAutomations {
     }
 
     package func delete(_ id: String) throws -> [String: Any] {
-        try automations.delete(id)
+        try automations.delete(id, agent: .default)
         return ["deleted": id]
     }
 

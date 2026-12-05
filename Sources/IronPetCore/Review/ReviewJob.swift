@@ -93,7 +93,8 @@ package final class ReviewJob {
             list.append(wanted)
         }
         guard AutomationValidator.validate(list).isEmpty else { return false }
-        return (try? store.replace(list)) != nil
+        // Settings decide the change, so it is the user's.
+        return (try? store.replace(list, agent: nil)) != nil
     }
 
     // MARK: Gate

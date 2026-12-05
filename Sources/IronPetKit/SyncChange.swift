@@ -117,10 +117,11 @@ public struct Change: Codable, Equatable, Sendable {
     public let value: String
     public let version: FieldVersion
     public let nodeID: String
-    public let agentID: String
+    /// The agent that made the change. Nil when the user made it: a hand edit of a file, or an automation or dashboard change in the app.
+    public let agentID: String?
 
     public init(id: String, recordType: String, recordID: String, field: String, op: Op, entry: String? = nil, value: String,
-                version: FieldVersion, nodeID: String, agentID: String) {
+                version: FieldVersion, nodeID: String, agentID: String?) {
         self.id = id
         self.recordType = recordType
         self.recordID = recordID

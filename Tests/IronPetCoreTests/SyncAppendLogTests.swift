@@ -311,7 +311,7 @@ final class SyncAppendLogTests: XCTestCase {
         }
 
         let database = try Database(path: file, migrations: AppMigrations.all)
-        XCTAssertEqual(database.schemaVersion, 610)
+        XCTAssertEqual(database.schemaVersion, 611)
         let node = try node(database)
         let files = SyncFiles(database: database)
         files.catchUp(threads: ThreadStore.directory, meetings: meetings)

@@ -4,7 +4,9 @@ import Glibc
 import Foundation
 import IronPetKit
 
-/// Logs the data ironpet keeps in files, chat threads and meetings, into the change log (`SyncLog`).
+/// Logs the data ironpet keeps in files, chat threads, meetings, `automations.json` and the dashboard folders, into the change log
+/// (`SyncLog`). The automation and dashboard stores call it on every write and on every reload that read a changed file, so a hand
+/// edit is logged as the user's and the store's own write once, as its agent's.
 ///
 /// A file cannot share the log's transaction, so the log may miss a change: the write to the log fails, or the app quits between the
 /// file and the log. `sync_files` keeps the size and modification time each file had when it was last logged, written in the same
@@ -84,6 +86,134 @@ package final class SyncFiles: @unchecked Sendable {
             fields.append((field, text))
         }
         return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
+    }
+
+    // MARK: Automations
+
+    /// The fields of an automation, as `automations.json` names them. The id is the record's id. Approvals are this device's decisions,
+    /// kept in `ironpet.db`, and are never logged. `createdBy` is left out too: `"user"` skips the approval of a shell command or prompt
+    /// (`AutomationService.needsApproval`), so it is an approval decision of this device.
+    static let automationFields = ["name", "enabled", "note", "agentId", "until", "trigger", "action", "presentation"]
+
+    /// Logs the automations of `file` as the store read or wrote them: a `set` for each field that differs from the logged value, and
+    /// the delete of each automation logged before that `list` no longer has. `agent` made the change; nil is the user editing the
+    /// file by hand. The first time a file is logged, each automation is logged as its owner's and nothing as the user's.
+    /// Returns false when the log could not be written; the store tries again on its next reload.
+    @discardableResult
+    package func automations(_ list: [Automation], file: URL, agent: AgentID?) -> Bool {
+        let fileKey = Self.key(file), stamp = Self.stamp(file), prefix = Self.key(file) + "#"
+        return write("automations.json") { db in
+            let baseline = try db.rows("SELECT 1 FROM sync_files WHERE path = ?", [fileKey]).isEmpty
+            let logged = try Self.ids(db, SyncLog.automation, under: prefix)
+            for automation in list {
+                let author = baseline ? AgentID(automation.ownerAgentID ?? AgentID.default.rawValue) : agent
+                try SyncLog.log(db, Self.snapshot(automation), agent: author)
+                try Self.remember(db, path: prefix + automation.id, type: SyncLog.automation, id: automation.id, stamp: stamp)
+            }
+            let ids = Set(list.map(\.id))
+            for id in logged where !ids.contains(id) {
+                try SyncLog.logDelete(db, SyncLog.automation, id, agent: agent)
+                try db.execute("DELETE FROM sync_files WHERE path = ?", [prefix + id])
+            }
+            try Self.remember(db, path: fileKey, type: Self.automationsFile, id: "", stamp: stamp)
+        }
+    }
+
+    /// The row that says `automations.json` was logged once, so a later automation that is new to the log is the user's or an agent's.
+    static let automationsFile = "automations_file"
+
+    static func snapshot(_ automation: Automation) -> SyncLog.Snapshot {
+        SyncLog.Snapshot(type: SyncLog.automation, id: automation.id, fields: fields(of: automation, automationFields))
+    }
+
+    // MARK: Dashboards
+
+    /// The fields of a dashboard's manifest, as `manifest.json` names them.
+    static let manifestFields = ["title", "icon", "color", "count", "capabilities"]
+
+    /// Logs the dashboards in `list`, each as read from its folder under `root`: its manifest fields, `script` (main.js) and `storage`
+    /// (storage.json, `null` when it is missing or not a JSON object). A dashboard logged before whose folder is not in `present` is
+    /// logged as deleted. `agent` gives who changed each dashboard; nil is the user. The first time `root` is logged, every dashboard
+    /// is agent 1's. The approvals in `approvals.json` are this device's decisions and are never logged.
+    /// Returns false when the log could not be written; the store tries again on its next reload.
+    @discardableResult
+    package func dashboards(_ list: [Dashboard], root: URL, present: Set<String>, agent: (String) -> AgentID?) -> Bool {
+        // Keyed like a file, by its parent folder, so the key is the same before and after the folder is created.
+        let rootKey = Self.key(root) + "/"
+        let records = list.map { dashboard -> (SyncLog.Snapshot, path: String, stamp: String) in
+            let folder = root.appendingPathComponent(dashboard.id, isDirectory: true)
+            return (Self.snapshot(dashboard, storage: try? Data(contentsOf: folder.appendingPathComponent("storage.json"))),
+                    rootKey + dashboard.id, Self.dashboardStamp(folder))
+        }
+        return write("dashboards") { db in
+            let baseline = try db.rows("SELECT 1 FROM sync_files WHERE path = ?", [rootKey]).isEmpty
+            for (record, path, stamp) in records {
+                try SyncLog.log(db, record, agent: baseline ? .default : agent(record.id))
+                try Self.remember(db, path: path, type: SyncLog.dashboard, id: record.id, stamp: stamp)
+            }
+            for id in try Self.ids(db, SyncLog.dashboard, under: rootKey) where !present.contains(id) {
+                try SyncLog.logDelete(db, SyncLog.dashboard, id, agent: agent(id))
+                try db.execute("DELETE FROM sync_files WHERE path = ?", [rootKey + id])
+            }
+            try Self.remember(db, path: rootKey, type: Self.dashboardsRoot, id: "", stamp: "-")
+        }
+    }
+
+    /// The row that says the dashboards folder was logged once.
+    static let dashboardsRoot = "dashboards_root"
+
+    static func snapshot(_ dashboard: Dashboard, storage: Data?) -> SyncLog.Snapshot {
+        var fields = fields(of: dashboard.manifest, manifestFields)
+        fields.append(("script", dashboard.script))
+        let object = storage.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        fields.append(("storage", object.flatMap(jsonText)))
+        return SyncLog.Snapshot(type: SyncLog.dashboard, id: dashboard.id, fields: fields)
+    }
+
+    /// The stamps of a dashboard's three files.
+    static func dashboardStamp(_ folder: URL) -> String {
+        ["manifest.json", "main.js", "storage.json"].map { stamp(folder.appendingPathComponent($0)) }.joined(separator: "|")
+    }
+
+    // MARK: JSON fields
+
+    /// The top-level keys `names` of `value` encoded as JSON, each as JSON text with sorted keys. A key the encoding leaves out is `null`.
+    private static func fields<T: Encodable>(of value: T, _ names: [String]) -> [(String, Database.Value)] {
+        let object = (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        return names.map { name in (name, object[name].flatMap(jsonText)) }
+    }
+
+    private static func jsonText(_ value: Any) -> Database.Value {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return SyncLog.JSONText(text)
+    }
+
+    /// The record ids of the `sync_files` rows of a type whose path starts with `prefix`.
+    private static func ids(_ db: Database.Connection, _ type: String, under prefix: String) throws -> [String] {
+        try db.rows("SELECT record_id FROM sync_files WHERE record_type = ? AND substr(path, 1, ?) = ?",
+                    [type, Int64(prefix.unicodeScalars.count), prefix]).compactMap { $0[0] as? String }
+    }
+
+    private static func remember(_ db: Database.Connection, path: String, type: String, id: String, stamp: String) throws {
+        try db.execute("""
+            INSERT INTO sync_files(path, record_type, record_id, stamp) VALUES(?, ?, ?, ?)
+            ON CONFLICT(path) DO UPDATE SET record_type = excluded.record_type, record_id = excluded.record_id, stamp = excluded.stamp
+            """, [path, type, id, stamp])
+    }
+
+    /// Runs `body` in one transaction when the database has a change log. False when the transaction failed.
+    private func write(_ what: String, _ body: (Database.Connection) throws -> Void) -> Bool {
+        do {
+            try database.write { db in
+                guard (try? db.rows("SELECT 1 FROM sync_clock WHERE id = 1"))?.isEmpty == false else { return }
+                try body(db)
+            }
+            return true
+        } catch {
+            NSLog("ironpet: could not log \(what) in the change log: \(error.localizedDescription)")
+            return false
+        }
     }
 
     // MARK: Removal

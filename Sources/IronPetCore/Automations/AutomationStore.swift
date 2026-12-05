@@ -52,6 +52,9 @@ package final class AutomationStore {
     package var onChange: (([Automation]) -> Void)?
 
     private var stamp: Date?
+    /// The change log missed the last change, made by this author (nil inside: the user). The next reload reads the file and logs
+    /// it, even when the file did not change, as this author's while the file is still the one the store wrote.
+    private var pendingAuthor: AgentID??
     private var lastReported: String?
     private var timer: Timer?
 
@@ -64,11 +67,12 @@ package final class AutomationStore {
             reload(force: true)
             // An invalid file keeps the list empty and is left alone.
             if error == nil, automations.contains(where: RetiredBuiltIns.isUntouched) {
-                try? replace(automations.filter { !RetiredBuiltIns.isUntouched($0) })
+                try? replace(automations.filter { !RetiredBuiltIns.isUntouched($0) }, agent: .default)
             }
         } else {
             automations = defaults()
             try? write(automations)
+            logChanges(automations, agent: .default)
         }
         writeSchema()
         if watch {
@@ -78,10 +82,18 @@ package final class AutomationStore {
         }
     }
 
-    /// Reads the file if it changed. Keeps the current list when the new one is invalid.
+    /// Reads the file if it changed. Keeps the current list when the new one is invalid. A valid file is logged in the change log as
+    /// the user's, so a hand edit is a change by the user; the store's own writes were logged when they were made, and log nothing again.
     package func reload(force: Bool = false) {
         let current = Self.modificationDate(paths.file)
-        guard force || current != stamp else { return }
+        guard force || current != stamp || pendingAuthor != nil else { return }
+        // Only the log missed the store's last write: log the list the store wrote, without reading the file or signalling a change.
+        if !force, current == stamp, let author = pendingAuthor {
+            logChanges(automations, agent: author)
+            return
+        }
+        // A retry of a write whose log step failed keeps the write's author; a file edited since then is the user's.
+        let author = current == stamp ? pendingAuthor ?? nil : nil
         stamp = current
         guard var data = try? Data(contentsOf: paths.file) else { return }
         // The task list is gone, and so are the built-in automations that worked on it.
@@ -104,6 +116,7 @@ package final class AutomationStore {
                 automations = list
                 onChange?(list)
             }
+            logChanges(list, agent: author)
         } else {
             let message = errors.prefix(3).joined(separator: "; ") + (errors.count > 3 ? " (+\(errors.count - 3) more)" : "")
             error = message
@@ -114,19 +127,28 @@ package final class AutomationStore {
         }
     }
 
-    /// Replaces the list and writes the file. The caller validated it.
-    package func replace(_ list: [Automation]) throws {
+    /// Replaces the list and writes the file. The caller validated it. `agent` made the change and is logged with it; nil is the user.
+    package func replace(_ list: [Automation], agent: AgentID? = .default) throws {
+        // A missed change is logged first as its own author's, from the list the store last wrote, so this write does not take it over.
+        if let author = pendingAuthor { logChanges(automations, agent: author) }
         try write(list)
         automations = list
+        logChanges(list, agent: agent)
         onChange?(list)
     }
 
-    package func update(_ id: String, _ change: (inout Automation) -> Void) throws {
+    package func update(_ id: String, agent: AgentID? = .default, _ change: (inout Automation) -> Void) throws {
         var list = automations
         guard let index = list.firstIndex(where: { $0.id == id }) else { return }
         change(&list[index])
         guard list != automations else { return }
-        try replace(list)
+        try replace(list, agent: agent)
+    }
+
+    /// Logs `list` as the file now holds it. Without a change log (`SyncFiles.shared` unset) nothing is logged.
+    private func logChanges(_ list: [Automation], agent: AgentID?) {
+        guard let log = SyncFiles.shared else { return }
+        pendingAuthor = log.automations(list, file: paths.file, agent: agent) ? nil : .some(agent)
     }
 
     private func write(_ list: [Automation]) throws {

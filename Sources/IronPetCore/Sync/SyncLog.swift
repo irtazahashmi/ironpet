@@ -2,7 +2,7 @@ import Foundation
 import IronPetKit
 
 /// The change log of the data that will sync between devices: the inbox, notifications, the agents list, memory, chats, meetings, screen
-/// text and automation runs. Every change is kept field by field in `sync_changes`, with the node and agent that made it and a
+/// text, automations with their runs, and dashboards. Every change is kept field by field in `sync_changes`, with the node and agent that made it and a
 /// `FieldVersion` from this node's hybrid logical clock.
 /// `sync_versions` holds the current version and value of every field, and a tombstone for a deleted record. Nothing here leaves the
 /// device; peer sync will exchange the log.
@@ -25,6 +25,9 @@ package enum SyncLog {
             try appendTriggers(db)
             try backfillAppends(db)
         },
+        .init(611, "sync: log automations.json and dashboards, with a null agent for the user's hand edits") { db in
+            try db.script(nullableAgent)
+        },
     ]
 
     // MARK: Record types
@@ -43,6 +46,8 @@ package enum SyncLog {
     package static let screen = "screen"
     /// An automation, by its id. Its runs are entries of `runs` (under their `run_` refs) and its log lines entries of `logs`.
     package static let automation = "automation"
+    /// A dashboard, by its folder name. Its manifest fields, `script` (main.js) and `storage` (storage.json) are fields.
+    package static let dashboard = "dashboard"
 
     /// Marks in `sync_dirty` for rows that are appended to another record: a capture, an automation run, an automation log line.
     fileprivate static let screenCapture = "screen_capture"
@@ -64,6 +69,19 @@ package enum SyncLog {
         CREATE TABLE sync_clock(id INTEGER PRIMARY KEY CHECK (id = 1), node_id TEXT NOT NULL, version TEXT, sequence INTEGER NOT NULL) WITHOUT ROWID;
         INSERT INTO sync_clock(id, node_id, version, sequence) SELECT 1, node_id, NULL, 0 FROM node_identity WHERE id = 1;
         CREATE TABLE sync_dirty(record_type TEXT NOT NULL, record_id TEXT NOT NULL, PRIMARY KEY(record_type, record_id)) WITHOUT ROWID;
+        """
+
+    /// `agent_id` takes `NULL` for a change the user made by editing a file by hand. SQLite cannot drop `NOT NULL` from a column, so the
+    /// table is copied.
+    private static let nullableAgent = """
+        CREATE TABLE sync_changes_611(id TEXT NOT NULL UNIQUE, node_id TEXT NOT NULL, sequence INTEGER NOT NULL, record_type TEXT NOT NULL,
+                                      record_id TEXT NOT NULL, field TEXT NOT NULL, op TEXT NOT NULL, entry TEXT, value TEXT NOT NULL,
+                                      version TEXT NOT NULL, agent_id TEXT, at REAL NOT NULL, UNIQUE(node_id, sequence));
+        INSERT INTO sync_changes_611 SELECT id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at
+            FROM sync_changes;
+        DROP TABLE sync_changes;
+        ALTER TABLE sync_changes_611 RENAME TO sync_changes;
+        CREATE INDEX sync_changes_by_record ON sync_changes(record_type, record_id);
         """
 
     /// Some databases reached a version above 591 without running it (the numbering problem of #450), so they have no notes table.
@@ -143,15 +161,16 @@ package enum SyncLog {
     }
 
     /// Logs a record kept in a file as it is now: a `set` for each field that differs from the logged value, and an `append` for each
-    /// entry not logged yet or whose value changed. Call it inside a `Database.write`. Does nothing when the database has no change log.
-    package static func log(_ db: Database.Connection, _ record: Snapshot, agent: AgentID, now: Date = Date()) throws {
+    /// entry not logged yet or whose value changed. `agent` nil is the user, by a hand edit or in the app: the changes carry a null agent
+    /// id. Call it inside a `Database.write`. Does nothing when the database has no change log.
+    package static func log(_ db: Database.Connection, _ record: Snapshot, agent: AgentID?, now: Date = Date()) throws {
         guard var log = try Writer(db, now: now) else { return }
         try log.snapshot(record, agent: agent)
     }
 
-    /// Logs the delete of a record kept in a file, with a tombstone above every field version. Does nothing for a record that was never
-    /// logged, or when the database has no change log.
-    package static func logDelete(_ db: Database.Connection, _ type: String, _ id: String, agent: AgentID, now: Date = Date()) throws {
+    /// Logs the delete of a record kept in a file, with a tombstone above every field version. `agent` nil is the user. Does nothing for
+    /// a record that was never logged, or when the database has no change log.
+    package static func logDelete(_ db: Database.Connection, _ type: String, _ id: String, agent: AgentID?, now: Date = Date()) throws {
         guard var log = try Writer(db, now: now) else { return }
         try log.deleteRecord(type, id, agent: agent)
     }
@@ -219,10 +238,10 @@ package enum SyncLog {
             """, [sequence]).compactMap { row in
             guard let id = row[0] as? String, let type = row[1] as? String, let record = row[2] as? String, let field = row[3] as? String,
                   let op = (row[4] as? String).flatMap(Change.Op.init(rawValue:)), let value = row[6] as? String,
-                  let version = (row[7] as? String).flatMap(FieldVersion.init), let node = row[8] as? String, let agent = row[9] as? String
+                  let version = (row[7] as? String).flatMap(FieldVersion.init), let node = row[8] as? String
             else { return nil }
             return Change(id: id, recordType: type, recordID: record, field: field, op: op, entry: row[5] as? String, value: value,
-                          version: version, nodeID: node, agentID: agent)
+                          version: version, nodeID: node, agentID: row[9] as? String)
         }
     }
 
@@ -239,9 +258,17 @@ package enum SyncLog {
 
     // MARK: Values
 
-    /// A column value as JSON text: a string, a number or `null`.
+    /// A field value that is JSON text already, such as an automation's trigger. `json` logs it as it is.
+    package struct JSONText {
+        package let text: String
+
+        package init(_ text: String) { self.text = text }
+    }
+
+    /// A column value as JSON text: a string, a number, `null`, or the text of a `JSONText`.
     package static func json(_ value: Database.Value) -> String {
         switch value {
+        case let v as JSONText: return v.text
         case let v as String: return encode([v])
         case let v as Int64: return String(v)
         case let v as Int: return String(v)
@@ -285,6 +312,8 @@ private struct Writer {
     let at: Double
     /// The agent of this run. Nil during the backfill, where each row names its own agent or falls back to `agent_default`.
     var agent: AgentID?
+    /// The user made this run's changes by editing a file by hand: they carry a null agent id.
+    var byUser = false
 
     init?(_ db: Database.Connection, now: Date) throws {
         guard let row = (try? db.rows("SELECT node_id, version, sequence FROM sync_clock WHERE id = 1"))?.first,
@@ -330,8 +359,9 @@ private struct Writer {
     }
 
     /// Logs a record kept in a file. Its entries can be logged again under the same id: a reply saved while it streamed is replaced.
-    mutating func snapshot(_ record: SyncLog.Snapshot, agent: AgentID) throws {
+    mutating func snapshot(_ record: SyncLog.Snapshot, agent: AgentID?) throws {
         self.agent = agent
+        byUser = agent == nil
         try set(record.type, record.id, record.fields, rowAgent: nil)
         for entry in record.entries {
             try append(record.type, record.id, field: entry.field, entry: entry.entry, value: entry.value, replaceable: true, rowAgent: nil)
@@ -339,8 +369,9 @@ private struct Writer {
         try save()
     }
 
-    mutating func deleteRecord(_ type: String, _ id: String, agent: AgentID) throws {
+    mutating func deleteRecord(_ type: String, _ id: String, agent: AgentID?) throws {
         self.agent = agent
+        byUser = agent == nil
         try delete(type, id)
         try save()
     }
@@ -529,7 +560,8 @@ private struct Writer {
         let version = seen.map { clock.receive($0, wallMs: wallMs) } ?? clock.tick(wallMs: wallMs)
         sequence += 1
         // Agent 1 is named after this node, as its record in the log is.
-        let agentID = SyncLog.agentRecordID(agent?.rawValue ?? rowAgent.flatMap { $0.isEmpty ? nil : $0 } ?? AgentID.default.rawValue, node: node)
+        let agentID = byUser ? nil
+            : SyncLog.agentRecordID(agent?.rawValue ?? rowAgent.flatMap { $0.isEmpty ? nil : $0 } ?? AgentID.default.rawValue, node: node)
         try db.execute("""
             INSERT INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
             VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

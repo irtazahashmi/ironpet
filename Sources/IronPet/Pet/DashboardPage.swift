@@ -57,7 +57,7 @@ struct DashboardPage: View {
         .pageHeader(dashboard.title) { controls(dashboard) }
         .sheet(isPresented: $showApproval) { approvalSheet(dashboard) }
         .confirmationDialog("Delete \(dashboard.title)?", isPresented: $confirmDelete) {
-            Button("Delete dashboard", role: .destructive) { try? dashboards.delete(id) }
+            Button("Delete dashboard", role: .destructive) { try? dashboards.delete(id, agent: nil) }
         } message: {
             Text("Its icon and its saved data are removed. Automations that post to it stop working.")
         }
