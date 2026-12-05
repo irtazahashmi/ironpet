@@ -55,6 +55,8 @@ Automations live in `~/.ironpet/automations.json`. ironpet checks it and reloads
 
 Secrets don't belong in `automations.json`. Use `$ENV_VAR` references instead.
 
+Each automation has a `host`, the id of the device that runs it (`node_…`). ironpet fills it in with this Mac's id for an automation that has none, so you can leave it out when you add one by hand. An automation synced from another device keeps that device as its host and does not run on this Mac.
+
 ## Triggers
 
 - `interval`: every N minutes, on `active` keyboard time or the `wall` clock.

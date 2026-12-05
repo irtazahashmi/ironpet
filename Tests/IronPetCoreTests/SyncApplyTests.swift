@@ -194,7 +194,7 @@ final class SyncApplyTests: XCTestCase {
             }
         }
         let database = try Database(path: file, migrations: AppMigrations.all)
-        XCTAssertEqual(database.schemaVersion, 614)
+        XCTAssertEqual(database.schemaVersion, 615)
         XCTAssertEqual(TaskStore(database: database).suggestions.map(\.title), ["Buy milk"])
         XCTAssertEqual(try database.read { try SyncLog.version($0, SyncLog.inboxItem, "phone-1", "title") }, version)
         let log = try changes(database)

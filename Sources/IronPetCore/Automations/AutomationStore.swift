@@ -70,7 +70,7 @@ package final class AutomationStore {
                 try? replace(automations.filter { !RetiredBuiltIns.isUntouched($0) }, agent: .default)
             }
         } else {
-            automations = defaults()
+            automations = withHosts(defaults())
             try? write(automations)
             logChanges(automations, agent: .default)
         }
@@ -108,8 +108,11 @@ package final class AutomationStore {
             stamp = Self.modificationDate(paths.file)
             data = upgraded
         }
-        let (list, errors) = AutomationValidator.parse(data)
+        var (list, errors) = AutomationValidator.parse(data)
         if errors.isEmpty {
+            // An automation without a host (one from before hosts, or one added by hand) runs here, so it is hosted here.
+            let hosted = withHosts(list)
+            if hosted != list, (try? write(hosted)) != nil { list = hosted }
             error = nil
             lastReported = nil
             if list != automations {
@@ -131,6 +134,7 @@ package final class AutomationStore {
     package func replace(_ list: [Automation], agent: AgentID? = .default) throws {
         // A missed change is logged first as its own author's, from the list the store last wrote, so this write does not take it over.
         if let author = pendingAuthor { logChanges(automations, agent: author) }
+        let list = withHosts(list)
         try write(list)
         automations = list
         logChanges(list, agent: agent)
@@ -143,6 +147,87 @@ package final class AutomationStore {
         change(&list[index])
         guard list != automations else { return }
         try replace(list, agent: agent)
+    }
+
+    // MARK: Hosts
+
+    /// This device's node id, the host of the automations it creates. Nil until the change log is open (`SyncFiles.shared`).
+    package var node: String? {
+        if cachedNode == nil { cachedNode = SyncFiles.shared?.nodeID }
+        return cachedNode
+    }
+
+    private var cachedNode: String?
+
+    /// The automations that run on this device: hosted here, or not hosted yet.
+    package var runningHere: [Automation] { automations.filter { $0.runs(on: node) } }
+
+    /// `list` with this node as the host of every automation that has none.
+    private func withHosts(_ list: [Automation]) -> [Automation] {
+        guard let node, list.contains(where: { $0.host == nil }) else { return list }
+        return list.map { a in
+            var a = a
+            if a.host == nil { a.host = node }
+            return a
+        }
+    }
+
+    // MARK: Synced changes
+
+    /// Writes the automations another node changed into the file, from their merged fields in the change log (`SyncFiles.pending`).
+    /// The file then holds what the log holds, so the write logs nothing. `createdBy` and the approvals in `ironpet.db` are this
+    /// device's decisions and never come from another node: an automation that arrives, or whose command or prompt another node
+    /// changed, is marked `remote:<node>` and waits for the user's approval here like one the phone made. A new automation without a
+    /// host is hosted on the node that created it. A file that does not validate is left alone and the changes wait for the next try.
+    package func applySynced() {
+        guard let log = SyncFiles.shared else { return }
+        let pending = log.pending(SyncLog.automation)
+        guard !pending.isEmpty else { return }
+        // A hand edit the log has not seen is logged first, so it merges with what came in instead of being written over.
+        reload()
+        guard error == nil else { return }
+        var list = automations
+        for record in pending {
+            if record.deleted {
+                list.removeAll { $0.id == record.id }
+                continue
+            }
+            let index = list.firstIndex { $0.id == record.id }
+            var object = index.flatMap { Self.object(list[$0]) } ?? [:]
+            for field in SyncFiles.automationFields {
+                guard let value = record.value(field) else { continue }
+                object[field] = value is NSNull ? nil : value
+            }
+            object["id"] = record.id
+            object["createdBy"] = nil
+            let (parsed, problems) = AutomationValidator.parseOne(object, label: "synced automation \(record.id)")
+            guard var automation = parsed, problems.isEmpty, AutomationValidator.validate(automation).isEmpty else {
+                // A new one whose fields have not all arrived yet is written when the rest of them do.
+                if index != nil { NSLog("ironpet: synced automation \(record.id) does not validate: \(problems.joined(separator: "; "))") }
+                continue
+            }
+            if automation.host == nil { automation.host = record.firstNode }
+            if let index {
+                let existing = list[index]
+                automation.createdBy = automation.riskText == existing.riskText ? existing.createdBy : "remote:\(record.lastNode ?? "sync")"
+                list[index] = automation
+            } else {
+                automation.createdBy = "remote:\(record.firstNode ?? "sync")"
+                list.append(automation)
+            }
+        }
+        if list != automations {
+            do { try replace(list, agent: .default) } catch {
+                NSLog("ironpet: could not write synced automations: \(error.localizedDescription)")
+                return
+            }
+        }
+        log.applied(SyncLog.automation, pending.map(\.id))
+    }
+
+    /// An automation as the JSON object the file holds.
+    private static func object(_ automation: Automation) -> [String: Any]? {
+        (try? JSONEncoder().encode(automation)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
     }
 
     /// Logs `list` as the file now holds it. Without a change log (`SyncFiles.shared` unset) nothing is logged.
@@ -261,6 +346,7 @@ package enum AutomationSchema {
             "createdBy": { "type": "string", "description": "\"user\" or the name of the agent that wrote it. Anything else needs approval before a shell command or prompt runs." },
             "note": { "type": "string" },
             "agentId": { "type": "string", "description": "The agent that owns the automation. Its runs use that agent's CLI, model and permissions and report to its chat. Missing means agent 1 (agent_default)." },
+            "host": { "type": "string", "description": "The node id (node_…) of the device that runs it. ironpet sets it to the device that created it; another device that syncs it does not run it." },
             "until": { "enum": ["success", "once"], "description": "Deletes the automation after a run. success: after the first run whose action succeeded (a shell command that exits 0), once: after the first completed run. Not for script triggers, which return done: true." },
             "trigger": { "$ref": "#/definitions/trigger" },
             "action": { "$ref": "#/definitions/action" },

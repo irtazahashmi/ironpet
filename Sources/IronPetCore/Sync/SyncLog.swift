@@ -36,6 +36,12 @@ extension SyncLog {
         .init(614, "sync: merge the changes a push kept before the merge engine") { db in
             try replayKept(db)
         },
+        // Automations and dashboards are files, written after the merge's transaction. 614 may have merged some before this table
+        // existed, so every record another node logged starts out waiting.
+        .init(615, "sync: automations and dashboards that wait for their files to take merged changes") { db in
+            try db.script(SyncFiles.pendingSchema)
+            try SyncFiles.markOthers(db)
+        },
     ]
 
     // MARK: Marks
