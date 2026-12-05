@@ -137,6 +137,9 @@
             "machineName" : "",
             "port" : 47380
           },
+          "replyDraft" : {
+
+          },
           "review" : {
             "enabled" : true,
             "hour" : 16,
@@ -345,6 +348,9 @@
             "machineName" : "",
             "port" : 47380
           },
+          "replyDraft" : {
+
+          },
           "review" : {
             "enabled" : true,
             "hour" : 16,
@@ -549,6 +555,9 @@
             "enabled" : false,
             "machineName" : "",
             "port" : 47380
+          },
+          "replyDraft" : {
+
           },
           "review" : {
             "enabled" : true,

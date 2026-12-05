@@ -11,6 +11,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         var selectedText: String?
         var accepts = true
         var canSelectAll = true
+        var prefersPaste = false
         private(set) var inserted: [String] = []
         private(set) var replaced: [String] = []
         private(set) var selectedAll = 0
@@ -21,7 +22,11 @@ final class ReplyDraftControllerTests: XCTestCase {
             selectedText = selection
         }
 
+        /// When set, a write changes the text but reports failure, like an app whose read-back does not match.
+        var writesButReportsFailure = false
+
         func insert(_ text: String) -> Bool {
+            if writesButReportsFailure { self.text = (self.text ?? "") + text; return false }
             guard accepts else { return false }
             inserted.append(text)
             if let selected = selectedText, !selected.isEmpty, let range = self.text?.range(of: selected) { self.text?.replaceSubrange(range, with: text) }
@@ -29,6 +34,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         }
 
         func replaceAll(_ text: String) -> Bool {
+            if writesButReportsFailure { self.text = text + " "; return false }
             guard accepts else { return false }
             replaced.append(text)
             self.text = text
@@ -48,6 +54,7 @@ final class ReplyDraftControllerTests: XCTestCase {
 
     private final class Spy: @unchecked Sendable {
         var reads = 0
+        var ocrCalls = 0
         var prompts: [String] = []
         var delivered: [(text: String, target: DictationDelivery.Target)] = []
     }
@@ -92,10 +99,128 @@ final class ReplyDraftControllerTests: XCTestCase {
 
     func testTheAgentSayingThereIsNothingToReplyToLeavesTheFieldUnchanged() async {
         let spy = Spy()
-        let drafts = controller(spy: spy, answer: ReplyDraft.noReplyAnswer)
+        let drafts = controller(spy: spy, answer: ReplyDraft.noReplyMarker)
         await drafts.run()
         XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noReplyNeeded.message), "S5")
         XCTAssertTrue(spy.delivered.isEmpty, "S5")
+    }
+
+    // MARK: OCR fallback
+
+    private let viber = CaptureApp(bundleId: "com.viber.osx", name: "Rakuten Viber", pid: 12)
+    private let viberChat = (1...12).map { "Ana: message number \($0) about the slides for tomorrow" } + ["Kannst du morgen die Folien schicken?"]
+
+    /// A window that gives only chrome through Accessibility, with a window id, and an OCR that returns `lines`.
+    private func viberController(spy: Spy, app: CaptureApp? = nil, field: Field = Field(), privacy: CapturePrivacy = CapturePrivacy(),
+                                 focus: DictationFocus? = nil, answer: String = "Ja, mache ich.", ocr: [String]?) -> ReplyDraftController {
+        let app = app ?? viber
+        let drafts = controller(app: app, focus: focus, field: field, privacy: privacy, spy: spy, lines: ["Rakuten Viber", "Search"], answer: answer)
+        drafts.setDependencies {
+            $0.read = { _ in
+                spy.reads += 1
+                var read = Self.window(app, ["Rakuten Viber", "Search"])
+                read.windowID = 42
+                return read
+            }
+            $0.ocr = { _, _ in
+                spy.ocrCalls += 1
+                return ocr
+            }
+        }
+        return drafts
+    }
+
+    func testThinAccessibilityTextFallsBackToTheOCRTextOfTheWindow() async {
+        let spy = Spy()
+        let drafts = viberController(spy: spy, ocr: viberChat)
+        await drafts.run()
+        XCTAssertEqual(spy.ocrCalls, 1)
+        XCTAssertEqual(spy.delivered.map(\.text), ["Ja, mache ich."])
+        XCTAssertTrue(spy.prompts.first?.contains("Kannst du morgen die Folien schicken?") == true)
+        XCTAssertEqual(drafts.lastSource, .ocr, "S5: the source is recorded")
+    }
+
+    func testAnAccessibilityConversationAboveTheThresholdNeverCallsOCR() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy, lines: viberChat)
+        drafts.setDependencies {
+            $0.read = { _ in
+                var read = Self.window(self.slack, self.viberChat)
+                read.windowID = 42
+                return read
+            }
+            $0.ocr = { _, _ in spy.ocrCalls += 1; return ["x"] }
+        }
+        await drafts.run()
+        XCTAssertEqual(spy.ocrCalls, 0)
+        XCTAssertEqual(drafts.lastSource, .accessibility)
+        XCTAssertEqual(spy.delivered.count, 1)
+    }
+
+    func testNoScreenshotIsTakenForADeniedAppAPrivateWindowOrAPasswordField() async {
+        let denied = CapturePrivacy()
+        denied.setExcluded([viber.bundleId])
+        let cases: [(CapturePrivacy, DictationFocus?, String)] = [
+            (denied, nil, ReplyDraftSkip.denied(.deniedApp(viber.bundleId)).message),
+            (CapturePrivacy(), .secure, ReplyDraftSkip.secureField.message),
+        ]
+        for (privacy, focus, expected) in cases {
+            let spy = Spy()
+            let drafts = viberController(spy: spy, privacy: privacy, focus: focus, ocr: viberChat)
+            await drafts.run()
+            XCTAssertEqual(spy.ocrCalls, 0)
+            XCTAssertTrue(spy.delivered.isEmpty)
+            XCTAssertEqual(drafts.state, .message(expected))
+        }
+    }
+
+    func testNoScreenshotIsTakenForAPrivateWindowWithThinAccessibilityText() async {
+        let spy = Spy()
+        let safari = CaptureApp(bundleId: "com.apple.Safari", name: "Safari", pid: 13)
+        let drafts = viberController(spy: spy, app: safari, ocr: viberChat)
+        drafts.setDependencies {
+            $0.read = { app in
+                var read = WindowRead(app: app, title: "Private Browsing", url: "https://example.com/", root: AXNode(role: "Window", children: [AXNode(role: "StaticText", value: "tab")]))
+                read.windowID = 42
+                return read
+            }
+        }
+        await drafts.run()
+        XCTAssertEqual(spy.ocrCalls, 0)
+        XCTAssertTrue(spy.delivered.isEmpty)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.denied(.privateWindow).message))
+    }
+
+    func testAWindowWithNoMessagesAnywhereLeavesTheFieldAlone() async {
+        let spy = Spy()
+        let field = Field()
+        let drafts = viberController(spy: spy, field: field, ocr: [])
+        await drafts.run()
+        XCTAssertEqual(spy.ocrCalls, 1)
+        XCTAssertTrue(spy.prompts.isEmpty, "chrome only: the agent is not asked")
+        XCTAssertTrue(spy.delivered.isEmpty)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noConversation.message))
+    }
+
+    func testWithoutAScreenshotAndWithoutTextTheOverlaySaysItCannotReadTheWindow() async {
+        let spy = Spy()
+        let drafts = viberController(spy: spy, ocr: nil)
+        drafts.setDependencies { $0.read = { _ in
+            var read = WindowRead(app: self.viber, title: nil, url: nil, root: AXNode(role: "Window", children: []))
+            read.windowID = 42
+            return read
+        } }
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.cannotRead.message))
+        XCTAssertTrue(spy.delivered.isEmpty)
+    }
+
+    func testTheAgentsNoReplyMarkerIsNeverWrittenIntoTheField() async {
+        let spy = Spy()
+        let drafts = viberController(spy: spy, answer: "\(ReplyDraft.noReplyMarker)\n", ocr: viberChat)
+        await drafts.run()
+        XCTAssertTrue(spy.delivered.isEmpty)
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noReplyNeeded.message))
     }
 
     // MARK: S1
@@ -217,6 +342,75 @@ final class ReplyDraftControllerTests: XCTestCase {
         XCTAssertEqual(outcome, .copied(.pasteBlocked))
         XCTAssertEqual(pasted, 0, "a paste without a selection would add to the text, so none is sent")
         XCTAssertEqual(field.text, "tell him yes")
+    }
+
+    func testWebEditorSelectionDeliveryPastesAndNeverWritesThroughAccessibility() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let field = Field(text: "", selection: "")
+        field.prefersPaste = true
+        var pasted = 0
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: {
+            pasted += 1
+            _ = board.string(forType: .string)
+            return true
+        }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.")
+        XCTAssertEqual(outcome, .pasted)
+        XCTAssertEqual(pasted, 1)
+        XCTAssertTrue(field.inserted.isEmpty)
+        XCTAssertTrue(field.replaced.isEmpty)
+        XCTAssertEqual(board.string(forType: .string), "before", "the clipboard comes back")
+    }
+
+    func testWebEditorWholeFieldDeliverySelectsAllThenPastes() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let field = Field(text: "tell him yes", selection: "")
+        field.prefersPaste = true
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: {
+            _ = board.string(forType: .string)
+            return true
+        }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.", replacing: .wholeField)
+        XCTAssertEqual(outcome, .pasted)
+        XCTAssertEqual(field.selectedAll, 1)
+        XCTAssertTrue(field.inserted.isEmpty)
+        XCTAssertTrue(field.replaced.isEmpty)
+    }
+
+    func testNativeFieldInsertsThroughAccessibilityAndLeavesTheClipboardAlone() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let count = board.changeCount
+        let field = Field(text: "", selection: "")
+        let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: { XCTFail("no paste"); return true }, settle: {})
+        let outcome = await delivery.deliver("Yes, Friday.")
+        XCTAssertEqual(outcome, .inserted)
+        XCTAssertEqual(board.changeCount, count)
+    }
+
+    func testAWriteThatChangedTheFieldButFailedItsReadBackIsNotPastedAgain() async {
+        for target in [DictationDelivery.Target.selection, .wholeField] {
+            let board = NSPasteboard(name: NSPasteboard.Name("ironpet-test-\(UUID().uuidString)"))
+            defer { board.releaseGlobally() }
+            let field = Field(text: "tell him yes", selection: "")
+            field.writesButReportsFailure = true
+            let delivery = DictationDelivery(focus: FakeFocus(focus: .field(field)), board: board, sendPaste: { XCTFail("no paste"); return true }, settle: {})
+            let outcome = await delivery.deliver("Yes, Friday.", replacing: target)
+            XCTAssertEqual(outcome, .inserted)
+            XCTAssertEqual(field.selectedAll, 0)
+        }
+    }
+
+    func testOnlyChromiumWebAreasCountAsWebEditors() {
+        XCTAssertTrue(WebEditor.isChromiumWebEditor(ancestorRoles: ["AXGroup", "AXWebArea"], frameworks: ["Electron Framework.framework"]))
+        XCTAssertFalse(WebEditor.isChromiumWebEditor(ancestorRoles: ["AXGroup", "AXWebArea"], frameworks: ["Mail.framework"]), "a WebKit view in a native app")
+        XCTAssertFalse(WebEditor.isChromiumWebEditor(ancestorRoles: ["AXGroup", "AXScrollArea"], frameworks: ["Electron Framework.framework"]))
     }
 
     // MARK: S3

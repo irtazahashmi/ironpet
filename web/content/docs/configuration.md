@@ -43,6 +43,7 @@ List only the keys you want to change. Anything missing uses the default.
   "review": { "enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": [] },
   "desktopControl": { "enabled": false },
   "memory": { "reflect": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "noteMaxLength": 240 },
+  "replyDraft": { "agent": null, "model": null },
   "remote": { "enabled": false, "port": 47380, "address": "", "machineName": "" },
   "updates": { "checkAutomatically": true, "installAutomatically": true },
   "chat": { "background": "default", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60, "sessionRolloverMB": 50, "sessionRetentionDays": 14 },
@@ -51,7 +52,7 @@ List only the keys you want to change. Anything missing uses the default.
 }
 ```
 
-`editors` is empty by default; the entry above is an example. `pet.sprite`, `chat.customImage`, `meetings.summaryModel`, `memory.reflectAgent` and `memory.reflectModel` have no value until you set one. A value outside a setting's range is clamped to the nearest end of it.
+`editors` is empty by default; the entry above is an example. `pet.sprite`, `chat.customImage`, `meetings.summaryModel`, `memory.reflectAgent`, `memory.reflectModel`, `replyDraft.agent` and `replyDraft.model` have no value until you set one. A value outside a setting's range is clamped to the nearest end of it.
 
 If the file doesn't parse, ironpet uses the defaults and shows the error at the bottom of Settings. Saving from Settings then first copies your file to `config.invalid.json`.
 
@@ -161,6 +162,12 @@ Pair and revoke devices in Settings → Devices. See [iPhone](/docs/iphone/), [S
 
 - `enabled` (default `true`) writes a journal entry for each day. Screen text is used only when screen capture is on.
 - `retentionDays` (7 to 3650, default 365) is how long entries are kept. It is separate from `screenCapture.retentionDays`.
+
+## Reply drafts
+
+- `agent` is `null` (or empty) for the agent of the active chat, or an agent id to have that agent write the drafts. Settings → General shows it as "Reply draft agent" under the Draft a reply shortcut. The weekly reply voice job uses the same agent.
+- `model` is `null` for the agent's cheap model (`haiku` for Claude Code, the default for the others), `"default"` for the agent's own default, or a model id such as `sonnet` or `opus`. Without `agent`, the id goes to the active chat's agent.
+- If the picked agent is not installed, the draft fails at once and the message names Settings.
 
 ## Memory
 

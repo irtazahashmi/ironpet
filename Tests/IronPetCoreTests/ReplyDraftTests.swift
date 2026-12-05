@@ -138,12 +138,12 @@ final class ReplyDraftTests: XCTestCase {
     }
 
     func testTheNoReplyMarkerIsRecognisedAndAskedFor() {
-        XCTAssertTrue(ReplyDraft.isNoReplyAnswer("NO_REPLY"), "S5")
-        XCTAssertTrue(ReplyDraft.isNoReplyAnswer("```\nNO_REPLY.\n```"), "S5")
-        XCTAssertFalse(ReplyDraft.isNoReplyAnswer("Thanks, I will look."), "S5")
+        XCTAssertTrue(ReplyDraft.isNoReply("NO_REPLY"), "S5")
+        XCTAssertTrue(ReplyDraft.isNoReply("```\nNO_REPLY.\n```"), "S5")
+        XCTAssertFalse(ReplyDraft.isNoReply("Thanks, I will look."), "S5")
         XCTAssertEqual(ReplyDraftSkip.noReplyNeeded.message, "Nothing to reply to", "S5")
         let prompt = ReplyDraft.prompt(conversation: "Hi", appName: "Chrome", windowTitle: nil, context: "", petName: "Ghost", kind: .email)
-        XCTAssertTrue(prompt.contains("answer exactly NO_REPLY"), "S5")
+        XCTAssertTrue(prompt.contains("answer with exactly NO_REPLY"), "S5")
     }
 
     func testAWindowWithNoTextHasNoConversation() {
@@ -412,5 +412,26 @@ final class ReplyDraftTests: XCTestCase {
         let area = AXNode(role: "Group", children: [thread, AXNode(role: "Group", children: [AXNode(role: "TextField", focused: true), popup])])
         let tree = ReplyDraft.filtered(AXNode(role: "Window", children: [area]))
         XCTAssertEqual(CaptureText.lines(in: tree), ["First message."], "scope 1: the suggestion list goes, the thread list stays")
+    }
+
+    func testThinTextIsBelowTheThreshold() {
+        XCTAssertTrue(ReplyDraft.isThin(nil))
+        XCTAssertTrue(ReplyDraft.isThin("Rakuten Viber\nSearch"))
+        XCTAssertFalse(ReplyDraft.isThin(String(repeating: "a", count: ReplyDraft.minimumConversationCharacters)))
+    }
+
+    func testOCRConversationDropsTheFieldTextAndRedactsSecrets() {
+        let text = ReplyDraft.conversation(fromOCR: ["Ana", "Hallo, token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "half written reply"], excluding: ["half written reply"])
+        XCTAssertNotNil(text)
+        XCTAssertFalse(text?.contains("half written reply") == true)
+        XCTAssertFalse(text?.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789") == true)
+        XCTAssertNil(ReplyDraft.conversation(fromOCR: [], excluding: []))
+    }
+
+    func testTheNoReplyMarkerIsDetectedOnlyAsTheWholeAnswer() {
+        XCTAssertTrue(ReplyDraft.isNoReply("NO_REPLY"))
+        XCTAssertTrue(ReplyDraft.isNoReply("  NO_REPLY\n"))
+        XCTAssertFalse(ReplyDraft.isNoReply("The window has no messages."))
+        XCTAssertTrue(ReplyDraft.prompt(conversation: "x", appName: "A", windowTitle: nil, context: "", petName: "Ghost").contains("NO_REPLY"))
     }
 }

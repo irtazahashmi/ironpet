@@ -6,12 +6,16 @@ import Foundation
 package enum CaptureView {
     package static let maxLines = 200
     package static let maxTextCharacters = 100
+    /// The limit for one element's text when an agent asks for all of it. Same as `CaptureBlocks.maxTextCharacters`.
+    package static let maxFullTextCharacters = CaptureBlocks.maxTextCharacters
 
-    /// The text an element shows, by role.
-    package static func displayText(_ node: AXNode) -> String? {
+    /// The text an element shows, by role. With `keepNewlines` the line breaks stay, for reading a whole message.
+    package static func displayText(_ node: AXNode, keepNewlines: Bool = false) -> String? {
         func clean(_ text: String?) -> String? {
             guard let text else { return nil }
-            let line = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            let line = keepNewlines
+                ? text.trimmingCharacters(in: .whitespacesAndNewlines)
+                : text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
             return line.isEmpty ? nil : line
         }
         switch node.role {
@@ -86,7 +90,7 @@ package enum CaptureView {
 
     /// An outline, one element per line, indented by depth (wrappers do not count). Each line has the role, its text, the number of
     /// children and the ref to read that subtree with. With `allRefs` every line has a ref, so a caller can address a leaf. At the depth limit a line shows how many children it hides.
-    package static func outline(_ root: AXNode, depth: Int, maxLines: Int = maxLines, maxChildren: Int = 12, allRefs: Bool = false) -> (lines: [String], omitted: Int) {
+    package static func outline(_ root: AXNode, depth: Int, maxLines: Int = maxLines, maxChildren: Int = 12, allRefs: Bool = false, fullText: Bool = false) -> (lines: [String], omitted: Int) {
         var lines: [String] = []
         var omitted = 0
         func walk(_ node: AXNode, level: Int) {
@@ -94,7 +98,7 @@ package enum CaptureView {
             guard lines.count < maxLines else { omitted += 1 + count(node.children); return }
             var line = String(repeating: "  ", count: level) + node.role.lowercased()
             if let subrole = node.subrole { line += "." + subrole.lowercased() }
-            if let text = displayText(node) { line += " \"" + clip(text) + "\"" }
+            if let text = fullText ? displayText(node, keepNewlines: true) : displayText(node) { line += " \"" + (fullText ? clipFull(text) : clip(text)) + "\"" }
             let kids = visibleChildren(node)
             if !kids.isEmpty { line += " [\(kids.count)]" }
             if allRefs || !kids.isEmpty || CaptureBlocks.isBlock(node) { line += " #" + node.ref }
@@ -121,6 +125,10 @@ package enum CaptureView {
         text.count > maxTextCharacters ? String(text.prefix(maxTextCharacters - 1)) + "…" : text
     }
 
+    private static func clipFull(_ text: String) -> String {
+        text.count > maxFullTextCharacters ? String(text.prefix(maxFullTextCharacters - 1)) + "…" : text
+    }
+
     // MARK: Lookup
 
     /// The first node whose ref starts with `ref`.
@@ -133,7 +141,7 @@ package enum CaptureView {
     }
 
     /// Elements with a role (`AX` prefix and case ignored), optionally whose text contains `text`, with the nearest named list around each.
-    package static func search(_ root: AXNode, role: String, text: String? = nil, limit: Int = 50) -> (lines: [String], omitted: Int) {
+    package static func search(_ root: AXNode, role: String, text: String? = nil, limit: Int = 50, fullText: Bool = false) -> (lines: [String], omitted: Int) {
         let wanted = (role.hasPrefix("AX") ? String(role.dropFirst(2)) : role).lowercased()
         let needle = text?.lowercased()
         var lines: [String] = [], omitted = 0
@@ -141,11 +149,11 @@ package enum CaptureView {
             var inner = container
             if let name = node.name, ["List", "Table", "Outline", "Grid"].contains(node.role) { inner = name }
             if node.role.lowercased() == wanted || node.subrole?.lowercased() == wanted {
-                let shown = displayText(node)
+                let shown = displayText(node, keepNewlines: fullText)
                 if needle == nil || shown?.lowercased().contains(needle!) == true {
                     if lines.count < limit {
                         var line = node.role.lowercased()
-                        if let shown { line += " \"" + clip(shown) + "\"" }
+                        if let shown { line += " \"" + (fullText ? clipFull(shown) : clip(shown)) + "\"" }
                         if let inner { line += " in " + clip(inner) }
                         lines.append(line + " #" + node.ref)
                     } else { omitted += 1 }

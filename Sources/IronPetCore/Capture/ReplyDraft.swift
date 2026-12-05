@@ -9,6 +9,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
     case noWindow
     case noConversation
     case noReplyNeeded
+    case cannotRead
 
     package var message: String {
         switch self {
@@ -24,6 +25,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
         case .noWindow: return "There is no window to read."
         case .noConversation: return "ironpet found no text to answer in this window."
         case .noReplyNeeded: return "Nothing to reply to"
+        case .cannotRead: return "ironpet cannot read this window. Allow Screen Recording for ironpet in System Settings."
         }
     }
 
@@ -92,12 +94,40 @@ package enum ReplyDraft {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
+    /// Where the conversation of a draft came from. Logged for every draft.
+    package enum ConversationSource: String, Equatable, Sendable {
+        case accessibility
+        case ocr
+    }
+
+    /// Fewest characters of conversation that count as "Accessibility read the messages". Below it the window shows only controls (title,
+    /// buttons, a sidebar), and the controller reads a screenshot instead.
+    package static let minimumConversationCharacters = 300
+
+    /// Whether `conversation` is too short to hold messages.
+    package static func isThin(_ conversation: String?) -> Bool {
+        (conversation?.trimmingCharacters(in: .whitespacesAndNewlines).count ?? 0) < minimumConversationCharacters
+    }
+
+    /// The conversation from the lines of a screenshot, with secrets redacted as the capture does and the text of the input field left out.
+    /// Nil when nothing is left.
+    package static func conversation(fromOCR lines: [String], excluding fieldTexts: [String]) -> String? {
+        let redacted = lines.map { CaptureRedactor.redact($0).text }
+        let fields = fieldTexts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return conversation(lines: redacted, excluding: fields)
+    }
+
     /// The text of a tree without the text of its input fields.
     private static func messageLines(in root: AXNode) -> [String] {
         let parsed = CaptureText.read(in: root)
-        var inputs = parsed.inputs
+        return withoutInputs(parsed.lines, inputs: parsed.inputs)
+    }
+
+    /// The lines without those that came from an input field. Each input line hides one matching line.
+    private static func withoutInputs(_ all: [String], inputs: [String]) -> [String] {
+        var inputs = inputs
         var lines: [String] = []
-        for line in parsed.lines {
+        for line in all {
             if let at = inputs.firstIndex(of: line) {
                 inputs.remove(at: at)
                 continue
@@ -105,6 +135,11 @@ package enum ReplyDraft {
             lines.append(line)
         }
         return lines
+    }
+
+    private static func conversation(lines all: [String], excluding inputs: [String]) -> String? {
+        let lines = withoutInputs(all, inputs: inputs)
+        return joined(Array(lines.reversed().prefix(untilCharacters: maxConversationCharacters).reversed()))
     }
 
     private static let noiseSubroles: Set<String> = [
@@ -212,12 +247,12 @@ package enum ReplyDraft {
         return found
     }
 
-    /// What the agent answers, as one line, when the last message needs no reply.
-    package static let noReplyAnswer = "NO_REPLY"
+    /// The answer the prompt asks for when the conversation holds no message to answer. The controller writes nothing for it.
+    package static let noReplyMarker = "NO_REPLY"
 
-    /// Whether the agent's answer says there is nothing to reply to.
-    package static func isNoReplyAnswer(_ answer: String) -> Bool {
-        cleaned(answer).trimmingCharacters(in: CharacterSet(charactersIn: ". ")).uppercased() == noReplyAnswer
+    /// Whether the agent said there is nothing to answer.
+    package static func isNoReply(_ answer: String) -> Bool {
+        cleaned(answer).trimmingCharacters(in: CharacterSet(charactersIn: ". ")).uppercased() == noReplyMarker
     }
 
     /// What the hotkey does with the focused field, decided from its text and selection.
@@ -289,7 +324,7 @@ package enum ReplyDraft {
                 - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
                 - Answer only the last message that needs an answer. Do not summarise the conversation.
                 - If the text has a "Current conversation" section, answer the last message in it. The text before that section is background from the same window.
-                - If the last message needs no reply, such as an automated notification, answer exactly \(noReplyAnswer) and nothing else.
+                \(mode == .reply ? "- If the last message needs no reply, such as an automated notification, or the text holds no message from another person to answer, answer with exactly \(noReplyMarker) and nothing else.\n" : "")\
                 - Answer with the text to put in the field only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
                 - You cannot send anything. Do not offer to, and do not use tools.
                 """)
