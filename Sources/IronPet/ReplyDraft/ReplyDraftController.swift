@@ -124,6 +124,7 @@ final class ReplyDraftController: ObservableObject {
         case .failure(let failure):
             show(.message("No draft: \(failure.message)"))
         case .success(let reply):
+            if ReplyDraft.isNoReplyAnswer(reply) { return show(.message(ReplyDraftSkip.noReplyNeeded.message)) }
             let cleaned = ReplyDraft.cleaned(reply)
             guard !cleaned.isEmpty else { return show(.message("The agent returned an empty draft.")) }
             await write(cleaned, mode: mode, app: app, text: startText, selection: startSelection)
@@ -167,6 +168,6 @@ final class ReplyDraftController: ObservableObject {
         var budget = CaptureReadBudget()
         budget.maxNodes = 20_000
         budget.maxTime = 1.0
-        return AXCaptureSource().readFocusedWindow(of: app, budget: budget)
+        return AXCaptureSource().readFocusedWindowExpanding(of: app, budget: budget)
     }
 }

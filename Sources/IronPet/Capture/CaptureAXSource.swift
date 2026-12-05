@@ -171,6 +171,25 @@ final class AXCaptureSource: CaptureSource {
         return WindowRead(app: app, title: title, url: nil, root: root, windowID: windowID)
     }
 
+    /// Like `readFocusedWindow`, but first opens the collapsed messages and quoted text of the current conversation, so they are read
+    /// in full, and closes exactly what it opened afterwards (`ThreadExpansion`).
+    func readFocusedWindowExpanding(of app: CaptureApp, budget: CaptureReadBudget) -> WindowRead? {
+        guard isTrusted else { return nil }
+        let element = appElement(for: app)
+        guard let window = Self.element(element, "AXFocusedWindow") ?? Self.element(element, "AXMainWindow") ?? Self.elements(element, "AXWindows").first else { return nil }
+        let first = Budget(budget, keepElements: true)
+        guard let firstRoot = Self.convert(window, depth: 0, budget: first) else { return nil }
+        let handles = first.elements ?? []
+        let items: [any Expandable] = ReplyDraft.expandCandidates(in: firstRoot).compactMap { handles.indices.contains($0) ? AXDisclosure(handles[$0]) : nil }
+        // With nothing to open, the first read is the answer; a second read would only repeat the work.
+        let root: AXNode? = items.isEmpty ? firstRoot : ThreadExpansion.withExpanded(items) { Self.convert(window, depth: 0, budget: Budget(budget)) }
+        guard let root else { return nil }
+        let title = Self.string(window, "AXTitle").flatMap { $0.isEmpty ? nil : $0 }
+        var id: CGWindowID = 0
+        let windowID = _AXUIElementGetWindow(window, &id) == .success && id != 0 ? id : nil
+        return WindowRead(app: app, title: title, url: nil, root: root, windowID: windowID)
+    }
+
     func recognizeFocusedWindow(of app: CaptureApp, windowID: UInt32?) -> [String]? {
         guard let windowID else { return nil }
         return ScreenOCR.recognizeWindow(id: windowID, ownedBy: app.pid)
@@ -230,7 +249,7 @@ final class AXCaptureSource: CaptureSource {
         let control = CaptureText.chromeRoles.contains(node.role) || node.subrole.map(CaptureText.chromeSubroles.contains) == true
 
         let visible = visibleChildrenAttribute(role: roleName)
-        var names = ["AXTitle", "AXValue", "AXDescription", "AXHidden", "AXDOMIdentifier"]
+        var names = ["AXTitle", "AXValue", "AXDescription", "AXHidden", "AXDOMIdentifier", "AXARIALive", "AXFocused", "AXExpanded", "AXHasPopup"]
         if !control { names.append(visible ?? "AXChildren") }
         if roleName == "AXWebArea" { names.append("AXURL") }
         var raw: CFArray?
@@ -248,6 +267,13 @@ final class AXCaptureSource: CaptureSource {
         node.description = get("AXDescription").flatMap { text($0) }
         node.hidden = (get("AXHidden") as? NSNumber)?.boolValue ?? false
         node.domId = get("AXDOMIdentifier").flatMap { text($0) }
+        node.ariaLive = get("AXARIALive").flatMap { text($0) }
+        node.focused = (get("AXFocused") as? NSNumber)?.boolValue ?? false
+        node.expanded = (get("AXExpanded") as? NSNumber)?.boolValue
+        // `AXHasPopup` is a flag in some apps and the popup's kind ("menu", "listbox") in web views.
+        if let popup = get("AXHasPopup") {
+            node.hasPopup = (popup as? NSNumber)?.boolValue ?? text(popup).map { !$0.isEmpty && $0.lowercased() != "false" && $0.lowercased() != "none" } ?? false
+        }
         if node.hidden || control { return node }
         node.url = get("AXURL").flatMap { text($0) }
 
@@ -262,5 +288,25 @@ final class AXCaptureSource: CaptureSource {
             node.children.append(converted)
         }
         return node
+    }
+}
+
+/// A collapsed disclosure control. It is opened by setting `AXExpanded` when the app allows that, else by pressing it when it offers
+/// the press action, and closed the same way. Nothing else is done to it.
+private struct AXDisclosure: Expandable {
+    let element: AXUIElement
+    init(_ element: AXUIElement) { self.element = element }
+
+    func expand() -> Bool { set(true) }
+    func collapse() { _ = set(false) }
+
+    private func set(_ open: Bool) -> Bool {
+        var settable: DarwinBoolean = false
+        if AXUIElementIsAttributeSettable(element, "AXExpanded" as CFString, &settable) == .success, settable.boolValue {
+            return AXUIElementSetAttributeValue(element, "AXExpanded" as CFString, open as CFBoolean) == .success
+        }
+        var actions: CFArray?
+        guard AXUIElementCopyActionNames(element, &actions) == .success, (actions as? [String])?.contains("AXPress") == true else { return false }
+        return AXUIElementPerformAction(element, "AXPress" as CFString) == .success
     }
 }

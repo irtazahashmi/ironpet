@@ -88,6 +88,16 @@ final class ReplyDraftControllerTests: XCTestCase {
         return ReplyDraftController(privacy: { privacy }, dependencies: dependencies)
     }
 
+    // MARK: Nothing to reply to (#643)
+
+    func testTheAgentSayingThereIsNothingToReplyToLeavesTheFieldUnchanged() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy, answer: ReplyDraft.noReplyAnswer)
+        await drafts.run()
+        XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noReplyNeeded.message), "S5")
+        XCTAssertTrue(spy.delivered.isEmpty, "S5")
+    }
+
     // MARK: S1
 
     func testAnEmptyFieldGetsAReplyToTheLastMessageWithNoPanel() async {

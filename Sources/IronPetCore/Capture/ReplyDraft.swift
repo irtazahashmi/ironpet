@@ -8,6 +8,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
     case denied(CaptureSkip)
     case noWindow
     case noConversation
+    case noReplyNeeded
 
     package var message: String {
         switch self {
@@ -22,6 +23,7 @@ package enum ReplyDraftSkip: Equatable, CustomStringConvertible {
         case .denied: return "ironpet may not read this window."
         case .noWindow: return "There is no window to read."
         case .noConversation: return "ironpet found no text to answer in this window."
+        case .noReplyNeeded: return "Nothing to reply to"
         }
     }
 
@@ -62,10 +64,37 @@ package enum ReplyDraft {
     /// Most characters of the conversation that reach the agent. The newest lines are kept, because the reply answers the last message.
     package static let maxConversationCharacters = 12_000
 
+    /// The line that starts the current conversation in the text, when other text from the window comes before it.
+    package static let currentConversationMarker = "Current conversation (the reply answers the last message here):"
+
     /// What the window says, top to bottom, with the text of its own input fields left out (a half-written reply is not the conversation).
-    /// Nil when the window has no text.
+    /// Live regions, status text, autocomplete lists and navigation landmarks are left out too (`filtered`). When a field has focus, the
+    /// smallest ancestor that holds the field and message text is the current conversation and comes last, after the rest of the window
+    /// as context. Nil when the window has no text.
     package static func conversation(in read: WindowRead) -> String? {
-        let parsed = CaptureText.read(in: read.root)
+        let root = filtered(read.root)
+        guard let path = conversationPath(in: root) else {
+            let lines = Array(messageLines(in: root).reversed().prefix(untilCharacters: maxConversationCharacters).reversed())
+            return joined(lines)
+        }
+        let area = node(at: path, in: root)
+        var rest = root
+        remove(at: path, from: &rest)
+        let current = Array(messageLines(in: area).reversed().prefix(untilCharacters: maxConversationCharacters).reversed())
+        let spent = current.reduce(0) { $0 + $1.count + 1 }
+        let context = Array(messageLines(in: rest).reversed().prefix(untilCharacters: max(0, maxConversationCharacters - spent), keepOne: false).reversed())
+        guard let body = joined(current) else { return joined(context) }
+        return context.isEmpty ? body : joined(context)! + "\n\n" + currentConversationMarker + "\n" + body
+    }
+
+    private static func joined(_ lines: [String]) -> String? {
+        let text = lines.joined(separator: "\n")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    /// The text of a tree without the text of its input fields.
+    private static func messageLines(in root: AXNode) -> [String] {
+        let parsed = CaptureText.read(in: root)
         var inputs = parsed.inputs
         var lines: [String] = []
         for line in parsed.lines {
@@ -75,15 +104,120 @@ package enum ReplyDraft {
             }
             lines.append(line)
         }
-        var kept: [String] = []
-        var size = 0
-        for line in lines.reversed() {
-            size += line.count + 1
-            if size > maxConversationCharacters, !kept.isEmpty { break }
-            kept.append(line)
+        return lines
+    }
+
+    private static let noiseSubroles: Set<String> = [
+        "LandmarkNavigation", "LandmarkBanner", "LandmarkComplementary", "ApplicationStatus", "ApplicationAlert", "ApplicationLog",
+    ]
+    private static let noiseRoles: Set<String> = ["ListBox"]
+
+    /// The same tree with what is not conversation marked hidden: live regions and status text (`aria-live` other than off, the status,
+    /// alert and log subroles), autocomplete and suggestion lists, and the navigation, banner and complementary landmarks. Only the
+    /// role and attributes decide. The shape stays the same, so an index into the tree still names the same element.
+    package static func filtered(_ node: AXNode) -> AXNode {
+        // A list next to the focused field, or inside it, is its suggestion popup. Other lists are content.
+        var popupParents: Set<[Int]> = []
+        if let focus = focusPath(in: node) { popupParents = [focus, Array(focus.dropLast())] }
+        return filtered(node, path: [], popupParents: popupParents)
+    }
+
+    private static func filtered(_ node: AXNode, path: [Int], popupParents: Set<[Int]>) -> AXNode {
+        var copy = node
+        if let subrole = node.subrole, noiseSubroles.contains(subrole) { copy.hidden = true }
+        else if let live = node.ariaLive?.lowercased(), !live.isEmpty, live != "off" { copy.hidden = true }
+        else if noiseRoles.contains(node.role) { copy.hidden = true }
+        else if node.role == "List", !path.isEmpty, popupParents.contains(Array(path.dropLast())), !node.focused { copy.hidden = true }
+        else if isHintText(node) { copy.hidden = true }
+        if !copy.hidden {
+            copy.children = node.children.enumerated().map { filtered($1, path: path + [$0], popupParents: popupParents) }
         }
-        let text = kept.reversed().joined(separator: "\n")
-        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        return copy
+    }
+
+    /// Text that has a description and nothing else: a hint for a screen reader, not text on the page. Only text elements count, so the
+    /// name of a link or an image is kept.
+    private static func isHintText(_ node: AXNode) -> Bool {
+        guard node.role == "StaticText" else { return false }
+        func blank(_ text: String?) -> Bool { text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true }
+        return blank(node.value) && blank(node.title) && !blank(node.description)
+    }
+
+    /// Whether a collapsed element is a disclosure control that is safe to open: a disclosure triangle, or an element whose `AXExpanded`
+    /// is false and that is not a menu, a pop-up or a combo box, does not open a popup and holds no menu or list box.
+    private static func isDisclosure(_ node: AXNode) -> Bool {
+        if node.role == "DisclosureTriangle" { return node.value == "0" }
+        guard node.expanded == false, !node.hasPopup else { return false }
+        if popupRoles.contains(node.role) { return false }
+        func holdsPopup(_ parent: AXNode) -> Bool { parent.children.contains { popupRoles.contains($0.role) || $0.role == "ListBox" || holdsPopup($0) } }
+        return !holdsPopup(node)
+    }
+
+    private static let popupRoles: Set<String> = ["MenuButton", "PopUpButton", "ComboBox", "Menu", "MenuItem", "MenuBar", "MenuBarItem", "Popover"]
+
+    /// The child indexes from `root` to the current conversation: the smallest ancestor of the focused field that holds message text
+    /// besides the field. Nil when no field in the tree has focus or no ancestor has text.
+    package static func conversationPath(in root: AXNode) -> [Int]? {
+        guard var path = focusPath(in: root) else { return nil }
+        while !path.isEmpty {
+            path.removeLast()
+            if !messageLines(in: node(at: path, in: root)).isEmpty { return path }
+        }
+        return nil
+    }
+
+    private static func focusPath(in node: AXNode) -> [Int]? {
+        if node.focused, !node.hidden { return [] }
+        if node.hidden { return nil }
+        for (index, child) in node.children.enumerated() { if let rest = focusPath(in: child) { return [index] + rest } }
+        return nil
+    }
+
+    private static func node(at path: [Int], in root: AXNode) -> AXNode {
+        path.reduce(root) { $0.children[$1] }
+    }
+
+    private static func remove(at path: [Int], from root: inout AXNode) {
+        guard let first = path.first else { root.children = []; root.hidden = true; return }
+        var rest = root.children[first]
+        remove(at: Array(path.dropFirst()), from: &rest)
+        root.children[first] = rest
+    }
+
+    /// Elements inside the current conversation that are collapsed and can be opened, as indexes into the pre-order walk of the whole
+    /// tree (the order `AXCaptureSource` keeps its elements in). An element counts only when the tree says it is collapsed: an
+    /// `AXExpanded` of false, or a disclosure triangle whose value is 0, and never a menu, pop-up or combo box (see `isDisclosure`).
+    /// Nothing else is ever listed, so nothing else is pressed.
+    package static func expandCandidates(in root: AXNode) -> [Int] {
+        let tree = filtered(root)
+        guard let path = conversationPath(in: tree) else { return [] }
+        var found: [Int] = []
+        var index = 0
+        func walk(_ node: AXNode, inArea: Bool, onPath: [Int]?) {
+            let here = index
+            index += 1
+            if inArea, !node.hidden, isDisclosure(node) { found.append(here) }
+            if node.hidden {
+                // The element list holds the children of a node `filtered` hid, so they take up indexes too.
+                func skip(_ hidden: AXNode) { for child in hidden.children { index += 1; skip(child) } }
+                skip(node)
+                return
+            }
+            for (child, element) in node.children.enumerated() {
+                let next: [Int]? = onPath.flatMap { $0.first == child ? Array($0.dropFirst()) : nil }
+                walk(element, inArea: inArea || next?.isEmpty == true, onPath: next)
+            }
+        }
+        walk(tree, inArea: path.isEmpty, onPath: path)
+        return found
+    }
+
+    /// What the agent answers, as one line, when the last message needs no reply.
+    package static let noReplyAnswer = "NO_REPLY"
+
+    /// Whether the agent's answer says there is nothing to reply to.
+    package static func isNoReplyAnswer(_ answer: String) -> Bool {
+        cleaned(answer).trimmingCharacters(in: CharacterSet(charactersIn: ". ")).uppercased() == noReplyAnswer
     }
 
     /// What the hotkey does with the focused field, decided from its text and selection.
@@ -154,6 +288,8 @@ package enum ReplyDraft {
                 - Write in the same language as the conversation. If it is in German, the reply is in German.
                 - Write in the user's own voice. Match their tone and length from the earlier messages they wrote, when you can tell which those are.
                 - Answer only the last message that needs an answer. Do not summarise the conversation.
+                - If the text has a "Current conversation" section, answer the last message in it. The text before that section is background from the same window.
+                - If the last message needs no reply, such as an automated notification, answer exactly \(noReplyAnswer) and nothing else.
                 - Answer with the text to put in the field only. No quotes, no greeting you were not asked for, no explanation, no markdown fences.
                 - You cannot send anything. Do not offer to, and do not use tools.
                 """)
@@ -239,5 +375,50 @@ package enum ReplyDraft {
     private static func sourceLabel(_ appName: String, _ title: String?) -> String {
         guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return appName }
         return "\(appName) (\(title))"
+    }
+}
+
+extension Sequence where Element == String {
+    /// The leading elements while their total length, one extra per element for the line break, stays within `limit`. The first element
+    /// is kept even when it alone is longer, unless `keepOne` is false.
+    fileprivate func prefix(untilCharacters limit: Int, keepOne: Bool = true) -> [String] {
+        var kept: [String] = []
+        var size = 0
+        for line in self {
+            size += line.count + 1
+            if size > limit, !(keepOne && kept.isEmpty) { break }
+            kept.append(line)
+        }
+        return kept
+    }
+}
+
+/// An element that can be opened and closed again, as a disclosure control can.
+package protocol Expandable {
+    /// Opens it. True when it was opened by this call.
+    func expand() -> Bool
+    func collapse()
+}
+
+/// Opens collapsed messages and quoted text while the window is read, then closes exactly what it opened.
+package enum ThreadExpansion {
+    package static let maxElements = 20
+    package static let maxSeconds: TimeInterval = 1.0
+    /// How long the app gets to show the text after something opened.
+    package static let settleSeconds: TimeInterval = 0.2
+
+    /// Opens up to `maxElements` of `items` within `maxSeconds`, runs `read`, and closes the ones that opened, last first. The closing
+    /// runs whatever `read` does, so the window is left as it was found.
+    package static func withExpanded<T>(_ items: [any Expandable], now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                                        settle: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }, read: () -> T) -> T {
+        let start = now()
+        var opened: [any Expandable] = []
+        defer { for item in opened.reversed() { item.collapse() } }
+        for item in items.prefix(maxElements) {
+            if now() - start > maxSeconds { break }
+            if item.expand() { opened.append(item) }
+        }
+        if !opened.isEmpty { settle(settleSeconds) }
+        return read()
     }
 }

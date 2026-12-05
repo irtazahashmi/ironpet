@@ -19,6 +19,133 @@ final class ReplyDraftTests: XCTestCase {
         for label in ["Bold: off", "Send now", "Message to Ana"] { XCTAssertFalse(text.contains(label), label) }
     }
 
+    // MARK: Conversation filtering (#643)
+
+    private let browser = CaptureApp(bundleId: "com.google.Chrome", name: "Chrome", pid: 2)
+
+    private func text(_ value: String) -> AXNode { AXNode(role: "StaticText", value: value) }
+
+    /// A web mail thread with made-up names: navigation, banner and complementary landmarks, a thread, and a compose box whose focused
+    /// body sits next to an address field, an autocomplete list, a status line and a live region.
+    private func mailWindow(thread: [String], outside: [String] = []) -> WindowRead {
+        let nav = AXNode(role: "Group", subrole: "LandmarkNavigation", children: ["Inbox", "Starred", "Project Falcon"].map(text))
+        let banner = AXNode(role: "Group", subrole: "LandmarkBanner", children: [text("Search mail")])
+        let aside = AXNode(role: "Group", subrole: "LandmarkComplementary", children: [text("Calendar side panel")])
+        let compose = AXNode(role: "Group", children: [
+            AXNode(role: "ComboBox", value: "carla@example.test", description: "Recipients"),
+            AXNode(role: "ListBox", children: [text("dave@example.test"), text("dana@example.test")]),
+            AXNode(role: "Group", subrole: "ApplicationStatus", children: [text("Attachment preview ready")]),
+            AXNode(role: "Group", ariaLive: "polite", children: [text("1 suggestion available")]),
+            AXNode(role: "TextArea", focused: true),
+        ])
+        let threadNode = AXNode(role: "Group", children: thread.map(text) + [compose])
+        let web = AXNode(role: "WebArea", url: "https://mail.example.test/thread/1", children: [nav, banner, aside] + outside.map(text) + [threadNode])
+        return WindowRead(app: browser, title: "Thread", url: "https://mail.example.test/thread/1", root: AXNode(role: "Window", children: [web]))
+    }
+
+    func testLiveRegionsAndSuggestionListsAreNotTheConversation() throws {
+        let text = try XCTUnwrap(ReplyDraft.conversation(in: mailWindow(thread: ["Carla Sample", "Can you send the invoice again?"])))
+        for noise in ["Attachment preview ready", "1 suggestion available", "dave@example.test", "dana@example.test", "carla@example.test"] {
+            XCTAssertFalse(text.contains(noise), "S1: \(noise)")
+        }
+        XCTAssertTrue(text.hasSuffix("Can you send the invoice again?"), "S1")
+    }
+
+    func testNavigationBannerAndComplementaryLandmarksAreNotInTheText() throws {
+        let window = mailWindow(thread: ["Carla Sample", "Hello."])
+        let text = try XCTUnwrap(ReplyDraft.conversation(in: window))
+        for label in ["Inbox", "Starred", "Project Falcon", "Search mail", "Calendar side panel"] { XCTAssertFalse(text.contains(label), "S2: \(label)") }
+        let prompt = ReplyDraft.prompt(conversation: text, appName: "Chrome", windowTitle: window.title, context: "", petName: "Ghost", kind: .email)
+        for label in ["Inbox", "Search mail", "Calendar side panel"] { XCTAssertFalse(prompt.contains(label), "S2: \(label)") }
+    }
+
+    func testTextOutsideTheConversationAreaIsContextBeforeTheMarkedCurrentConversation() throws {
+        let text = try XCTUnwrap(ReplyDraft.conversation(in: mailWindow(thread: ["Carla Sample", "Hello."], outside: ["Earlier note about the invoice"])))
+        let lines = text.components(separatedBy: "\n")
+        let marker = try XCTUnwrap(lines.firstIndex(of: ReplyDraft.currentConversationMarker), "S3")
+        XCTAssertEqual(lines[..<marker].filter { !$0.isEmpty }, ["Earlier note about the invoice"], "S3")
+        XCTAssertEqual(Array(lines[(marker + 1)...]), ["Carla Sample", "Hello."], "S3")
+    }
+
+    func testAWindowWithoutAFocusedFieldIsReadWholeWithoutAMarker() throws {
+        let web = AXNode(role: "WebArea", children: [text("One"), AXNode(role: "Group", subrole: "LandmarkNavigation", children: [text("Menu")]), text("Two")])
+        let window = WindowRead(app: browser, title: nil, url: nil, root: AXNode(role: "Window", children: [web]))
+        XCTAssertEqual(ReplyDraft.conversation(in: window), "One\nTwo")
+    }
+
+    func testChatAndNativeMailKeepThePersonsLastMessageAndDropNavigation() throws {
+        let chat = WindowRead(app: slack, title: "Ana", url: nil, root: AXNode(role: "Window", children: [
+            AXNode(role: "Group", subrole: "LandmarkNavigation", children: [text("Channels")]),
+            AXNode(role: "Group", children: [text("Ana"), text("Lunch at noon?"), AXNode(role: "TextArea", focused: true)]),
+        ]))
+        XCTAssertEqual(ReplyDraft.conversation(in: chat), "Ana\nLunch at noon?", "S6")
+        let mail = CaptureApp(bundleId: "com.apple.mail", name: "Mail", pid: 3)
+        let native = WindowRead(app: mail, title: "Re: Plans", url: nil, root: AXNode(role: "Window", children: [
+            AXNode(role: "Outline", children: [text("Mailboxes"), text("Drafts")]),
+            AXNode(role: "Group", children: [text("Bo Example"), text("Can we move the call?"), AXNode(role: "TextArea", focused: true)]),
+        ]))
+        let result = try XCTUnwrap(ReplyDraft.conversation(in: native))
+        XCTAssertTrue(result.hasSuffix("Can we move the call?"), "S6")
+        XCTAssertTrue(result.contains(ReplyDraft.currentConversationMarker), "S6")
+    }
+
+    // MARK: Expanding (#643)
+
+    private final class FakeDisclosure: Expandable {
+        let log: Log
+        let name: String
+        let opens: Bool
+        init(_ name: String, log: Log, opens: Bool = true) { self.name = name; self.log = log; self.opens = opens }
+        func expand() -> Bool { log.events.append("expand \(name)"); return opens }
+        func collapse() { log.events.append("collapse \(name)") }
+    }
+
+    private final class Log { var events: [String] = [] }
+
+    func testOnlyCollapsedDisclosuresInTheConversationAreCandidates() {
+        let outside = AXNode(role: "Group", children: [AXNode(role: "Group", expanded: false)])
+        let area = AXNode(role: "Group", children: [
+            AXNode(role: "Group", expanded: false), AXNode(role: "Button", title: "Reply"), AXNode(role: "Group", expanded: true),
+            AXNode(role: "DisclosureTriangle", value: "0"), AXNode(role: "DisclosureTriangle", value: "1"), text("Hello."),
+            AXNode(role: "TextArea", focused: true),
+        ])
+        let root = AXNode(role: "Window", children: [outside, area])
+        // Pre-order: 0 window, 1 outside, 2 its child, 3 area, 4 collapsed group, 5 button, 6 open group, 7 closed triangle.
+        XCTAssertEqual(ReplyDraft.expandCandidates(in: root), [4, 7], "S4")
+    }
+
+    func testExpandedElementsAreCollapsedAgainAndOnlyThose() {
+        let log = Log()
+        let items: [any Expandable] = [FakeDisclosure("a", log: log), FakeDisclosure("b", log: log, opens: false), FakeDisclosure("c", log: log)]
+        let value = ThreadExpansion.withExpanded(items, settle: { _ in log.events.append("settle") }, read: { log.events.append("read"); return 7 })
+        XCTAssertEqual(value, 7)
+        XCTAssertEqual(log.events, ["expand a", "expand b", "expand c", "settle", "read", "collapse c", "collapse a"], "S4")
+    }
+
+    func testTheExpandCapHoldsAndTheTimeLimitStopsExpanding() {
+        let log = Log()
+        let many: [any Expandable] = (0..<30).map { FakeDisclosure("\($0)", log: log) }
+        _ = ThreadExpansion.withExpanded(many, settle: { _ in }, read: {})
+        XCTAssertEqual(log.events.filter { $0.hasPrefix("expand") }.count, ThreadExpansion.maxElements, "S4")
+        XCTAssertEqual(log.events.filter { $0.hasPrefix("collapse") }.count, ThreadExpansion.maxElements, "S4")
+
+        let slowLog = Log()
+        var clock: TimeInterval = 0
+        let slow: [any Expandable] = (0..<5).map { FakeDisclosure("\($0)", log: slowLog) }
+        _ = ThreadExpansion.withExpanded(slow, now: { clock += 0.6; return clock }, settle: { _ in }, read: {})
+        XCTAssertEqual(slowLog.events.filter { $0.hasPrefix("expand") }.count, 1, "S4: the second check is past one second")
+        XCTAssertEqual(slowLog.events.filter { $0.hasPrefix("collapse") }.count, 1, "S4")
+    }
+
+    func testTheNoReplyMarkerIsRecognisedAndAskedFor() {
+        XCTAssertTrue(ReplyDraft.isNoReplyAnswer("NO_REPLY"), "S5")
+        XCTAssertTrue(ReplyDraft.isNoReplyAnswer("```\nNO_REPLY.\n```"), "S5")
+        XCTAssertFalse(ReplyDraft.isNoReplyAnswer("Thanks, I will look."), "S5")
+        XCTAssertEqual(ReplyDraftSkip.noReplyNeeded.message, "Nothing to reply to", "S5")
+        let prompt = ReplyDraft.prompt(conversation: "Hi", appName: "Chrome", windowTitle: nil, context: "", petName: "Ghost", kind: .email)
+        XCTAssertTrue(prompt.contains("answer exactly NO_REPLY"), "S5")
+    }
+
     func testAWindowWithNoTextHasNoConversation() {
         let window = WindowRead(app: slack, title: nil, url: nil, root: AXNode(role: "Window", children: [AXNode(role: "Button", title: "Send")]))
         XCTAssertNil(ReplyDraft.conversation(in: window))
@@ -231,5 +358,59 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertEqual(Config.load(from: file).config.hotkeys.replyDraft, "cmd+opt+r")
         try #"{"hotkeys":{"replyDraft":""}}"#.write(to: file, atomically: true, encoding: .utf8)
         XCTAssertEqual(Config.load(from: file).config.hotkeys.replyDraft, "", "an empty shortcut stays off")
+    }
+
+    func testExpandIndexesCountTheChildrenOfAHiddenSubtree() {
+        // Pre-order: 0 window, 1 area, 2 listbox, 3 option, 4 option, 5 collapsed group, 6 button, 7 field.
+        let area = AXNode(role: "Group", children: [
+            AXNode(role: "ListBox", children: [AXNode(role: "StaticText", value: "a@example.test"), AXNode(role: "StaticText", value: "b@example.test")]),
+            AXNode(role: "Group", expanded: false),
+            AXNode(role: "Button", title: "Delete"),
+            AXNode(role: "TextArea", focused: true),
+        ] + [AXNode(role: "StaticText", value: "Hello.")])
+        XCTAssertEqual(ReplyDraft.expandCandidates(in: AXNode(role: "Window", children: [area])), [5], "S4: the index is the raw pre-order one")
+    }
+
+    func testAMenuOrPopupWithAnExpandedFalseIsNeverAnExpandCandidate() {
+        // Pre-order: 0 window, 1 area, 2 menu button, 3 pop-up button, 4 combo box, 5 popup trigger, 6 group, 7 its menu, 8 collapsed group, 9 its menu,
+        // 10 disclosure triangle, 11 plain collapsed group.
+        let area = AXNode(role: "Group", children: [
+            AXNode(role: "MenuButton", expanded: false),
+            AXNode(role: "PopUpButton", expanded: false),
+            AXNode(role: "ComboBox", expanded: false),
+            AXNode(role: "Button", expanded: false, hasPopup: true),
+            AXNode(role: "Group", children: [AXNode(role: "Menu")]),
+            AXNode(role: "Group", expanded: false, children: [AXNode(role: "Menu")]),
+            AXNode(role: "DisclosureTriangle", value: "0"),
+            AXNode(role: "Group", expanded: false),
+            AXNode(role: "StaticText", value: "Earlier message."),
+            AXNode(role: "TextArea", focused: true),
+        ])
+        let candidates = ReplyDraft.expandCandidates(in: AXNode(role: "Window", children: [area]))
+        XCTAssertEqual(candidates, [10, 11], "S4: only the disclosure triangle and the plain collapsed group")
+        // The fake elements built from those indexes are the only ones opened.
+        let log = Log()
+        let items: [any Expandable] = candidates.map { FakeDisclosure("\($0)", log: log) }
+        _ = ThreadExpansion.withExpanded(items, settle: { _ in }, read: {})
+        XCTAssertEqual(log.events.filter { $0.hasPrefix("expand") }, ["expand 10", "expand 11"], "S4: a menu button is never pressed")
+    }
+
+    func testDescriptionOnlyHintTextIsDroppedButLinkAndImageNamesStay() throws {
+        let area = AXNode(role: "Group", children: [
+            AXNode(role: "StaticText", value: "Can you review this?"),
+            AXNode(role: "StaticText", description: "Press tab to accept the suggestion"),
+            AXNode(role: "Link", description: "Quarterly report"),
+            AXNode(role: "TextArea", focused: true),
+        ])
+        let tree = ReplyDraft.filtered(AXNode(role: "Window", children: [area]))
+        XCTAssertEqual(CaptureText.lines(in: tree), ["Can you review this?", "Quarterly report"], "scope 1")
+    }
+
+    func testAListNextToTheFocusedFieldIsItsPopupAndOtherListsAreContent() throws {
+        let thread = AXNode(role: "List", children: [AXNode(role: "StaticText", value: "First message.")])
+        let popup = AXNode(role: "List", children: [AXNode(role: "StaticText", value: "dave@example.test")])
+        let area = AXNode(role: "Group", children: [thread, AXNode(role: "Group", children: [AXNode(role: "TextField", focused: true), popup])])
+        let tree = ReplyDraft.filtered(AXNode(role: "Window", children: [area]))
+        XCTAssertEqual(CaptureText.lines(in: tree), ["First message."], "scope 1: the suggestion list goes, the thread list stays")
     }
 }

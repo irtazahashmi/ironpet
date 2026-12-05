@@ -44,12 +44,20 @@ package struct AXNode: Equatable, Sendable {
     /// The element's id in the page (`AXDOMIdentifier`), when a web view has one. Stable across captures.
     package var domId: String?
     package var hidden = false
+    /// For a web element: its `aria-live` setting (`AXARIALive`), such as "polite". Nil or "off" for an element that is not a live region.
+    package var ariaLive: String?
+    /// Whether the element has keyboard focus (`AXFocused`).
+    package var focused = false
+    /// `AXExpanded` of a disclosure control: false when it is collapsed, nil when the element has none.
+    package var expanded: Bool?
+    /// Whether the element opens a popup or menu (`AXHasPopup`). Such an element is a trigger, not a disclosure control.
+    package var hasPopup = false
     package var children: [AXNode] = []
     /// The subtree hash `CaptureTree` gave this node. Empty for a node that came straight from the source.
     package var ref = ""
 
     package init(role: String, subrole: String? = nil, title: String? = nil, value: String? = nil, description: String? = nil, url: String? = nil,
-         domId: String? = nil, hidden: Bool = false, children: [AXNode] = []) {
+         domId: String? = nil, hidden: Bool = false, ariaLive: String? = nil, focused: Bool = false, expanded: Bool? = nil, hasPopup: Bool = false, children: [AXNode] = []) {
         self.role = role
         self.subrole = subrole
         self.title = title
@@ -58,6 +66,10 @@ package struct AXNode: Equatable, Sendable {
         self.url = url
         self.domId = domId
         self.hidden = hidden
+        self.ariaLive = ariaLive
+        self.focused = focused
+        self.expanded = expanded
+        self.hasPopup = hasPopup
         self.children = children
     }
 
