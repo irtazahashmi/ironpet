@@ -47,7 +47,7 @@ private struct RemoteSettingsBody: View {
             remote.pageAppeared()
         }
         // The code is only good while this page shows it.
-        .onDisappear { remote.stopPairing(); copied = false }
+        .onDisappear { remote.pageDisappeared(); copied = false }
         .onChange(of: remote.pairing) { _ in remote.ensurePairing() }
     }
 
@@ -149,23 +149,11 @@ private struct RemoteSettingsBody: View {
 
     private var devicesSection: some View {
         Section("Devices paired with \(remote.machineName)") {
-            if remote.devices.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
-            ForEach(remote.devices) { device in
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(device.name)
-                        Text(Self.detail(device)).font(.caption).foregroundStyle(.secondary)
-                        if device.has(RemoteScope.screen) {
-                            let reads = remote.screenReadsToday(device.id)
-                            Text("Screen read \(reads) time\(reads == 1 ? "" : "s") today").font(.caption).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("screen-reads-\(device.id)")
-                        }
-                    }
-                    Spacer()
-                    Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
-                        .toggleStyle(.switch).controlSize(.small)
-                        .help("Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.")
-                    Button("Revoke", role: .destructive) { remote.revoke(device.id) }
+            if remote.rows.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
+            ForEach(remote.rows) { row in
+                switch row.link {
+                case .inbound(let device): inboundRow(device, state: row.state)
+                case .outbound(let peer): outboundRow(peer, state: row.state)
                 }
             }
             if remote.devices.contains(where: { $0.has(RemoteScope.screen) }) {
@@ -188,6 +176,45 @@ private struct RemoteSettingsBody: View {
                     } message: { Text("Every device must pair again, and QR codes made earlier stop working.") }
             }
         }
+    }
+
+    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(device.name)
+                Text(Self.detail(device)).font(.caption).foregroundStyle(.secondary)
+                statusLine(state, id: device.id)
+                if device.has(RemoteScope.screen) {
+                    let reads = remote.screenReadsToday(device.id)
+                    Text("Screen read \(reads) time\(reads == 1 ? "" : "s") today").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("screen-reads-\(device.id)")
+                }
+            }
+            Spacer()
+            Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
+                .toggleStyle(.switch).controlSize(.small)
+                .help("Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.")
+            Button("Revoke", role: .destructive) { remote.revoke(device.id) }
+        }
+    }
+
+    /// A Mac this Mac paired to. It holds no token of this Mac, so it has no Screen text switch, and Remove stops the sync from here.
+    private func outboundRow(_ peer: SyncPeerRecord, state: SyncPeerState) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(peer.name)
+                Text("Paired from this Mac").font(.caption).foregroundStyle(.secondary)
+                statusLine(state, id: peer.nodeID)
+            }
+            Spacer()
+            Button("Remove", role: .destructive) { remote.remove(peer: peer.nodeID) }
+                .help("Stops syncing with this Mac and tells it to forget this one when it can be reached. Data already synced stays on both.")
+        }
+    }
+
+    private func statusLine(_ state: SyncPeerState, id: String) -> some View {
+        Text(PairedDevices.statusText(state, now: remote.rowsRead)).font(.caption).foregroundStyle(.secondary)
+            .accessibilityIdentifier("device-status-\(id)")
     }
 
     static func detail(_ device: RemoteDevice) -> String {

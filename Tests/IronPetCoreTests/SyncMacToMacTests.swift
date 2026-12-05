@@ -51,6 +51,13 @@ final class SyncMacToMacTests: XCTestCase {
                            })
     }
 
+    /// Clients whose requests to forget this Mac go to `forget`, as `DELETE /v1/devices/me` on the other Mac would.
+    private func makeClients(interval: Duration = .seconds(60), forget: @escaping SyncClients.Forget) -> SyncClients {
+        let peer = peer!
+        return SyncClients(database: b, secrets: secrets, interval: interval, debounce: .milliseconds(50), reload: { [weak self] in self?.reloadB() },
+                           connect: { _, _, _ in peer }, forget: forget)
+    }
+
     private func node(_ database: Database) throws -> String { try XCTUnwrap(NodeIdentity.nodeID(in: database)) }
     private func vector(_ database: Database) throws -> SyncVector { try database.read { try SyncExchange.vector($0) } }
     private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
@@ -111,6 +118,87 @@ final class SyncMacToMacTests: XCTestCase {
         XCTAssertEqual(stored.state(), .reachable)
         let dump = try b.read { try $0.rows("SELECT * FROM sync_peers") }.flatMap { $0.map { "\($0 ?? "")" } }
         XCTAssertFalse(dump.contains { $0.contains("ipt_secret") }, "the token is never in the database")
+    }
+
+    // MARK: Remove (sync step 3d)
+
+    /// Remove stops the loop and drops the row and the token at once, sends the forget request with the token to A's endpoint, and
+    /// keeps what was synced. A run that ends after the removal does not add A back.
+    func testRemoveStopsTheLoopDropsTheTokenAndTellsTheOtherMac() async throws {
+        let calls = ForgetCalls()
+        clients.stop()
+        clients = makeClients { endpoint, token in calls.add(endpoint, token) }
+        _ = try file(tasksA, "Reply to Maya")
+        try clients.add(try pairing())
+        let nodeA = try node(a)
+        let loop = try XCTUnwrap(clients.loop(for: nodeA))
+        try await poll { loop.lastSynced != nil }
+
+        XCTAssertTrue(clients.remove(nodeID: nodeA))
+        XCTAssertEqual(clients.running, [])
+        XCTAssertNil(clients.peers.peer(nodeID: nodeA))
+        await clients.forgetsSettled()
+        XCTAssertNil(try secrets.get(service: SyncClients.tokenService, account: "dev-b"))
+        let sent = calls.all
+        XCTAssertEqual(sent.map(\.token), ["ipt_secret"])
+        XCTAssertEqual(sent.first?.endpoint.baseURL.absoluteString, "https://mac-a.local:8443")
+        XCTAssertEqual(sent.first?.endpoint.pin, String(repeating: "a", count: 64))
+        XCTAssertTrue(clients.pendingForgets().isEmpty)
+        XCTAssertNil(try secrets.get(service: SyncClients.forgetService, account: SyncClients.forgetAccount))
+        XCTAssertTrue(tasksB.suggestions.contains { $0.title == "Reply to Maya" }, "data already synced stays")
+
+        // A loop's registration records nothing for a peer that is gone.
+        try clients.peers.recordSuccess(SyncPeerRecord(nodeID: nodeA, name: "Mac A", kind: .mac, direction: .outbound), at: Date()) { db in
+            !(try db.rows("SELECT 1 FROM sync_peers WHERE node_id = ?", [nodeA])).isEmpty
+        }
+        XCTAssertNil(clients.peers.peer(nodeID: nodeA))
+        XCTAssertFalse(clients.remove(nodeID: nodeA), "removing twice does nothing")
+    }
+
+    /// Decision 6: while A cannot be reached the request waits in the Keychain, survives a relaunch, and goes out when A answers. A
+    /// that answers 401 already forgot B, so that request is done too.
+    func testTheForgetRequestWaitsUntilTheOtherMacAnswers() async throws {
+        let calls = ForgetCalls()
+        calls.fail(URLError(.cannotConnectToHost))
+        clients.stop()
+        clients = makeClients(interval: .milliseconds(100)) { endpoint, token in
+            calls.add(endpoint, token)
+            if let error = calls.failure { throw error }
+        }
+        try clients.add(try pairing())
+        let nodeA = try node(a)
+        clients.remove(nodeID: nodeA)
+        await clients.forgetsSettled()
+        XCTAssertNil(clients.peers.peer(nodeID: nodeA), "B forgets A at once")
+        XCTAssertEqual(clients.pendingForgets().map(\.deviceID), ["dev-b"])
+        XCTAssertEqual(clients.pendingForgets().first?.token, "ipt_secret", "the token waits in the Keychain, not the database")
+        let dump = try b.read { try $0.rows("SELECT * FROM sync_peers") }
+        XCTAssertTrue(dump.isEmpty)
+
+        // The timer tries again while A is away.
+        try await poll { calls.all.count >= 2 }
+        XCTAssertEqual(clients.pendingForgets().count, 1)
+
+        // A relaunch: new clients find the request and send it when A answers.
+        clients.stop()
+        calls.fail(nil)
+        let before = calls.all.count
+        clients = makeClients(interval: .milliseconds(100)) { endpoint, token in calls.add(endpoint, token) }
+        clients.start()
+        try await poll { self.clients.pendingForgets().isEmpty }
+        XCTAssertTrue(clients.pendingForgets().isEmpty)
+        let after = calls.all.count
+        XCTAssertGreaterThan(after, before)
+
+        // A second Mac that already revoked B answers 401: done as well.
+        try clients.add(try pairing(token: "ipt_two", deviceID: "dev-b2"))
+        clients.stop()
+        clients = makeClients { _, _ in throw ClientError.unauthorized }
+        clients.start()
+        try await poll { self.clients.peers.peer(nodeID: nodeA) != nil }
+        clients.remove(nodeID: nodeA)
+        await clients.forgetsSettled()
+        XCTAssertTrue(clients.pendingForgets().isEmpty)
     }
 
     /// A change B makes after the first sync reaches A shortly after, through the debounce, not the timer.
@@ -342,4 +430,16 @@ private final class ServingMac: SyncPeer, @unchecked Sendable { // `state` is to
         let api = api
         return try Self.wire(try await MainActor.run { try api.push(sent) })
     }
+}
+
+/// The forget requests a test's `SyncClients` sent, and the error the next ones throw.
+private final class ForgetCalls: @unchecked Sendable { // `state` is touched only under `lock`.
+    struct Call { var endpoint: ServerEndpoint; var token: String }
+    private let lock = NSLock()
+    private var state = (all: [Call](), failure: (any Error)?.none)
+
+    var all: [Call] { lock.withLock { state.all } }
+    var failure: (any Error)? { lock.withLock { state.failure } }
+    func add(_ endpoint: ServerEndpoint, _ token: String) { lock.withLock { state.all.append(Call(endpoint: endpoint, token: token)) } }
+    func fail(_ error: (any Error)?) { lock.withLock { state.failure = error } }
 }

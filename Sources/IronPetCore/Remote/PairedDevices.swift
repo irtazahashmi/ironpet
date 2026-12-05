@@ -1,0 +1,78 @@
+import Foundation
+import IronPetKit
+
+/// One row of "Devices paired with <Mac>" on the Devices page: a device that paired to this Mac (a phone or a Mac, from
+/// `remote_devices`) or a Mac this Mac paired to (an outbound row of `sync_peers`), with its status from this Mac's view.
+package struct PairedDeviceRow: Equatable, Identifiable {
+    package enum Link: Equatable {
+        /// The device paired to this Mac and holds one of its tokens. Revoke takes the token back.
+        case inbound(RemoteDevice)
+        /// This Mac paired to that Mac and runs the sync loop. Remove stops it and tells the other Mac.
+        case outbound(SyncPeerRecord)
+    }
+
+    package var link: Link
+    package var state: SyncPeerState
+
+    package var id: String {
+        switch link {
+        case .inbound(let device): return device.id
+        case .outbound(let peer): return "peer:\(peer.nodeID)"
+        }
+    }
+
+    package var name: String {
+        switch link {
+        case .inbound(let device): return device.name
+        case .outbound(let peer): return peer.name
+        }
+    }
+}
+
+package enum PairedDevices {
+    /// The devices that paired to this Mac, in the order of `devices`, then the Macs this Mac paired to, in the order of `peers`.
+    ///
+    /// A device that paired to this Mac is reachable when it reached this Mac within `SyncPeerRecord.reachableWindow`: its last sync
+    /// (`sync_peers`) or, for a phone in remote mode that never syncs, any request with its token (`lastSeen`, kept to 30 s). A Mac this
+    /// Mac paired to is reachable when the loop's last run worked within that window. Otherwise it is unreachable since that time
+    /// (decision 5 of sync step 3).
+    package static func rows(devices: [RemoteDevice], peers: [SyncPeerRecord], now: Date) -> [PairedDeviceRow] {
+        let inbound = devices.map { device -> PairedDeviceRow in
+            let synced = peers.first { $0.direction == .inbound && $0.deviceID == device.id }?.lastSuccess
+            let contact = [synced, device.lastSeen].compactMap { $0 }.max()
+            return PairedDeviceRow(link: .inbound(device), state: state(lastContact: contact, now: now))
+        }
+        let outbound = peers.filter { $0.direction == .outbound }.map { PairedDeviceRow(link: .outbound($0), state: $0.state(now: now)) }
+        return inbound + outbound
+    }
+
+    package static func state(lastContact: Date?, now: Date) -> SyncPeerState {
+        if let lastContact, now.timeIntervalSince(lastContact) <= SyncPeerRecord.reachableWindow { return .reachable }
+        return .unreachable(since: lastContact)
+    }
+
+    /// The status line of a row: "Reachable", "Unreachable since today 09:12", "Unreachable since Dec 4, 2026 at 09:12", or
+    /// "Not reached yet" for a device that never reached this Mac.
+    package static func statusText(_ state: SyncPeerState, now: Date, calendar: Calendar = .current) -> String {
+        switch state {
+        case .reachable: return "Reachable"
+        case .unreachable(nil): return "Not reached yet"
+        case .unreachable(let since?): return "Unreachable since \(moment(since, now: now, calendar: calendar))"
+        }
+    }
+
+    /// "today 09:12", "yesterday 18:40" or "Dec 4, 2026 at 09:12", in the user's locale.
+    package static func moment(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        var time = Date.FormatStyle(date: .omitted, time: .shortened)
+        time.calendar = calendar
+        time.timeZone = calendar.timeZone
+        if calendar.isDate(date, inSameDayAs: now) { return "today \(date.formatted(time))" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "yesterday \(date.formatted(time))"
+        }
+        var full = Date.FormatStyle(date: .abbreviated, time: .shortened)
+        full.calendar = calendar
+        full.timeZone = calendar.timeZone
+        return date.formatted(full)
+    }
+}

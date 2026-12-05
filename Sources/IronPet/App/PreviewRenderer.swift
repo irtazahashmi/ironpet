@@ -326,23 +326,31 @@ enum PreviewRenderer {
                 render(InboxSettings(model: settingsModel).frame(width: 560, height: 360).panel(), to: dir, name + suffix, scheme: scheme)
             }
         }
-        // Settings → Devices with a QR code on screen and two paired devices.
+        // Settings → Devices with a QR code on screen, a phone and a Mac that paired to this Mac (one reachable, one not), and a Mac
+        // this Mac paired to.
         if let database = try? Database(path: nil, migrations: AppMigrations.all) {
             var remoteOn = patterned
             remoteOn.remote = .init(enabled: true, port: Config.Remote.defaultPort, address: "", machineName: "Studio Mac")
             ConfigStore.shared.usePreview(remoteOn)
             let service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: MemoryKeyStorage()))
-            for (name, ago) in [("Aleksandar's iPhone", 86_400.0 * 3), ("iPad", 3600.0)] {
-                let device = RemoteDevice(id: UUID().uuidString, name: name, created: Date().addingTimeInterval(-ago * 4), lastSeen: Date().addingTimeInterval(-ago),
-                                          origin: "100.101.102.103", publicKey: nil)
+            let now = Date()
+            for (index, (name, kind, ago)) in [("Aleksandar's iPhone", SyncPeerKind.phone, 30.0), ("agent-test", .mac, 3 * 3600.0)].enumerated() {
+                let device = RemoteDevice(id: UUID().uuidString, name: name, created: now.addingTimeInterval(-86_400 * Double(12 - index * 4)),
+                                          lastSeen: now.addingTimeInterval(-ago), origin: "100.101.102.103", publicKey: nil, nodeID: "node_preview\(index)", kind: kind)
                 try? service.store.add(device, tokenHash: RemoteHash.hex(device.id))
+                service.store.touch(device.id, at: now.addingTimeInterval(-ago), origin: device.origin)
+                try? service.store.peers.recordSuccess(SyncPeerRecord(nodeID: "node_preview\(index)", name: name, kind: kind, direction: .inbound, deviceID: device.id),
+                                                       at: now.addingTimeInterval(-ago))
             }
+            try? service.store.peers.recordSuccess(SyncPeerRecord(nodeID: "node_preview_air", name: "MacBook Air", kind: .mac, direction: .outbound,
+                                                                  deviceID: "preview-air", endpoint: URL(string: "https://192.168.68.60:47833")),
+                                                   at: now.addingTimeInterval(-40))
             let controller = RemoteController(preview: service, settings: SettingsAPI.live, bubbles: BubbleStore(), status: .listening(port: Config.Remote.defaultPort),
                                             interfaces: [.init(name: "en0", ip: "192.168.68.51"), .init(name: "utun5", ip: "100.96.0.2"), .init(name: "bridge100", ip: "192.168.64.1")])
             controller.startPairing()
             settingsModel.remote = controller
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
-                render(RemoteSettings(model: settingsModel).frame(width: 560, height: 900).panel(), to: dir, "settings-devices" + suffix, scheme: scheme)
+                render(RemoteSettings(model: settingsModel).frame(width: 560, height: 1040).panel(), to: dir, "settings-devices" + suffix, scheme: scheme)
             }
             // Pair with another Mac: waiting for Allow, and a refusal.
             let link = "ironpet://pair?u=https://192.168.68.60:47833&c=KX7P-29QD&f=3f9a"
