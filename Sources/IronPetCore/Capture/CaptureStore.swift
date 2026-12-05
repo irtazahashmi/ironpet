@@ -154,7 +154,7 @@ package final class CaptureStore: @unchecked Sendable {
         let digests = current.map(Self.digest)
         let prepared = tree.map { CaptureTree.prepare($0, clean: clean, cleanURL: CaptureURL.redact) }
         let blocks = prepared.map { CaptureBlocks.extract($0.tree) } ?? []
-        return try database.write { db in
+        func store(_ db: Database.Connection) throws -> IngestResult {
             if pageURL == nil, try db.rows("SELECT 1 FROM capture_window WHERE key = ?", [key]).isEmpty {
                 let recent = try db.rows("SELECT key, last_lines FROM capture_window WHERE app = ? AND url IS NULL AND last_seen >= ? ORDER BY last_seen DESC",
                                          [app.bundleId, at - 30])
@@ -185,6 +185,13 @@ package final class CaptureStore: @unchecked Sendable {
             if !current.isEmpty { try db.execute("UPDATE capture_window SET last_lines = ? WHERE id = ?", [digests.joined(separator: "\n"), windowId]) }
             if let prepared, !blocks.isEmpty { return try ingestBlocks(db, context, prepared, blocks) }
             return try ingestPage(db, context, prepared, current, previous: previous)
+        }
+
+        return try database.write { db in
+            let result = try store(db)
+            // The capture's text goes into the change log in the same transaction. Its trigger marked it.
+            try SyncLog.record(db)
+            return result
         }
     }
 
@@ -300,7 +307,11 @@ package final class CaptureStore: @unchecked Sendable {
             try db.execute("DELETE FROM capture_draft WHERE updated < ?", [cutoff])
             try db.execute("DELETE FROM capture_window WHERE last_seen < ? AND id NOT IN (SELECT window_id FROM capture)", [cutoff])
             try db.execute("DELETE FROM capture_draft WHERE window_id NOT IN (SELECT id FROM capture_window)")
-            if removed > 0 { try sweepNodes(db) }
+            if removed > 0 {
+                try sweepNodes(db)
+                // The retention covers the text the change log copied too.
+                try SyncLog.forgetScreenText(db)
+            }
             return Int(removed)
         }).map { removed in
             // The deleted text can still sit in the write-ahead log until it is folded into the file.
@@ -318,6 +329,7 @@ package final class CaptureStore: @unchecked Sendable {
             try db.execute("DELETE FROM capture_block_seen")
             try db.execute("DELETE FROM capture_draft")
             try db.execute("INSERT INTO capture_fts(capture_fts) VALUES('rebuild')")
+            try SyncLog.forgetScreenText(db)
         }
         database.checkpoint()
     }

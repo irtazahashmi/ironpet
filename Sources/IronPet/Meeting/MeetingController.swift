@@ -666,6 +666,8 @@ final class MeetingController: ObservableObject {
             refreshSpeakerNames()
         }
         writeTranscript()
+        // The finished transcript goes into the change log now, not at the next reload of the meeting list. A summary reloads it again.
+        SyncFiles.shared?.scheduleMeetings(meetingsRoot)
         let config = meetingConfig()
         guard config.autoSummary, !lines.isEmpty else {
             setPhase(.done)

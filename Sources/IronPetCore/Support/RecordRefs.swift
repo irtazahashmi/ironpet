@@ -40,19 +40,28 @@ package struct RecordRefs {
                         if let key = row[0] as? String, let ref = row[1] as? String { known[key] = ref }
                     }
                 }
-                for key in wanted where known[key] == nil {
-                    let ref = try RecordID.make(kind, taken: { ref in
-                        try !db.rows("SELECT 1 FROM record_refs WHERE ref = ?", [ref]).isEmpty
-                    })
-                    try db.execute("INSERT INTO record_refs(ref, kind, key) VALUES(?, ?, ?)", [ref, kind.rawValue, key])
-                    known[key] = ref
-                }
+                for key in wanted where known[key] == nil { known[key] = try Self.assign(db, kind, key) }
                 return known
             }
         } catch {
             NSLog("ironpet: could not assign record ids: \(error.localizedDescription)")
             return [:]
         }
+    }
+
+    /// The ref of one record, created when it has none yet, inside a write that is already open, such as the change log's.
+    package static func ref(_ db: Database.Connection, _ kind: RecordKind, _ key: String) throws -> String {
+        if let known = try db.rows("SELECT ref FROM record_refs WHERE kind = ? AND key = ?", [kind.rawValue, key]).first?.first as? String {
+            return known
+        }
+        return try assign(db, kind, key)
+    }
+
+    /// Makes a new ref for a key that has none and stores it.
+    private static func assign(_ db: Database.Connection, _ kind: RecordKind, _ key: String) throws -> String {
+        let ref = try RecordID.make(kind, taken: { ref in try !db.rows("SELECT 1 FROM record_refs WHERE ref = ?", [ref]).isEmpty })
+        try db.execute("INSERT INTO record_refs(ref, kind, key) VALUES(?, ?, ?)", [ref, kind.rawValue, key])
+        return ref
     }
 
     /// Records an existing ref for a key, such as one read from a meeting's marker file, so a database that lost its rows gets the

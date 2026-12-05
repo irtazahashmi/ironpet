@@ -1,14 +1,16 @@
 import Foundation
 import IronPetKit
 
-/// The change log of the data that will sync between devices: the inbox, notifications, the agents list and memory. Every change is kept
-/// field by field in `sync_changes`, with the node and agent that made it and a `FieldVersion` from this node's hybrid logical clock.
+/// The change log of the data that will sync between devices: the inbox, notifications, the agents list, memory, chats, meetings, screen
+/// text and automation runs. Every change is kept field by field in `sync_changes`, with the node and agent that made it and a
+/// `FieldVersion` from this node's hybrid logical clock.
 /// `sync_versions` holds the current version and value of every field, and a tombstone for a deleted record. Nothing here leaves the
 /// device; peer sync will exchange the log.
 ///
 /// The stores do not build changes themselves. Triggers on their tables mark each touched record in `sync_dirty`, and `record(_:agent:)`,
 /// called by the store at the end of its `Database.write`, compares those records with `sync_versions` and logs only what differs. The
-/// log is written in the store's transaction, so a rollback drops the data and the log together.
+/// log is written in the store's transaction, so a rollback drops the data and the log together. Chats and meetings are files, not rows:
+/// `SyncFiles` logs them with `log(_:_:agent:)`, and catches up on the files the log missed.
 package enum SyncLog {
     /// Numbered above every migration in the app (the journal's 608 was the highest).
     package static let migrations: [Database.Migration] = [
@@ -17,6 +19,11 @@ package enum SyncLog {
             try inboxColumns(db)
             try db.script(triggers)
             try backfill(db)
+        },
+        .init(610, "sync: log chats, meetings, screen text and automation runs") { db in
+            try db.script(SyncFiles.schema)
+            try appendTriggers(db)
+            try backfillAppends(db)
         },
     ]
 
@@ -28,9 +35,22 @@ package enum SyncLog {
     package static let memoryEntity = "memory_entity"
     package static let memoryClaim = "memory_claim"
     package static let memoryLink = "memory_link"
+    /// A chat thread. Its messages are entries of `items`, under their own ids.
+    package static let chatThread = "chat_thread"
+    /// A meeting, by its `meeting_` ref. Its text files are fields; the audio is never logged.
+    package static let meeting = "meeting"
+    /// This node's screen. Each capture's text is an entry of `captures`, under the capture's `screen_` ref.
+    package static let screen = "screen"
+    /// An automation, by its id. Its runs are entries of `runs` (under their `run_` refs) and its log lines entries of `logs`.
+    package static let automation = "automation"
+
+    /// Marks in `sync_dirty` for rows that are appended to another record: a capture, an automation run, an automation log line.
+    fileprivate static let screenCapture = "screen_capture"
+    fileprivate static let automationRun = "automation_run"
+    fileprivate static let automationLog = "automation_log"
 
     /// The order touched records are logged in, so a page is logged before the claims appended to it.
-    fileprivate static let order = [agent, inboxItem, notification, memoryEntity, memoryClaim, memoryLink]
+    fileprivate static let order = [agent, inboxItem, notification, memoryEntity, memoryClaim, memoryLink, screenCapture, automationRun, automationLog]
 
     // MARK: Schema
 
@@ -87,6 +107,21 @@ package enum SyncLog {
         }.joined(separator: "\n")
     }
 
+    /// Captures, automation runs and their log lines are only ever added, so only an insert marks them. A prune deletes them from
+    /// their tables and leaves the log alone; `forgetScreenText` blanks the text of captures that are gone.
+    /// A database that reached a high version without a store's early migrations (#450) can lack one of these tables, so each one
+    /// that is missing is skipped.
+    private static let appended = [("capture", screenCapture), ("automation_runs", automationRun), ("automation_logs", automationLog)]
+
+    private static func appendTriggers(_ db: Database.Connection) throws {
+        for (table, type) in appended where try !TaskStore.columns(db, table).isEmpty {
+            try db.execute("""
+                CREATE TRIGGER sync_\(table)_insert AFTER INSERT ON \(table)
+                BEGIN INSERT OR IGNORE INTO sync_dirty(record_type, record_id) VALUES('\(type)', CAST(NEW.id AS TEXT)); END
+                """)
+        }
+    }
+
     // MARK: Recording
 
     /// Logs every record a trigger marked since the last call, then clears the marks. Call it inside the `Database.write` that changed
@@ -107,6 +142,48 @@ package enum SyncLog {
         try db.execute("UPDATE sync_versions SET value = 'null' WHERE record_type IN (?, ?, ?, ?)", types + ["\(memoryEntity).claims"])
     }
 
+    /// Logs a record kept in a file as it is now: a `set` for each field that differs from the logged value, and an `append` for each
+    /// entry not logged yet or whose value changed. Call it inside a `Database.write`. Does nothing when the database has no change log.
+    package static func log(_ db: Database.Connection, _ record: Snapshot, agent: AgentID, now: Date = Date()) throws {
+        guard var log = try Writer(db, now: now) else { return }
+        try log.snapshot(record, agent: agent)
+    }
+
+    /// Logs the delete of a record kept in a file, with a tombstone above every field version. Does nothing for a record that was never
+    /// logged, or when the database has no change log.
+    package static func logDelete(_ db: Database.Connection, _ type: String, _ id: String, agent: AgentID, now: Date = Date()) throws {
+        guard var log = try Writer(db, now: now) else { return }
+        try log.deleteRecord(type, id, agent: agent)
+    }
+
+    /// One record of a file, as `log` takes it. `entries` are the entries of its list fields, each under an id that never changes.
+    package struct Snapshot {
+        package var type: String
+        package var id: String
+        package var fields: [(String, Database.Value)]
+        package var entries: [(field: String, entry: String, value: String)]
+
+        package init(type: String, id: String, fields: [(String, Database.Value)], entries: [(field: String, entry: String, value: String)] = []) {
+            self.type = type
+            self.id = id
+            self.fields = fields
+            self.entries = entries
+        }
+    }
+
+    /// Blanks the logged text of captures that are no longer stored, for a prune and Delete all captures: their entries stay in the
+    /// log with `null` as the value. Call it in the same `Database.write`, after the delete. Does nothing when the database has no
+    /// change log.
+    package static func forgetScreenText(_ db: Database.Connection) throws {
+        guard (try? db.rows("SELECT 1 FROM sync_clock WHERE id = 1"))?.isEmpty == false else { return }
+        let gone = """
+            SELECT ref FROM record_refs WHERE kind = 'screen' AND CAST(key AS INTEGER) NOT IN (SELECT id FROM capture)
+            """
+        try db.execute("UPDATE sync_changes SET value = 'null' WHERE record_type = ? AND value <> 'null' AND entry IN (\(gone))", [screen])
+        try db.execute("UPDATE sync_versions SET value = 'null' WHERE record_type = ? AND value <> 'null' AND record_id IN (\(gone))",
+                       ["\(screen).captures"])
+    }
+
     /// Logs one baseline `set` per field of every record already there, and one `append` per entry, stamped with this node.
     private static func backfill(_ db: Database.Connection) throws {
         let marks = """
@@ -118,6 +195,16 @@ package enum SyncLog {
             INSERT OR IGNORE INTO sync_dirty SELECT 'memory_link', from_entity || '|' || type || '|' || to_entity FROM memory_links;
             """
         try db.script(marks)
+        guard var log = try Writer(db, now: Date()) else { return }
+        try log.flush(agent: nil)
+    }
+
+    /// Logs one baseline `append` for every capture with text, automation run and automation log line already stored, stamped with
+    /// this node. A capture gets its `screen_` ref and a run its `run_` ref here when it had none.
+    private static func backfillAppends(_ db: Database.Connection) throws {
+        for (table, type) in appended where try !TaskStore.columns(db, table).isEmpty {
+            try db.execute("INSERT OR IGNORE INTO sync_dirty SELECT '\(type)', CAST(id AS TEXT) FROM \(table)")
+        }
         guard var log = try Writer(db, now: Date()) else { return }
         try log.flush(agent: nil)
     }
@@ -218,7 +305,9 @@ private struct Writer {
         }
         guard !marked.isEmpty else { return }
         let rank = Dictionary(uniqueKeysWithValues: SyncLog.order.enumerated().map { ($1, $0) })
-        for (type, id) in marked.sorted(by: { (rank[$0.0] ?? 99, $0.1) < (rank[$1.0] ?? 99, $1.1) }) {
+        // Row ids sort as numbers, so captures, runs and log lines are appended in the order they were stored.
+        func key(_ mark: (String, String)) -> (Int, Int64, String) { (rank[mark.0] ?? 99, Int64(mark.1) ?? 0, mark.1) }
+        for (type, id) in marked.sorted(by: { key($0) < key($1) }) {
             switch type {
             case SyncLog.inboxItem: try inboxItem(id)
             case SyncLog.notification: try notification(id)
@@ -226,11 +315,34 @@ private struct Writer {
             case SyncLog.memoryEntity: try memoryEntity(id)
             case SyncLog.memoryClaim: try memoryClaim(id)
             case SyncLog.memoryLink: try memoryLink(id)
+            case SyncLog.screenCapture: try screenCapture(id)
+            case SyncLog.automationRun: try automationRun(id)
+            case SyncLog.automationLog: try automationLog(id)
             default: break
             }
         }
         try db.execute("DELETE FROM sync_dirty")
+        try save()
+    }
+
+    private func save() throws {
         try db.execute("UPDATE sync_clock SET version = ?, sequence = ? WHERE id = 1", [clock.last?.description, sequence])
+    }
+
+    /// Logs a record kept in a file. Its entries can be logged again under the same id: a reply saved while it streamed is replaced.
+    mutating func snapshot(_ record: SyncLog.Snapshot, agent: AgentID) throws {
+        self.agent = agent
+        try set(record.type, record.id, record.fields, rowAgent: nil)
+        for entry in record.entries {
+            try append(record.type, record.id, field: entry.field, entry: entry.entry, value: entry.value, replaceable: true, rowAgent: nil)
+        }
+        try save()
+    }
+
+    mutating func deleteRecord(_ type: String, _ id: String, agent: AgentID) throws {
+        self.agent = agent
+        try delete(type, id)
+        try save()
     }
 
     // MARK: Records
@@ -322,6 +434,41 @@ private struct Writer {
             return try delete(SyncLog.memoryLink, key)
         }
         try set(SyncLog.memoryLink, key, Array(zip(columns, row)), rowAgent: nil)
+    }
+
+    /// A capture's text, appended to this node's screen record under the capture's `screen_` ref. The screenshot and the tree are not
+    /// logged, and a capture with no text logs nothing.
+    private mutating func screenCapture(_ id: String) throws {
+        guard let rowID = Int64(id),
+              let row = try db.rows("SELECT at, app, app_name, title, url, trigger, text FROM capture WHERE id = ?", [rowID]).first,
+              let text = row[6] as? String, !text.isEmpty else { return }
+        let ref = try RecordRefs.ref(db, .screen, id)
+        let value = SyncLog.json(["at": row[0], "app": row[1], "app_name": row[2], "title": row[3], "url": row[4], "trigger": row[5], "text": text])
+        try append(SyncLog.screen, node, field: "captures", entry: ref, value: value, replaceable: false, rowAgent: nil)
+    }
+
+    /// An automation run, appended to its automation under the run's `run_` ref, with the agent stored on the run.
+    private mutating func automationRun(_ id: String) throws {
+        guard let rowID = Int64(id),
+              let row = try db.rows("SELECT automation, at, outcome, output, agent_id FROM automation_runs WHERE id = ?", [rowID]).first,
+              let automation = row[0] as? String else { return }
+        let ref = try RecordRefs.ref(db, .run, id)
+        let value = SyncLog.json(["at": row[1], "outcome": row[2], "output": row[3]])
+        try append(SyncLog.automation, automation, field: "runs", entry: ref, value: value, replaceable: false, rowAgent: row[4] as? String)
+    }
+
+    /// A line of an automation's execution log. The line has no agent column: the change carries the agent of the write, and in the
+    /// backfill the agent of the automation's newest run.
+    private mutating func automationLog(_ id: String) throws {
+        guard let rowID = Int64(id),
+              let row = try db.rows("SELECT automation, at, duration, outcome, summary, detail FROM automation_logs WHERE id = ?", [rowID]).first,
+              let automation = row[0] as? String else { return }
+        let rowAgent = agent == nil
+            ? try db.rows("SELECT agent_id FROM automation_runs WHERE automation = ? AND agent_id IS NOT NULL ORDER BY id DESC LIMIT 1",
+                          [automation]).first?.first as? String
+            : nil
+        let value = SyncLog.json(["at": row[1], "duration": row[2], "outcome": row[3], "summary": row[4], "detail": row[5]])
+        try append(SyncLog.automation, automation, field: "logs", entry: "\(node):log-\(id)", value: value, replaceable: false, rowAgent: rowAgent)
     }
 
     // MARK: Operations

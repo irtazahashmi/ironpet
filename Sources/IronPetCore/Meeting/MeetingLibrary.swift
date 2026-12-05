@@ -85,6 +85,9 @@ package final class MeetingLibrary {
         isLoaded = true
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         meetings = folders.compactMap(Self.record).sorted { ($0.date, $0.id) > ($1.date, $1.id) }
+        // A reload follows a summary, a rename or a regenerate, so the change log catches up here, off the main thread. The end of a
+        // recording schedules its own catch-up.
+        SyncFiles.shared?.scheduleMeetings(root)
     }
 
     /// Writes `new` over `old` in the saved meetings that have a line from that speaker. The caller names the folder
@@ -163,6 +166,7 @@ package final class MeetingLibrary {
         try FileManager.default.removeItem(at: meeting.folder)
         #endif
         onDeleted?(meeting.folder)
+        SyncFiles.shared?.removed(meeting.folder)
         reload()
     }
 

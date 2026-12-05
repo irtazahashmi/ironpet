@@ -114,6 +114,8 @@ package enum ThreadStore {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try encoder.encode(thread).write(to: file(thread.id), options: .atomic)
+            // After the file: when the log write fails, the next launch's catch-up logs the file.
+            SyncFiles.shared?.thread(thread, file: file(thread.id))
             didSave?(thread)
         } catch {
             NSLog("ironpet: could not save thread \(thread.id): \(error)")
@@ -125,7 +127,12 @@ package enum ThreadStore {
 
     package static func load(_ id: String) -> ChatThread? {
         decodeCount += 1
-        return (try? Data(contentsOf: file(id))).flatMap { try? decoder.decode(ChatThread.self, from: $0) }
+        return (try? Data(contentsOf: file(id))).flatMap(decode)
+    }
+
+    /// A thread file's contents as a thread. Nil for a file that is not one, such as a thread saved before ACP.
+    package static func decode(_ data: Data) -> ChatThread? {
+        try? decoder.decode(ChatThread.self, from: data)
     }
 
     /// `list` (a `recent` result) with `thread` in it, without reading any file. `thread` can carry no items: the list
@@ -176,6 +183,7 @@ package enum ThreadStore {
     package static func prune(automation id: String, keep: Int) {
         for thread in all().filter({ $0.automation == id }).dropFirst(keep) {
             try? FileManager.default.removeItem(at: file(thread.id))
+            SyncFiles.shared?.removed(file(thread.id), agent: AgentID(thread.ownerAgentID))
         }
     }
 
