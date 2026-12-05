@@ -52,9 +52,10 @@ final class StandaloneSync {
     /// this phone. Inbox items, memory and the rest synced from it stay.
     func remove(deviceID: String) async {
         guard let model, let device = model.pairings.devices.first(where: { $0.deviceID == deviceID }) else { return }
-        // The loop first, so no run that ends later records the Mac again.
-        await loops.removeAndWait(deviceID: deviceID)
+        // The pairing goes before the first suspension, so a `follow` while the loop's last run ends cannot make a new loop for the
+        // Mac. Then the loop, so no run that ends later records the Mac again once its row is gone.
         model.forget(deviceID: deviceID)
+        await loops.removeAndWait(deviceID: deviceID)
         for record in database.peers.all() where record.deviceID == deviceID || record.nodeID == device.nodeID {
             database.peers.remove(nodeID: record.nodeID)
         }

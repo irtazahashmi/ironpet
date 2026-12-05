@@ -113,10 +113,12 @@ final class AppModel {
         if case .paired = phase { usePairing(devices.current) }
     }
 
-    /// Shows the tabs for another Mac, or pairing when there is none. The resume point and the chat cache belong to the Mac before.
+    /// Shows the tabs for another Mac, or pairing when there is none. The resume point, the chat cache and the pet's widget and Live
+    /// Activity belong to the Mac before.
     private func usePairing(_ device: PairedDevice?) {
         DefaultsResumeStore.clearAll(defaults: resumeDefaults)
         FileChatCache.clearAll()
+        forgetPresence()
         phase = device.map(Phase.paired) ?? .unpaired
     }
 
@@ -136,12 +138,11 @@ final class AppModel {
 
     func completePairing(_ device: PairedDevice) {
         do {
-            // A resume point from the Mac paired before is no use to this one.
-            DefaultsResumeStore.clearAll(defaults: resumeDefaults)
             try store.save(device)
             pairings = store.loadAll()
             notice = nil
-            phase = .paired(device)
+            // A resume point, chat cache or pet from the Mac used before (paired from the Device sheet) is no use with this one.
+            usePairing(device)
         } catch {
             notice = error.localizedDescription
         }
@@ -167,7 +168,6 @@ final class AppModel {
         }
         store.delete()
         pairings = store.loadAll()
-        forgetPresence()
         notice = nil
         usePairing(pairings.current)
     }
