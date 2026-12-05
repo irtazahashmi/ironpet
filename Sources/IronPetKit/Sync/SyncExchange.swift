@@ -74,13 +74,25 @@ package enum SyncExchange {
     /// This node's vector: the highest sequence of each node in `sync_changes`, over the changes that are exchanged.
     package static func vector(_ db: Database.Connection) throws -> SyncVector {
         var vector: SyncVector = [:]
-        for row in try db.rows("""
-            SELECT node_id, MAX(sequence) FROM sync_changes WHERE record_type NOT IN (\(unsentPlaceholders)) GROUP BY node_id
-            """, unsentList) {
-            guard let node = row[0] as? String, let sequence = row[1] as? Int64 else { continue }
-            vector[node] = sequence
+        for node in try nodes(db) {
+            // Read from the node's newest row back, on the (node_id, sequence) index, so the cost does not grow with the log.
+            let row = try db.rows("""
+                SELECT sequence FROM sync_changes WHERE node_id = ? AND record_type NOT IN (\(unsentPlaceholders))
+                ORDER BY sequence DESC LIMIT 1
+                """, [node] + unsentList).first
+            if let sequence = row?[0] as? Int64 { vector[node] = sequence }
         }
         return vector
+    }
+
+    /// The node ids in the log, in order. Each step is one seek on the (node_id, sequence) index.
+    private static func nodes(_ db: Database.Connection) throws -> [String] {
+        var nodes: [String] = []
+        while let node = try db.rows("SELECT node_id FROM sync_changes WHERE node_id > ? ORDER BY node_id LIMIT 1",
+                                     [nodes.last ?? ""]).first?.first as? String {
+            nodes.append(node)
+        }
+        return nodes
     }
 
     /// The changes past `since`, up to `limit` and `maxBytes` of JSON, ordered by node id and then sequence. Every page is a prefix of
@@ -89,21 +101,16 @@ package enum SyncExchange {
     package static func page(_ db: Database.Connection, since: SyncVector, limit: Int = defaultLimit, maxBytes: Int = maxPageBytes) throws -> SyncPage {
         try check(since)
         let limit = min(max(limit, 1), maxChanges)
-        var arguments: [Database.Value] = unsentList
-        var after = "0"
-        if !since.isEmpty {
-            after = "CASE node_id " + since.sorted(by: { $0.key < $1.key }).map { node, sequence in
-                arguments.append(node)
-                arguments.append(sequence)
-                return "WHEN ? THEN ? "
-            }.joined() + "ELSE 0 END"
+        // One query per node, each a seek on the (node_id, sequence) index past what the asker has, so a page costs what it returns and
+        // not the size of the log.
+        var rows: [[Database.Value]] = []
+        for node in try nodes(db) where rows.count <= limit {
+            rows += try db.rows("""
+                SELECT \(SyncLog.changeColumns), sequence FROM sync_changes
+                WHERE node_id = ? AND sequence > ? AND record_type NOT IN (\(unsentPlaceholders))
+                ORDER BY sequence LIMIT ?
+                """, [node, since[node] ?? 0] + unsentList + [limit + 1 - rows.count])
         }
-        arguments.append(limit + 1)
-        let rows = try db.rows("""
-            SELECT \(SyncLog.changeColumns), sequence FROM sync_changes
-            WHERE record_type NOT IN (\(unsentPlaceholders)) AND sequence > \(after)
-            ORDER BY node_id, sequence LIMIT ?
-            """, arguments)
         let encoder = WireJSON.makeEncoder()
         var changes: [Change] = []
         var vector = since
