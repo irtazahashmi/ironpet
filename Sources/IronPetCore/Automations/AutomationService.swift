@@ -256,7 +256,12 @@ package final class AutomationService {
 
     /// A run for the history that `automations_history` and the Settings list show: the last 20, short.
     package func recordHistory(_ id: String, _ outcome: String, _ text: String) {
-        engine.state.record(id, .init(date: engine.env.now(), outcome: outcome, output: String(text.prefix(300))))
+        engine.state.record(id, .init(date: engine.env.now(), outcome: outcome, output: String(text.prefix(300))), agent: owner(id))
+    }
+
+    /// The agent that owns an automation, for its runs and log lines. Agent 1 for one that is gone.
+    private func owner(_ id: String) -> AgentID {
+        AgentID(store.automations.first { $0.id == id }?.ownerAgentID ?? AgentOwner.defaultID)
     }
 
     /// A run for the history and the execution log.
@@ -302,7 +307,7 @@ package final class AutomationService {
     /// Adds a line to the execution log, and deletes lines past the retention at most once an hour.
     package func log(_ id: String, _ outcome: String, _ summary: String, detail: String = "", duration: TimeInterval = 0) {
         let now = engine.env.now()
-        engine.state.addLog(id, date: now, duration: duration, outcome: outcome, summary: summary, detail: detail)
+        engine.state.addLog(id, date: now, duration: duration, outcome: outcome, summary: summary, detail: detail, agent: owner(id))
         pruneLogs(force: false)
         if outcome == "failed" { considerFix(id, summary, detail) } else if ["ok", "baseline", "fired"].contains(outcome) { failing.remove(id) }
     }

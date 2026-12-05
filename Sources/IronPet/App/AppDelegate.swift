@@ -433,6 +433,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The app's one database. Features add their migrations to this list, in version order.
         let database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
         UsageStore.shared = UsageStore(database: database)
+        // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
+        let syncFiles = SyncFiles(database: database)
+        SyncFiles.shared = syncFiles
+        syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
         let log = ActivityLog(database: database)
         activity = log
         let tasks = TaskStore(database: database)

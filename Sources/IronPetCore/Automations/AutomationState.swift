@@ -208,10 +208,13 @@ package final class AutomationState {
     package static let logsPerAutomation = 2000
     package static let maxLogDetail = 8 * 1024
 
-    package func addLog(_ automation: String, date: Date, duration: TimeInterval, outcome: String, summary: String, detail: String) {
+    /// `agent` is the automation's owner, which the change log names.
+    package func addLog(_ automation: String, date: Date, duration: TimeInterval, outcome: String, summary: String, detail: String,
+                        agent: AgentID = .default) {
         write { db in
             try db.execute("INSERT INTO automation_logs(automation, at, duration, outcome, summary, detail) VALUES(?, ?, ?, ?, ?, ?)",
                            [automation, date.timeIntervalSince1970, duration, outcome, String(summary.prefix(500)), String(detail.prefix(Self.maxLogDetail))])
+            try SyncLog.record(db, agent: agent)
             try db.execute("""
                 DELETE FROM automation_logs WHERE automation = ?1
                   AND id <= COALESCE((SELECT id FROM automation_logs WHERE automation = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2), 0)
@@ -318,10 +321,12 @@ package final class AutomationState {
         return Run(date: Date(timeIntervalSince1970: at), outcome: outcome, output: output, id: row[3] as? Int64)
     }
 
-    package func record(_ id: String, _ run: Run) {
+    /// `agent` is the automation's owner. It is stored on the run, and the change log names it.
+    package func record(_ id: String, _ run: Run, agent: AgentID = .default) {
         write { db in
             try db.execute("INSERT INTO automation_runs(automation, at, outcome, output, node_id, agent_id) VALUES(?, ?, ?, ?, ?, ?)",
-                           [id, run.date.timeIntervalSince1970, run.outcome, run.output] + Provenance.current(db).columns)
+                           [id, run.date.timeIntervalSince1970, run.outcome, run.output] + Provenance.current(db, agent: agent).columns)
+            try SyncLog.record(db, agent: agent)
             try db.execute("""
                 DELETE FROM automation_runs WHERE automation = ?1
                   AND id <= COALESCE((SELECT id FROM automation_runs WHERE automation = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2), 0)
