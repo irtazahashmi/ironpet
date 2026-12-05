@@ -8,12 +8,12 @@ import IronPetKit
 final class SyncPhoneTests: XCTestCase {
     private var directory: URL!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("sync-phone-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: directory) }
 
     private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
 
