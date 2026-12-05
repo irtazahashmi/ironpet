@@ -210,7 +210,24 @@ final class SyncExchangeTests: XCTestCase {
                           op: .set, value: "\"Item\"", version: FieldVersion(wallMs: 1, counter: 0, node: node), nodeID: node, agentID: nil)
         }
         refused(SyncPush(since: [:], changes: many), "more than \(SyncExchange.maxNodes) nodes")
+        // A bare `node_` would be kept and then make every later vector invalid.
+        let bare = Change(id: "node_:1", recordType: SyncLog.inboxItem, recordID: "inbox_bare", field: "title", op: .set, value: "\"Item\"",
+                          version: FieldVersion(wallMs: 1, counter: 0, node: "node_"), nodeID: "node_", agentID: nil)
+        refused(SyncPush(since: [:], changes: [bare]), "not a change id")
         XCTAssertEqual(try exchanged(mac).filter { $0.nodeID != own }, [])
+    }
+
+    func testForgetEverythingBlanksTheMemoryPagesAPhonePushed() async throws {
+        let mac = try macDatabase(), phone = try phoneDatabase()
+        try log(phone, 1, type: SyncLog.memoryPage, value: { "Secret page \($0)" })
+        let pushed = try page(phone, since: [:], limit: 10).changes.filter { $0.recordType == SyncLog.memoryPage }
+        XCTAssertFalse(pushed.isEmpty)
+        let accepted = try SyncAPI(database: mac).push(SyncPush(since: [:], changes: pushed)).accepted
+        XCTAssertEqual(accepted, pushed.count)
+        try mac.write { try SyncLog.forgetMemoryValues($0) }
+        let kept = try mac.read { try SyncLog.changes($0) }.filter { $0.recordType == SyncLog.memoryPage }
+        XCTAssertEqual(kept.map(\.id), pushed.map(\.id), "the changes stay, by id")
+        XCTAssertTrue(kept.allSatisfy { $0.value == "null" }, "\(kept.map(\.value))")
     }
 
     func testADatabaseWithoutAChangeLogIsUnavailable() async throws {

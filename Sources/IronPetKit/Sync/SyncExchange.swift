@@ -137,11 +137,16 @@ package enum SyncExchange {
         package var errorDescription: String? { message }
     }
 
+    /// `node_` and at least one more character. A push and a vector use the same test, so a node a push kept is one a vector may name.
+    package static func isNodeID(_ id: String) -> Bool {
+        id.hasPrefix(NodeIdentity.prefix) && id.count > NodeIdentity.prefix.count
+    }
+
     /// A vector names at most `maxNodes` nodes, by id, with sequences of 0 or more.
     package static func check(_ vector: SyncVector) throws {
         guard vector.count <= maxNodes else { throw Invalid("a vector names at most \(maxNodes) nodes") }
         for (node, sequence) in vector {
-            guard node.hasPrefix(NodeIdentity.prefix), node.count > NodeIdentity.prefix.count else { throw Invalid("\(node) is not a node id") }
+            guard isNodeID(node) else { throw Invalid("\(node) is not a node id") }
             guard sequence >= 0 else { throw Invalid("the sequence of \(node) is below 0") }
         }
     }
@@ -156,7 +161,7 @@ package enum SyncExchange {
         for change in push.changes {
             let node = change.nodeID
             guard node != own else { throw Invalid("\(change.id) is a change of this node") }
-            guard node.hasPrefix(NodeIdentity.prefix), let sequence = change.sequence else { throw Invalid("\(change.id) is not a change id") }
+            guard isNodeID(node), let sequence = change.sequence else { throw Invalid("\(change.id) is not a change id") }
             guard change.version.node == node else { throw Invalid("\(change.id) has a version of another node") }
             guard !unsentTypes.contains(change.recordType) else { throw Invalid("\(change.recordType) changes are not exchanged yet") }
             guard !change.recordType.isEmpty, !change.recordID.isEmpty else { throw Invalid("\(change.id) names no record") }
