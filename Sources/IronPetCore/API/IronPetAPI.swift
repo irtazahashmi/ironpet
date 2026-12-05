@@ -116,6 +116,8 @@ package final class IronPetAPI {
     /// Set once screen capture, desktop control and the assistant tools exist. Until then a client gets `unavailable`.
     package private(set) var screen: ScreenAPI?
     package private(set) var desktop: DesktopAPI?
+    /// The daily journal. Set once the app has opened its database.
+    package private(set) var journal: JournalAPI?
     package private(set) var assistant: AssistantAPI?
     package private(set) var memory: MemoryAPI?
     package let pet: PetAPI
@@ -223,6 +225,8 @@ package final class IronPetAPI {
     package func chat(for agentId: String?) throws -> ChatAPI { try chats.api(for: agentId) }
 
     package func attach(capture control: CaptureControl) { screen = ScreenAPI(control: control) }
+
+    package func attach(journal api: JournalAPI) { journal = api }
 
     package func attach(desktop service: DesktopService) { desktop = DesktopAPI(service: service, settings: settings) }
 

@@ -64,6 +64,10 @@
             "retentionDays" : 30,
             "turnTimeoutMinutes" : 60
           },
+          "journal" : {
+            "enabled" : true,
+            "retentionDays" : 365
+          },
           "meetings" : {
             "autoSummary" : true,
             "enabled" : false,
@@ -271,6 +275,10 @@
             "retentionDays" : 30,
             "turnTimeoutMinutes" : 60
           },
+          "journal" : {
+            "enabled" : true,
+            "retentionDays" : 365
+          },
           "meetings" : {
             "autoSummary" : true,
             "enabled" : false,
@@ -474,6 +482,10 @@
             "permissionTimeoutMinutes" : 10,
             "retentionDays" : 30,
             "turnTimeoutMinutes" : 60
+          },
+          "journal" : {
+            "enabled" : true,
+            "retentionDays" : 365
           },
           "meetings" : {
             "autoSummary" : true,

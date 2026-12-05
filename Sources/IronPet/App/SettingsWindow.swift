@@ -31,6 +31,8 @@ final class SettingsModel: ObservableObject {
     var voice: VoiceAPI?
     /// Screen capture, built with the database. Nil only before the app has started.
     var capture: ScreenAPI?
+    /// The daily journal, for its switch and its delete button on the Screen tab.
+    var journal: JournalAPI?
     /// The desktop actions agents took, newest first.
     var desktopLog: () -> [ActivityEvent] = { [] }
     /// Ghost's memory, built with the database. Nil only before the app has started.

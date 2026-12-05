@@ -156,6 +156,13 @@ Pair and revoke devices in Settings → Devices. See [iPhone](/docs/iphone/), [S
 - **Weekly review** (`review`) is covered in [Weekly review](/docs/weekly-review/). `weekday` counts from 1 for Sunday to 7 for Saturday, so the default 6 is Friday. `projectRules` is a list of `{ "pattern": "github.com/acme/*", "project": "Acme" }`. The review runs only while screen capture is on.
 - **Meetings** (`meetings`, `hotkeys.meeting`) are covered in [Meetings](/docs/meetings/#settings). `meetings.ignoredMicApps` (empty by default) lists apps whose microphone use is never a call; it also stops them holding back spoken replies, and works with meetings off.
 
+## Journal
+
+`journal` controls the daily journal. See [Journal](/docs/journal/).
+
+- `enabled` (default `true`) writes a journal entry for each day. Screen text is used only when screen capture is on.
+- `retentionDays` (7 to 3650, default 365) is how long entries are kept. It is separate from `screenCapture.retentionDays`.
+
 ## Reply drafts
 
 - `agent` is `null` (or empty) for the agent of the active chat, or an agent id to have that agent write the drafts. Settings → General shows it as "Reply draft agent" under the Draft a reply shortcut. The weekly reply voice job uses the same agent.
