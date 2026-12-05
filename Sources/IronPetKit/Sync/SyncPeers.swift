@@ -108,7 +108,14 @@ public final class SyncPeerStore: @unchecked Sendable {
 
     /// A sync with the peer succeeded at `at`: adds or updates it as `upsert` does, sets its last success and clears unreachable.
     public func recordSuccess(_ record: SyncPeerRecord, at: Date) throws {
+        try recordSuccess(record, at: at) { _ in true }
+    }
+
+    /// As `recordSuccess(_:at:)`, but only when `condition` holds, checked in the same write. The Mac passes "the device is still
+    /// paired", so a sync that ends after Revoke records nothing.
+    package func recordSuccess(_ record: SyncPeerRecord, at: Date, if condition: (Database.Connection) throws -> Bool) throws {
         try database.write { db in
+            guard try condition(db) else { return }
             try Self.upsert(db, record, now: at)
             try db.execute("UPDATE sync_peers SET last_success = ?, unreachable_since = NULL WHERE node_id = ?", [at.timeIntervalSince1970, record.nodeID])
         }

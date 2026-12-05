@@ -257,18 +257,25 @@ package final class RemoteService: @unchecked Sendable {
             lock.unlock()
             return failedAuthentication()
         }
-        defer { lock.unlock() }
+        let handedOut: (token: String, deviceID: String)?
         switch request.state {
         case .waiting:
-            if at.timeIntervalSince(request.created) >= Self.codeLifetime { return .expired }
-            return .pending
+            lock.unlock()
+            return at.timeIntervalSince(request.created) >= Self.codeLifetime ? .expired : .pending
         case .allowed(let token, let deviceID):
             request.state = .delivered
             pending[id] = request
-            return .allowed(token: token, deviceID: deviceID, nodeID: store.nodeID, name: Self.cleanName(hostName()))
-        case .denied: return .denied
-        case .delivered: return .gone
+            handedOut = (token, deviceID)
+        case .denied:
+            handedOut = nil
+        case .delivered:
+            lock.unlock()
+            return .gone
         }
+        lock.unlock()
+        guard let handedOut else { return .denied }
+        // Read outside the lock: the computer name can take a moment, and every request's authentication waits on the lock.
+        return .allowed(token: handedOut.token, deviceID: handedOut.deviceID, nodeID: store.nodeID, name: Self.cleanName(hostName()))
     }
 
     // MARK: Authentication
@@ -377,7 +384,11 @@ package final class RemoteService: @unchecked Sendable {
             device.nodeID = node
         }
         guard let record = Self.peerRecord(device) else { return }
-        do { try store.peers.recordSuccess(record, at: at) } catch {
+        // Checked in the same write, so a sync that finishes after Revoke does not add the device back.
+        let id = device.id
+        do {
+            try store.peers.recordSuccess(record, at: at) { db in !(try db.rows("SELECT 1 FROM remote_devices WHERE id = ?", [id])).isEmpty }
+        } catch {
             NSLog("ironpet: the sync with \(device.name) could not be recorded: \(error.localizedDescription)")
         }
     }

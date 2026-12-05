@@ -156,6 +156,16 @@ final class SyncPeerTests: XCTestCase {
         XCTAssertTrue(service.store.peers.all().isEmpty)
     }
 
+    /// A sync that was on its way when the device was revoked does not add it back.
+    func testASyncThatEndsAfterRevokeRecordsNothing() throws {
+        let service = service(try database())
+        _ = try pair(service, nodeID: phoneNode)
+        let device = try XCTUnwrap(service.devices.first)
+        XCTAssertTrue(service.revoke(device.id))
+        service.syncSucceeded(device: device, reportedNode: phoneNode)
+        XCTAssertTrue(service.store.peers.all().isEmpty)
+    }
+
     /// A Mac database from before this step: its paired phone keeps working, counts as a phone, and has no node id yet.
     func testAnUpgradedDatabaseKeepsItsDevicesAsPhonesWithNoNodeID() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("sync-peers-\(UUID().uuidString)")
