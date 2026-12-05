@@ -23,12 +23,13 @@ package final class MemoryAPI {
 
     package func handles(_ name: String) -> Bool { MemoryMCP.names.contains(name) }
 
-    /// Runs one `memory_*` tool. `caller` names a session that is not the user's chat, such as `automation:<id>`.
-    package func callTool(_ name: String, _ args: [String: Any], caller: String? = nil) -> Result<Any, MemoryMCP.Failure> {
+    /// Runs one `memory_*` tool. `caller` names a session that is not the user's chat, such as `automation:<id>`. `agent` is the agent
+    /// that called.
+    package func callTool(_ name: String, _ args: [String: Any], caller: String? = nil, agent: AgentID = .default) -> Result<Any, MemoryMCP.Failure> {
         guard let services = services() else {
             return .failure(MemoryMCP.Failure(message: "Ghost's memory is not available right now"))
         }
-        return MemoryMCP.call(name, args, services: services, caller: caller)
+        return MemoryMCP.call(name, args, services: services, caller: caller, agent: agent)
     }
 
     // MARK: Pages, for Settings → Memory

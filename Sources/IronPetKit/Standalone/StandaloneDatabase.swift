@@ -1,7 +1,8 @@
 import Foundation
 
-/// The standalone phone's own database, `standalone.db` in the app's storage: its node id, its chats, meetings, memory and inbox, and the
-/// change log of all four in the Mac's format (`SyncLog`), stamped with the phone's node id. Nothing in it leaves the phone.
+/// The standalone phone's own database, `standalone.db` in the app's storage: its node id, its chats, meetings, memory and inbox, the
+/// automations other devices sync to it, and the change log in the Mac's format (`SyncLog`), stamped with the phone's node id.
+/// `apply(_:now:)` merges changes from another device into it.
 ///
 /// The phone kept this data in four JSON files before. The first open imports each file once, then renames it to `<name>.imported`.
 // @unchecked Sendable: `Database` serializes every write on its own queue, and nothing else here changes after init.
@@ -24,7 +25,25 @@ public final class StandaloneDatabase: @unchecked Sendable {
             try db.script(SyncLog.schema)
             try db.script(tables)
         },
+        .init(616, "phone: memory as the Mac's pages and facts, and the automations synced from other devices") { db in
+            try db.script(syncedTables)
+            try LocalMemory.migratePages(db)
+        },
     ]
+
+    /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
+    /// automations other devices sync here. A synced automation keeps the device that runs it in `host`.
+    private static let syncedTables = """
+        CREATE TABLE standalone_memory_entities(id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '',
+                                                identifiers TEXT NOT NULL DEFAULT '', mentions INTEGER NOT NULL DEFAULT 0, ref TEXT,
+                                                sources TEXT NOT NULL DEFAULT '');
+        CREATE TABLE standalone_memory_claims(ref TEXT PRIMARY KEY, entity TEXT NOT NULL, text TEXT NOT NULL, date TEXT NOT NULL DEFAULT '',
+                                              sources TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, invalid_at REAL,
+                                              node_id TEXT, agent_id TEXT);
+        CREATE INDEX standalone_memory_claims_by_entity ON standalone_memory_claims(entity, invalid_at);
+        CREATE TABLE standalone_memory_ids(legacy TEXT PRIMARY KEY, entity TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE standalone_automations(id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL, host TEXT, definition TEXT NOT NULL);
+        """
 
     /// Tables with a rowid keep the order rows were added in, as the JSON arrays did. `standalone_imports` names each file imported and when, in
     /// the transaction that imported it. It is a record only: what stops a record being imported twice is the skip of stored ids.
@@ -118,8 +137,8 @@ public final class StandaloneDatabase: @unchecked Sendable {
         let decoder = JSONDecoder()
         switch name {
         case Self.memoryFile:
-            for page in try decoder.decode([LocalMemoryPage].self, from: data) where try !Self.exists(db, "standalone_memory", page.id) {
-                try LocalMemory.insert(page, db)
+            for page in try decoder.decode([LocalMemoryPage].self, from: data) {
+                try LocalMemory.importPage(page, db)
             }
         case Self.inboxFile:
             for record in try decoder.decode([LocalInboxRecord].self, from: data) where try !Self.exists(db, "standalone_inbox", record.id) {

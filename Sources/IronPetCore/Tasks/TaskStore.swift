@@ -533,25 +533,39 @@ package final class TaskStore {
         try db.execute("UPDATE task_suggestions SET filed = (SELECT COALESCE(MAX(filed), 0) + 1 FROM task_suggestions) WHERE id = ?", [id])
     }
 
+    /// Rewrites an item's sources. A source that was there keeps its entry id in the change log, matched by kind and ref in order, so a
+    /// source another node added is not logged again under this node's id. A new one gets this node's id for its position.
     private static func writeSources(_ s: TaskSuggestion, _ db: Database.Connection) throws {
+        let node = try columns(db, "task_suggestion_sources").contains("entry") ? NodeIdentity.nodeID(db) : nil
+        var entries: [String: [String]] = [:]
+        func key(_ kind: Any?, _ ref: Any?) -> String { "\(kind as? String ?? "")|\(ref as? String ?? "")" }
+        if node != nil {
+            for row in try db.rows("SELECT kind, ref, entry FROM task_suggestion_sources WHERE suggestion = ? ORDER BY position", [s.id]) {
+                if let entry = row[2] as? String { entries[key(row[0], row[1]), default: []].append(entry) }
+            }
+        }
         try db.execute("DELETE FROM task_suggestion_sources WHERE suggestion = ?", [s.id])
         for (position, source) in s.sources.enumerated() {
             try db.execute("INSERT INTO task_suggestion_sources(suggestion, position, kind, ref, url, label) VALUES(?, ?, ?, ?, ?, ?)",
                            [s.id, position, source.kind.rawValue, source.ref, source.url?.absoluteString, source.label])
+            guard let node else { continue }
+            let match = key(source.kind.rawValue, source.ref)
+            let entry = entries[match]?.isEmpty == false ? entries[match]!.removeFirst() : "\(node):\(s.id)/\(position)"
+            try db.execute("UPDATE task_suggestion_sources SET entry = ? WHERE suggestion = ? AND position = ?", [entry, s.id, position])
         }
     }
 
     // MARK: Done, remove, resolve
 
     /// Takes an item off the list because the user (or an agent) is done with it. Nothing else is created.
-    package func done(_ suggestionID: String, by agentID: AgentID = .default) throws {
+    package func done(_ suggestionID: String, by agentID: AgentID? = .default) throws {
         guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         onDone?(item)
         try removeSuggestion(suggestionID, agentID: agentID)
     }
 
     /// Takes an item off the list because it is wrong or a duplicate. `note` is checked and not kept.
-    package func remove(_ suggestionID: String, note: String? = nil, by agentID: AgentID = .default) throws {
+    package func remove(_ suggestionID: String, note: String? = nil, by agentID: AgentID? = .default) throws {
         guard suggestions.contains(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         _ = try note.map { try TaskValidator.notes($0) }
         try removeSuggestion(suggestionID, agentID: agentID)
@@ -646,8 +660,9 @@ package final class TaskStore {
     /// The scopes of every kind of agent, for resolving an item by the id the agent added it under.
     package var agentScopes: [String] { TaskSource.originKinds.map { "agent:\($0.rawValue)" } }
 
-    /// Deletes an item, its sources and notes, and logs the delete, in one transaction with `before` (the resolved record).
-    private func removeSuggestion(_ id: String, agentID: AgentID, before: (Database.Connection) throws -> Void = { _ in }) throws {
+    /// Deletes an item, its sources and notes, and logs the delete, in one transaction with `before` (the resolved record). `agentID`
+    /// nil is the user in the app.
+    private func removeSuggestion(_ id: String, agentID: AgentID?, before: (Database.Connection) throws -> Void = { _ in }) throws {
         let time = now()
         try database.write { db in
             try before(db)

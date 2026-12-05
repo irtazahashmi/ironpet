@@ -111,4 +111,8 @@ public enum APIPath {
     /// POST the raw bytes of a JPEG, PNG or HEIC image to make it the custom chat background.
     public static let settingsBackground = "/v1/settings/background"
     public static let usage = "/v1/usage"
+    /// The change log exchange. POST a vector to `syncChanges` for a page of the changes this device lacks, and POST a `SyncPush` to
+    /// `syncPush` with the changes the Mac lacks.
+    public static let syncChanges = "/v1/sync/changes"
+    public static let syncPush = "/v1/sync/push"
 }

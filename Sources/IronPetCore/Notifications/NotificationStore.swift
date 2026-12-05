@@ -75,6 +75,9 @@ package final class NotificationStore {
         package var limit = 200
     }
 
+    /// The agent that owns an automation, by id. A notification an automation raised is stamped with it in the change log.
+    package var owner: ((String) -> AgentID?)?
+
     /// Stores a notification and returns it. Nil when the database refused the write.
     @discardableResult
     package func add(_ draft: NotificationDraft) -> NotificationItem? {
@@ -86,16 +89,17 @@ package final class NotificationStore {
         let item = NotificationItem(id: UUID().uuidString, created: now(), source: draft.source, type: draft.type, title: title,
                                     summary: summary, description: description, read: nil,
                                     links: Array(draft.links.prefix(NotificationLink.maxLinks)))
+        let agent = draft.agent ?? owner?(draft.source) ?? .default
         do {
             try database.write { db in
                 try db.execute("INSERT INTO notification_items(id, created, source, type, title, summary, description, read, node_id, agent_id) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
                                [item.id, item.created.timeIntervalSince1970, item.source, item.type.rawValue, item.title, item.summary, item.description]
-                               + Provenance.current(db).columns)
+                               + Provenance.current(db, agent: agent).columns)
                 for (position, link) in item.links.enumerated() {
                     try db.execute("INSERT INTO notification_links(notification, position, kind, ref, label) VALUES(?, ?, ?, ?, ?)",
                                    [item.id, position, link.kind.rawValue, link.ref, link.label])
                 }
-                try SyncLog.record(db, now: item.created)
+                try SyncLog.record(db, agent: agent, now: item.created)
             }
         } catch {
             NSLog("ironpet: notification not stored: \(error.localizedDescription)")
@@ -136,12 +140,13 @@ package final class NotificationStore {
         return rows.compactMap { $0.first as? String }
     }
 
+    /// Marking read is the user's, in the app or on a bubble: the change log names no agent.
     package func markRead(_ id: String) {
         let changed = (try? database.write { db -> Bool in
             let unread = try db.rows("SELECT 1 FROM notification_items WHERE id = ? AND read IS NULL", [id]).count
             guard unread > 0 else { return false }
             try db.execute("UPDATE notification_items SET read = ? WHERE id = ?", [self.now().timeIntervalSince1970, id])
-            try SyncLog.record(db, now: self.now())
+            try SyncLog.record(db, agent: nil, now: self.now())
             return true
         }) ?? false
         if changed { refresh(id: id) }
@@ -150,7 +155,7 @@ package final class NotificationStore {
     package func markAllRead() {
         _ = try? database.write { db in
             try db.execute("UPDATE notification_items SET read = ? WHERE read IS NULL", [self.now().timeIntervalSince1970])
-            try SyncLog.record(db, now: self.now())
+            try SyncLog.record(db, agent: nil, now: self.now())
         }
         refresh()
     }
@@ -167,6 +172,9 @@ package final class NotificationStore {
         }
         if expired > 0 { refresh() }
     }
+
+    /// Reads the count again and tells views and the event bus, after sync wrote the table.
+    package func reload() { refresh() }
 
     /// Reads the count again and tells views and the event bus. `id` is the one notification that changed, when it is one.
     private func refresh(id: String? = nil) {

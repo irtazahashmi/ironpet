@@ -197,7 +197,8 @@ package final class AutomationService {
         self.store = store
         self.engine = engine
         engine.state = AutomationState(database: database ?? Database.open(path: store.paths.database, migrations: AppMigrations.all).database)
-        engine.set(store.automations)
+        // An automation hosted on another device is listed here and runs there only.
+        engine.set(store.runningHere)
         // Automations are in a file, not the database, so their refs are made here: old ids then resolve through `get` from the start.
         _ = engine.state.records.refs(.auto, store.automations.map(\.id))
         engine.onFire = { [weak self] fire in self?.handle(fire) }
@@ -208,7 +209,7 @@ package final class AutomationService {
         engine.onDone = { [weak self] automation in self?.deleteAfterRun(automation, reason: "the script returned done") }
         store.onChange = { [weak self] list in
             guard let self else { return }
-            engine.set(list)
+            engine.set(list.filter { $0.runs(on: self.store.node) })
             _ = engine.state.records.refs(.auto, list.map(\.id))
             reviewApprovals()
         }
@@ -341,7 +342,7 @@ package final class AutomationService {
     package func reviewApprovals() {
         let live = Set(store.automations.map(\.id))
         for id in pending.keys where !live.contains(id) { pending[id] = nil }
-        for a in store.automations where a.enabled && needsApproval(a) && !isRejected(a) {
+        for a in store.runningHere where a.enabled && needsApproval(a) && !isRejected(a) {
             // Auto-approve is for what an agent on this Mac writes. A phone is another machine's input, so what it writes waits for Approve.
             if autoApproveEnabled(), !a.createdBy.hasPrefix("remote:") {
                 approve(a.id)
@@ -427,6 +428,10 @@ package final class AutomationService {
     private func handle(_ a: Automation, _ fire: AutomationEngine.Fire) -> Bool {
         // Several poll items fire one after another. After the first run deleted the automation, the rest have nothing to run.
         if a.until != nil, !store.automations.contains(where: { $0.id == a.id }) { return false }
+        guard a.runs(on: store.node) else {
+            record(a.id, "skipped", "runs on another device")
+            return false
+        }
         guard !needsApproval(a) else {
             if isRejected(a) { record(a.id, "skipped", "rejected earlier, not run"); return false }
             // A stream event is dropped rather than kept: a stream does not run before it is approved.

@@ -47,7 +47,8 @@ extension AppDelegate {
             self?.announcer.chat("\(session.agentDisplayName): \(title)")
         }
         session.onApprovalNeeded = { [weak self, weak session] approval in
-            self?.announcer.approval(id: approval.id, title: approval.title, detail: approval.detail, agentName: session?.agentDisplayName)
+            self?.announcer.approval(id: approval.id, title: approval.title, detail: approval.detail, agentName: session?.agentDisplayName,
+                                         agent: AgentID(id))
         }
         session.onFormNeeded = { [weak self] title, detail in self?.announcer.chat(title, detail: detail) }
         session.onApprovalResolved = { [weak self] approval in self?.announcer.clearApproval(id: approval) }

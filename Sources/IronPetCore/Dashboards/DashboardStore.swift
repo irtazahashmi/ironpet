@@ -225,6 +225,66 @@ package final class DashboardStore {
         try Data(script.utf8).write(to: paths.script(id), options: .atomic)
     }
 
+    // MARK: Synced changes
+
+    /// Writes the dashboards another node changed into their folders, from their merged fields in the change log
+    /// (`SyncFiles.pending`): `manifest.json`, `main.js` and `storage.json`. The files then hold what the log holds, so the reload
+    /// that reads them logs nothing. A delete removes the folder. `approvals.json` is this device's and is never written from another
+    /// node: a capability the manifest gains this way is undecided until the user approves it here. A dashboard that does not
+    /// validate is left as it is.
+    package func applySynced() {
+        guard let log = SyncFiles.shared else { return }
+        let pending = log.pending(SyncLog.dashboard)
+        guard !pending.isEmpty else { return }
+        // Hand edits the log has not seen are logged first, so they merge with what came in instead of being written over.
+        reload()
+        for record in pending where DashboardValidator.isID(record.id) {
+            do {
+                if record.deleted {
+                    guard FileManager.default.fileExists(atPath: paths.folder(record.id).path) else { continue }
+                    try FileManager.default.removeItem(at: paths.folder(record.id))
+                    if approvals.removeValue(forKey: record.id) != nil { try? writeApprovals() }
+                } else {
+                    try write(record)
+                }
+            } catch {
+                NSLog("ironpet: could not write synced dashboard \(record.id): \(error.localizedDescription)")
+            }
+        }
+        reload()
+        log.applied(SyncLog.dashboard, pending.map(\.id))
+    }
+
+    /// Writes the merged fields of one dashboard over what its folder holds. A field no node logged keeps what the file has.
+    private func write(_ record: SyncFiles.Merged) throws {
+        let id = record.id
+        let manifestData = try? Data(contentsOf: paths.manifest(id))
+        var manifest = manifestData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        for field in SyncFiles.manifestFields {
+            guard let value = record.value(field) else { continue }
+            manifest[field] = value is NSNull ? nil : value
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: manifest),
+              let decoded = try? JSONDecoder().decode(DashboardManifest.self, from: data) else { return }
+        let script = record.value("script").map { $0 as? String ?? "" } ?? (try? String(contentsOf: paths.script(id), encoding: .utf8)) ?? ""
+        if let problem = DashboardValidator.problem(manifest: decoded, script: script) {
+            // A new one whose fields have not all arrived yet is written when the rest of them do.
+            if manifestData != nil { NSLog("ironpet: synced dashboard \(id) does not validate: \(problem)") }
+            return
+        }
+        if dashboard(id) != Dashboard(id: id, manifest: decoded, script: script) || manifestData == nil {
+            try write(id: id, manifest: decoded, script: script)
+        }
+        switch record.value("storage") {
+        case nil: break
+        case let object as [String: Any]:
+            let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+            if data != (try? Data(contentsOf: paths.storage(id))) { try data.write(to: paths.storage(id), options: .atomic) }
+        default:
+            if FileManager.default.fileExists(atPath: paths.storage(id).path) { try FileManager.default.removeItem(at: paths.storage(id)) }
+        }
+    }
+
     // MARK: Storage
 
     /// The dashboard's saved state. Empty when it has none or the file is damaged.

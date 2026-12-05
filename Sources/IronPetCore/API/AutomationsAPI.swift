@@ -292,6 +292,7 @@ package final class AutomationsAPI {
     /// Runs it now, outside its schedule. A poll or script automation polls once.
     package func runNow(_ id: String) async throws -> AutomationRunResult {
         let a = try get(id)
+        guard a.runs(on: service.store.node) else { throw APIError.conflict("\"\(a.name)\" runs on another device (\(a.host ?? "")), not on this Mac") }
         if a.trigger.type == "poll" || a.trigger.type == "script" {
             await service.engine.pollNow(a.id)
         } else {
@@ -310,6 +311,9 @@ package final class AutomationsAPI {
         _ = try get(id)
         service.reject(id)
     }
+
+    /// Writes the automations another node changed into `automations.json` (`AutomationStore.applySynced`).
+    package func applySynced() { service.store.applySynced() }
 
     /// Asks about, or with auto-approve on approves, every enabled automation whose command is new.
     package func reviewApprovals() { service.reviewApprovals() }

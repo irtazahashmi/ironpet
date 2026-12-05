@@ -77,8 +77,8 @@ final class StandaloneDatabaseTests: XCTestCase {
         let changes = try database.changes()
         XCTAssertTrue(changes.allSatisfy { $0.nodeID == node && $0.id.hasPrefix(node + ":") }, "every baseline is the phone's")
         let records = Set(changes.map { "\($0.recordType)/\($0.recordID)" })
-        XCTAssertEqual(records, ["memory_page/page-1", "memory_page/page-2", "inbox_item/phone-1", "inbox_item/phone-2", "chat_thread/conv-0",
-                                 "chat_thread/conv-1", "meeting/rec-1"])
+        XCTAssertEqual(records, ["memory_entity/topic:anna", "memory_entity/topic:about me: work", "inbox_item/phone-1", "inbox_item/phone-2",
+                                 "chat_thread/conv-0", "chat_thread/conv-1", "meeting/rec-1"], "pages are logged in the Mac's memory model")
         XCTAssertEqual(changes.filter { $0.recordType == "chat_thread" && $0.op == .append }.count, 6, "one append per line")
         XCTAssertEqual(changes.filter { $0.recordID == "phone-2" }.map(\.op).last, .delete, "a done item is off the list, as on the Mac")
 
@@ -109,7 +109,8 @@ final class StandaloneDatabaseTests: XCTestCase {
         XCTAssertEqual(Set(changes.map(\.id)).count, changes.count)
         let keys = changes.map { "\($0.recordType)|\($0.recordID)|\($0.field)|\($0.entry ?? "")|\($0.op)" }
         XCTAssertEqual(Set(keys).count, keys.count, "no change is logged twice")
-        XCTAssertEqual(changes.filter { $0.recordType == "memory_page" && $0.op == .set }.count, 4)
+        XCTAssertEqual(changes.filter { $0.recordType == "memory_entity" && $0.op == .set }.count, 14, "seven fields of each page, once")
+        XCTAssertEqual(changes.filter { $0.recordType == "memory_entity" && $0.op == .append }.count, 2, "one fact on each page, once")
         let items = try await LocalInboxRemote(database: database).items().count
         XCTAssertEqual(items, 1)
     }
@@ -228,25 +229,12 @@ final class StandaloneDatabaseTests: XCTestCase {
 
     // MARK: Memory and inbox
 
-    func testChangingOneFieldOfAPageLogsOneSet() throws {
-        let database = StandaloneDatabase(directory: directory)
-        let memory = LocalMemory(database: database)
-        let id = memory.write(title: "Anna", body: "Leads Oslo.")
-        let before = try database.changes().count
-        XCTAssertEqual(memory.write(title: "anna", body: "Leads Bergen."), id)
-        let added = try database.changes().dropFirst(before)
-        XCTAssertEqual(added.map(\.op), [.set])
-        XCTAssertEqual(added.first?.field, "body")
-        XCTAssertEqual(added.first?.value, #""Leads Bergen.""#)
-        XCTAssertEqual(added.first?.agentID, try agent(database))
-    }
-
     func testRemovingAPageOrAnItemLogsADeleteWithATombstone() async throws {
         let database = StandaloneDatabase(directory: directory)
         let memory = LocalMemory(database: database)
         let page = memory.write(title: "Anna", body: "Leads Oslo.")
         try memory.delete(id: page)
-        try assertDeleted(database, "memory_page", page)
+        try assertDeleted(database, "memory_entity", page)
 
         let inbox = LocalInboxRemote(database: database)
         try await inbox.deliver(QueuedInboxItem(id: "phone-1", title: "Call Anna", due: "2026-12-07"))

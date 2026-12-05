@@ -35,6 +35,21 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(fresh.phase, .unpaired)
     }
 
+    /// #661: a standalone phone that was paired syncs with that Mac; a remote runs no sync, and a standalone phone never paired has no
+    /// Mac to sync with.
+    func testOnlyAStandalonePhoneWithAPairedMacSyncs() {
+        let remote = app(device: device)
+        XCTAssertEqual(remote.phase, .paired(device))
+        XCTAssertNil(remote.syncPeer, "remote mode keeps no data and runs no sync")
+        remote.choose(.standalone)
+        XCTAssertEqual(remote.syncPeer?.endpoint, device.endpoint)
+        XCTAssertEqual(remote.syncPeer?.token, device.token)
+
+        let alone = app()
+        alone.choose(.standalone)
+        XCTAssertNil(alone.syncPeer)
+    }
+
     func testTheChoiceIsRememberedAcrossLaunches() {
         app().choose(.standalone)
         XCTAssertEqual(app().phase, .standalone)
