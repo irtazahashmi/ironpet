@@ -1,8 +1,8 @@
 import AppKit
 import IronPetCore
 
-/// The reply hotkey: reads the conversation in the frontmost window once, asks the active agent for text, and writes it into the
-/// focused field. An empty field gets a reply, text without a selection is an instruction the reply replaces, and a selection is
+/// The reply hotkey: reads the frontmost window once, asks the active agent for what the user would type in the focused field, and
+/// writes it there. A reply in a chat or mail box is one case, a search query or a form value another. An empty field gets that text, text without a selection is an instruction the reply replaces, and a selection is
 /// rewritten in place. The field is not touched until the result is ready, and nothing is sent. While the agent works, the
 /// controller reports `.working` and `ReplyDraftOverlay` shows an animation on the field. The read is not stored, so it is not in
 /// screen memory.
@@ -35,7 +35,7 @@ final class ReplyDraftController: ObservableObject {
         /// The user's own sent messages and style profile for this app and kind (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
         var voice: (ReplyKind, CaptureApp, String?, String?, String) -> String = { _, _, _, _, _ in "" }
         /// The active agent's answer to the prompt.
-        var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to draft replies")) }
+        var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to fill fields")) }
         /// Writes the result into the focused field of the app that was in front when the hotkey was pressed.
         var deliver: (String, DictationDelivery.Target) async -> DictationOutcome = { _, _ in .copied(.noAccess) }
         /// The frame of the focused field in screen coordinates, for the overlay.
@@ -148,17 +148,19 @@ final class ReplyDraftController: ObservableObject {
         // A long selection in an app that is not named as chat or email reads as a document being edited.
         let selected = startSelection?.isEmpty == false ? startSelection : nil
         let kind = ReplyKind.detect(bundleId: app.bundleId, title: window.title, url: window.url, selection: selected)
+        var description = field.fieldDescription
+        description?.nearby = ReplyDraft.nearbyText(in: window.root)
         let prompt = ReplyDraft.prompt(conversation: conversation, appName: app.name, windowTitle: window.title,
                                        context: deps.context(conversation), mode: mode, petName: deps.petName(), tone: deps.tone(kind),
-                                       voice: deps.voice(kind, app, window.title, window.url, conversation), kind: kind)
+                                       voice: deps.voice(kind, app, window.title, window.url, conversation), kind: kind, field: description)
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
         switch answer {
         case .failure(let failure):
             show(.message("No draft: \(failure.message)"))
         case .success(let reply):
-            let cleaned = ReplyDraft.cleaned(reply)
-            // The agent's own "nothing to answer" never lands in the field.
+            let cleaned = ReplyDraft.cleaned(reply, short: description?.isShort == true)
+            // The agent's own "nothing to fill in" never lands in the field.
             if mode == .reply, ReplyDraft.isNoReply(reply) { return show(.message(ReplyDraftSkip.noReplyNeeded.message)) }
             guard !cleaned.isEmpty else { return show(.message("The agent returned an empty draft.")) }
             await write(cleaned, mode: mode, app: app, text: startText, selection: startSelection)

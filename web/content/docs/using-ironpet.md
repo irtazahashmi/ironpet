@@ -13,7 +13,7 @@ Almost everything in ironpet is one click or one shortcut away. Click your pet (
 | --- | --- |
 | Chat with your pet | Click your pet or press <kbd>⌥⌘G</kbd>. (If Accessibility is already allowed, any text you highlighted in another app attaches automatically.) |
 | Ask about your front window or a region | <kbd>⇧⌥⌘G</kbd> (front window) or <kbd>⌃⌥⌘G</kbd> (drag a box around anything on screen) |
-| Write a reply, or rewrite a selection, in the message field | <kbd>⌃⌥R</kbd>. See [Draft a reply](#draft-a-reply) |
+| Write a reply, or rewrite a selection, in the message field | <kbd>⌃⌥R</kbd>. See [Fill this field](#fill-this-field) |
 | Check your Inbox, alerts or active agents | Click your pet when it taps you, or open the ironpet window |
 | Approve an action | Click **Allow** or press <kbd>⌘↩</kbd> on the bubble card |
 | Move your pet | Drag it anywhere on your screen — it stays right where you leave it |
@@ -25,19 +25,19 @@ Almost everything in ironpet is one click or one shortcut away. Click your pet (
 
 When you open chat from an everyday app (like Mail, Slack or a browser), you can pick a specific project or choose **No project** for a general question.
 
-## Draft a reply
+## Fill this field
 
-Press <kbd>⌃⌥R</kbd> in a message field. ironpet reads the text of the front window through Accessibility, asks your active agent for the text, and writes it into the field itself. There is no panel. While the agent works, an animated border runs around the field, or a small mark by the pointer when ironpet cannot find the field's frame. The agent writes in the language of the conversation and in your voice, using what memory, your tasks and recent screen text say about you and the people involved.
+Press <kbd>⌃⌥R</kbd> in any text field: a message box, a search box, a form field or a document. ironpet reads the text of the front window through Accessibility, asks your active agent for the text, and writes it into the field itself. There is no panel. While the agent works, an animated border runs around the field, or a small mark by the pointer when ironpet cannot find the field's frame. The agent writes in the language of the conversation and in your voice, using what memory, your tasks and recent screen text say about you and the people involved.
 
 What the press does depends on what is in the field:
 
-- **Empty field.** ironpet writes a reply to the last message in the conversation.
+- **Empty field.** ironpet writes what you would most likely type there. In a chat or mail box that is a reply to the last message. In a search box it is a short query, one line with no greeting. In a form field it is the value the page suggests. ironpet reads the field's role, label and placeholder through Accessibility and the text around it.
 - **Text, nothing selected.** The text is an instruction, such as "tell him yes but Friday is better". The reply replaces everything in the field, including the instruction.
 - **A selection.** Only the selected part is rewritten in your voice. The rest of the field and the conversation are context, and the text around the selection stays as it was.
 
 Press <kbd>Esc</kbd> or <kbd>⌃⌥R</kbd> again while the border shows to cancel. The field stays exactly as it was. The field is not touched until the answer is ready, and ironpet never presses send. If you type in the field or switch apps while it works, ironpet writes nothing and says so. When ironpet cannot set the text through Accessibility, it pastes it over the selection the way dictation does and puts your clipboard back, or leaves the text on the clipboard and says so. When no field has focus, it writes nothing and says so.
 
-ironpet answers the last message of the conversation around the field. It opens collapsed messages and quoted text to read them, and closes them again. Screen-reader announcements, autocomplete lists and navigation are left out. When the last message needs no answer, such as an automated notification, the overlay says "Nothing to reply to" and the field stays as it was.
+ironpet answers the last message of the conversation around the field. It opens collapsed messages and quoted text to read them, and closes them again. Screen-reader announcements, autocomplete lists and navigation are left out. When the last message needs no answer, such as an automated notification, or the page offers nothing sensible to put in the field, the overlay says "Nothing to fill in here" and the field stays as it was. The agent never writes an explanation into the field.
 
 ironpet picks the tone from where you are: a chat app, an email, a document, or anything else. It decides from the app, the page address, the window title and the selection. A selection of 200 characters or more in an app that is not a known chat or email app counts as a document. The four tones are prompts in **Settings → Prompts**: Reply drafts for other text, chat, email and document. Edit or reset them there.
 
@@ -47,7 +47,7 @@ Some apps, such as Rakuten Viber, do not give their messages to Accessibility. W
 
 **Your own voice.** With screen capture on, the draft also sees the last messages you sent in the same app (up to 10, from the same window or person first, then the newest), as examples of how you write. Once a week ironpet also asks your active agent to describe your style (greeting, length, emoji, punctuation, sign-off, common phrases) for each language and kind of conversation once it has seen 5 or more messages. Find the profiles in **Settings → Screen → Writing style**. Edit one and the next draft uses your text, and the weekly job leaves it alone. Clear it to let ironpet write a new one. Nothing from a password manager, a never-capture app, a private window or a denied address is used. With screen capture off, drafts use the conversation only.
 
-Change or clear the shortcut in **Settings → General → Shortcuts → Draft a reply**. It needs Accessibility access.
+Change or clear the shortcut in **Settings → General → Shortcuts → Fill this field**. It needs Accessibility access.
 
 ## Inside the ironpet window
 

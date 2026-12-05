@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import IronPetCore
 
 /// What has keyboard focus in the frontmost app when a transcript is ready.
 enum DictationFocus {
@@ -32,6 +33,8 @@ protocol DictationField {
     /// value through Accessibility leaves the editor's own selection state stale, so arrow keys and Backspace stop
     /// working. A paste goes through the editor's input handling and keeps it consistent.
     var prefersPaste: Bool { get }
+    /// What Accessibility says the field is: role, label, placeholder and the like. Nil when the app does not expose it.
+    var fieldDescription: FieldDescription? { get }
 }
 
 extension DictationField {
@@ -40,6 +43,7 @@ extension DictationField {
     func replaceAll(_ text: String) -> Bool { false }
     func selectAll() -> Bool { false }
     var prefersPaste: Bool { false }
+    var fieldDescription: FieldDescription? { nil }
 }
 
 protocol DictationFocusReader {
@@ -305,6 +309,27 @@ struct AXField: DictationField {
     }
 
     var selectedText: String? { AXFocusReader.string(element, kAXSelectedTextAttribute) }
+
+    var fieldDescription: FieldDescription? {
+        guard var role = AXFocusReader.string(element, kAXRoleAttribute) else { return nil }
+        if role.hasPrefix("AX") { role = String(role.dropFirst(2)) }
+        var subrole = AXFocusReader.string(element, kAXSubroleAttribute)
+        if let value = subrole, value.hasPrefix("AX") { subrole = String(value.dropFirst(2)) }
+        // The label element the field points to, such as the <label> of a form field.
+        var labelText: String?
+        var linked: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXTitleUIElementAttribute as CFString, &linked) == .success, let linked,
+           CFGetTypeID(linked) == AXUIElementGetTypeID() {
+            let label = linked as! AXUIElement
+            labelText = AXFocusReader.string(label, kAXTitleAttribute) ?? AXFocusReader.string(label, kAXValueAttribute)
+        }
+        return FieldDescription(role: role, subrole: subrole,
+                                label: AXFocusReader.string(element, kAXDescriptionAttribute) ?? labelText,
+                                placeholder: AXFocusReader.string(element, kAXPlaceholderValueAttribute),
+                                title: AXFocusReader.string(element, kAXTitleAttribute),
+                                help: AXFocusReader.string(element, kAXHelpAttribute),
+                                text: text, selection: selectedText)
+    }
 
     /// Sets the value, which replaces the text. The insertion only counts when a read back shows the new text, because some
     /// apps report success and keep their own state.
