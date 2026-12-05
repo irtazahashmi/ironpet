@@ -194,6 +194,7 @@ final class SyncApplyTests: XCTestCase {
         XCTAssertNotEqual(theirs.number, 1)
         XCTAssertEqual(registry.get(AgentID.default.rawValue)?.number, 1)
         XCTAssertEqual(EntityMemoryStore(database: b).claims(of: "person:maya").map(\.ref), [claim.ref])
+        XCTAssertEqual(MemoryIndex(database: b).search("payments", kinds: [.note]).map(\.title), ["Person · Maya"], "memory_search finds the fact")
 
         // Marking read and forgetting on one Mac reach the other.
         notifications.markRead(note.id)
@@ -202,8 +203,25 @@ final class SyncApplyTests: XCTestCase {
         try sync(a, b)
         XCTAssertNotNil(NotificationStore(database: b).get(note.id)?.read)
         XCTAssertTrue(EntityMemoryStore(database: b).claims(of: "person:maya").isEmpty)
+        XCTAssertTrue(MemoryIndex(database: b).search("payments", kinds: [.note]).isEmpty, "a forgotten fact leaves the search index")
         XCTAssertNil(AgentRegistry(database: b).get(helper.id))
         XCTAssertNotNil(AgentRegistry(database: b).get(AgentID.default.rawValue))
+    }
+
+    /// The other Mac's agent 1 takes a new number here. Editing it here logs that number, and its home Mac keeps its own.
+    func testEditingASyncedAgentKeepsItsNumberOnItsHomeMac() async throws {
+        let a = try fresh(), b = try fresh()
+        let nodeA = try node(a)
+        try sync(a, b)
+        let theirs = try XCTUnwrap(AgentRegistry(database: b).get("\(nodeA)/agent_default"))
+        XCTAssertNotEqual(theirs.number, 1)
+        _ = try AgentRegistry(database: b).update(theirs.id, AgentRecordPatch(name: "Renamed"))
+        try sync(a, b)
+
+        let home = try XCTUnwrap(AgentRegistry(database: a).get(AgentID.default.rawValue))
+        XCTAssertEqual(home.name, "Renamed")
+        XCTAssertEqual(home.number, 1)
+        XCTAssertEqual(AgentRegistry(database: b).get(theirs.id)?.number, theirs.number)
     }
 
     // MARK: Agent stamp

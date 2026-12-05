@@ -76,8 +76,12 @@ private struct SyncTables {
             case SyncLog.inboxItem: try inboxItem(record.id)
             case SyncLog.notification: try notification(record.id)
             case SyncLog.agent: try agent(record.id)
-            case SyncLog.memoryEntity: try memoryEntity(record.id)
-            case SyncLog.memoryClaim: try memoryClaim(record.id)
+            case SyncLog.memoryEntity:
+                try memoryEntity(record.id)
+                try indexClaims(where: "entity", record.id)
+            case SyncLog.memoryClaim:
+                try memoryClaim(record.id)
+                try indexClaims(where: "ref", record.id)
             case SyncLog.memoryLink: try memoryLink(record.id)
             default: break
             }
@@ -237,8 +241,9 @@ private struct SyncTables {
                                        "voice_model", "created", "updated"]
 
     /// Agent numbers are counted on each node, so two nodes can give the same number to different agents. An agent from another node
-    /// keeps its number when this node has no agent with it, and takes the next free one otherwise. Agent 1 of this node is never
-    /// deleted from another node.
+    /// keeps its number when this node has no agent with it, and takes the next free one otherwise. A row that exists keeps its
+    /// number: the other node logs the number it gave the agent there, and taking it would renumber this node's agent, agent 1
+    /// included. Agent 1 of this node is never deleted from another node.
     private func agent(_ record: String) throws {
         let id = SyncLog.localAgentID(record, node: node)
         let (values, deleted) = try fields(SyncLog.agent, record)
@@ -247,15 +252,12 @@ private struct SyncTables {
             try db.execute("DELETE FROM agents WHERE id = ?", [id])
             return
         }
-        let wanted = values["number"] as? Int64
-        let taken = try wanted.map { try !db.rows("SELECT 1 FROM agents WHERE number = ? AND id <> ?", [$0, id]).isEmpty } ?? true
         if try exists("agents", "id", id) {
-            var present = values.filter { $0.value != nil || ["pet", "model", "device_id", "voice_model"].contains($0.key) }
-            present.removeValue(forKey: "number")
-            if !taken, let wanted { present["number"] = wanted }
-            try update("agents", key: "id", id, Self.agentColumns + ["number"], present)
-            if !taken, let wanted { try bumpCounter(wanted) }
+            try update("agents", key: "id", id, Self.agentColumns,
+                       values.filter { $0.value != nil || ["pet", "model", "device_id", "voice_model"].contains($0.key) })
         } else if let name = Self.text(values["name"] ?? nil), let cli = Self.text(values["agent_cli"] ?? nil) {
+            let wanted = values["number"] as? Int64
+            let taken = try wanted.map { try !db.rows("SELECT 1 FROM agents WHERE number = ?", [$0]).isEmpty } ?? true
             let counter = (try db.rows("SELECT MAX(value) FROM agent_counter").first?.first as? Int64) ?? 0
             let highest = (try db.rows("SELECT MAX(number) FROM agents").first?.first as? Int64) ?? 0
             let number = !taken ? wanted! : max(counter, highest) + 1
@@ -281,7 +283,14 @@ private struct SyncTables {
 
     private static let entityColumns = ["type", "name", "aliases", "identifiers", "mentions", "sources"]
 
-    /// A deleted page forgets its facts and links, and goes when no fact in its history refers to it, as `deletePage` does.
+    /// Brings the search documents of the claims that match `condition` in line with their rows, as the store's own writes do.
+    private func indexClaims(where condition: String, _ value: String) throws {
+        let ids = try db.rows("SELECT id FROM memory_claims WHERE \(condition) = ?", [value]).compactMap { $0[0] as? Int64 }
+        try EntityMemoryStore.syncIndex(db, claims: ids, now: Date(timeIntervalSince1970: at))
+    }
+
+    /// A deleted page forgets its facts and links, and goes when no fact in its history refers to it, as `deletePage` does. Its
+    /// facts' search documents follow: dropped when it goes, retitled when it is renamed.
     private func memoryEntity(_ id: String) throws {
         let (values, deleted) = try fields(SyncLog.memoryEntity, id)
         if deleted {

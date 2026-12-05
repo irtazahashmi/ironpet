@@ -1274,7 +1274,7 @@ package final class EntityMemoryStore: MemoryStore {
 
     package static func projectID(_ project: ProjectKey) -> String { "project:" + project.key }
 
-    private static func title(_ target: Target) -> String {
+    nonisolated private static func title(_ target: Target) -> String {
         switch target.type {
         case .me: return "About me"
         case .person: return "Person · \(target.name)"
@@ -1297,6 +1297,21 @@ package final class EntityMemoryStore: MemoryStore {
                 continue
             }
             index.indexClaim(claim.id, title: Self.title(entity), text: claim.text, at: Self.day(claim.date) ?? now())
+        }
+    }
+
+    /// `syncIndex` inside the caller's write, for claims written outside the store: the changes `SyncLog.apply` takes from another node.
+    nonisolated package static func syncIndex(_ db: Database.Connection, claims ids: [Int64], now: Date) throws {
+        for id in ids {
+            guard let claim = try claim(db, id: id) else { continue }
+            guard claim.invalidAt == nil,
+                  let page = try db.rows("SELECT type, name FROM memory_entities WHERE id = ?", [claim.entity]).first,
+                  let type = (page[0] as? String).flatMap(EntityType.init(rawValue:)), let name = page[1] as? String else {
+                try MemoryIndex.removeClaim(db, id)
+                continue
+            }
+            let target = Target(id: claim.entity, type: type, name: name, identifiers: [], person: nil)
+            try MemoryIndex.indexClaim(db, id, title: title(target), text: claim.text, at: day(claim.date) ?? now)
         }
     }
 
@@ -1371,7 +1386,7 @@ package final class EntityMemoryStore: MemoryStore {
         existing + more.filter { !existing.contains($0) }
     }
 
-    private static func day(_ text: String) -> Date? {
+    nonisolated private static func day(_ text: String) -> Date? {
         guard MemoryNote.isDay(text) else { return nil }
         let parts = text.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
