@@ -19,6 +19,8 @@ final class RemoteController: ObservableObject {
     @Published private(set) var rows: [PairedDeviceRow] = []
     /// When `rows` were read, for the status lines.
     @Published private(set) var rowsRead = Date()
+    /// A token of a Mac this Mac paired to needs the user's Keychain answer, so its loop waits for Allow Keychain access.
+    @Published private(set) var keychainAccessNeeded = false
     /// The code on screen. It goes away when it is used, expires or five wrong codes close the pairing screen.
     @Published private(set) var pairing: RemotePairingCode?
     @Published private(set) var pairingNote: String?
@@ -79,6 +81,7 @@ final class RemoteController: ObservableObject {
         self.chime = chime
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: storage), now: now)
         server = RemoteServer(api: api, service: service, uploads: uploads)
+        watchSyncClients()
         refreshDevices()
         addresses = RemoteNetwork.addresses(from: interfaces())
         service.activity = { event in activity?.record(event) }
@@ -219,6 +222,7 @@ final class RemoteController: ObservableObject {
     /// The Devices page appeared: show a code as soon as the server is up, and keep the status lines current while it is open.
     func pageAppeared() {
         pageOpen = true
+        watchSyncClients()
         ensurePairing()
         statusTicker?.cancel()
         statusTicker = Task { [weak self] in
@@ -297,8 +301,22 @@ final class RemoteController: ObservableObject {
         devices = service.devices
         rowsRead = service.currentTime
         rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), now: rowsRead)
+        keychainAccessNeeded = syncClients?.keychainAccessNeeded ?? false
         // A device that was revoked takes the agent it registered with it.
         agentRecords?.registry.prune(devices: Set(devices.map(\.id)))
+    }
+
+    /// `SyncClients` may be made after this controller (tests attach it later), so the page hooks in again when it opens.
+    private func watchSyncClients() {
+        syncClients?.onChange = { [weak self] in self?.refreshDevices() }
+    }
+
+    /// Allow Keychain access on the Devices page: reads the tokens with the Keychain dialog allowed and starts the loops that waited.
+    func grantKeychainAccess() {
+        Task { [weak self] in
+            await self?.syncClients?.grantKeychainAccess()
+            self?.refreshDevices()
+        }
     }
 
     /// Removes a Mac this Mac paired to: the two stop syncing, and the other Mac is told to forget this one when it can be reached.

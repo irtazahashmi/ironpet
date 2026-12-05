@@ -140,6 +140,7 @@ struct TelegramIntegration: View {
 
 /// Shown when the Keychain would ask the user before it hands over the saved bot token. The button reads the token, and the prompt appears then.
 struct KeychainAccessRow: View {
+    var detail = "macOS asks again after an update. ironpet waits to read the saved bot token until you press the button, so the pet starts without the prompt."
     var allow: () -> Void
 
     var body: some View {
@@ -149,8 +150,7 @@ struct KeychainAccessRow: View {
                 Spacer()
                 Button("Allow Keychain access", action: allow)
             }
-            Text("macOS asks again after an update. ironpet waits to read the saved bot token until you press the button, so the pet starts without the prompt.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
         }
     }
 }
