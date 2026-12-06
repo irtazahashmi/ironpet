@@ -263,9 +263,10 @@ package final class SyncClients {
     private func sendForgets(allowingPrompt: Bool = false) {
         let previous = sendTail
         let forget = forget
-        let read = enqueueForget(allowingPrompt: allowingPrompt) { $0 }
         sendTail = Task { [weak self] in
             await previous?.value
+            // Read after the previous send dropped what it got answered, so no request goes out twice.
+            guard let read = self?.enqueueForget(allowingPrompt: allowingPrompt, change: { $0 }) else { return }
             let (outcome, list) = await read.value
             guard let self else { return }
             switch outcome {
@@ -275,6 +276,8 @@ package final class SyncClients {
                 scheduleForgets(false)
                 return
             case .unreadable:
+                // After a press of Allow Keychain access, a denied dialog keeps the button so the user can try again.
+                if allowingPrompt { keychainAccessNeeded = true }
                 scheduleForgets(true)
                 return
             case .done:
