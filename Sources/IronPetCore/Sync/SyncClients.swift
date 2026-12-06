@@ -71,6 +71,13 @@ package final class SyncClients {
     package var issuer: PeerTokenIssuer?
     /// The peers whose token for this Mac is being given now, so two runs do not give two.
     private var offering: Set<String> = []
+    /// When each peer that did not take a token is asked again, the wait before that (`offerWait`), and the address and pin the
+    /// token named (`PeerTokenIssuer.key`). A new address or pin is offered at once, whatever the wait.
+    private var offerRetry: [String: (after: Date, wait: TimeInterval, endpoint: String)] = [:]
+    /// The clock of `offerRetry`. Tests set it.
+    package var now: () -> Date = Date.init
+    package static let offerRetryFirst: TimeInterval = 60
+    package static let offerRetryMost: TimeInterval = 3600
 
     package init(database: Database, secrets: any SecretStore, interval: Duration = .seconds(60), debounce: Duration = .seconds(2),
                  reload: @escaping @MainActor () -> Void = {},
@@ -239,6 +246,7 @@ package final class SyncClients {
         // The other Mac handed out a new token, so the one under the old pairing's id is of no use.
         if let previous = old?.deviceID, previous != device.deviceID { try? secrets.delete(service: Self.tokenService, account: previous) }
         started = true
+        offerRetry[node] = nil
         run(record, token: device.token)
         return peers.peer(nodeID: node) ?? record
     }
@@ -252,6 +260,7 @@ package final class SyncClients {
     package func remove(nodeID: String) -> Bool {
         guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return false }
         loops.removeValue(forKey: nodeID)?.stop()
+        offerRetry[nodeID] = nil
         let token = tokens.removeValue(forKey: nodeID)
         // Before the row goes: the issuer finds this Mac's token for the other one through it.
         issuer?.revoke(nodeID: nodeID)
@@ -288,6 +297,7 @@ package final class SyncClients {
     private func revoked(nodeID: String) {
         loops.removeValue(forKey: nodeID)?.stop()
         tokens.removeValue(forKey: nodeID)
+        offerRetry[nodeID] = nil
         guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return }
         NSLog("ironpet: %@ no longer accepts this Mac; removing it", record.name)
         issuer?.revoke(nodeID: nodeID)
@@ -472,28 +482,49 @@ package final class SyncClients {
         loop.start()
     }
 
-    /// After a sync with `node`: when this Mac gave it no token that still works, it makes one and gives it with
-    /// `PUT /v1/sync/peer-token`. A Mac that does not take it (before step 4, or one that keeps none) gets it again after a later sync.
+    /// After a sync with `node`: until that Mac confirmed it holds a token of this Mac that names where this Mac listens now, this Mac
+    /// makes one and gives it with `PUT /v1/sync/peer-token`. That covers a pair from step 3, a token given with the pairing request
+    /// that the other Mac did not keep (before step 4, or a failed Keychain write), and a changed address or certificate pin. A Mac
+    /// that does not take it is asked again after `offerRetry`'s wait, not after every sync.
     private func offerToken(to node: String, peer: any SyncPeer) {
-        guard let issuer, !offering.contains(node), !issuer.hasToken(for: node), let record = peers.peer(nodeID: node),
+        guard let issuer, !offering.contains(node), !issuer.isCurrent(for: node), let record = peers.peer(nodeID: node),
               record.direction == .outbound, let offer = issuer.offer(), let client = peer as? any PeerTokenReceiver else { return }
+        let endpoint = PeerTokenIssuer.key(endpoint: offer.endpoint, pin: offer.pin)
+        if let retry = offerRetry[node], now() < retry.after, retry.endpoint == endpoint { return }
         offering.insert(node)
         Task { [weak self] in
-            var given = false
-            do {
-                try await client.offerPeerToken(offer)
-                given = true
-            } catch {
-                NSLog("ironpet: %@ did not take a token for this Mac: %@", record.name, error.localizedDescription)
-            }
+            var refusal: Error?
+            do { try await client.offerPeerToken(offer) } catch { refusal = error }
             guard let self else { return }
             offering.remove(node)
+            if let refusal {
+                NSLog("ironpet: %@ did not take a token for this Mac: %@", record.name, refusal.localizedDescription)
+                retryOffer(to: node, endpoint: endpoint, after: refusal)
+                return
+            }
             // Removed while the request ran: the token is not made to work.
-            guard given, peers.peer(nodeID: node)?.direction == .outbound else { return }
-            do { try issuer.register(offer, nodeID: node, name: record.name) } catch {
+            guard peers.peer(nodeID: node)?.direction == .outbound else { return }
+            do {
+                try issuer.confirm(offer, nodeID: node, name: record.name)
+                offerRetry[node] = nil
+            } catch {
                 NSLog("ironpet: the token for %@ could not be kept: %@", record.name, error.localizedDescription)
+                retryOffer(to: node, endpoint: endpoint, after: error)
             }
         }
+    }
+
+    private func retryOffer(to node: String, endpoint: String, after error: Error) {
+        let wait = Self.offerWait(after: error, previous: offerRetry[node]?.wait)
+        offerRetry[node] = (now().addingTimeInterval(wait), wait, endpoint)
+    }
+
+    /// How long this Mac waits before it offers a token again after `error`. A Mac before step 4 answers 404 and is asked again after
+    /// `offerRetryMost`, since it may have updated meanwhile. Any other failure doubles `previous`, from `offerRetryFirst` up to
+    /// `offerRetryMost`.
+    package static func offerWait(after error: Error, previous: TimeInterval?) -> TimeInterval {
+        if case ClientError.api(404, _, _) = error { return offerRetryMost }
+        return min(max((previous ?? 0) * 2, offerRetryFirst), offerRetryMost)
     }
 
     /// A pull from `node` brought new changes: the stores read their tables again and the other peers get a run, so the changes go on.

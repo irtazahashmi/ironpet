@@ -443,48 +443,48 @@ final class RemoteServer {
     private func addAutomationRoutes(to router: Router<RemoteContext>) {
         router.get("/v1/automations") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).list(agentId: agent) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).list(agentId: agent) }
         }
         router.post("/v1/automations") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context, status: 201) { try RemoteAutomations(api: $0, device: $1).create(body) }
+            return await self.phoneFour(context, status: 201) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).create(body) }
         }
         router.post("/v1/automations/request") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1).request(body) }
+            return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).request(body) }
         }
         router.get("/v1/automations/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).get(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).get(id) }
         }
         router.patch("/v1/automations/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).update(id, body) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).update(id, body) }
         }
         router.delete("/v1/automations/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).delete(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).delete(id) }
         }
         router.get("/v1/automations/:id/history") { [self] request, context in
             let id = Self.parameter(context, "id"), query = Self.query(request)
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).history(id, query: query) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).history(id, query: query) }
         }
         router.get("/v1/automations/:id/log") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).log(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).log(id) }
         }
         router.post("/v1/automations/:id/pause") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).pause(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).pause(id) }
         }
         router.post("/v1/automations/:id/resume") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).resume(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).resume(id) }
         }
         router.post("/v1/automations/:id/run-now") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1).runNow(id) }
+            return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).runNow(id) }
         }
     }
 
@@ -633,9 +633,9 @@ final class RemoteServer {
     }
 
     /// Runs a phase 4 call on the main actor with the API and the calling device's id.
-    private func phoneFour(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (IronPetAPI, String) async throws -> [String: Any]) async -> Response {
+    private func phoneFour(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (IronPetAPI, RemoteDevice) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(status, try await body(api, device.id)) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        do { return Self.json(status, try await body(api, device)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
     /// The shared chat and uploads (phase 3).
@@ -922,7 +922,7 @@ final class RemoteServer {
     /// Runs a call on `IronPetAPI` on the main actor and turns its result or error into a response.
     private func resources(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteResources) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(status, try await body(RemoteResources(api: api, device: device.id))) } catch {
+        do { return Self.json(status, try await body(RemoteResources(api: api, device: device.id, sender: Self.sender(device)))) } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
     }

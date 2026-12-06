@@ -60,6 +60,27 @@ package struct PeerTokenIssuer: Sendable {
     /// Whether this Mac gave `nodeID` a token that still works.
     package func hasToken(for nodeID: String) -> Bool { service.peerDevice(nodeID: nodeID) != nil }
 
+    /// Where a token's Mac reaches this one, as stored for a confirmed token.
+    package static func key(endpoint: URL, pin: String?) -> String { "\(endpoint.absoluteString) \(pin ?? "")" }
+
+    /// Whether `nodeID` confirmed it holds a token of this Mac that still works and names where this Mac listens now. A token given
+    /// with the pairing request is not confirmed: the other Mac may be older than step 4, or may have failed to keep it. While this
+    /// Mac listens nowhere it has nothing better to give, so the token counts as current.
+    package func isCurrent(for nodeID: String) -> Bool {
+        guard let device = service.peerDevice(nodeID: nodeID) else { return false }
+        guard let endpoint = endpoint() else { return true }
+        return service.store.confirmedEndpoint(device: device.id) == Self.key(endpoint: endpoint.baseURL, pin: endpoint.pin)
+    }
+
+    /// The Mac `nodeID` took `offer` (`PUT /v1/sync/peer-token` answered): the token works from now on and is confirmed with its
+    /// endpoint, and the tokens this Mac gave that Mac before are revoked, since the other Mac keeps only the newest.
+    package func confirm(_ offer: PeerTokenOffer, nodeID: String, name: String) throws {
+        let older = service.store.devices().filter { $0.kind == .mac && $0.nodeID == nodeID }.map(\.id)
+        try register(offer, nodeID: nodeID, name: name)
+        try service.store.setConfirmedEndpoint(Self.key(endpoint: offer.endpoint, pin: offer.pin), device: offer.deviceID)
+        for id in older where id != offer.deviceID { _ = service.revoke(id) }
+    }
+
     /// Revokes the token this Mac gave `nodeID`, as when the pair is removed.
     package func revoke(nodeID: String) {
         while let device = service.peerDevice(nodeID: nodeID) {

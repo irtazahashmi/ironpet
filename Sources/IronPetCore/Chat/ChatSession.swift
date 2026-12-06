@@ -512,6 +512,11 @@ package final class ChatSession {
     /// Whether this Mac runs the open thread. A thread of another device is read here and never gets a turn on this Mac: a message,
     /// an automation's prompt or a notice that would start one is refused.
     package var isLocalThread: Bool { threadOwner.map { $0 == ThreadStore.localNode } ?? true }
+    /// A turn runs on the other Mac in the session of that Mac this chat shows (`RemoteSessionChat`). This Mac runs nothing.
+    package private(set) var remoteRunning = false {
+        willSet { changes.send() }
+        didSet { if remoteRunning != oldValue { publish(.chatState) } }
+    }
     /// Notices that came while a thread of another device was open. They go into the next thread of this Mac the chat shows.
     private var heldNotices: [(kind: String, text: String, title: String?, triggersTurn: Bool)] = []
     /// The agent session the thread runs on. Differs from `threadID` after a rollover; nil before the first turn and
@@ -603,7 +608,7 @@ package final class ChatSession {
 
     package init(restore: Bool = true, speech: SpeechOutput? = nil, agentID: String = AgentOwner.defaultID) {
         ownerAgentID = AgentOwner.id(agentID)
-        history = ThreadStore.recent(agent: ownerAgentID)
+        history = ThreadStore.recent(agent: ownerAgentID, synced: ownerAgentID == AgentOwner.defaultID)
         self.speech = speech ?? UnsupportedSpeechOutput()
         persists = restore
         recents = (UserDefaults.standard.stringArray(forKey: "recentWorkspaces") ?? [])
@@ -907,6 +912,7 @@ package final class ChatSession {
         items = []
         threadID = nil
         threadOwner = nil
+        remoteRunning = false
         agentSessionID = nil
         previousSessions = []
         pendingHandoff = nil
@@ -937,6 +943,7 @@ package final class ChatSession {
         if local, let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
         items = thread.items
         threadOwner = thread.owner
+        remoteRunning = false
         threadID = thread.id
         var kind = thread
         kind.items = []
@@ -953,6 +960,27 @@ package final class ChatSession {
         needsWorkspace = false
         if url != Self.scratchWorkspace { recents = [url] + recents.filter { $0 != url }.prefix(7) }
         postHeldNotices()
+    }
+
+    // MARK: Another Mac's session
+
+    /// Shows the messages of the other Mac's chat while it has this session open, and whether a turn runs there. Only for the open
+    /// thread of another device: this Mac's own threads are never written from outside. Nothing is saved, as for any such thread.
+    package func mirror(_ items: [Item], running: Bool, thread: String) {
+        guard !isLocalThread, threadID == thread else { return }
+        if items != self.items { self.items = items }
+        remoteRunning = running
+    }
+
+    /// Adds a message to the open thread of another device: one sent from here until the other Mac has it, or an error.
+    package func mirror(appending item: Item, thread: String) {
+        guard !isLocalThread, threadID == thread else { return }
+        items.append(item)
+    }
+
+    package func mirror(running: Bool, thread: String) {
+        guard !isLocalThread, threadID == thread else { return }
+        remoteRunning = running
     }
 
     /// Writes the thread in the background. The snapshot is cheap to take: it shares the items array, and the encode and
@@ -1004,7 +1032,7 @@ package final class ChatSession {
 
     /// Reloads the thread list after something else saved a thread, such as an automation run.
     package func refreshHistory() {
-        let saved = ThreadStore.recent(agent: ownerAgentID)
+        let saved = ThreadStore.recent(agent: ownerAgentID, synced: ownerAgentID == AgentOwner.defaultID)
         // The open thread may not be on disk yet, or only in an older state.
         if let live = liveSummary, saved.first(where: { $0.id == live.id }).map({ $0.updatedAt < live.updatedAt }) ?? true {
             history = ThreadStore.recent(merging: live, into: saved)

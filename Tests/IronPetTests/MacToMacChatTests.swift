@@ -55,6 +55,7 @@ final class MacToMacChatTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        ChatDevices.shared = nil
         macA.api.syncClients?.stop()
         macB.api.syncClients?.stop()
         await macA.stop()
@@ -65,13 +66,18 @@ final class MacToMacChatTests: XCTestCase {
 
     private func node(_ database: Database) throws -> String { try XCTUnwrap(NodeIdentity.nodeID(in: database)) }
 
+    /// Lets the loops and their token offers run for `seconds`, for a check that nothing more happens.
+    private func wait(_ seconds: Double) async throws { try await Task.sleep(for: .seconds(seconds)) }
+
     private func poll(_ timeout: TimeInterval = 10, _ condition: @MainActor () throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while try !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
     }
 
-    /// Pairs B to A over the real routes and waits for the first sync. Returns the two node ids.
-    private func pairBToA() async throws -> (a: String, b: String) {
+    /// Pairs B to A over the real routes and waits for the first sync. With `settled`, it also waits until A confirmed B's token: B
+    /// replaces the token from the pairing request after that sync, so a call made before then may race the swap. Returns the two
+    /// node ids.
+    private func pairBToA(settled: Bool = true) async throws -> (a: String, b: String) {
         let link = try XCTUnwrap(RemoteController.pairingLink(baseURL: "http://127.0.0.1:\(macA.port)", code: macA.service.newPairingCode(), pin: false))
         let pairing = Task { try await self.macB.controller.pairWithMac(link: link) }
         try await poll { self.macA.api.bubbles.list().contains { $0.id.hasPrefix(Announcer.remotePairingID("")) } }
@@ -81,6 +87,10 @@ final class MacToMacChatTests: XCTestCase {
         let nodeA = try node(macA.database), nodeB = try node(macB.database)
         let loop = try XCTUnwrap(macB.api.syncClients?.loop(for: nodeA))
         try await poll { loop.lastSynced != nil }
+        if settled, let issuer = macB.api.syncClients?.issuer {
+            try await poll { issuer.isCurrent(for: nodeA) }
+            XCTAssertTrue(issuer.isCurrent(for: nodeA), "A confirmed the token B gave it")
+        }
         return (nodeA, nodeB)
     }
 
@@ -131,6 +141,147 @@ final class MacToMacChatTests: XCTestCase {
         XCTAssertEqual(fromB.sender, ChatSender(device: deviceB.id, kind: "mac", name: deviceB.name))
     }
 
+    /// Sync step 4c, acceptance: on A, the user opens a session of B, which is reachable, and sends a message from A's chat window.
+    /// B's agent answers on B, the reply streams back into A's window, and the message is stamped with A. Stop stops B's turn.
+    func testAsChatWindowChatsInASessionOfBStampedWithA() async throws {
+        let (_, nodeB) = try await pairBToA()
+        defer { ChatDevices.shared = nil }
+        ChatDevices.shared = ChatDevices(database: macA.database, clients: macA.api.syncClients, thisName: { "Mac A" })
+        var replies: [(AgentEvent) -> Void] = []
+        chatB.turnRunner = { [unowned self] turn, onEvent in
+            turnsB.append(turn)
+            replies.append(onEvent)
+        }
+        // B runs the session; A holds the synced copy, marked with B. The folder is shared, so A opens its copy directly.
+        save("b-session", agent: chatB.agent.id)
+        let copy = ChatThread(id: "b-session", title: "b-session", workspace: "/tmp/web-app", updatedAt: Date(),
+                              items: [ChatItem(kind: .user("earlier"))], agent: chatB.agent.id, owner: nodeB)
+        chatA.open(copy)
+        let api = macA.api.chat
+        let device = try XCTUnwrap(api.sessionDevice())
+        XCTAssertEqual(device.access, .online)
+        XCTAssertEqual(device.label.name, macA.service.devices.first { $0.nodeID == nodeB }?.name)
+
+        let result = try await api.send(SendChatRequest(text: "from A's window"))
+        XCTAssertEqual(result.outcome, .sent)
+        try await poll { self.turnsB.count == 1 }
+        XCTAssertEqual(turnsB.count, 1, "B's agent runs it")
+        XCTAssertTrue(turnsA.isEmpty, "A runs nothing")
+        let stamped = try XCTUnwrap(lastUser(chatB))
+        XCTAssertEqual(stamped.sender?.kind, "mac")
+        let nodeA = try node(macA.database)
+        XCTAssertEqual(stamped.sender?.name, macB.service.devices.first { $0.nodeID == nodeA }?.name)
+
+        replies.first?(.assistant("Answer from B"))
+        try await poll { self.chatA.items.contains { $0.kind == .assistant("Answer from B") } }
+        XCTAssertEqual(chatA.items.map(\.kind).suffix(2), [.user("from A's window"), .assistant("Answer from B")])
+        XCTAssertEqual(lastUser(chatA)?.sender, stamped.sender, "A shows B's copy, stamped with A")
+        XCTAssertTrue(chatA.remoteRunning)
+        let running = await api.status()
+        XCTAssertTrue(running.running, "A's window shows the turn running on B")
+
+        _ = await api.stop()
+        try await poll { !self.chatB.isRunning }
+        XCTAssertFalse(chatB.isRunning, "Stop on A stopped the turn on B")
+        await api.newChat()
+        XCTAssertNil(api.sessionDevice())
+    }
+
+    /// A token given with the pairing request counts only once A confirmed it holds it: after the first sync B gives a new one with
+    /// `PUT /v1/sync/peer-token`, revokes the first, and offers nothing more while its address stays the same.
+    func testTheTokenIsConfirmedAfterTheFirstSyncAndGivenOnce() async throws {
+        let (nodeA, nodeB) = try await pairBToA()
+        let issuer = try XCTUnwrap(macB.api.syncClients?.issuer)
+        try await poll { issuer.isCurrent(for: nodeA) }
+        XCTAssertTrue(issuer.isCurrent(for: nodeA))
+        let given = macB.service.devices.filter { $0.nodeID == nodeA }
+        XCTAssertEqual(given.count, 1, "the token from the pairing request is revoked once the confirmed one works")
+        XCTAssertEqual(PeerTokens(secrets: secretsA).token(nodeID: nodeB)?.deviceID, given.first?.id)
+
+        macB.api.syncClients?.loop(for: nodeA)?.syncNow()
+        try await wait(1)
+        XCTAssertEqual(macB.service.devices.filter { $0.nodeID == nodeA }.map(\.id), given.map(\.id), "nothing new while nothing changed")
+    }
+
+    /// A that failed to keep the token (or one from before step 4) is asked again, after a wait rather than after every sync.
+    func testATokenTheOtherMacDidNotKeepIsOfferedAgainAfterAWait() async throws {
+        macA.service.peerTokens = nil
+        let (nodeA, nodeB) = try await pairBToA(settled: false)
+        let clients = try XCTUnwrap(macB.api.syncClients)
+        try await wait(2)
+        XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "A kept no token")
+        XCTAssertFalse(try XCTUnwrap(clients.issuer).isCurrent(for: nodeA))
+
+        macA.service.peerTokens = PeerTokens(secrets: secretsA)
+        clients.loop(for: nodeA)?.syncNow()
+        try await wait(2)
+        XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "not asked again before the wait is over")
+
+        let later = Date().addingTimeInterval(SyncClients.offerRetryFirst + 1)
+        clients.now = { later }
+        clients.loop(for: nodeA)?.syncNow()
+        try await poll { PeerTokens(secrets: self.secretsA).token(nodeID: nodeB) != nil }
+        XCTAssertNotNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB))
+        XCTAssertTrue(try XCTUnwrap(clients.issuer).isCurrent(for: nodeA))
+    }
+
+    /// A Mac before step 4 has no `PUT /v1/sync/peer-token` (404): it is asked again after the longest wait, not after every sync. Any
+    /// other refusal doubles the wait, from the first up to the longest.
+    func testAnOlderMacIsAskedAgainOnlyAfterTheLongestWait() {
+        let old = ClientError.api(status: 404, code: "not_found", message: "not found")
+        XCTAssertEqual(SyncClients.offerWait(after: old, previous: nil), SyncClients.offerRetryMost)
+        XCTAssertEqual(SyncClients.offerWait(after: old, previous: SyncClients.offerRetryFirst), SyncClients.offerRetryMost)
+        let busy = ClientError.api(status: 503, code: "unavailable", message: "this Mac keeps no tokens of other Macs")
+        XCTAssertEqual(SyncClients.offerWait(after: busy, previous: nil), SyncClients.offerRetryFirst)
+        XCTAssertEqual(SyncClients.offerWait(after: busy, previous: SyncClients.offerRetryFirst), SyncClients.offerRetryFirst * 2)
+        XCTAssertEqual(SyncClients.offerWait(after: busy, previous: SyncClients.offerRetryMost), SyncClients.offerRetryMost)
+    }
+
+    /// A new address is offered at once, even while B waits to ask again after a refusal.
+    func testANewAddressSkipsTheWaitAfterARefusal() async throws {
+        macA.service.peerTokens = nil
+        let (nodeA, nodeB) = try await pairBToA(settled: false)
+        let clients = try XCTUnwrap(macB.api.syncClients)
+        try await wait(2)
+        XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "A kept no token")
+
+        macA.service.peerTokens = PeerTokens(secrets: secretsA)
+        clients.loop(for: nodeA)?.syncNow()
+        try await wait(2)
+        XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "the same address waits")
+
+        endpointB.value = ServerEndpoint(baseURL: URL(string: "http://localhost:\(macB.port)")!)
+        clients.loop(for: nodeA)?.syncNow()
+        try await poll { PeerTokens(secrets: self.secretsA).token(nodeID: nodeB)?.endpoint.host == "localhost" }
+        XCTAssertEqual(PeerTokens(secrets: secretsA).token(nodeID: nodeB)?.endpoint.host, "localhost")
+        XCTAssertTrue(try XCTUnwrap(clients.issuer).isCurrent(for: nodeA))
+    }
+
+    /// When B's address changes, B gives A a token with the new address after the next sync.
+    func testANewAddressIsSentAgain() async throws {
+        let (nodeA, nodeB) = try await pairBToA()
+        let issuer = try XCTUnwrap(macB.api.syncClients?.issuer)
+        try await poll { issuer.isCurrent(for: nodeA) }
+        endpointB.value = ServerEndpoint(baseURL: URL(string: "http://localhost:\(macB.port)")!)
+        XCTAssertFalse(issuer.isCurrent(for: nodeA))
+        macB.api.syncClients?.loop(for: nodeA)?.syncNow()
+        try await poll { PeerTokens(secrets: self.secretsA).token(nodeID: nodeB)?.endpoint.host == "localhost" }
+        XCTAssertEqual(PeerTokens(secrets: secretsA).token(nodeID: nodeB)?.endpoint.absoluteString, "http://localhost:\(macB.port)")
+        XCTAssertEqual(macB.service.devices.filter { $0.nodeID == nodeA }.count, 1)
+        let sent = try await XCTUnwrap(macA.api.syncClients?.client(for: nodeB)).chatThreads()
+        XCTAssertNotNil(sent, "A reaches B with the new token")
+    }
+
+    /// "New automation" from B on A's chat is stamped with B, not "iPhone".
+    func testANewAutomationFromTheOtherMacIsStampedWithIt() async throws {
+        let (nodeA, nodeB) = try await pairBToA()
+        try await XCTUnwrap(macB.api.syncClients?.client(for: nodeA)).requestAutomation("Remind me at 5")
+        let item = try XCTUnwrap(lastUser(chatA))
+        XCTAssertEqual(item.origin, ChatOrigin.macClient)
+        XCTAssertEqual(item.sender?.kind, "mac")
+        XCTAssertEqual(item.sender?.name, macA.service.devices.first { $0.nodeID == nodeB }?.name)
+    }
+
     /// The token B gave A is for the chat only: the sync still runs from B, so A cannot call B's sync routes with it.
     func testTheTokenAMacGaveCannotRunTheSyncTheOtherWay() async throws {
         let (_, nodeB) = try await pairBToA()
@@ -156,7 +307,7 @@ final class MacToMacChatTests: XCTestCase {
     /// A Mac whose address is a plain `http` front still pairs; it gives no token, since the other Mac would refuse the whole request.
     func testAMacOnAPlainHTTPAddressPairsWithoutGivingAToken() async throws {
         endpointB.value = ServerEndpoint(baseURL: URL(string: "http://mac-b.example:8080")!)
-        let (nodeA, nodeB) = try await pairBToA()
+        let (nodeA, nodeB) = try await pairBToA(settled: false)
         XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB))
         XCTAssertNil(macB.service.peerDevice(nodeID: nodeA))
     }
@@ -164,7 +315,7 @@ final class MacToMacChatTests: XCTestCase {
     /// Scenario 4: a pair made in step 3, where B gave no token, exchanges it after its next sync.
     func testAPairWithoutATokenGetsOneAfterItsNextSync() async throws {
         endpointB.value = nil
-        let (nodeA, nodeB) = try await pairBToA()
+        let (nodeA, nodeB) = try await pairBToA(settled: false)
         XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "B listened nowhere, so it gave no token")
         XCTAssertNil(macA.api.syncClients?.client(for: nodeB))
 

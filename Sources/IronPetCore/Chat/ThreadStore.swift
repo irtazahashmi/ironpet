@@ -174,11 +174,20 @@ package enum ThreadStore {
     /// Most recent first. Automation runs are capped at `automationLimit`, so an hourly job does not push the user's own
     /// threads out of the list. `localOnly` leaves out the threads of other devices, for the scans that learn from this Mac's chats:
     /// each device learns from its own, so a fact or task is not filed once per device.
-    package static func recent(limit: Int = 15, automationLimit: Int = 5, agent: String? = nil, localOnly: Bool = false) -> [ChatThread] {
+    /// `synced` adds the threads of other devices to an `agent`'s, whatever agent runs them there: agent 1's chat lists them (sync
+    /// step 4c), since no agent of this Mac owns them.
+    package static func recent(limit: Int = 15, automationLimit: Int = 5, agent: String? = nil, localOnly: Bool = false,
+                               synced: Bool = false) -> [ChatThread] {
         var automations = 0
-        let node = localOnly ? localNode : nil
-        return all(agent: agent)
-            .filter { !localOnly || $0.isOwned(by: node) }
+        let node = localNode
+        let wanted = agent.map(AgentOwner.id)
+        return all()
+            .filter { thread in
+                let local = thread.isOwned(by: node)
+                if localOnly && !local { return false }
+                if synced && !local { return true }
+                return wanted.map { thread.ownerAgentID == $0 } ?? true
+            }
             .filter { thread in
                 guard thread.isAutomationRun else { return true }
                 automations += 1

@@ -235,8 +235,8 @@ private struct StandaloneTables {
 
 extension StandaloneTables {
     /// A session of another device is stored as a conversation owned by that device, with all its messages as the log holds them now.
-    /// The phone's own sessions are written by `LocalChatStore` and stay as they are, except a delete, which removes one wherever it was
-    /// made. Synced sessions do not count against the 50-conversation cap.
+    /// The phone's own sessions are written by `LocalChatStore` and stay as they are, except a delete by their owner. The merge keeps
+    /// only a delete that the session's owner made (`SyncMerge`), so a delete from another device never removes one. Synced sessions do not count against the 50-conversation cap.
     fileprivate func chat(_ id: String) throws {
         guard let chat = try SyncLog.chat(db, id) else { return }
         if chat.deleted {

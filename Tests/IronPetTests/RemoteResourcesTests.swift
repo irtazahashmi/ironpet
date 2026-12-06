@@ -230,6 +230,22 @@ final class RemoteResourcesTests: XCTestCase {
         XCTAssertTrue(seen.contains { $0.kind == .alertsChanged })
     }
 
+    /// Sync step 4: "Ask Ghost" and "New automation" from another Mac carry that Mac as the sender, not "iPhone".
+    func testAskGhostAndNewAutomationFromAnotherMacAreStampedWithThatMac() async throws {
+        signals.add(signal("a"), notify: false)
+        let mac = ChatSender(device: "dev-studio", kind: ChatSender.mac, name: "Studio Mac")
+        _ = try await RemoteResources(api: h.api, device: "dev-studio", sender: mac).askAboutAlert("a")
+        _ = try await RemoteAutomations(api: h.api, device: "dev-studio", sender: mac).request(["text": "Remind me at 5"])
+        for _ in 0..<5 { await Task.yield() }
+        let users = await h.api.chat.messages().filter { if case .user = $0.kind { true } else { false } }
+        XCTAssertEqual(users.count, 1)
+        XCTAssertEqual(users.first?.origin, ChatOrigin.macClient)
+        XCTAssertEqual(users.first?.sender, mac)
+        // The automation request waits behind the running turn, with the same sender.
+        XCTAssertEqual(chat.queue.last?.origin?.sender, mac)
+        XCTAssertEqual(chat.queue.last?.origin?.client, ChatOrigin.macClient)
+    }
+
     func testAskGhostSendsOneMessageNamingTheAlertOrAgentWithOriginRemote() async throws {
         signals.add(signal("a"), notify: false)
         let reply = try await post("/v1/alerts/a/ask")

@@ -468,7 +468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(records: RecordRefs(database: database))
         api.attach(sync: database)
         // After `attach(sync:)`. `--test-mode` keeps the peer tokens in memory, where a Keychain dialog would block an automated run.
-        api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database)
+        api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database,
+                   deviceName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) })
         pet.agents = api.agents
         chatModel = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events)
         chatModel.voice.voiceKey = voiceKey

@@ -46,6 +46,7 @@ final class SyncThreeDeviceTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        ChatDevices.shared = nil
         loops?.stop()
         forgets?.stop()
         macA?.api.syncClients?.stop()
