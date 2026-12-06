@@ -79,6 +79,26 @@ final class PeerTokenKeychainTests: XCTestCase {
         return try await client.syncChanges(since: [:], limit: 1, stream: stream)
     }
 
+    /// A holds a token for B that it can read: B's sync hears nothing missing, and B gives no new token.
+    func testAReadableTokenIsNotGivenAgain() async throws {
+        let (nodeA, nodeB) = try await pairBToA()
+        let first = try XCTUnwrap(PeerTokens(secrets: secretsA).token(nodeID: nodeB))
+        let loop = try XCTUnwrap(macB.api.syncClients?.loop(for: nodeA))
+        var reports: [PeerSync.Report] = []
+        let previous = loop.onSynced
+        loop.onSynced = { report in
+            previous?(report)
+            reports.append(report)
+        }
+        loop.syncNow()
+        try await poll { !reports.isEmpty }
+        XCTAssertEqual(reports.first?.peerTokenMissing, false)
+        // An offer would start on the main actor after the sync and reach A over localhost well within this.
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(PeerTokens(secrets: secretsA).token(nodeID: nodeB)?.token, first.token, "B gave A no new token")
+        XCTAssertTrue(try XCTUnwrap(macB.api.syncClients?.issuer).isCurrent(for: nodeA))
+    }
+
     /// A lost the token B gave it. A's next `chats` page to B says so, B gives a new one after that sync, and A can call B with it.
     func testALostTokenIsGivenAgainAfterTheNextSync() async throws {
         let (nodeA, nodeB) = try await pairBToA()
