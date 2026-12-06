@@ -53,6 +53,18 @@ package struct ChatOrigin: Codable, Equatable, Hashable {
     /// A message from a paired iPhone. Its `ref` and `device` are both the device id.
     package static func ios(device: String) -> ChatOrigin { ChatOrigin(client: iosClient, ref: device, device: device) }
 
+    // `sender` is what the chat shows, not who the sender is: a phone's message from the chat route (with a sender) and its voice
+    // socket (`RemoteVoice`, without one) are the same origin, so its turn events and spoken reply reach it either way.
+    package static func == (lhs: ChatOrigin, rhs: ChatOrigin) -> Bool {
+        lhs.client == rhs.client && lhs.ref == rhs.ref && lhs.device == rhs.device
+    }
+
+    package func hash(into hasher: inout Hasher) {
+        hasher.combine(client)
+        hasher.combine(ref)
+        hasher.combine(device)
+    }
+
     /// A message from a paired device: `ios` for a phone, `mac` for another Mac, with the device's kind (`phone` or `mac`, as
     /// `SyncPeerKind`) and name stamped on it.
     package static func paired(device: String, kind: String, name: String) -> ChatOrigin {
