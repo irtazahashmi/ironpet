@@ -55,4 +55,5 @@ public enum SharedSymbols {
     public static let sourceJob = "shippingbox.fill"
     public static let sourceVoice = "mic.fill"
     public static let sourceIPhone = "iphone"
+    public static let sourceMac = "laptopcomputer"
 }

@@ -50,24 +50,27 @@ package final class RemoteUploads {
 }
 
 /// The chat routes: the one shared chat as JSON objects with snake_case keys and ISO 8601 dates. Every call goes through `IronPetAPI.chat`
-/// with the origin `ios` and the device id, so the Mac transcript marks the message and the chat does not read the turn aloud.
+/// with the origin of the calling device (`ios` for a phone, `mac` for another Mac) and its id, kind and name, so the Mac transcript marks
+/// the message with its sender and the chat does not read the turn aloud.
 ///
 /// `kind` of an item is an open string: `user`, `assistant`, `tool`, `error`, `screenshot`, `form`. A phone shows a kind it does not know
 /// as a plain row with the item's `text`, so a new kind needs no change on the phone.
 @MainActor
 package struct RemoteChat {
-    package init(api: IronPetAPI, device: String, uploads: RemoteUploads) {
+    package init(api: IronPetAPI, device: String, uploads: RemoteUploads, sender: ChatSender? = nil) {
         self.api = api
         self.device = device
         self.uploads = uploads
+        self.sender = sender
         self.chat = api.chat
     }
 
     /// The chat of one agent. Nil is agent 1. An id no agent has is 404, and an agent that is not running is 503.
-    package init(api: IronPetAPI, device: String, uploads: RemoteUploads, agentId: String?) throws {
+    package init(api: IronPetAPI, device: String, uploads: RemoteUploads, agentId: String?, sender: ChatSender? = nil) throws {
         self.api = api
         self.device = device
         self.uploads = uploads
+        self.sender = sender
         self.chat = try api.chat(for: agentId)
     }
 
@@ -78,8 +81,13 @@ package struct RemoteChat {
     /// The device that calls. Its id names the origin of a chat message.
     package let device: String
     package let uploads: RemoteUploads
+    /// The calling device's kind and name, stamped on what it sends. Nil stamps the message as from an iPhone with no name, as before
+    /// sync step 4.
+    package let sender: ChatSender?
 
-    private var origin: ChatOrigin { ChatOrigin.ios(device: device) }
+    private var origin: ChatOrigin {
+        sender.map { ChatOrigin.paired(device: device, kind: $0.kind, name: $0.name) } ?? ChatOrigin.ios(device: device)
+    }
     private nonisolated static func iso(_ date: Date) -> String { date.formatted(Date.ISO8601FormatStyle()) }
 
     // MARK: Reading
@@ -281,7 +289,11 @@ package struct RemoteChat {
     /// image attachment, or whose file is gone, is a 404 with a reason the phone can show.
     package func file(_ id: String) async throws -> (data: Data, contentType: String, name: String) {
         guard let uuid = UUID(uuidString: id) else { throw Self.unknownMessage }
-        let item = try await chat.message(uuid)
+        return try await Self.image(of: try await chat.message(uuid))
+    }
+
+    /// The file of an image attachment message, read off the main actor.
+    private static func image(of item: ChatItem) async throws -> (data: Data, contentType: String, name: String) {
         guard case .screenshot(let path) = item.kind else {
             throw RemoteFailure(status: 404, code: "not_found", message: "this message has no attachment")
         }
@@ -350,13 +362,71 @@ package struct RemoteChat {
     /// ack and sends nothing. `body` is the same object `send` takes.
     package func send(clientID: String, _ body: [String: Any], ledger: RemoteSendLedger) async throws -> RemoteSendAck {
         guard UUID(uuidString: clientID) != nil else { throw RemoteFailure.invalid("client_id must be a UUID") }
-        return try await ledger.once(device: device, clientID: clientID) {
-            let outcome = try await send(body)["outcome"] as? String ?? ChatSendOutcome.sent.rawValue
-            // A message that started a turn is the newest user item. A queued one has no item until its turn comes.
-            let itemID = outcome == ChatSendOutcome.sent.rawValue
-                ? await chat.messages().last { if case .user = $0.kind { true } else { false } }?.id.uuidString : nil
-            return RemoteSendAck(clientID: clientID, outcome: outcome, itemID: itemID, seq: api.events.lastSeq)
+        return try await ledger.once(device: device, clientID: clientID) { try await deliver(clientID: clientID, body) }
+    }
+
+    /// Sends `body` and builds the ack for it.
+    private func deliver(clientID: String, _ body: [String: Any]) async throws -> RemoteSendAck {
+        let outcome = try await send(body)["outcome"] as? String ?? ChatSendOutcome.sent.rawValue
+        // A message that started a turn is the newest user item. A queued one has no item until its turn comes.
+        let itemID = outcome == ChatSendOutcome.sent.rawValue
+            ? await chat.messages().last { if case .user = $0.kind { true } else { false } }?.id.uuidString : nil
+        return RemoteSendAck(clientID: clientID, outcome: outcome, itemID: itemID, seq: api.events.lastSeq)
+    }
+
+    // MARK: Sessions by id (sync step 4)
+
+    /// A thread this Mac runs, for a route that names it by id: 404 when there is none, 403 `read_only` when another device runs it.
+    /// A synced thread is only read on this Mac (`ChatSession.isLocalThread`), so nothing can send into it here.
+    package static func ownedThread(_ id: String) throws -> ChatThread {
+        guard let thread = ThreadStore.load(id) else { throw RemoteFailure(status: 404, code: "not_found", message: "no chat with this id") }
+        guard ThreadStore.isLocal(thread) else {
+            throw RemoteFailure(status: 403, code: "read_only", message: "This chat runs on another device. It is read-only on this Mac.")
         }
+        return thread
+    }
+
+    /// The chat of the agent that owns the thread `id`, for a route that names a session. The thread must be this Mac's (`ownedThread`).
+    package init(api: IronPetAPI, device: String, uploads: RemoteUploads, thread id: String, sender: ChatSender? = nil) throws {
+        // The open thread's latest state may still be waiting for its background write.
+        ThreadSaver.shared.flush(id: id)
+        let thread = try Self.ownedThread(id)
+        try self.init(api: api, device: device, uploads: uploads, agentId: thread.ownerAgentID, sender: sender)
+    }
+
+    /// Sends a message into the session `id` (`POST /v1/chat/threads/:id/messages`). A session that is not the open one is opened
+    /// first, as `open` does, so this answers 409 while a turn runs or a question waits, and the device sends again later. Into the open
+    /// session the message goes as `send` sends it: a running turn takes it or queues it. With a `client_id`, a resend gets the first
+    /// answer and sends nothing. The chat must be made with `init(thread:)`.
+    package func send(into id: String, _ body: [String: Any], ledger: RemoteSendLedger) async throws -> [String: Any] {
+        let openIt = { [self] in
+            guard await chat.status().threadID != id else { return }
+            try await requireIdle()
+            try await chat.openThread(id)
+        }
+        guard let clientID = body["client_id"] as? String else {
+            try await openIt()
+            var result = try await send(body)
+            result["thread_id"] = id
+            return result
+        }
+        guard UUID(uuidString: clientID) != nil else { throw RemoteFailure.invalid("client_id must be a UUID") }
+        let ack = try await ledger.once(device: device, clientID: clientID) {
+            try await openIt()
+            return try await deliver(clientID: clientID, body)
+        }
+        var result: [String: Any] = ["outcome": ack.outcome, "thread_id": id]
+        if let item = ack.itemID { result["item_id"] = item }
+        return result
+    }
+
+    /// The image of the message `item` in the session `id` (`GET /v1/chat/threads/:id/items/:item/file`). The open session is read
+    /// as it is now, another one from its file. The chat must be made with `init(thread:)`.
+    package func file(thread id: String, item: String) async throws -> (data: Data, contentType: String, name: String) {
+        guard let uuid = UUID(uuidString: item) else { throw Self.unknownMessage }
+        let items = await chat.status().threadID == id ? await chat.messages() : (ThreadStore.load(id)?.items ?? [])
+        guard let found = items.first(where: { $0.id == uuid }) else { throw Self.unknownMessage }
+        return try await Self.image(of: found)
     }
 
     /// The quote of a user or assistant message, as the Mac builds it. A tool step, a screenshot or an error cannot be replied to.
@@ -518,6 +588,7 @@ package struct RemoteChat {
         if let date = item.date { object["date"] = iso(date) }
         if let order = item.order { object["order"] = order }
         if let origin = item.origin { object["origin"] = origin }
+        if let sender = item.sender { object["sender"] = ["device_id": sender.device, "kind": sender.kind, "name": sender.name] }
         if let reply = item.reply { object["reply"] = json(reply) }
         if let selection = item.selection { object["selection"] = json(selection) }
         switch item.kind {

@@ -69,6 +69,36 @@ final class RemoteChatSocketTests: XCTestCase {
         XCTAssertTrue(posts.isEmpty, "no HTTPS POST for a socket send: \(posts.map(\.route))")
     }
 
+    /// Sync step 4: a `chat.send` frame with `thread_id` goes into that session, which the Mac opens first, stamped with the phone.
+    /// While a turn runs, a frame into another session is refused as busy.
+    func testAFrameWithAThreadIDGoesIntoThatSession() async throws {
+        ThreadStore.save(ChatThread(id: "t-socket", title: "Saved", workspace: "/tmp/web-app", updatedAt: Date(), items: [ChatItem(kind: .user("old"))],
+                                    agent: chat.agent.id))
+        ThreadStore.save(ChatThread(id: "t-later", title: "Later", workspace: "/tmp/web-app", updatedAt: Date(), items: [], agent: chat.agent.id))
+        let ack = try await connection.sendChat(clientID: UUID().uuidString.lowercased(), text: "into the session", reply: nil, agentId: nil, threadID: "t-socket")
+        XCTAssertEqual(ack.outcome, "sent")
+        XCTAssertEqual(chat.threadID, "t-socket")
+        let item = try XCTUnwrap(chat.items.last { if case .user = $0.kind { true } else { false } })
+        XCTAssertEqual(ack.itemID, item.id.uuidString)
+        XCTAssertEqual(item.sender?.kind, "phone")
+        XCTAssertTrue(chat.isRunning)
+        do {
+            _ = try await connection.sendChat(clientID: UUID().uuidString.lowercased(), text: "busy", reply: nil, agentId: nil, threadID: "t-later")
+            XCTFail("a frame into another session went through while a turn ran")
+        } catch {
+            XCTAssertEqual(chat.threadID, "t-socket")
+        }
+    }
+
+    /// `agent_id` names the agent whose open chat takes the frame. One no agent has is refused.
+    func testAFrameWithAnUnknownAgentIsRefused() async throws {
+        do {
+            _ = try await connection.sendChat(clientID: UUID().uuidString.lowercased(), text: "hi", reply: nil, agentId: "nobody", threadID: nil)
+            XCTFail("a frame for an unknown agent went through")
+        } catch {}
+        XCTAssertEqual(userTexts, [])
+    }
+
     // S2
     func testAResendWithTheSameClientIDCreatesOneMessage() async throws {
         let id = UUID().uuidString.lowercased()

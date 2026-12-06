@@ -159,8 +159,16 @@ public final class EventConnection: @unchecked Sendable {
     /// Writes a `chat.send` frame and waits for the Mac's `chat.ack`. The caller bounds the wait, and a cancel stops it. Throws
     /// `unavailable` before writing anything when the socket cannot take the frame.
     public func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool = false) async throws -> ChatAck {
+        try await sendChat(clientID: clientID, text: text, reply: reply, spoken: spoken, agentId: nil, threadID: nil)
+    }
+
+    /// As `sendChat(clientID:text:reply:spoken:)`, into the open chat of the agent `agentId`, or into the session `threadID` (sync step 4),
+    /// which the Mac opens first and refuses with `conflict` while a turn runs.
+    public func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool = false, agentId: String?, threadID: String?) async throws -> ChatAck {
         var frame: [String: Any] = ["kind": "chat.send", "client_id": clientID, "text": text]
         if spoken { frame["spoken"] = true }
+        if let agentId { frame["agent_id"] = agentId }
+        if let threadID { frame["thread_id"] = threadID }
         if let reply {
             var quote: [String: Any] = ["item_id": reply.itemID]
             if let selection = reply.selectionText { quote["selection_text"] = selection }

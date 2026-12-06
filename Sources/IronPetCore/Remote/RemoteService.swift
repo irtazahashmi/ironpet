@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// A pairing code on screen: what goes into the QR code.
 package struct RemotePairingCode: Equatable {
@@ -115,6 +116,11 @@ package final class RemoteService: @unchecked Sendable {
     /// This Mac's name, handed to a device at pairing for its list of peers. The Mac app sets the computer name.
     package var hostName: @Sendable () -> String = { ProcessInfo.processInfo.hostName }
     package var activity: (@Sendable (ActivityEvent) -> Void)?
+    /// Where this Mac keeps the tokens other Macs gave it for themselves (sync step 4, decision 4). Nil keeps none: a Mac that pairs
+    /// to this one can then only be read from here.
+    package var peerTokens: PeerTokens?
+    /// Asks another Mac to revoke the token it gave this one, `DELETE /v1/devices/me`. Tests pass their own.
+    package var forgetPeer: @Sendable (ServerEndpoint, String) async throws -> Void = { try await IronPetClient(endpoint: $0, token: $1).revokeSelf() }
 
     private struct Pending {
         enum State { case waiting, allowed(token: String, deviceID: String), denied, delivered }
@@ -124,6 +130,8 @@ package final class RemoteService: @unchecked Sendable {
         var publicKey: String?
         var nodeID: String?
         var kind: SyncPeerKind
+        /// The token a Mac gave this one for itself with its request, kept when the user allows it.
+        var peer: PeerTokenOffer?
         var created: Date
         var state: State
     }
@@ -180,7 +188,9 @@ package final class RemoteService: @unchecked Sendable {
     package func closePairing() { store.closeCodes() }
 
     /// `nodeID` and `kind` are what the device says of itself; a device before sync step 3 sends neither and counts as a phone.
-    package func pair(code: String, deviceName: String, publicKey: String?, nodeID: String? = nil, kind: String? = nil) -> RemotePairResult {
+    /// `peer` is the token a Mac gives this one for itself (sync step 4). Only a Mac that names its node may give one.
+    package func pair(code: String, deviceName: String, publicKey: String?, nodeID: String? = nil, kind: String? = nil,
+                      peer: PeerTokenOffer? = nil) -> RemotePairResult {
         let at = now()
         lock.lock()
         let allowed = pairWindow.hit(at: at, limit: Self.pairAttemptsPerMinute, span: 60)
@@ -191,6 +201,7 @@ package final class RemoteService: @unchecked Sendable {
         guard !name.isEmpty else { return .invalid("device_name is required") }
         if let nodeID, !SyncPeerStore.isValidNodeID(nodeID) { return .invalid("node_id must be a node id") }
         guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone else { return .invalid("device_kind must be phone or mac") }
+        if let peer, !(peer.isValid && deviceKind == .mac && nodeID != nil) { return .invalid("peer must be a token of a Mac that names its node") }
         // This Mac's own link pasted into itself: refused before a device and a peer row for this Mac's own node are made.
         if let nodeID, nodeID == store.nodeID { return .invalid("That is this Mac's own pairing link. Copy the link from the other Mac.") }
         // One connection per pair: a Mac this Mac already connects to syncs through that loop, so it does not also connect here.
@@ -212,7 +223,7 @@ package final class RemoteService: @unchecked Sendable {
         let id = UUID().uuidString.lowercased()
         let secret = RemoteHash.random(32)
         let request = Pending(id: id, name: name, secretHash: RemoteHash.hex(secret), publicKey: publicKey.map { String($0.prefix(256)) }, nodeID: nodeID,
-                              kind: deviceKind, created: at, state: .waiting)
+                              kind: deviceKind, peer: peer, created: at, state: .waiting)
         lock.lock()
         pending[id] = request
         lock.unlock()
@@ -247,6 +258,10 @@ package final class RemoteService: @unchecked Sendable {
                 // The device connects to this Mac, so it is an inbound peer. One paired before sync step 3 is added at its first sync.
                 if let record = Self.peerRecord(device) {
                     do { try store.peers.upsert(record, now: at) } catch { NSLog("ironpet: the paired device could not be added to the peers: \(error.localizedDescription)") }
+                }
+                // A Mac's token for itself: this Mac can now send into its sessions too.
+                if let peer = request.peer, let node = request.nodeID {
+                    do { try peerTokens?.save(peer, nodeID: node) } catch { NSLog("ironpet: the token of %@ could not be kept: %@", request.name, error.localizedDescription) }
                 }
             } catch {
                 NSLog("ironpet: remote device could not be saved: \(error.localizedDescription)")
@@ -357,9 +372,11 @@ package final class RemoteService: @unchecked Sendable {
 
     @discardableResult
     package func revoke(_ id: String) -> Bool {
-        let name = store.devices().first { $0.id == id }?.name
+        let device = store.devices().first { $0.id == id }
+        let name = device?.name
         guard store.remove(id) else { return false }
         store.peers.remove(deviceID: id)
+        if let device { dropPeerToken(of: device) }
         closeSockets(device: id)
         lock.lock()
         buckets[id] = nil
@@ -376,7 +393,10 @@ package final class RemoteService: @unchecked Sendable {
         let devices = store.devices()
         let count = devices.count
         store.removeAll()
-        for device in devices { store.peers.remove(deviceID: device.id) }
+        for device in devices {
+            store.peers.remove(deviceID: device.id)
+            dropPeerToken(of: device)
+        }
         store.closeCodes()
         identity.rotate()
         closeAllSockets()
@@ -390,12 +410,58 @@ package final class RemoteService: @unchecked Sendable {
         onDevicesChanged?()
     }
 
+    // MARK: Tokens between Macs (sync step 4)
+
+    /// A Mac that paired to this one was revoked: the token it gave this Mac goes from the Keychain, and that Mac is asked to revoke it
+    /// too, once, in the background. A Mac that cannot be reached keeps a token nobody holds any more.
+    private func dropPeerToken(of device: RemoteDevice) {
+        guard device.kind == .mac, let node = device.nodeID, let tokens = peerTokens, let offer = tokens.token(nodeID: node) else { return }
+        tokens.delete(nodeID: node)
+        let forget = forgetPeer
+        Task.detached { try? await forget(offer.serverEndpoint, offer.token) }
+    }
+
+    /// `PUT /v1/sync/peer-token`: the Mac `device` paired to this one before sync step 4, or its token changed, and it gives this Mac a
+    /// token for itself. Throws `RemoteFailure` for a phone, a device whose node is unknown, or a malformed offer.
+    package func acceptPeerToken(_ offer: PeerTokenOffer, from device: RemoteDevice) throws {
+        guard device.kind == .mac, let node = device.nodeID else {
+            throw RemoteFailure(status: 403, code: "forbidden", message: "only a Mac that syncs with this one can give it a token")
+        }
+        guard offer.isValid else { throw RemoteFailure.invalid("the token, its id or its endpoint is not valid") }
+        guard let tokens = peerTokens else { throw RemoteFailure(status: 503, code: "unavailable", message: "this Mac keeps no tokens of other Macs") }
+        do { try tokens.save(offer, nodeID: node) } catch {
+            throw RemoteFailure(status: 503, code: "unavailable", message: "the token could not be kept: \(error.localizedDescription)")
+        }
+    }
+
+    /// Adds the token this Mac gives the Mac `nodeID` for itself, as a device of kind `mac`. It is no inbound peer: this Mac paired to
+    /// that one, and the sync runs from here.
+    package func addPeerDevice(id: String, token: String, nodeID: String, name: String) throws {
+        let device = RemoteDevice(id: id, name: Self.cleanName(name), created: now(), nodeID: nodeID, kind: .mac)
+        try store.add(device, tokenHash: RemoteHash.hex(token))
+        onDevicesChanged?()
+    }
+
+    /// The token this Mac gave the Mac `nodeID`, a Mac it paired to.
+    package func peerDevice(nodeID: String) -> RemoteDevice? {
+        guard store.peers.peer(nodeID: nodeID)?.direction == .outbound else { return nil }
+        return store.devices().first { $0.kind == .mac && $0.nodeID == nodeID }
+    }
+
+    /// True for the token this Mac gave a Mac it paired to. That Mac calls the chat with it, never the sync routes.
+    package func isPeerDevice(_ device: RemoteDevice) -> Bool {
+        guard device.kind == .mac, let node = device.nodeID else { return false }
+        return store.peers.peer(nodeID: node)?.direction == .outbound
+    }
+
     // MARK: Sync peers
 
     /// A sync route answered `device`. `reportedNode` is the `X-IronPet-Node` header, already checked with `SyncPeerStore.isValidNodeID`.
     /// A device paired before sync step 3 gets its node id here. The success goes into `sync_peers`; a device whose node id is still
     /// unknown records nothing.
     package func syncSucceeded(device: RemoteDevice, reportedNode: String?) {
+        // The sync with a Mac this Mac paired to runs from here; its token for this Mac never makes it an inbound peer.
+        guard !isPeerDevice(device) else { return }
         let at = now()
         var device = device
         if let node = reportedNode, node != device.nodeID {

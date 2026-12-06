@@ -37,7 +37,9 @@ package enum PairedDevices {
     /// Mac paired to is reachable when the loop's last run worked within that window. Otherwise it is unreachable since that time
     /// (decision 5 of sync step 3).
     package static func rows(devices: [RemoteDevice], peers: [SyncPeerRecord], now: Date) -> [PairedDeviceRow] {
-        let inbound = devices.map { device -> PairedDeviceRow in
+        // The token this Mac gave a Mac it paired to is part of that pairing's row, so it has no row of its own (sync step 4).
+        let outboundNodes = Set(peers.filter { $0.direction == .outbound }.map(\.nodeID))
+        let inbound = devices.filter { device in !(device.kind == .mac && device.nodeID.map(outboundNodes.contains) == true) }.map { device -> PairedDeviceRow in
             let synced = peers.first { $0.direction == .inbound && $0.deviceID == device.id }?.lastSuccess
             let contact = [synced, device.lastSeen].compactMap { $0 }.max()
             return PairedDeviceRow(link: .inbound(device), state: state(lastContact: contact, now: now))
