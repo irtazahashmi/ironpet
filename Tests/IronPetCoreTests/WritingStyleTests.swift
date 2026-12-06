@@ -262,4 +262,53 @@ final class WritingStyleTests: XCTestCase {
         await fulfillment(of: [hop], timeout: 5)
         XCTAssertEqual(changes, 2)
     }
+
+    // MARK: Settings list
+
+    private func rule(_ text: String, _ scope: WritingRuleScope, name: String? = nil, at offset: Double) -> WritingRule {
+        WritingRule(text: text, scope: scope, scopeName: name, source: .sent, created: t0.addingTimeInterval(offset))
+    }
+
+    func testFilteringByAnAppListsItsRulesThenTheAllAppsRules() {
+        let mail = WritingRuleScope.website("mail.example.com")
+        let rules = [
+            rule("Write in English", .all, at: 1),
+            rule("No greeting", slackScope, name: "Slack", at: 2),
+            rule("Sign with Alex", mail, at: 3),
+            rule("Short lines", slackScope, name: "Slack", at: 4),
+        ]
+        XCTAssertEqual(WritingStyle.listed(rules, scope: slackScope, query: "").map(\.text), ["No greeting", "Short lines", "Write in English"])
+        XCTAssertEqual(WritingStyle.listed(rules, scope: .all, query: "").map(\.text), ["Write in English"])
+        XCTAssertEqual(WritingStyle.listed(rules, scope: nil, query: "").map(\.text),
+                       ["Write in English", "Sign with Alex", "No greeting", "Short lines"])
+    }
+
+    func testSearchMatchesTextOrScopeNameIgnoringCase() {
+        let rules = [rule("No greeting", slackScope, name: "Slack", at: 1), rule("Sign with Alex", .website("mail.example.com"), at: 2)]
+        XCTAssertEqual(WritingStyle.listed(rules, scope: nil, query: "GREETING").map(\.text), ["No greeting"])
+        XCTAssertEqual(WritingStyle.listed(rules, scope: nil, query: "mail alex").map(\.text), ["Sign with Alex"])
+        XCTAssertEqual(WritingStyle.listed(rules, scope: nil, query: "slack").map(\.text), ["No greeting"])
+        XCTAssertTrue(WritingStyle.listed(rules, scope: slackScope, query: "alex").isEmpty)
+    }
+
+    func testSearchFindsAnAppRuleByTheNameTheRowShows() {
+        let linear = WritingRuleScope.app(bundleId: "com.linear")
+        let rules = [rule("Use the issue key", linear, at: 1)]
+        XCTAssertEqual(WritingStyle.listed(rules, scope: nil, query: "linear issue").count, 1, "the bundle id is the name without one")
+        XCTAssertTrue(WritingStyle.listed(rules, scope: nil, query: "Linear app").isEmpty)
+        XCTAssertEqual(WritingStyle.listed(rules, scope: nil, query: "linear app", names: [linear: "Linear app"]).count, 1)
+    }
+
+    @MainActor
+    func testScopeChoicesMergeRuleScopesAndSentScopesByName() async throws {
+        try store.add("No greeting", scope: slackScope, scopeName: "Slack", source: .sent)
+        try store.add("Write in English", scope: .all, source: .user)
+        let api = WritingStyleAPI(store: store)
+        api.sentScopes = {
+            [WritingScopeOption(scope: .app(bundleId: "com.tinyspeck.slackmacgap"), name: "com.tinyspeck.slackmacgap"),
+             WritingScopeOption(scope: .website("mail.example.com"), name: "mail.example.com")]
+        }
+        let choices = api.scopeChoices()
+        XCTAssertEqual(choices.map(\.name), ["mail.example.com", "Slack"])
+    }
 }

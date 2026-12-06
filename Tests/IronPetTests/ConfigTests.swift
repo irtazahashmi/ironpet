@@ -99,10 +99,11 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(config.automations.logRetentionDays, 30)
     }
 
-    func testTheAutomationsPageIsInTheSettingsSidebarBetweenPromptsAndIntegrations() {
+    func testWritingStyleFollowsPromptsAndAutomationsComesBeforeIntegrations() {
         let tags = SettingsView.pages.map(\.tag)
         let at = tags.firstIndex(of: "automations")
-        XCTAssertEqual(at, tags.firstIndex(of: "prompts").map { $0 + 1 })
+        XCTAssertEqual(tags.firstIndex(of: "writing"), tags.firstIndex(of: "prompts").map { $0 + 1 })
+        XCTAssertEqual(at, tags.firstIndex(of: "writing").map { $0 + 1 })
         XCTAssertEqual(at.map { tags[$0 + 1] }, "integrations")
     }
 

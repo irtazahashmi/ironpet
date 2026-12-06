@@ -574,6 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.automations = api.automations
         settingsModel.agentRecords = api.agentRecords
         settingsModel.prompts = api.prompts
+        settingsModel.writingStyle = api.writingStyle
         settingsModel.showLogs = { [weak self] id in
             // The log is a normal window, so it would open behind the floating ironpet window.
             self?.pet.closeWindow()

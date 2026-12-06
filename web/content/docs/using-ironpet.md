@@ -53,6 +53,12 @@ With screen capture on, ironpet also learns rules from the messages you send, on
 
 Writing rules replace the weekly style profiles. If you had edited a profile, the first start after the update turns its text into one rule for all apps, marked as added by you. Profiles you never edited are dropped.
 
+**Settings → Writing style** lists your rules. The header counts the rules the list shows. Type in the search field to find a rule by its words or by its app or website. The menu beside it filters the list: pick an app or website to see its rules followed by the rules for all apps, as a draft there follows them, or pick All apps only. The menu lists the apps and websites that have rules and those you sent messages in while screen capture was on.
+
+Each rule shows where it applies and where it came from: Added by you, Learned from edits (ironpet saw how you changed its drafts before sending) or From messages you sent. A rule ironpet learned that you changed is marked edited. Click the text to change it and press <kbd>Return</kbd> or click away to save. <kbd>Esc</kbd> puts the old text back. The switch pauses a rule: it stays in the list and drafts leave it out. The trash button deletes it, and ironpet remembers the deleted text for that app or website so it does not learn the rule again.
+
+**Add Rule…** asks for the text and where it applies: all apps, an app or website from the list, or Another website, where you type a host such as `mail.example.com`. When the list is filtered, the new rule starts with that app or website.
+
 Change or clear the shortcut in **Settings → General → Shortcuts → Fill this field**. It needs Accessibility access.
 
 ## Inside the ironpet window
@@ -92,4 +98,4 @@ Ask your pet for a small personal app in plain English — *"build a board of wh
 
 ## Settings
 
-Press <kbd>⌘,</kbd> to open Settings in its own window: General, Memory, Inbox, Prompts, Automations, Integrations, Voice, Meetings, Usage, Screen and Devices. Everything is stored locally in `~/.ironpet/config.json`; see [Configuration](/docs/configuration/).
+Press <kbd>⌘,</kbd> to open Settings in its own window: General, Memory, Inbox, Prompts, Writing style, Automations, Integrations, Voice, Meetings, Usage, Screen and Devices. Everything is stored locally in `~/.ironpet/config.json`; see [Configuration](/docs/configuration/).
