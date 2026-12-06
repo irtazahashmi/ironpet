@@ -942,6 +942,7 @@ enum PreviewRenderer {
             store.link(from: maya.id, to: lighthouse.id, type: "works_on", source: "chat:3f2a9c1d")
         }
         if let pinned = store.entities().first(where: { $0.name == "Lighthouse" }).flatMap({ store.claims(of: $0.id).last }) { store.setPinned(pinned.id, true) }
+        store.recordUser(.init(name: "Alex Morgan", aliases: ["A. Morgan"], identifiers: ["alex@example.com", "alex@northwind.example"]), source: "screen")
         let saved = MemoryAPI.live
         MemoryAPI.live = MemoryAPI(services: { nil }, pages: { store })
         defer { MemoryAPI.live = saved; MemorySectionModel.shared.showList(); MemorySectionModel.shared.reload() }
@@ -953,6 +954,7 @@ enum PreviewRenderer {
             ("project", { m in if let lighthouse { m.open(lighthouse) } }),
             ("person", { m in if let lighthouse, let maya { m.open(lighthouse); m.open(maya) } }),
             ("no-results", { $0.select(.projects); $0.query = "maya"; $0.applyQuery() }),
+            ("about-me", { $0.open("me") }),
         ]
         for (name, setup) in steps {
             for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {

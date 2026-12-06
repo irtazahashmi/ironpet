@@ -44,6 +44,22 @@ package struct MemoryEntity: Equatable, Identifiable, Codable {
     package var record: EntityRecord { EntityRecord(id: id, type: type, name: name, aliases: aliases, identifiers: identifiers) }
 }
 
+/// Who the user is, as the `me` page records it: the full name, other names and display names, and email addresses.
+package struct UserIdentity: Equatable {
+    package init(name: String? = nil, aliases: [String] = [], identifiers: [String] = []) {
+        self.name = name
+        self.aliases = aliases
+        self.identifiers = identifiers
+    }
+
+    /// Nil until the user's name is known.
+    package var name: String?
+    package var aliases: [String]
+    package var identifiers: [String]
+
+    package var isEmpty: Bool { name == nil && aliases.isEmpty && identifiers.isEmpty }
+}
+
 /// A typed link from one entity to another, such as `works_on`.
 package struct MemoryLink: Equatable {
     package let type: String
@@ -386,10 +402,15 @@ package final class EntityMemoryStore: MemoryStore {
             }
         }
         guard !pages.isEmpty else { return .failure(MemoryError(message: "name at least one other page to merge into \(kept.name)")) }
-        guard kept.type != .me, !pages.contains(where: { $0.type == .me }) else {
-            return .failure(MemoryError(message: "the page about the user cannot be merged"))
+        guard !pages.contains(where: { $0.type == .me }) else {
+            return .failure(MemoryError(message: "the page about the user cannot be merged into another page"))
         }
-        if let other = pages.first(where: { $0.type != kept.type }) {
+        // A person page that is the user merges into the user's page. Nothing else does.
+        if kept.type == .me {
+            if let other = pages.first(where: { $0.type != .person }) {
+                return .failure(MemoryError(message: "\(other.name) is a \(other.type.label.lowercased()) page; only person pages merge into the user's page"))
+            }
+        } else if let other = pages.first(where: { $0.type != kept.type }) {
             return .failure(MemoryError(message: "\(other.name) is a \(other.type.label.lowercased()) page and \(kept.name) is a \(kept.type.label.lowercased()) page; only pages of one type merge"))
         }
         do {
@@ -501,7 +522,7 @@ package final class EntityMemoryStore: MemoryStore {
         }
         let identifiers = seen.identifiers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && !WorkItemGuard.isWorkItem($0) }
         let known = records()
-        if seen.type == .person, Self.isUser(name, in: known) { return .success("me") }
+        if seen.type == .person, Self.isUser(name, identifiers: identifiers, in: known) { return .success("me") }
         let id: String
         switch EntityMatcher.match(name: name, identifiers: identifiers, type: seen.type, in: known) {
         case .found(let found): id = found
@@ -537,6 +558,185 @@ package final class EntityMemoryStore: MemoryStore {
             return .failure(MemoryError(message: "could not note the mention: \(error.localizedDescription)"))
         }
         return .success(id)
+    }
+
+    // MARK: The user
+
+    /// The name the `me` page has until the user's own name is known, and the aliases it always keeps.
+    package nonisolated static let defaultUserName = "About me"
+    private nonisolated static let builtInUserAliases = ["me", "about me"]
+
+    /// The user's name, aliases and email addresses from the `me` page. The page's built-in name and aliases are left out.
+    package func userIdentity() -> UserIdentity {
+        guard let me = entities().first(where: { $0.type == .me }) else { return UserIdentity() }
+        let builtIn = Set((Self.builtInUserAliases + [Self.defaultUserName]).map(EntityMatcher.fold))
+        return UserIdentity(name: builtIn.contains(EntityMatcher.fold(me.name)) ? nil : me.name,
+                            aliases: me.aliases.filter { !builtIn.contains(EntityMatcher.fold($0)) }, identifiers: me.identifiers)
+    }
+
+    /// What `recordUser` changed.
+    package struct UserUpdate: Equatable {
+        /// Names and addresses the `me` page did not have before.
+        package var added: [String] = []
+        /// The person pages that were the user and merged into `me`.
+        package var merged: [String] = []
+    }
+
+    /// Adds the names and email addresses a reflection pass saw for the user to the `me` page. The first full name becomes the page's
+    /// name; later names become aliases. A work item, an empty name and an address that is not an email address are skipped. With
+    /// `merge`, every person page that is the user then merges into `me` (see `isUserPage`). Outside text passes `merge: false`, since
+    /// a merge cannot be undone and a misread screen must not fold someone else's page into the user's.
+    @discardableResult
+    package func recordUser(_ seen: UserIdentity, source: String, merge: Bool = true) -> UserUpdate {
+        func usable(_ raw: String?) -> String? {
+            guard let name = MemoryNote.personName(raw), !name.contains("@"), !WorkItemGuard.isWorkItem(name),
+                  CaptureRedactor.redact(name).report.isEmpty else { return nil }
+            return name
+        }
+        // A name or address the user removed from their page is never learned again.
+        let rejected = rejectedUserValues()
+        let fullName = usable(seen.name).flatMap { rejected.contains(EntityMatcher.fold($0)) ? nil : $0 }
+        let names = ([fullName] + seen.aliases.map(usable)).compactMap { $0 }.filter { !rejected.contains(EntityMatcher.fold($0)) }
+        let emails = seen.identifiers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter(Self.isEmail)
+            .filter { !rejected.contains(EntityMatcher.fold($0)) }
+        var update = UserUpdate()
+        guard !names.isEmpty || !emails.isEmpty else { return update }
+        do {
+            update.added = try syncedWrite { db -> [String] in
+                guard let row = try db.rows("SELECT name, aliases, identifiers FROM memory_entities WHERE id = 'me'").first else { return [] }
+                var name = row[0] as? String ?? Self.defaultUserName
+                var aliases = Self.lines(row[1] as? String)
+                var identifiers = Self.lines(row[2] as? String)
+                var added: [String] = []
+                if let fullName, EntityMatcher.fold(name) == EntityMatcher.fold(Self.defaultUserName) {
+                    name = fullName
+                    added.append(fullName)
+                }
+                for alias in names where EntityMatcher.fold(alias) != EntityMatcher.fold(name)
+                    && !aliases.contains(where: { EntityMatcher.fold($0) == EntityMatcher.fold(alias) }) {
+                    aliases.append(alias)
+                    added.append(alias)
+                }
+                // The built-in name stays an alias, so "About me" still finds the page.
+                if !aliases.contains(where: { EntityMatcher.fold($0) == EntityMatcher.fold(Self.defaultUserName) }),
+                   EntityMatcher.fold(name) != EntityMatcher.fold(Self.defaultUserName) {
+                    aliases.append(Self.defaultUserName.lowercased())
+                }
+                for email in emails where !identifiers.contains(where: { EntityMatcher.normalize($0) == EntityMatcher.normalize(email) }) {
+                    identifiers.append(email)
+                    added.append(email)
+                }
+                guard !added.isEmpty else { return [] }
+                try db.execute("UPDATE memory_entities SET name = ?, aliases = ?, identifiers = ? WHERE id = 'me'",
+                               [name, Self.joined(aliases), Self.joined(identifiers)])
+                try Self.addSource(db, "me", source)
+                return added
+            }
+        } catch {
+            return update
+        }
+        guard merge else { return update }
+        let known = records()
+        // Only the names and addresses this pass gave decide the merge. A name an earlier screen pass added to `me` never does.
+        let builtIn = Set((Self.builtInUserAliases + [Self.defaultUserName]).map(EntityMatcher.fold))
+        let duplicates = known.filter { Self.isUserPage($0, names: Set(names.map(EntityMatcher.fold)).subtracting(builtIn),
+                                                       addresses: Set(emails.map(EntityMatcher.normalize)), in: known) }
+        if !duplicates.isEmpty, case .success(let merge) = mergePages(duplicates.map(\.id), into: "me") {
+            update.merged = merge.merged.map(\.name)
+        }
+        return update
+    }
+
+    /// The cursor row that lists the names and addresses the user removed from their page, one folded value per line.
+    package nonisolated static let rejectedUserKey = "memory:user-rejected"
+
+    private func rejectedUserValues() -> Set<String> {
+        Set((index.cursor(Self.rejectedUserKey)?.item ?? "").split(separator: "\n").map(String.init))
+    }
+
+    private func setRejected(adding added: [String] = [], removing removed: [String] = []) {
+        var values = rejectedUserValues().union(added.map(EntityMatcher.fold))
+        values.subtract(removed.map(EntityMatcher.fold))
+        index.setCursor(Self.rejectedUserKey, item: values.filter { !$0.isEmpty }.sorted().joined(separator: "\n"), at: now())
+    }
+
+    /// The user sets their own name on the `me` page. The previous name is dropped, not kept as an alias, and the scan does not learn
+    /// it again. An empty name puts the page back to "About me". The page id stays `me` and the facts are left as they are.
+    package func setUserName(_ raw: String) -> Result<UserIdentity, MemoryError> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name: String
+        if trimmed.isEmpty {
+            name = Self.defaultUserName
+        } else {
+            guard let cleaned = MemoryNote.personName(trimmed) else {
+                return .failure(MemoryError(message: "a name is one line of at most 60 characters"))
+            }
+            guard CaptureRedactor.redact(cleaned).report.isEmpty else {
+                return .failure(MemoryError(message: "the name looks like it holds a key, token or password, so it was not saved"))
+            }
+            name = cleaned
+        }
+        guard let me = entities().first(where: { $0.type == .me }) else { return .failure(MemoryError(message: "there is no page about the user")) }
+        let old = EntityMatcher.fold(me.name)
+        let new = EntityMatcher.fold(name)
+        var aliases = me.aliases.filter { EntityMatcher.fold($0) != new && EntityMatcher.fold($0) != old }
+        for builtIn in Self.builtInUserAliases where builtIn != new && !aliases.contains(where: { EntityMatcher.fold($0) == builtIn }) {
+            aliases.append(builtIn)
+        }
+        do {
+            try syncedWrite { db in
+                try db.execute("UPDATE memory_entities SET name = ?, aliases = ? WHERE id = 'me'", [name, Self.joined(aliases)])
+            }
+        } catch {
+            return .failure(MemoryError(message: "could not save the name: \(error.localizedDescription)"))
+        }
+        let builtIn = Set((Self.builtInUserAliases + [Self.defaultUserName]).map(EntityMatcher.fold))
+        setRejected(adding: old != new && !builtIn.contains(old) ? [me.name] : [], removing: [name])
+        return .success(userIdentity())
+    }
+
+    /// The user removes a wrong alias or email address from the `me` page. The scan does not learn it again. The built-in aliases stay.
+    /// False when the page has no such alias or address.
+    @discardableResult
+    package func removeFromUser(_ value: String) -> Bool {
+        let wanted = EntityMatcher.fold(value)
+        guard !wanted.isEmpty, !Self.builtInUserAliases.contains(wanted), let me = entities().first(where: { $0.type == .me }) else { return false }
+        let aliases = me.aliases.filter { EntityMatcher.fold($0) != wanted }
+        let identifiers = me.identifiers.filter { EntityMatcher.fold($0) != wanted }
+        guard aliases.count != me.aliases.count || identifiers.count != me.identifiers.count else { return false }
+        do {
+            try syncedWrite { db in
+                try db.execute("UPDATE memory_entities SET aliases = ?, identifiers = ? WHERE id = 'me'", [Self.joined(aliases), Self.joined(identifiers)])
+            }
+        } catch {
+            return false
+        }
+        setRejected(adding: [value])
+        return true
+    }
+
+    /// True when a person page is the user, including one made before the user's name was known: it has one of `addresses`, its name
+    /// is one of `names`, or one of its multi-word aliases is. Both come from the chat pass that calls it, never from `me` as a whole. A one-word name such as "Sam" counts only
+    /// when no other person page fits it, and a one-word alias never does, so a colleague "Sam Lee" with the alias "Sam" stays.
+    private static func isUserPage(_ record: EntityRecord, names: Set<String>, addresses: Set<String>, in known: [EntityRecord]) -> Bool {
+        guard record.type == .person else { return false }
+        if record.identifiers.contains(where: { addresses.contains(EntityMatcher.normalize($0)) }) { return true }
+        let own = EntityMatcher.fold(record.name)
+        if names.contains(own) {
+            return own.contains(" ") || EntityMatcher.match(name: record.name, type: .person, in: known.filter { $0.type == .person }) == .found(record.id)
+        }
+        return record.aliases.contains { alias in
+            let folded = EntityMatcher.fold(alias)
+            return folded.contains(" ") && names.contains(folded)
+        }
+    }
+
+    /// True for one `local@domain.tld` address with no spaces.
+    private static func isEmail(_ text: String) -> Bool {
+        let parts = text.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !text.contains(where: \.isWhitespace) else { return false }
+        let domain = parts[1].split(separator: ".", omittingEmptySubsequences: false)
+        return domain.count >= 2 && domain.allSatisfy { !$0.isEmpty }
     }
 
     /// The pages a person's name could mean, when it matches more than one. Nil when it matches none or one, so nothing needs asking.
@@ -854,9 +1054,14 @@ package final class EntityMemoryStore: MemoryStore {
         }
     }
 
-    /// Renames a page (except `me`), keeps the previous name as an alias when it differs beyond case, replaces whole-word mentions of
+    /// Renames a page. On `me` it sets the user's name through `setUserName`. Any other page keeps the previous name as an alias when it differs beyond case, replaces whole-word mentions of
     /// the old name in this page's valid facts (keeping previous wordings in history), and retitles all valid claims in the search index.
     package func renamePage(_ pageKey: String, to raw: String, source: String = MemoryNote.userSource) -> Result<MemoryEntity, MemoryError> {
+        if pageKey == "me" || entities().first(where: { $0.type == .me })?.ref == pageKey {
+            return setUserName(raw).flatMap { _ in
+                entities().first { $0.type == .me }.map { .success($0) } ?? .failure(MemoryError(message: "there is no page about the user"))
+            }
+        }
         guard let name = MemoryNote.personName(raw) else {
             return .failure(MemoryError(message: "a page name is one line of at most 60 characters"))
         }
@@ -962,6 +1167,7 @@ package final class EntityMemoryStore: MemoryStore {
             try SyncLog.forgetMemoryValues(db)
         }
         index.clearNotes()
+        index.setCursor(Self.rejectedUserKey, item: "", at: now())
         for folder in [LegacyMemoryFiles.directory, Self.exportDirectory] {
             try? FileManager.default.removeItem(at: folder)
         }
@@ -1262,11 +1468,9 @@ package final class EntityMemoryStore: MemoryStore {
         return others.first { $0.id == id }
     }
 
-    /// True when the name is one of the user's own: the name or an alias of the `me` page.
-    private static func isUser(_ name: String, in known: [EntityRecord]) -> Bool {
-        guard let me = known.first(where: { $0.type == .me }) else { return false }
-        let wanted = EntityMatcher.fold(name)
-        return !wanted.isEmpty && ([me.name] + me.aliases).contains { EntityMatcher.fold($0) == wanted }
+    /// True when the name or an identifier is one of the user's own: the name, an alias or an identifier of the `me` page.
+    private static func isUser(_ name: String, identifiers: [String] = [], in known: [EntityRecord]) -> Bool {
+        EntityMatcher.isUser(name: name, identifiers: identifiers, in: known)
     }
 
     /// The id of a page made from a name: `project:ironpet`, `org:acme`. A project found by its repo has `project:<repo key>` instead.

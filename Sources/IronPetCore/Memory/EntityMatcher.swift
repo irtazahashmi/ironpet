@@ -152,6 +152,20 @@ package enum EntityMatcher {
         return Array(long[(i + 1)...]) == Array(short[i...])
     }
 
+    /// True when a name or an identifier is the user's own: the name, an alias or an identifier (an email address) of the `me` page. A
+    /// one-word alias counts only when no person page matches it too.
+    package static func isUser(name: String?, identifiers: [String] = [], in entities: [EntityRecord]) -> Bool {
+        guard let me = entities.first(where: { $0.type == .me }) else { return false }
+        let keys = Set(identifiers.map(normalize).filter { !$0.isEmpty })
+        if !keys.isDisjoint(with: me.identifiers.map(normalize)) { return true }
+        let wanted = fold(name ?? "")
+        guard !wanted.isEmpty else { return false }
+        if fold(me.name) == wanted { return true }
+        guard me.aliases.contains(where: { fold($0) == wanted }) else { return false }
+        // A one-word alias, such as a first name, is the user's only when no person page also has it ("Sam" for "Sam Lee").
+        return wanted.contains(" ") || match(name: name ?? "", type: .person, in: entities) == .none
+    }
+
     /// The form names are compared in: lowercase, one space between words, no edge punctuation.
     package static func normalize(_ text: String) -> String {
         MemoryNote.normalized(text)

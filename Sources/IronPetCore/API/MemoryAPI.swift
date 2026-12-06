@@ -95,6 +95,16 @@ package final class MemoryAPI {
         pages().renamePage(page, to: name, source: MemoryNote.userSource)
     }
 
+    /// The user's name, aliases and email addresses from the About me page.
+    package func userIdentity() -> UserIdentity { pages().userIdentity() }
+
+    /// Sets the user's name on the About me page. An empty name clears it.
+    package func setUserName(_ name: String) -> Result<UserIdentity, MemoryError> { pages().setUserName(name) }
+
+    /// Removes a wrong alias or email address from the About me page, so the scan does not learn it again.
+    @discardableResult
+    package func removeFromUser(_ value: String) -> Bool { pages().removeFromUser(value) }
+
     /// Forgets every fact of a page and its links.
     @discardableResult
     package func forgetPage(_ page: String) -> Bool { pages().forgetPage(page, source: MemoryNote.userSource) }
