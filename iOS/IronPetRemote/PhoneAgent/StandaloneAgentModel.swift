@@ -73,6 +73,8 @@ final class StandaloneAgentModel {
     /// The phone's node id and its chats, meetings, memory and inbox, with their change log.
     @ObservationIgnored let database: StandaloneDatabase
     @ObservationIgnored let chats: LocalChatStore
+    /// The chats with Mac sessions, kept while a message in one of them still waits to be sent.
+    @ObservationIgnored let sessionChats = SessionChats()
     @ObservationIgnored let meetings: LocalMeetingStore
     @ObservationIgnored let recordings: MeetingRecordingQueue
     /// One recorder and one meetings model for the whole session. A second recorder would close the recording the first one is making.

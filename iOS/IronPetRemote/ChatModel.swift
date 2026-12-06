@@ -1007,6 +1007,9 @@ final class ChatModel: SocketModel {
     @ObservationIgnored var transcribeSaved: (String, Data) async -> SavedTranscript = { _, _ in .unreachable }
 
     /// True while an earlier message waits or is on its way from the outbox. A voice message recorded now goes behind it.
+    /// True while a message waits for the Mac or is on its way to it. A chat with a Mac session is kept until this is false (sync step 4d).
+    var hasUnsentMessages: Bool { outbox.contains { $0.isWaiting || $0.state == .sending } }
+
     var hasEarlierMessages: Bool { outbox.contains { $0.queuedAt != nil && ($0.isWaiting || $0.state == .sending) } }
 
     /// Sends a saved recording: the Mac transcribes it, then the phone sends the text with the attachments of the message.

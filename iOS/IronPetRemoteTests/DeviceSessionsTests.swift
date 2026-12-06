@@ -202,6 +202,41 @@ final class DeviceSessionsTests: XCTestCase {
         XCTAssertEqual(server.count("POST /v1/chat/threads/th-1/messages"), 3)
     }
 
+    /// Aleksandar's answer to the review (option c): leaving a session while a message waits for a busy Mac keeps its chat, which sends
+    /// the message once the Mac is free and only then stops. Opening the session again meanwhile finds the same chat with the message.
+    func testAWaitingMessageIsSentAfterTheSessionIsLeft() async throws {
+        let server = MockIronPetServer()
+        try server.start()
+        defer { server.stop() }
+        server.sessionConflicts = 3
+        let chats = SessionChats()
+        chats.drainInterval = .milliseconds(50)
+        chats.makeModel = { [unowned self] session, _, _ in self.sessionModel(server, session: session) }
+        let pairing = PairedDevice(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token, deviceID: "dev-a", nodeID: mac, name: "MacBook Pro")
+        let label = RemoteDeviceLabel(name: "MacBook Pro", symbol: SharedSymbols.sourceMac)
+        let model = chats.model(session: "th-1", pairing: pairing, agentID: nil, device: label)
+        model.start()
+        await waitUntil { !model.items.isEmpty }
+        model.draft = "Send it when you can"
+        await model.send()
+        XCTAssertTrue(model.hasUnsentMessages)
+
+        chats.release(session: "th-1")
+        XCTAssertTrue(chats.isKept("th-1"), "the chat stays while its message waits")
+        XCTAssertTrue(chats.model(session: "th-1", pairing: pairing, agentID: nil, device: label) === model, "reopening finds the same chat")
+        chats.release(session: "th-1")
+
+        await waitUntil { server.sessionSends.count == 1 && !chats.isKept("th-1") }
+        XCTAssertEqual(server.sessionSends.map(\.text), ["Send it when you can"])
+        XCTAssertFalse(chats.isKept("th-1"), "once it went, the chat stops")
+
+        // A chat with nothing to send stops as soon as its screen goes.
+        let idle = chats.model(session: "th-2", pairing: pairing, agentID: nil, device: label)
+        XCTAssertFalse(idle.hasUnsentMessages)
+        chats.release(session: "th-2")
+        XCTAssertFalse(chats.isKept("th-2"))
+    }
+
     /// The session's images come from its Mac by session and item, whether or not the Mac has the session open.
     func testASessionsImageComesFromItsMac() async throws {
         let server = MockIronPetServer()

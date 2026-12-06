@@ -215,21 +215,20 @@ struct MacSessionChatView: View {
     let sync: StandaloneSync
     @State private var model: ChatModel
     @State private var showsChats = false
+    private let sessionID: String
 
     init(agent: StandaloneAgentModel, sync: StandaloneSync, session: StoredConversation, pairing: PairedDevice, device: RemoteDeviceLabel) {
         self.agent = agent
         self.sync = sync
-        let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
-        let events = SharedEventSource(EventConnection(client: client))
-        let model = ChatModel(client: client, events: events, agentId: agent.chats.agentID(of: session.id), session: session.id, onUnauthorized: {})
-        model.sessionDevice = device
-        _model = State(initialValue: model)
+        sessionID = session.id
+        // The chat outlives this screen while a message in it waits for the Mac, and comes back when the session is opened again.
+        _model = State(initialValue: agent.sessionChats.model(session: session.id, pairing: pairing, agentID: agent.chats.agentID(of: session.id), device: device))
     }
 
     var body: some View {
         ChatView(model: model, petName: agent.settings.petName, showChats: { showsChats = true })
             .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync) }
-            .onDisappear { model.stop() }
+            .onDisappear { agent.sessionChats.release(session: sessionID) }
             .accessibilityIdentifier("mac-session-chat")
     }
 }
