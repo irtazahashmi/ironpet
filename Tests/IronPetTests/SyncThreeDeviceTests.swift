@@ -62,9 +62,13 @@ final class SyncThreeDeviceTests: XCTestCase {
     private func phoneNode() throws -> String { try XCTUnwrap(phone.nodeID) }
     private func vector(_ database: Database) throws -> SyncVector { try database.read { try SyncExchange.vector($0) } }
 
-    private func poll(_ timeout: TimeInterval = 15, _ condition: @MainActor () async throws -> Bool) async throws {
+    private func poll(_ timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line,
+                      _ condition: @MainActor () async throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
-        while try await !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        while try await !condition() {
+            guard Date() < deadline else { return XCTFail("the condition did not hold within \(timeout) s", file: file, line: line) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     /// The pairing link of `mac`, as Copy pairing link puts it on the clipboard, over loopback.

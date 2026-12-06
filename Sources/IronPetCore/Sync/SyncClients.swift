@@ -145,7 +145,10 @@ package final class SyncClients {
             }.value
             guard let self, self.started else { return }
             if locked { self.keychainAccessNeeded = true }
-            for (record, token) in found where self.loops[record.nodeID] == nil { self.run(record, token: token) }
+            // A Remove during the Keychain read dropped the row, so that peer gets no loop.
+            for (record, token) in found where self.loops[record.nodeID] == nil && self.peers.peer(nodeID: record.nodeID)?.direction == .outbound {
+                self.run(record, token: token)
+            }
         }
     }
 
@@ -247,10 +250,10 @@ package final class SyncClients {
     /// The Mac `nodeID` answered 401: it revoked this Mac's token, because the user removed this Mac there. This Mac forgets it as
     /// `remove` does, without asking it to forget this one, which it already did. Data the two synced stays.
     private func revoked(nodeID: String) {
-        guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return }
-        NSLog("ironpet: %@ no longer accepts this Mac; removing it", record.name)
         loops.removeValue(forKey: nodeID)?.stop()
         tokens.removeValue(forKey: nodeID)
+        guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return }
+        NSLog("ironpet: %@ no longer accepts this Mac; removing it", record.name)
         peers.remove(nodeID: nodeID)
         if let device = record.deviceID {
             let secrets = secrets

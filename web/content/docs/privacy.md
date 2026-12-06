@@ -32,7 +32,7 @@ The agent decides when to ask for permission. Approvals are ACP `session/request
 | GitHub PR and CI alerts | Ask your agent in Automations |
 | Sentry alerts | `./scripts/configure_sentry.sh` |
 | Share MCP sign-ins across folders | Right-click → Integrations (shows a warning first) |
-| Remote API for the iPhone | Settings → Devices |
+| Remote API for the iPhone and other Macs | Settings → Devices |
 | Voice notes | Settings → Voice |
 | Spoken messages (<kbd>⌃⇧V</kbd>) | Come with voice notes; change or clear the shortcut in Settings → Voice → Talk to the chat |
 | Reading replies aloud | Voice mode. Only replies to a message you said are read, so it needs voice notes too. The speaker button reads one reply on request |
