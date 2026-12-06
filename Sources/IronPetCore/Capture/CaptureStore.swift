@@ -314,6 +314,8 @@ package final class CaptureStore: @unchecked Sendable {
             try db.execute("DELETE FROM capture_window WHERE last_seen < ? AND id NOT IN (SELECT window_id FROM capture)", [cutoff])
             try db.execute("DELETE FROM capture_draft WHERE window_id NOT IN (SELECT id FROM capture_window)")
             try db.execute("DELETE FROM capture_reply_draft WHERE COALESCE(sent, written) < ?", [cutoff])
+            // A draft that no send paired within the pair window never will.
+            try db.execute("DELETE FROM capture_reply_draft WHERE sent IS NULL AND written < ?", [now.timeIntervalSince1970 - Self.replyDraftPairWindow])
             if removed > 0 {
                 try sweepNodes(db)
                 // The retention covers the text the change log copied too.

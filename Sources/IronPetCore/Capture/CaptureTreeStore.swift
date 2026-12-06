@@ -131,7 +131,9 @@ extension CaptureStore {
             let key = row[0] as? String ?? "", draft = CaptureBlocks.normalize(row[1] as? String ?? ""), cleared = row[2] as? Double ?? at
             if draft.count >= 3, let hit = recent.first(where: { CaptureBlocks.normalize($0[1] as? String ?? "").contains(draft) }) {
                 try db.execute("UPDATE capture_block_seen SET kind = 'sent' WHERE id = ?", [hit[0]])
-                try markSent(db, windowId: windowId, key: key, at: at, message: hit[1] as? String)
+                // The message showed up while the field still held it, so the field's last copy is the whole message. The block's
+                // label is one line that can hold the author and time, so it is not the sent text.
+                try markSent(db, windowId: windowId, key: key, at: at)
             } else if cleared < at - Self.sentWindow {
                 try db.execute("UPDATE capture_draft SET status = 'discarded' WHERE window_id = ? AND key = ?", [windowId, key])
             }

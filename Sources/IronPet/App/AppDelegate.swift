@@ -61,6 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         dependencies.recordDraft = { [weak self] draft in
             guard let self, self.config.config.screenCapture.enabled, let store = self.capture?.store else { return }
+            // The agent took a while: capture may have been paused, the screen locked or the app excluded since the checks ran.
+            let privacy = self.replyDraftPrivacy()
+            guard privacy.checkApp(draft.app) == nil, !privacy.isPrivateWindow(app: draft.app, title: draft.title) else { return }
             // A database write waits for capture's writes, so it stays off the main thread.
             Task.detached(priority: .utility) { store.recordReplyDraft(draft) }
         }

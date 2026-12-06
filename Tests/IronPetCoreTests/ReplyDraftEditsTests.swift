@@ -143,6 +143,29 @@ final class ReplyDraftEditsTests: XCTestCase {
         XCTAssertTrue(try rows().isEmpty, "the send ends the wait, so a later message cannot pair with this draft")
     }
 
+    func testADraftSentUnchangedIsNotKeptWhenTheMessageShowsUpBeforeTheFieldEmpties() throws {
+        let base = TreeFixtures.messages(4)
+        let draft = "Sounds good, see you at ten."
+        try ingest(TreeFixtures.discord(messages: base), at: 0)
+        capture.recordReplyDraft(WrittenReplyDraft(app: chat, title: "#general", url: nil, text: draft), now: t0.addingTimeInterval(2))
+        try ingest(TreeFixtures.discord(messages: base, draft: draft), at: 5)
+        var after = base
+        var message = TreeFixtures.messages(1, from: 4)[0]
+        message.text = draft
+        after.append(message)
+        // The app shows the message a moment before it empties the field.
+        try ingest(TreeFixtures.discord(messages: after, draft: draft), at: 8)
+        try ingest(TreeFixtures.discord(messages: after), at: 10)
+        XCTAssertTrue(capture.replyDraftEdits().isEmpty, "the block's label holds the author and time, which the user did not add")
+        XCTAssertTrue(try rows().isEmpty)
+    }
+
+    func testAWaitingDraftNoSendPairedGoesAtTheNextPrune() throws {
+        capture.recordReplyDraft(WrittenReplyDraft(app: chat, title: "#general", url: nil, text: "first try"), now: t0)
+        capture.prune(olderThanDays: 30, now: t0.addingTimeInterval(CaptureStore.replyDraftPairWindow + 1))
+        XCTAssertTrue(try rows().isEmpty)
+    }
+
     func testASentMessageWithNoWordFromTheDraftIsNotPaired() throws {
         try draftEditAndSend(draft: "Hi Sam! Thanks for the update.", typed: "lunch?")
         XCTAssertTrue(capture.replyDraftEdits().isEmpty)
