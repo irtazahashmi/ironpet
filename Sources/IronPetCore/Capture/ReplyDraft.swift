@@ -301,7 +301,7 @@ package enum ReplyDraft {
 
     /// The prompt for the agent. `context` is what ironpet knows about the user and the people in the conversation, already limited.
     /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation. `voice` is
-    /// `ReplyVoice.block`: the user's own sent messages and their style profile.
+    /// `ReplyVoice.block`: the user's writing rules for this app or website and for all apps, and their own sent messages.
     package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, mode: Mode = .reply, petName: String,
                                tone: String = "", voice: String = "", kind: ReplyKind = .other, field: FieldDescription? = nil,
                                userNames: [String] = []) -> String {

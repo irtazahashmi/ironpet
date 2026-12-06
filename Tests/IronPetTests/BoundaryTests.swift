@@ -8,7 +8,7 @@ final class BoundaryTests: XCTestCase {
     static let stores = [
         "TaskStore", "EntityMemoryStore", "SignalStore", "BubbleStore", "SessionStore", "AutomationStore", "AutomationService", "ConfigStore",
         "MeetingController", "MeetingLibrary", "MeetingRegenerator", "VoiceStore", "UsageStore", "CaptureStore", "CaptureService",
-        "DesktopService", "ChatSession", "ThreadStore", "SpeechPlayer", "CapturePrivacy", "NotificationStore",
+        "DesktopService", "ChatSession", "ThreadStore", "SpeechPlayer", "CapturePrivacy", "NotificationStore", "WritingStyleStore",
     ]
 
     /// Files that are clients by name, whatever they define. Each is an adapter that turns another protocol into API calls.

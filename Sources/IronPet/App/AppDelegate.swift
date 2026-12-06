@@ -451,7 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let agentRegistry = AgentRegistry(database: database)
         agentRegistry.adoptLegacySettings(pet: config.config.pet)
         chat.attach(registry: agentRegistry)
-        api = IronPetAPI(stores: .init(tasks: tasks, automations: service, signals: signals, bubbles: announcer.bubbles, notifications: notificationStore, sessions: self.store, chat: chat, meeting: platform.meetings, meetingLibrary: meetings, config: config, speech: platform.speech, petAssets: platform.pets, files: platform.files, usage: UsageStore.shared, permissions: backgroundPermissions, nodeID: NodeIdentity.nodeID(in: database), agents: agentRegistry, dashboards: DashboardStore(), spawner: platform.processes), events: events, clients: clients)
+        api = IronPetAPI(stores: .init(tasks: tasks, automations: service, signals: signals, bubbles: announcer.bubbles, notifications: notificationStore, sessions: self.store, chat: chat, meeting: platform.meetings, meetingLibrary: meetings, config: config, speech: platform.speech, petAssets: platform.pets, files: platform.files, usage: UsageStore.shared, permissions: backgroundPermissions, nodeID: NodeIdentity.nodeID(in: database), agents: agentRegistry, dashboards: DashboardStore(), spawner: platform.processes, writingStyle: .shared), events: events, clients: clients)
         // After `api`: it reads `settingsModel`, whose Telegram bridge needs `api.chat`.
         startUpdates(database: database)
         pet.tasks = api.tasks
@@ -1248,10 +1248,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                        tasks: Array(tasks), screen: Array(screen.prefix(4)))
     }
 
-    /// The user's sent messages from this app (only with screen capture on) and their style profile for the conversation's language.
+    /// The user's sent messages from this app (only with screen capture on) and the enabled writing rules for the app or website
+    /// plus the all-apps rules.
     private func replyDraftVoice(_ kind: ReplyKind, _ app: CaptureApp, _ title: String?, _ url: String?, _ conversation: String) -> String {
         ReplyVoice.block(store: capture?.store, captureEnabled: config.config.screenCapture.enabled, privacy: replyDraftPrivacy(), app: app,
-                         windowTitle: title, url: url, conversation: conversation, kind: kind)
+                         windowTitle: title, url: url, conversation: conversation, kind: kind, rules: api.writingStyle.list())
     }
 
     /// Once a week the active agent describes how the user writes, per language and kind, from the messages capture stored.
