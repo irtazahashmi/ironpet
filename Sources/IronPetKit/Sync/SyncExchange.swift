@@ -28,14 +28,25 @@ public struct SyncPage: Codable, Equatable, Sendable {
     /// The stream the page is of. A node before sync step 4 sends none and answers every request with `records`, so an asker that
     /// asked for `chats` and gets no stream back skips the chats with that peer.
     public var stream: SyncStream?
+    /// True when the answering Mac holds no token for the asking Mac that it can read now (sync step 4, decision 4): it never got
+    /// one, lost it, or the Keychain needs the user there. The asking Mac then gives it a new one. Sent only on `chats` pages; nil
+    /// otherwise, and from a node before this step.
+    public var peerTokenMissing: Bool?
 
-    public init(changes: [Change], vector: SyncVector, more: Bool, have: SyncVector, node: String? = nil, stream: SyncStream? = nil) {
+    public init(changes: [Change], vector: SyncVector, more: Bool, have: SyncVector, node: String? = nil, stream: SyncStream? = nil,
+                peerTokenMissing: Bool? = nil) {
         self.changes = changes
         self.vector = vector
         self.more = more
         self.have = have
         self.node = node
         self.stream = stream
+        self.peerTokenMissing = peerTokenMissing
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case changes, vector, more, have, node, stream
+        case peerTokenMissing = "peer_token_missing"
     }
 }
 

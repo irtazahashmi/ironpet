@@ -23,7 +23,13 @@ package struct PeerTokens: Sendable {
 
     /// The token `nodeID` gave this Mac, or nil when it gave none or the Keychain needs the user.
     package func token(nodeID: String, allowingPrompt: Bool = false) -> PeerTokenOffer? {
-        guard let data = try? secrets.get(service: SyncClients.tokenService, account: Self.account(nodeID), allowingPrompt: allowingPrompt) else { return nil }
+        try? read(nodeID: nodeID, allowingPrompt: allowingPrompt)
+    }
+
+    /// As `token`, but a Keychain that needs the user throws `SecretStoreError.interactionNeeded` (with `allowingPrompt` false), so
+    /// the caller can show Allow Keychain access. A stored value that is not a token reads as none.
+    package func read(nodeID: String, allowingPrompt: Bool = false) throws -> PeerTokenOffer? {
+        guard let data = try secrets.get(service: SyncClients.tokenService, account: Self.account(nodeID), allowingPrompt: allowingPrompt) else { return nil }
         return try? JSONDecoder().decode(PeerTokenOffer.self, from: data)
     }
 
@@ -79,6 +85,14 @@ package struct PeerTokenIssuer: Sendable {
         try register(offer, nodeID: nodeID, name: name)
         try service.store.setConfirmedEndpoint(Self.key(endpoint: offer.endpoint, pin: offer.pin), device: offer.deviceID)
         for id in older where id != offer.deviceID { _ = service.revoke(id) }
+    }
+
+    /// The Mac `nodeID` said it cannot read the token this Mac gave it (`SyncPage.peerTokenMissing`): the token no longer counts as
+    /// confirmed, so the next offer gives a new one. The token itself still works until the new one replaces it.
+    package func unconfirm(nodeID: String) {
+        for device in service.store.devices() where device.kind == .mac && device.nodeID == nodeID {
+            try? service.store.setConfirmedEndpoint(nil, device: device.id)
+        }
     }
 
     /// Revokes the token this Mac gave `nodeID`, as when the pair is removed.

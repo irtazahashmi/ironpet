@@ -106,7 +106,7 @@ On a phone that runs on its own, **Chats** in the chat menu starts with **New ch
 - **On a Mac.** The phone's own chats show on every Mac read-only, labelled with the phone's name, as a Mac cannot send into a phone.
 - **What the phone shows of a Mac's chat.** The messages and the final text of each reply. Tool steps, forms and notices are one line each. A screenshot loads from its Mac while that Mac is reachable; otherwise the line says "The image is on <Mac>."
 
-A Mac keeps the token of each Mac it paired to in the Keychain (`ironpet.sync-peer`). After an update, macOS may ask again before ironpet reads it. ironpet then starts without the prompt, and the Devices page shows **Keychain access needed** with **Allow Keychain access**. Until you press it, the Mac does not sync with the Macs it paired to. Press it and answer the macOS prompt to start syncing again.
+A Mac keeps the token of each Mac it paired to, and the token each Mac that paired to it gave it, in the Keychain (`ironpet.sync-peer`). After an update, macOS may ask again before ironpet reads them. ironpet then starts without the prompt, and the Devices page shows **Keychain access needed** with **Allow Keychain access**. Until you press it, the Mac does not sync with the Macs it paired to, and can't chat in the sessions of a Mac that paired to it. Press it and answer the macOS prompt to start again. A Mac that paired to this one also offers a new token at its next sync when this Mac can't read the old one. If macOS lets ironpet replace the old item without asking, chatting in that Mac's sessions works again before you press the button; otherwise it works once you press it.
 
 ## Network and security
 

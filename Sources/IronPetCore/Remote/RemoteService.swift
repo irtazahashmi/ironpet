@@ -119,6 +119,9 @@ package final class RemoteService: @unchecked Sendable {
     /// Where this Mac keeps the tokens other Macs gave it for themselves (sync step 4, decision 4). Nil keeps none: a Mac that pairs
     /// to this one can then only be read from here.
     package var peerTokens: PeerTokens?
+    /// Called when a token another Mac gave this one cannot be read without the Keychain dialog. `RemoteController` points it at
+    /// `SyncClients`, which shows Allow Keychain access.
+    package var onPeerTokenLocked: (@Sendable () -> Void)?
     /// Asks another Mac to revoke the token it gave this one, `DELETE /v1/devices/me`. Tests pass their own.
     package var forgetPeer: @Sendable (ServerEndpoint, String) async throws -> Void = { try await IronPetClient(endpoint: $0, token: $1).revokeSelf() }
 
@@ -424,6 +427,22 @@ package final class RemoteService: @unchecked Sendable {
         guard let offer else { return }
         let forget = forgetPeer
         Task.detached { try? await forget(offer.serverEndpoint, offer.token) }
+    }
+
+    /// Whether this Mac should tell `device`, a Mac that syncs to it, that it holds no token for it that it can read now: none was
+    /// given, it was lost, or the Keychain needs the user (sync step 4, decision 4). `device` then gives a new one. False for a phone,
+    /// for the token this Mac gave a Mac it paired to, and while this Mac keeps no tokens of other Macs. A Keychain that needs the user
+    /// also calls `onPeerTokenLocked`, so the Devices page offers Allow Keychain access.
+    package func peerTokenMissing(for device: RemoteDevice) -> Bool {
+        guard device.kind == .mac, let node = device.nodeID, !isPeerDevice(device), let tokens = peerTokens else { return false }
+        do {
+            return try tokens.read(nodeID: node) == nil
+        } catch SecretStoreError.interactionNeeded {
+            onPeerTokenLocked?()
+            return true
+        } catch {
+            return true
+        }
     }
 
     /// `PUT /v1/sync/peer-token`: the Mac `device` paired to this one before sync step 4, or its token changed, and it gives this Mac a

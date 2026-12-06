@@ -17,8 +17,9 @@ package struct RemoteSync {
     }
 
     /// `{"vector": {node: sequence}, "limit": n, "stream": "chats"}`. A missing vector is the empty one: everything. A missing
-    /// stream is `records`.
-    package func changes(_ body: [String: Any]) throws -> [String: Any] {
+    /// stream is `records`. `peerTokenMissing` is asked only for a `chats` page, and its answer goes on that page
+    /// (`SyncPage.peerTokenMissing`), so a `records` page never reads the Keychain.
+    package func changes(_ body: [String: Any], peerTokenMissing: () -> Bool = { false }) throws -> [String: Any] {
         let vector = try Self.vector(body["vector"], name: "vector")
         let stream = try Self.stream(body["stream"])
         let limit: Int?
@@ -27,7 +28,9 @@ package struct RemoteSync {
         case let number as NSNumber where Self.isInteger(number) && number.intValue > 0: limit = number.intValue
         default: throw RemoteFailure.invalid("limit must be a whole number above 0")
         }
-        return RemoteWire.object(try sync.changes(since: vector, limit: limit, stream: stream))
+        var page = try sync.changes(since: vector, limit: limit, stream: stream)
+        if stream == .chats, peerTokenMissing() { page.peerTokenMissing = true }
+        return RemoteWire.object(page)
     }
 
     /// A `SyncPush` as JSON: `{"since": vector, "changes": [...], "stream": "chats"}`, `since` and `changes` required.

@@ -77,6 +77,8 @@ public enum PeerSync {
         public var pushedThrough: Int64 = 0
         /// The peer's node id, as its first page named it. Nil from a peer before sync step 3.
         public var peerNode: String?
+        /// The peer said on a page that it holds no token for this node that it can read (`SyncPage.peerTokenMissing`).
+        public var peerTokenMissing = false
     }
 
     /// Runs one sync. `limit` is the page size to ask for (nil lets the peer choose). `warn` gets a line for each change skipped.
@@ -111,6 +113,7 @@ public enum PeerSync {
             let page = try await peer.syncChanges(since: since, limit: limit, stream: stream)
             if stream != .records, page.stream != stream { return nil }
             if report.peerNode == nil, let node = page.node, SyncPeerStore.isValidNodeID(node) { report.peerNode = node }
+            if page.peerTokenMissing == true { report.peerTokenMissing = true }
             if !page.changes.isEmpty {
                 report.applied += try local.apply(page.changes, now: now())
                 report.pulled += page.changes.count

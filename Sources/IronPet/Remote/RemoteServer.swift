@@ -7,6 +7,7 @@ import HummingbirdWebSocket
 import IronPetCore
 import class IronPetKit.IronPetClient
 import struct IronPetKit.PeerTokenOffer
+import enum IronPetKit.SyncStream
 import enum IronPetKit.VoiceWire
 import Logging
 import NIOCore
@@ -374,7 +375,9 @@ final class RemoteServer {
     private func addSyncRoutes(to router: Router<RemoteContext>) {
         router.post("/v1/sync/changes") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.syncCall(request, context) { try RemoteSync(api: $0).changes(body) }
+            // The Keychain is read here, off the main actor, and only for a `chats` page: `syncCall` runs its body on the main actor.
+            let missing = body["stream"] as? String == SyncStream.chats.rawValue && context.device.map(self.service.peerTokenMissing(for:)) == true
+            return await self.syncCall(request, context) { try RemoteSync(api: $0).changes(body) { missing } }
         }
         router.post("/v1/sync/push") { [self] request, context in
             let body = try await Self.object(request, context)
