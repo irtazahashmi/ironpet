@@ -31,7 +31,8 @@ struct StandaloneSettingsView: View {
                     Button("Use a computer instead") { dismiss(); switchToRemote() }.accessibilityIdentifier("settings-switch-to-remote")
                     Text("Your conversations, meetings, memory, inbox and app connections stay on this phone when you switch.").font(.footnote).foregroundStyle(.secondary)
                 }
-                PairedDevicesSection(rows: sync.rows(thisDevice: UIDevice.current.name, now: now),
+                Section("This device") { DeviceNameRow { sync.rename($0) } }
+                PairedDevicesSection(rows: sync.rows(thisDevice: PhoneDeviceName().current, now: now),
                                      remove: { id in Task { await sync.remove(deviceID: id) } },
                                      pair: { pairing = true })
                 ProviderFields(title: "Chat", keys: agent.keys, config: $routing.chat, idPrefix: "settings-chat")

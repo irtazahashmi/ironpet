@@ -53,7 +53,7 @@ struct SettingsView: View {
                 LabeledContent("Certificate", value: client.endpoint.pin == nil ? "Standard validation" : "Pinned")
             }
             // Remote mode uses one Mac at a time (decision 7 of sync step 3): tapping another one switches to it.
-            PairedDevicesSection(rows: DeviceRow.remoteRows(thisDevice: device?.name ?? UIDevice.current.name, pairings: app.pairings, currentReachable: reachable),
+            PairedDevicesSection(rows: DeviceRow.remoteRows(thisDevice: device?.name ?? PhoneDeviceName().current, pairings: app.pairings, currentReachable: reachable),
                                  select: { id in dismiss(); app.use(deviceID: id) },
                                  remove: { id in app.forget(deviceID: id) },
                                  pair: { pairing = true })

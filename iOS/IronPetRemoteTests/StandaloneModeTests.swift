@@ -97,6 +97,19 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(items.map(\.title), ["Call Anna"], "data stays")
     }
 
+    /// #696, S2 and S3: renaming the phone logs the name the other devices read, and clearing it logs the model name again.
+    func testRenamingThePhoneLogsItsNameForTheOtherDevices() throws {
+        let model = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
+        model.choose(.standalone)
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let sync = StandaloneSync(model: model, database: agent.database, deviceName: "iPhone 16 Pro")
+        XCTAssertEqual(agent.chats.devices().map(\.name), ["iPhone 16 Pro"])
+        sync.rename("Work phone")
+        XCTAssertEqual(agent.chats.devices().map(\.name), ["Work phone"])
+        sync.rename("iPhone 16 Pro")
+        XCTAssertEqual(agent.chats.devices().map(\.name), ["iPhone 16 Pro"])
+    }
+
     /// #668, decision 6: Remove of a Mac that cannot be reached keeps the request to forget the phone, in the credential store next to
     /// the pairings, and sends it when the Mac answers.
     func testRemovingAMacThatIsAwayKeepsTheRequestUntilItAnswers() async throws {

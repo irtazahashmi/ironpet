@@ -4,6 +4,7 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
+import IronPetKit
 
 /// A paired device. The token is never stored, only its SHA-256.
 package struct RemoteDevice: Equatable, Identifiable {
@@ -166,6 +167,12 @@ package final class RemoteStore: @unchecked Sendable {
     package func devices() -> [RemoteDevice] {
         let rows = (try? database.read { try $0.rows("SELECT \(Self.deviceColumns) FROM remote_devices ORDER BY created, id") }) ?? []
         return rows.compactMap(Self.device)
+    }
+
+    /// The names and kinds the devices logged for themselves (`SyncLog.device`), which the Devices page shows in place of the name
+    /// given at pairing.
+    package func syncedDevices() -> [SyncedDevice] {
+        (try? database.read { try SyncLog.devices($0) }) ?? []
     }
 
     /// The device whose token hashes to `hash`. Every row is compared, so the time does not tell how much of a hash matched.

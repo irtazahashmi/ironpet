@@ -17,7 +17,7 @@ final class StandaloneSync {
 
     /// `applied` is called after a run that changed something here, so the inbox count follows. `deviceName` is the name the other
     /// devices show for this phone's sessions.
-    init(model: AppModel, database: StandaloneDatabase, deviceName: String = UIDevice.current.name, applied: @escaping () -> Void = {}) {
+    init(model: AppModel, database: StandaloneDatabase, deviceName: String = PhoneDeviceName().current, applied: @escaping () -> Void = {}) {
         self.model = model
         self.database = database
         chats = LocalChatStore(database: database)
@@ -52,6 +52,13 @@ final class StandaloneSync {
     func add(_ device: PairedDevice) throws {
         try model?.addPairing(device)
         follow(model?.syncDevices ?? [])
+    }
+
+    /// The user renamed this phone, or cleared the name so the model name is back. Logs the name for the other devices to read on
+    /// their next sync, and lists it here.
+    func rename(_ name: String) {
+        chats.logDevice(name: name)
+        revision += 1
     }
 
     /// Starts the loops and sends the waiting requests to forget this phone, so a removed Mac that is back hears of it now.

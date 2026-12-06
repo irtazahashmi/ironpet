@@ -71,7 +71,7 @@ struct PairDeviceSheet: View {
     /// stays open with the reason.
     init(nodeID: @escaping () -> String?, paired: @escaping (PairedDevice) throws -> Void) {
         self.paired = paired
-        _pairing = State(initialValue: PairingModel(deviceName: UIDevice.current.name, nodeID: nodeID, onPaired: { _ in }))
+        _pairing = State(initialValue: PairingModel(deviceName: PhoneDeviceName().current, nodeID: nodeID, onPaired: { _ in }))
     }
 
     var body: some View {
