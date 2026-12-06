@@ -346,9 +346,13 @@ package final class MemoryReflector {
             // The entities first decide which page a name in a note means: a second name or an email address of a known page files the
             // note there, and an alias the answer gives for a new name files it under the main name.
             let seen = Array(Self.parseEntities(answer).prefix(Self.maxEntities))
+            // The family members this answer links to the user. A note on the user's page that names one is a family fact, which is
+            // pinned even when the answer left the flag out; the store still skips a fact the user unpinned.
+            let family = job.mayLinkFamily ? familyNames(in: answer) : []
             // Like forget, one pass may replace at most `maxForget` notes in all, so a misled pass cannot empty a page.
             var replaced = 0
             for var proposal in proposals.prefix(Self.maxNotes) {
+                if proposal.scope == .me, Self.names(family, in: proposal.text) { proposal.pinned = true }
                 proposal.person = canonicalName(proposal.person, type: .person, seen: seen)
                 if let type = proposal.scope.namedType, proposal.scope != .project || proposal.entity != nil {
                     proposal.entity = canonicalName(proposal.entity, type: type, seen: seen)
@@ -435,6 +439,24 @@ package final class MemoryReflector {
                                    in: records) {
         case .found(let id): return records.first { $0.id == id }?.name ?? main
         case .none, .ambiguous: return main
+        }
+    }
+
+    /// The names of the people an answer links to the user as family, as the answer writes them.
+    private func familyNames(in answer: String) -> [String] {
+        let records = store.entities().map(\.record)
+        func end(_ name: String) -> String {
+            EntityMatcher.isUser(name: name, identifiers: name.contains("@") ? [name] : [], in: records) ? "me" : name
+        }
+        return Self.parseLinks(answer).compactMap { FamilyRelation.toUser(from: end($0.from), type: $0.type, to: end($0.to))?.person }
+    }
+
+    /// True when `text` holds one of `names` as whole words, ignoring case and accents.
+    static func names(_ names: [String], in text: String) -> Bool {
+        let folded = " \(EntityMatcher.fold(text)) "
+        return names.contains { name in
+            let key = EntityMatcher.fold(name)
+            return !key.isEmpty && folded.contains(" \(key) ")
         }
     }
 

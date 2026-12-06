@@ -178,6 +178,29 @@ final class MemoryFamilyLinksTests: XCTestCase {
         XCTAssertEqual(store.detail("me")?.family.map(\.relation), ["Wife"])
     }
 
+    func testAFamilyFactThatNamesTheLinkedPersonIsPinnedWhenTheAnswerLeftTheFlagOut() async throws {
+        await scan("My husband Alex Moreno cooks on Sundays", #"""
+            {"notes":[{"scope":"me","text":"Is married to Alex Moreno.","work":false},
+                      {"scope":"me","text":"Likes green tea.","work":false}],
+             "entities":[{"name":"Alex Moreno","type":"person"}],
+             "links":[{"from":"Alex Moreno","type":"husband","to":"me"}]}
+            """#)
+        XCTAssertEqual(store.pinnedClaims(of: "me").map(\.text), ["Is married to Alex Moreno."])
+    }
+
+    func testAFamilyFactTheUserUnpinnedIsNotPinnedAgainThroughTheLink() async throws {
+        let answer = #"""
+            {"notes":[{"scope":"me","text":"Is married to Alex Moreno.","work":false}],
+             "entities":[{"name":"Alex Moreno","type":"person"}],
+             "links":[{"from":"me","type":"husband","to":"Alex Moreno"}]}
+            """#
+        await scan("My husband Alex Moreno", answer)
+        let fact = try XCTUnwrap(store.pinnedClaims(of: "me").first)
+        XCTAssertTrue(store.setPinned(fact.id, false))
+        await scan("My husband Alex Moreno", answer)
+        XCTAssertEqual(store.pinnedClaims(of: "me"), [])
+    }
+
     // MARK: The prompt
 
     func testThePromptAsksForFamilyLinksFromMeAndKeepsPersonalFacts() async {
