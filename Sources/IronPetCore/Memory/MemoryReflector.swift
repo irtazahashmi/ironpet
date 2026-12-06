@@ -77,7 +77,7 @@ package final class MemoryReflector {
     package var config: () -> Config.Memory = { ConfigStore.shared.config.memory }
     package var now: () -> Date = Date.init
     package var threads: (String) -> ChatThread? = ThreadStore.load
-    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0) }
+    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0, localOnly: true) }
     /// Newest first, as `CaptureStore.recent` returns them.
     package var captures: () -> [StoredCapture] = { [] }
     /// The chat's agent, which reads screen text and merges when `memory.reflectAgent` is not set.

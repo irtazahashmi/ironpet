@@ -437,6 +437,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
+        // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
+        syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)
         // The automation store read its file before the change log was open: this read logs what changed since the last launch.
         store.reload(force: true)
         let log = ActivityLog(database: database)
@@ -834,7 +836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 .map { JournalTaskLine(title: $0.title, at: $0.resolved, detail: $0.reason) }
         }
         sources.chat = { range in
-            ThreadStore.recent(limit: 50, automationLimit: 0).filter { !$0.isAutomationRun && $0.job == nil }.flatMap { thread in
+            ThreadStore.recent(limit: 50, automationLimit: 0, localOnly: true).filter { !$0.isAutomationRun && $0.job == nil }.flatMap { thread in
                 thread.items.compactMap { item -> JournalChatLine? in
                     guard case .user(let text) = item.kind, item.origin != ChatSession.automationOrigin, let at = item.date, range.contains(at) else { return nil }
                     return JournalChatLine(at: at, text: text)

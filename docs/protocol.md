@@ -563,15 +563,21 @@ Not yet on the wire. Served by `GET /v1/usage`.
 
 ### `sync`
 
-`SyncAPI.vector()`, `changes(since:limit:)` and `push(_:)` exchange the change log with a paired phone. It exists once the host attaches its database.
+`SyncAPI.vector(_:)`, `changes(since:limit:stream:)` and `push(_:)` exchange the change log with a paired phone. It exists once the host attaches its database.
 
 Not on the RPC wire. Served by `POST /v1/sync/changes` and `POST /v1/sync/push`, both with snake-case JSON bodies.
 
 - Both routes take the caller's node id in the `X-IronPet-Node` header. It is optional, a value that is not `node_` and letters, digits or `_` (at most 64 characters) fails with `invalid`, and the host keeps it for the paired device. Each answer that works records the caller's last successful sync in the host's `sync_peers`.
-- `POST /v1/sync/changes` takes `{"vector": {node_id: sequence}, "limit": n}` and answers a `SyncPage`: `changes` (ordered by node id, then sequence), `vector` (the request's vector raised to the last change of each node on the page), `more`, `have`, the host's own vector, and `node`, the host's node id. `limit` defaults to 200 and is held to 1000; a page also stops at 512 KiB of changes, but always carries one. Asking again with the page's `vector` repeats and skips nothing.
-- `POST /v1/sync/push` takes `{"since": vector, "changes": [...]}`, where `since` (required) is the host's `have` the client read. It answers `{"accepted", "have"}`. A malformed batch (a `value` that is not JSON, a delete whose value is not `null`, an id that is not `<node_id>:<sequence>`), one with a change of the host's own node, one out of sequence order, or one that would make the host's vector name more than 64 nodes fails with `invalid`; a batch whose `since` is past what the host has of a node fails with `conflict` and nothing of it is kept.
+- `POST /v1/sync/changes` takes `{"vector": {node_id: sequence}, "limit": n, "stream": "chats"}` and answers a `SyncPage`: `changes` (ordered by node id, then sequence), `vector` (the request's vector raised to the last change of each node on the page), `more`, `have`, the host's own vector, `node`, the host's node id, and `stream`. `stream` is `records` (the default) or `chats`; each stream has its own vector, and any other value fails with `invalid`. A host before sync step 4 ignores `stream` and answers `records` with no `stream`, so a client skips chats with it. `limit` defaults to 200 and is held to 1000; a page also stops at 512 KiB of changes, but always carries one. Asking again with the page's `vector` repeats and skips nothing.
+- `POST /v1/sync/push` takes `{"since": vector, "changes": [...], "stream": "chats"}`, where `since` (required) is the host's `have` the client read. It answers `{"accepted", "have"}`. A malformed batch (a `value` that is not JSON, a delete whose value is not `null`, an id that is not `<node_id>:<sequence>`), one with a change of the host's own node, one out of sequence order, or one that would make the host's vector name more than 64 nodes fails with `invalid`; a batch whose `since` is past what the host has of a node fails with `conflict` and nothing of it is kept.
 - A change is `id` (`<node_id>:<sequence>`), `record_type`, `record_id`, `field`, `op` (`set`, `append`, `delete`), `entry`, `value` (JSON text), `version`, `node_id` and `agent_id`.
-- Chat, meeting and screen text changes are not exchanged yet: they are left out of pages and vectors, and refused in a push.
+- The `chats` stream carries `chat_thread` and `chat_current` changes, and `records` every other type that is exchanged. A push with a change of the other stream fails with `invalid`. Meeting and screen text changes are not exchanged yet: they are left out of pages and vectors, and refused in a push.
+
+### `chatsessions`
+
+`ChatSessionsAPI.list(limit:)` returns every chat session on the Mac, its own threads and those synced from paired devices, as `ChatSessionSummary`: `id`, `title`, `owner` (the node id of the device that runs it), `is_local` and `updated`. `current()` returns the chat each device has open, per agent, as `CurrentChatSession`: `node`, `agent` and `session`. The standalone phone answers the same from `LocalChatStore.sessions` and `currentSessions`.
+
+Not on the RPC wire or a REST route yet: the Mac's chat window and remote mode will read it (sync step 4).
 
 ### `voice`
 

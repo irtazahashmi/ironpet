@@ -18,7 +18,8 @@ package struct ChatThread: Codable, Identifiable {
         session: String? = nil,
         previousSessions: [String]? = nil,
         handoff: String? = nil,
-        agentId: String? = nil
+        agentId: String? = nil,
+        owner: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -35,6 +36,7 @@ package struct ChatThread: Codable, Identifiable {
         self.previousSessions = previousSessions
         self.handoff = handoff
         self.agentId = agentId
+        self.owner = owner
     }
 
     package let id: String
@@ -67,8 +69,27 @@ package struct ChatThread: Codable, Identifiable {
     /// The id of the agent that owns the thread. Nil in a file saved before agents owned threads, which is agent 1's.
     package var agentId: String? = nil
 
+    /// The node id of the device that runs the thread (sync step 4). Nil is this Mac: every thread saved before step 4, and every
+    /// thread this Mac starts. A thread of another device is written here by sync, and this Mac never runs a turn in it.
+    package var owner: String? = nil
+
+    /// The id of the assistant item whose reply is still streaming when the thread is saved during a turn. It is not written to the
+    /// file: it tells the change log to wait for the final text of that item (decision 5 of sync step 4).
+    package var streaming: UUID? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, workspace, updatedAt, items, agent, automation, automationName, runs, job, voice, session, previousSessions, handoff,
+             agentId, owner
+    }
+
     /// The owning agent's id, with a missing one read as agent 1.
     package var ownerAgentID: String { AgentOwner.id(agentId) }
+
+    /// Whether the device `node` runs this thread. A thread with no owner is the local Mac's; without a node id every thread is.
+    package func isOwned(by node: String?) -> Bool {
+        guard let owner, let node else { return true }
+        return owner == node
+    }
 
     package var isAutomationRun: Bool { automation != nil }
 
@@ -151,10 +172,13 @@ package enum ThreadStore {
     }
 
     /// Most recent first. Automation runs are capped at `automationLimit`, so an hourly job does not push the user's own
-    /// threads out of the list.
-    package static func recent(limit: Int = 15, automationLimit: Int = 5, agent: String? = nil) -> [ChatThread] {
+    /// threads out of the list. `localOnly` leaves out the threads of other devices, for the scans that learn from this Mac's chats:
+    /// each device learns from its own, so a fact or task is not filed once per device.
+    package static func recent(limit: Int = 15, automationLimit: Int = 5, agent: String? = nil, localOnly: Bool = false) -> [ChatThread] {
         var automations = 0
+        let node = localOnly ? localNode : nil
         return all(agent: agent)
+            .filter { !localOnly || $0.isOwned(by: node) }
             .filter { thread in
                 guard thread.isAutomationRun else { return true }
                 automations += 1
@@ -179,20 +203,27 @@ package enum ThreadStore {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// Deletes this automation's oldest threads beyond the newest `keep`.
+    /// This Mac's node id, for telling its own threads from synced ones. Nil without a change log, where every thread is this Mac's.
+    package static var localNode: String? { SyncFiles.shared?.nodeID }
+
+    /// Whether this Mac runs `thread`: true for its own, false for a thread synced from another device.
+    package static func isLocal(_ thread: ChatThread) -> Bool { thread.isOwned(by: localNode) }
+
+    /// Deletes this automation's oldest threads beyond the newest `keep`. Threads synced from another device are that device's.
     package static func prune(automation id: String, keep: Int) {
-        for thread in all().filter({ $0.automation == id }).dropFirst(keep) {
+        for thread in all().filter({ $0.automation == id && isLocal($0) }).dropFirst(keep) {
             try? FileManager.default.removeItem(at: file(thread.id))
             SyncFiles.shared?.removed(file(thread.id), agent: AgentID(thread.ownerAgentID))
         }
     }
 
-    /// The newest thread that holds runs of this automation.
+    /// The newest thread of this Mac that holds runs of this automation. Another device's runs of a synced automation are not
+    /// continued here.
     package static func latest(automation id: String) -> ChatThread? {
-        all().first { $0.automation == id }
+        all().first { $0.automation == id && isLocal($0) }
     }
 
-    private static func file(_ id: String) -> URL {
+    package static func file(_ id: String) -> URL {
         directory.appendingPathComponent("\(id.replacingOccurrences(of: "/", with: "_")).json")
     }
 }

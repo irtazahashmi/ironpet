@@ -496,8 +496,18 @@ package final class ChatSession {
 
     /// The IronPet thread. It is the first agent session's id and never changes, so memory search hits stay valid.
     package private(set) var threadID: String? {
-        didSet { if persists { UserDefaults.standard.set(threadID, forKey: threadKey) } }
+        didSet {
+            guard persists else { return }
+            UserDefaults.standard.set(threadID, forKey: threadKey)
+            // Other devices label the chat each agent has open (sync step 4).
+            SyncFiles.shared?.current(agent: ownerAgentID, thread: threadID)
+        }
     }
+    /// The device that runs the open thread, for a thread synced from another device. Nil for this Mac's own.
+    package private(set) var threadOwner: String?
+    /// Whether this Mac runs the open thread. A thread of another device is read here and never gets a turn on this Mac: a message,
+    /// an automation's prompt or a notice that would start one is refused.
+    package var isLocalThread: Bool { threadOwner.map { $0 == ThreadStore.localNode } ?? true }
     /// The agent session the thread runs on. Differs from `threadID` after a rollover; nil before the first turn and
     /// between a rollover and the first turn of the new session.
     package private(set) var agentSessionID: String?
@@ -890,6 +900,7 @@ package final class ChatSession {
         shutdownAgent()
         items = []
         threadID = nil
+        threadOwner = nil
         agentSessionID = nil
         previousSessions = []
         pendingHandoff = nil
@@ -914,6 +925,7 @@ package final class ChatSession {
         ChatLog.note("thread \(thread.id) loaded (\(thread.items.count) items), replacing thread \(threadID ?? "none"): \(reason)")
         if let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
         items = thread.items
+        threadOwner = thread.owner
         threadID = thread.id
         var kind = thread
         kind.items = []
@@ -931,8 +943,10 @@ package final class ChatSession {
 
     /// Writes the thread in the background. The snapshot is cheap to take: it shares the items array, and the encode and
     /// the file write run on `threadSaver`'s queue. `immediately` skips the wait, for the end of a turn.
+    /// A thread of another device is written only by sync (`ThreadStore.applySynced`): a save here would put back what the chat
+    /// loaded over a newer synced file.
     private func saveThread(immediately: Bool = false) {
-        guard let threadID, let workspace else { return }
+        guard let threadID, let workspace, isLocalThread else { return }
         let firstPrompt = items.lazy.compactMap { item -> String? in
             if case .user(let text) = item.kind { return text } else { return nil }
         }.first ?? "Chat"
@@ -955,6 +969,8 @@ package final class ChatSession {
         thread.session = agentSessionID == threadID ? nil : agentSessionID
         thread.previousSessions = previousSessions.isEmpty ? nil : previousSessions
         thread.handoff = pendingHandoff
+        // The reply still streaming is logged once, with its final text, by the save at the end of the turn.
+        if isRunning, let last = items.last, case .assistant = last.kind { thread.streaming = last.id }
         if immediately { threadSaver.scheduleNow(thread) } else { threadSaver.schedule(thread) }
         var summary = thread
         summary.items = []
@@ -1035,7 +1051,7 @@ package final class ChatSession {
     package func submitLocal(_ text: String, files: [URL], reply: Reply?, selection: FrontSelection? = nil, spoken: Bool = false,
                               voiceInput: Bool = false) -> LocalSend {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty || !files.isEmpty else { return .ignored }
+        guard !prompt.isEmpty || !files.isEmpty, isLocalThread else { return .ignored }
         speech.stop()
         // This stop ends the reading of the turn before it. A steered message joins the running turn, whose reply is read again.
         turnSpeechStops = speech.stopCount
@@ -1061,6 +1077,8 @@ package final class ChatSession {
     private func start(prompt: String, shots: [URL], from client: ChatOrigin? = nil, reply: Reply? = nil,
                        selection: FrontSelection? = nil, automation: String? = nil, silent: Bool = false, spoken: Bool = false,
                        readAloudBySender: Bool = false, voiceInput: Bool = false) -> Bool {
+        // The last guard: whatever asked for the turn, none runs in a thread of another device.
+        guard isLocalThread else { return false }
         var prompt = prompt
         let pendingMeta = items.flatMap { $0.meta != nil && $0.metaSent != true ? $0.meta! : [] }
         // A notice turn with nothing left to deliver (a message went first and took it) has nothing to do.
@@ -1338,6 +1356,10 @@ package final class ChatSession {
                         voiceInput: Bool = false) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty else { return }
+        guard isLocalThread else {
+            onTurn?(origin, .failed("This chat runs on another device."))
+            return
+        }
         guard !isRunning else {
             queue.append(QueuedMessage(text: prompt, attachments: files, origin: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput))
             onTurn?(origin, .queued)
@@ -1354,7 +1376,7 @@ package final class ChatSession {
     @discardableResult
     package func submitFromAutomation(_ text: String, automation: String) -> Bool {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !hasAutomationRun(automation) else { return false }
+        guard !prompt.isEmpty, !hasAutomationRun(automation), isLocalThread else { return false }
         guard !isRunning else {
             queue.append(QueuedMessage(text: prompt, attachments: [], automation: automation))
             return true
@@ -1620,7 +1642,7 @@ package final class ChatSession {
     }
 
     package func retryAfterFix() {
-        guard let turn = lastTurn, !isRunning else { return }
+        guard let turn = lastTurn, !isRunning, isLocalThread else { return }
         items.removeAll { if case .error = $0.kind { return true } else { return false } }
         run(turn)
     }

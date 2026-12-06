@@ -529,10 +529,10 @@ private final class ServingMac: SyncPeer, @unchecked Sendable { // `state` is to
         try WireJSON.makeDecoder().decode(T.self, from: try WireJSON.makeEncoder().encode(value))
     }
 
-    func syncChanges(since vector: SyncVector, limit: Int?) async throws -> SyncPage {
+    func syncChanges(since vector: SyncVector, limit: Int?, stream: SyncStream) async throws -> SyncPage {
         try call()
         let api = api
-        let page = try await MainActor.run { try api.changes(since: vector, limit: limit) }
+        let page = try await MainActor.run { try api.changes(since: vector, limit: limit, stream: stream) }
         lock.withLock {
             state.pages += 1
             state.served += page.changes.count
