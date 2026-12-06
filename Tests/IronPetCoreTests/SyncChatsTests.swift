@@ -182,8 +182,18 @@ final class SyncChatsTests: XCTestCase {
         session.submit("From the remote app", from: ChatOrigin(client: "test", ref: "1"))
         XCTAssertEqual(events, [.failed("This chat runs on another device.")])
         session.retryAfterFix()
+        session.postSystemNotice(kind: "calendar", text: "Meeting in 5 minutes", title: "Calendar", triggersTurn: true)
         XCTAssertFalse(session.isRunning)
-        XCTAssertEqual(session.items.map(\.kind), saved.items.map(\.kind))
+        XCTAssertEqual(session.items.map(\.kind), saved.items.map(\.kind), "nothing of this Mac's goes into the phone's chat")
+
+        // At launch agent 1's chat restores its thread before the log is open: the phone's thread still keeps this Mac's folder.
+        SyncFiles.shared = nil
+        let restored = ChatSession(restore: false)
+        restored.workspace = dir
+        restored.open(saved)
+        XCTAssertFalse(restored.isLocalThread)
+        XCTAssertEqual(restored.workspace, dir)
+        on(a)
         session.newChat()
         XCTAssertTrue(session.isLocalThread)
 

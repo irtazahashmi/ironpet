@@ -84,6 +84,9 @@ public enum PeerSync {
     public static func run(local: any SyncLocal, peer: any SyncPeer, limit: Int? = nil, now: @Sendable () -> Date = Date.init,
                            warn: @Sendable (String) -> Void = { NSLog("ironpet: %@", $0) }) async throws -> Report {
         var report = Report()
+        // Sequences are shared by the streams: a change logged during the run may sit in a stream already done, below a later change
+        // another stream sent. The report claims no more than what was logged when the run started, so the loop runs again for it.
+        let start = try local.ownSequence()
         var through: [Int64] = []
         for stream in SyncStream.allCases {
             guard let pushed = try await run(stream, local: local, peer: peer, limit: limit, now: now, warn: warn, report: &report) else {
@@ -93,7 +96,7 @@ public enum PeerSync {
             }
             through.append(pushed)
         }
-        report.pushedThrough = through.max() ?? 0
+        report.pushedThrough = min(through.max() ?? 0, start ?? 0)
         return report
     }
 

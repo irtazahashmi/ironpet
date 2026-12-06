@@ -272,13 +272,21 @@ package final class IronPetAPI {
         applySyncedFiles()
     }
 
-    /// Chat threads of other devices are written on the log's queue, and the open chats read their history again afterwards.
+    /// Chat threads of other devices are written on the log's queue, and the open chats read their history again afterwards. A chat
+    /// that shows one of those threads takes its new messages.
     private func applySyncedFiles() {
         automations.applySynced()
         dashboards.store.applySynced()
-        ThreadStore.scheduleSynced { [weak self] _ in
+        ThreadStore.scheduleSynced { [weak self] changed in
             guard let self else { return }
-            for agent in chats.runningAgents { chats.session(for: agent)?.refreshHistory() }
+            for agent in chats.runningAgents {
+                guard let session = chats.session(for: agent) else { continue }
+                if !session.isLocalThread, let id = session.threadID, changed.contains(id), let thread = ThreadStore.load(id) {
+                    session.threadSaved(thread)
+                } else {
+                    session.refreshHistory()
+                }
+            }
         }
     }
 

@@ -924,8 +924,9 @@ package final class ChatSession {
     private func apply(_ thread: ChatThread, reason: String) {
         ChatLog.note("thread \(thread.id) loaded (\(thread.items.count) items), replacing thread \(threadID ?? "none"): \(reason)")
         // A thread of another device names that device's agent and folder: this Mac runs no turn in it, so its own chat keeps the
-        // agent and folder the next local turn uses.
-        let local = thread.isOwned(by: ThreadStore.localNode)
+        // agent and folder the next local turn uses. The test is `isLocalThread`'s: only sync writes an owner into a thread file
+        // here, so a thread with one is another device's also at launch, when agent 1's chat restores it before the log is open.
+        let local = thread.owner.map { $0 == ThreadStore.localNode } ?? true
         if local, let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
         items = thread.items
         threadOwner = thread.owner
@@ -1395,6 +1396,11 @@ package final class ChatSession {
     package func postSystemNotice(kind: String, text: String, title: String?, triggersTurn: Bool) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
+        // A thread of another device is never saved or run here, so a notice put in it would show in that device's chat and be lost.
+        guard isLocalThread else {
+            ChatLog.note("\(kind) notice refused: thread \(threadID ?? "none") runs on another device")
+            return
+        }
         items.removeAll { $0.metaSent != true && $0.meta?.contains { $0.source == kind } == true }
         let visible = title.map { $0.components(separatedBy: .newlines).joined(separator: " ") + "\n\n" + body } ?? ""
         items.append(Item(kind: .notice(visible), origin: nil, meta: [ItemMeta(source: kind, text: body)]))
