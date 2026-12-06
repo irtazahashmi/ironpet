@@ -205,7 +205,7 @@ final class MemoryFamilyLinksTests: XCTestCase {
         XCTAssertFalse(MemoryReflector.isFamilyFact("Asked Wilson about the reason for the delay.", naming: ["Wilson"]))
     }
 
-    func testAgentsReadAFamilyLinkAsWhatThePersonIsToTheUser() throws {
+    func testAgentsReadAFamilyLinkAsWhatThePersonIsToTheUser() async throws {
         let link = MemoryLink(type: "parent", from: "me", to: "person:ana", count: 1, firstSeen: clock, lastSeen: clock, sources: [])
         XCTAssertEqual(MemoryMCP.linkJSON(link)["relationToUser"] as? String, "parent")
         let company = MemoryLink(type: "partner", from: "me", to: "org:acme", count: 1, firstSeen: clock, lastSeen: clock, sources: [])
@@ -240,7 +240,7 @@ final class MemoryFamilyLinksTests: XCTestCase {
 
     // MARK: Parsing the relation
 
-    func testRelationFormsTheModelMayWrite() {
+    func testRelationFormsTheModelMayWrite() async {
         func relation(_ from: String, _ type: String, _ to: String) -> String? {
             FamilyRelation.toUser(from: from, type: type, to: to).map { "\($0.person) \($0.relation.rawValue)" }
         }
