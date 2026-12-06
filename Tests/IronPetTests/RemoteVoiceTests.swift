@@ -512,6 +512,23 @@ final class RemoteVoiceTests: XCTestCase {
         XCTAssertTrue(session.items.contains { if case .assistant(let text) = $0.kind { return text.contains("All tests pass.") } else { return false } })
     }
 
+    /// Sync step 4 stamps a phone's chat messages with its name. A spoken message sent through the chat route with that stamp is still
+    /// this device's turn, so its reply reaches the voice socket.
+    func testASpokenMessageStampedWithTheSenderIsStillReadToThePhone() async throws {
+        var deliver: ((AgentEvent) -> Void)?
+        session.turnRunner = { _, onEvent in deliver = onEvent }
+        api.voice.synthesize = { _ in Data([1]) }
+        voice.receive(text: VoiceClientMessage.ttsEnable(true).json)
+        let chat = RemoteChat(api: api, device: device, uploads: RemoteUploads(), sender: ChatSender(device: device, kind: ChatSender.phone, name: "Ana's iPhone"))
+        _ = try await chat.send(["text": "fix the build", "spoken": true])
+        await wait("the turn") { deliver != nil }
+        XCTAssertEqual(session.items.last { if case .user = $0.kind { true } else { false } }?.sender?.name, "Ana's iPhone")
+        deliver?(.assistant("The build is fixed."))
+        deliver?(.finished(error: nil))
+        await wait("tts.end") { ended() }
+        XCTAssertFalse(chunks().isEmpty)
+    }
+
     func testAMidTurnLineIsWrittenBeforeTheToolsFinishAndTheReplyFollowsInOrder() async throws {
         var deliver: ((AgentEvent) -> Void)?
         session.turnRunner = { _, onEvent in deliver = onEvent }

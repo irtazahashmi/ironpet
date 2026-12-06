@@ -41,7 +41,7 @@ How you remove ironpet depends on how you installed it. Each way removes only ir
 - removes only ironpet's entries from the agents' configs (such as `~/.cursor/hooks.json`, `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.gemini/settings.json`), so your other hooks stay,
 - deletes the two files ironpet owns, Copilot's `ironpet.json` and Pi's `ironpet.ts`,
 - removes the login item and the app,
-- deletes the Sentry token, the voice API key, the Telegram bot token, the voiceprint key and the tokens of Macs this Mac paired to (`ironpet.sync-peer`, `ironpet.sync-peer.forget`) from the Keychain, with the stored voiceprints,
+- deletes the Sentry token, the voice API key, the Telegram bot token, the voiceprint key and the tokens of paired Macs (`ironpet.sync-peer`, `ironpet.sync-peer.forget`) from the Keychain, with the stored voiceprints,
 - deletes the app's preferences and the hook bridge in `~/.ironpet` (`bin/` and `port`),
 - asks before deleting the rest of `~/.ironpet` (settings, saved chats, memory, screenshots) and the local `ironpet-dev` code signing identity.
 

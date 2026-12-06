@@ -134,6 +134,9 @@ package final class RemoteStore: @unchecked Sendable {
             ALTER TABLE remote_devices ADD COLUMN node_id TEXT;
             ALTER TABLE remote_devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone';
             """),
+        .init(634, "remote: where the Mac holding a token this Mac gave it confirmed it reaches this Mac", sql: """
+            ALTER TABLE remote_devices ADD COLUMN confirmed_endpoint TEXT;
+            """),
     ]
 
     private let database: Database
@@ -149,6 +152,16 @@ package final class RemoteStore: @unchecked Sendable {
     package var nodeID: String? { NodeIdentity.nodeID(in: database) }
 
     // MARK: Devices
+
+    /// For a token this Mac gave another Mac (sync step 4): the address and pin that Mac confirmed it holds the token with, as
+    /// `PeerTokenIssuer.key` writes them. Nil until it confirmed.
+    package func confirmedEndpoint(device id: String) -> String? {
+        (try? database.read { try $0.rows("SELECT confirmed_endpoint FROM remote_devices WHERE id = ?", [id]) })?.first?.first as? String
+    }
+
+    package func setConfirmedEndpoint(_ endpoint: String?, device id: String) throws {
+        try database.write { try $0.execute("UPDATE remote_devices SET confirmed_endpoint = ? WHERE id = ?", [endpoint, id]) }
+    }
 
     package func devices() -> [RemoteDevice] {
         let rows = (try? database.read { try $0.rows("SELECT \(Self.deviceColumns) FROM remote_devices ORDER BY created, id") }) ?? []

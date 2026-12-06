@@ -197,7 +197,8 @@ final class SyncExchangeTests: XCTestCase {
                    agentID: change.agentID)
         }
         refused(SyncPush(since: [:], changes: changes.reversed()), "out of order")
-        refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.chatThread)]), "not exchanged")
+        refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.meeting)]), "not exchanged")
+        refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.chatThread)]), "in the chats stream")
         refused(SyncPush(since: [:], changes: [edit(changes[0], id: "\(own):1", node: own)]), "change of this node")
         refused(SyncPush(since: [:], changes: [edit(changes[0], id: "nonsense")]), "not a change id")
         refused(SyncPush(since: [:], changes: [edit(changes[0], op: .delete)]), "delete with a field")

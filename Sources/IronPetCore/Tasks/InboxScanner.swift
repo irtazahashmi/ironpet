@@ -50,7 +50,7 @@ package final class InboxScanner {
     package var runner: Runner
     package var config: () -> Config.Tasks = { ConfigStore.shared.config.tasks }
     package var now: () -> Date = Date.init
-    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0) }
+    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0, localOnly: true) }
     package var threads: (String) -> ChatThread? = ThreadStore.load
     /// Newest first, as `CaptureStore.recent` returns them.
     package var captures: () -> [StoredCapture] = { [] }

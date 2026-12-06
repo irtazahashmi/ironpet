@@ -77,10 +77,13 @@ public struct PairingFlow: Sendable {
     /// This device's node id and kind, sent so the Mac can list it as a sync peer.
     public var nodeID: String?
     public var kind: SyncPeerKind
+    /// A Mac's token for itself, given to the other Mac with the request (sync step 4).
+    public var peer: PeerTokenOffer?
     public var pollInterval: Duration
 
-    public init(link: PairingLink, deviceName: String, nodeID: String? = nil, kind: SyncPeerKind = .phone, pollInterval: Duration = .seconds(1)) {
-        self.link = link; self.deviceName = deviceName; self.nodeID = nodeID; self.kind = kind; self.pollInterval = pollInterval
+    public init(link: PairingLink, deviceName: String, nodeID: String? = nil, kind: SyncPeerKind = .phone, peer: PeerTokenOffer? = nil,
+                pollInterval: Duration = .seconds(1)) {
+        self.link = link; self.deviceName = deviceName; self.nodeID = nodeID; self.kind = kind; self.peer = peer; self.pollInterval = pollInterval
     }
 
     /// The certificate pin applies to `https` links. An `http` link is the Mac's loopback listener, which carries no `f`.
@@ -91,7 +94,7 @@ public struct PairingFlow: Sendable {
     /// `onWaiting` runs once the Mac has the request and shows its Allow bubble.
     public func run(onWaiting: @Sendable () -> Void = {}) async throws -> PairedDevice {
         let client = IronPetClient(endpoint: endpoint)
-        let accepted = try await client.pair(PairRequest(code: link.code, deviceName: deviceName, nodeID: nodeID, deviceKind: kind.rawValue))
+        let accepted = try await client.pair(PairRequest(code: link.code, deviceName: deviceName, nodeID: nodeID, deviceKind: kind.rawValue, peer: peer))
         onWaiting()
         let deadline = ContinuousClock.now + .seconds(max(accepted.expiresIn, 1))
         while ContinuousClock.now < deadline {

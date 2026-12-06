@@ -30,6 +30,8 @@ package final class SyncFiles: @unchecked Sendable {
     private let queue = DispatchQueue(label: "ironpet.sync-files", qos: .utility)
     private let lock = NSLock()
     private var meetingsPending = false
+    private var threadsPending = false
+    private var cachedNode: String?
 
     package init(database: Database) {
         self.database = database
@@ -38,24 +40,44 @@ package final class SyncFiles: @unchecked Sendable {
     // MARK: Threads
 
     /// Logs a thread just written to `file`: its fields, and each message as an entry under the message's id, with the thread's
-    /// agent. A message whose text changed since it was logged (a reply saved while it streamed) is logged again under the same id.
+    /// agent. A message whose text changed since it was logged is logged again under the same id. A reply still streaming
+    /// (`ChatThread.streaming`) waits for the save at the end of its turn, and the file's stamp is not kept, so a turn the app quit in
+    /// is logged by the next catch-up with the text it ended with.
+    ///
+    /// A thread of another device (sync step 4) is never logged here: sync wrote it from the log, so it holds nothing new, and this Mac
+    /// changes nothing in it. Only its stamp is kept, so a delete of its file is logged (`removed`) and the catch-up skips it.
     package func thread(_ thread: ChatThread, file: URL) {
-        record(Self.snapshot(thread), path: Self.key(file), stamp: Self.stamp(file), recheck: nil, agent: AgentID(thread.ownerAgentID))
+        let path = Self.key(file), stamp = Self.stamp(file)
+        guard thread.isOwned(by: nodeID) else { return remember(path: path, id: thread.id, stamp: stamp) }
+        record(Self.snapshot(thread, node: nodeID), path: path, stamp: thread.streaming == nil ? stamp : Self.unlogged, recheck: nil,
+               agent: AgentID(thread.ownerAgentID))
     }
 
+    /// The stamp of a file whose latest text is not all logged yet. No file has it, so the next catch-up reads the file again.
+    static let unlogged = "unlogged"
+
     /// The fields and messages of a thread. `updatedAt` changes on every save and the agent session fields only mean something on this
-    /// Mac, so they are not logged.
-    static func snapshot(_ thread: ChatThread) -> SyncLog.Snapshot {
-        let fields: [(String, Database.Value)] = [
+    /// Mac, so they are not logged. `owner` is the device that runs it: `node` for a thread of this Mac. A reply still streaming is
+    /// left out until its final text is saved.
+    static func snapshot(_ thread: ChatThread, node: String? = nil) -> SyncLog.Snapshot {
+        var fields: [(String, Database.Value)] = [
             ("title", thread.title), ("workspace", thread.workspace), ("agent", thread.agent), ("agent_id", thread.ownerAgentID),
             ("automation", thread.automation), ("automation_name", thread.automationName), ("job", thread.job),
             ("voice", thread.voice.map { Int64($0 ? 1 : 0) }),
         ]
+        if let owner = thread.owner ?? node { fields.append(("owner", owner)) }
         let entries = thread.items.compactMap { item -> (field: String, entry: String, value: String)? in
-            guard let data = try? itemEncoder.encode(item), let text = String(data: data, encoding: .utf8) else { return nil }
+            guard item.id != thread.streaming, let data = try? itemEncoder.encode(item), let text = String(data: data, encoding: .utf8) else { return nil }
             return ("items", item.id.uuidString, text)
         }
         return SyncLog.Snapshot(type: SyncLog.chatThread, id: thread.id, fields: fields, entries: entries)
+    }
+
+    /// Keeps the stamp of a thread file of another device, without logging it.
+    private func remember(path: String, id: String, stamp: String) {
+        _ = write("a synced thread") { db in
+            try Self.remember(db, path: path, type: SyncLog.chatThread, id: id, stamp: stamp)
+        }
     }
 
     private static let itemEncoder: JSONEncoder = {
@@ -184,7 +206,7 @@ package final class SyncFiles: @unchecked Sendable {
         """
 
     /// The record types whose merged values go into files here.
-    static let fileTypes: Set<String> = [SyncLog.automation, SyncLog.dashboard]
+    static let fileTypes: Set<String> = [SyncLog.automation, SyncLog.dashboard, SyncLog.chatThread]
 
     /// Marks the automations and dashboards a merge touched, inside its transaction, so their files take the merged values after it,
     /// also when the app quits first. Does nothing before migration 615 (the replay of 614 runs before it).
@@ -256,8 +278,34 @@ package final class SyncFiles: @unchecked Sendable {
         }
     }
 
-    /// This node's id. Nil when the database has no node identity.
-    package var nodeID: String? { NodeIdentity.nodeID(in: database) }
+    /// This node's id. Nil when the database has no node identity. A node id never changes once made, so it is read once.
+    package var nodeID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cachedNode { return cachedNode }
+        cachedNode = NodeIdentity.nodeID(in: database)
+        return cachedNode
+    }
+
+    /// Ids of the records of `type` that wait for their file. Empty when the database has no such table.
+    package func pendingIDs(_ type: String) -> [String] {
+        (try? database.read { db in
+            try db.rows("SELECT record_id FROM sync_files_pending WHERE record_type = ? ORDER BY record_id", [type]).compactMap { $0[0] as? String }
+        }) ?? []
+    }
+
+    /// A chat session as the log holds it (`SyncLog.chat`).
+    package func chat(_ id: String) -> SyncedChat? {
+        (try? database.read { try SyncLog.chat($0, id) }) ?? nil
+    }
+
+    /// Logs the thread the chat of `agent` shows now (`SyncLog.chatCurrent`), on the log's queue, so a chat never waits for the
+    /// database.
+    package func current(agent: String, thread: String?) {
+        queue.async { [self] in
+            _ = write("the open chat") { try SyncLog.logCurrent($0, agent: agent, session: thread) }
+        }
+    }
 
     // MARK: JSON fields
 
@@ -347,6 +395,22 @@ package final class SyncFiles: @unchecked Sendable {
         }
     }
 
+    /// Runs `work` on the log's queue, for the threads another node changed (`ThreadStore.scheduleSynced`). A call made while one
+    /// waits to run is dropped, since the waiting one reads the newest state.
+    package func scheduleThreads(_ work: @escaping @Sendable () -> Void) {
+        lock.lock()
+        let start = !threadsPending
+        threadsPending = true
+        lock.unlock()
+        guard start else { return }
+        queue.async { [self] in
+            lock.lock()
+            threadsPending = false
+            lock.unlock()
+            work()
+        }
+    }
+
     /// Waits for the scheduled work. For tests.
     package func wait() { queue.sync {} }
 
@@ -354,10 +418,15 @@ package final class SyncFiles: @unchecked Sendable {
         // A folder that cannot be read says nothing about which threads are gone.
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
         let known = stamps(SyncLog.chatThread)
+        let node = nodeID
         for file in files where file.pathExtension == "json" {
             let path = Self.key(file), stamp = Self.stamp(file)
             guard known[path] != stamp, let data = try? Data(contentsOf: file), let thread = ThreadStore.decode(data) else { continue }
-            record(Self.snapshot(thread), path: path, stamp: stamp, recheck: { Self.stamp(file) }, agent: AgentID(thread.ownerAgentID))
+            guard thread.isOwned(by: node) else {
+                remember(path: path, id: thread.id, stamp: stamp)
+                continue
+            }
+            record(Self.snapshot(thread, node: node), path: path, stamp: stamp, recheck: { Self.stamp(file) }, agent: AgentID(thread.ownerAgentID))
         }
         removeMissing(SyncLog.chatThread, under: directory)
     }

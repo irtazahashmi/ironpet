@@ -43,6 +43,8 @@ struct IronPetRemoteApp: App {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--preview-devices") {
                 DevicesPreview().preferredColorScheme(Self.forcedScheme)
+            } else if ProcessInfo.processInfo.arguments.contains("--preview-sessions") {
+                SessionsPreview().preferredColorScheme(Self.forcedScheme)
             } else {
                 RootView(model: model).preferredColorScheme(Self.forcedScheme)
             }

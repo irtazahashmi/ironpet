@@ -4,9 +4,11 @@ import Foundation
 extension IronPetClient {
     /// One page of the changes the Mac has past `vector`. Ask again with the page's `vector` while `more` is true; a request cut off on
     /// the way is asked again with the vector of the last page that arrived. `limit` nil lets the Mac choose (200, at most 1000).
-    public func syncChanges(since vector: SyncVector, limit: Int? = nil) async throws -> SyncPage {
+    /// `stream` other than `records` is named in the request; a Mac before sync step 4 ignores it and answers a page of no stream.
+    public func syncChanges(since vector: SyncVector, limit: Int? = nil, stream: SyncStream = .records) async throws -> SyncPage {
         var body: [String: Any] = ["vector": vector]
         if let limit { body["limit"] = limit }
+        if stream != .records { body["stream"] = stream.rawValue }
         let data = try JSONSerialization.data(withJSONObject: body)
         return try decode(SyncPage.self, from: try await perform(request("POST", APIPath.syncChanges, body: data, headers: nodeHeaders)))
     }

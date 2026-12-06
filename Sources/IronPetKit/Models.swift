@@ -165,16 +165,50 @@ public struct PairRequest: Codable, Equatable, Sendable {
     public var nodeID: String?
     /// `phone` or `mac`. A Mac reads a missing kind as `phone`.
     public var deviceKind: String?
+    /// A Mac that pairs gives the other Mac a token for itself, so both can call each other (sync step 4, decision 4). Nil from a
+    /// phone, from a Mac that does not listen, and from a Mac before step 4.
+    public var peer: PeerTokenOffer?
 
     enum CodingKeys: String, CodingKey {
-        case code
+        case code, peer
         case deviceName = "device_name"
         case nodeID = "node_id"
         case deviceKind = "device_kind"
     }
 
-    public init(code: String, deviceName: String, nodeID: String? = nil, deviceKind: String? = nil) {
-        self.code = code; self.deviceName = deviceName; self.nodeID = nodeID; self.deviceKind = deviceKind
+    public init(code: String, deviceName: String, nodeID: String? = nil, deviceKind: String? = nil, peer: PeerTokenOffer? = nil) {
+        self.code = code; self.deviceName = deviceName; self.nodeID = nodeID; self.deviceKind = deviceKind; self.peer = peer
+    }
+}
+
+/// A token a Mac gives another Mac for itself: the token, the id of its row on the giving Mac, where that Mac listens and the SHA-256
+/// of its certificate. It goes with the pairing request, or with `PUT /v1/sync/peer-token` for a pair made before sync step 4.
+public struct PeerTokenOffer: Codable, Equatable, Sendable {
+    public var token: String
+    public var deviceID: String
+    public var endpoint: URL
+    public var pin: String?
+
+    enum CodingKeys: String, CodingKey {
+        case token, endpoint, pin
+        case deviceID = "device_id"
+    }
+
+    public init(token: String, deviceID: String, endpoint: URL, pin: String?) {
+        self.token = token; self.deviceID = deviceID; self.endpoint = endpoint; self.pin = pin
+    }
+
+    public var serverEndpoint: ServerEndpoint { ServerEndpoint(baseURL: endpoint, pin: pin) }
+
+    /// The same checks the receiving Mac makes: a token of the shape a Mac hands out, an id, and an `https` endpoint, or `http` on
+    /// the loopback address only.
+    public var isValid: Bool {
+        guard token.hasPrefix("ipt_"), token.count <= 256, !deviceID.isEmpty, deviceID.count <= 64, (pin?.count ?? 0) <= 128 else { return false }
+        switch endpoint.scheme?.lowercased() {
+        case "https": return endpoint.host?.isEmpty == false
+        case "http": return ["127.0.0.1", "localhost", "::1"].contains(endpoint.host ?? "")
+        default: return false
+        }
     }
 }
 

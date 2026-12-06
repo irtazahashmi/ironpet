@@ -15,6 +15,8 @@ struct ChatView: View {
     var petName = ""
     /// The agents of the Mac. Nil, or one agent, and the chat looks as it did before there were several.
     var agents: AgentChatsModel?
+    /// Opens the standalone phone's Chats list instead of the Mac's, for a chat in a session of a Mac (sync step 4d).
+    var showChats: (() -> Void)?
     @State private var showThreads = false
     @State private var showSettings = false
     @State private var showFiles = false
@@ -98,12 +100,19 @@ struct ChatView: View {
                         Section {
                             Text(model.title).accessibilityIdentifier("chat-session-title")
                             Text(model.subtitle).accessibilityIdentifier("chat-subtitle")
+                            // The device that runs a session of another device (mockup 02).
+                            if let device = model.sessionDevice {
+                                Label(device.name, systemImage: device.symbol).accessibilityIdentifier("chat-session-device")
+                            }
                         }
                         Button { find.open() } label: { Label("Find in chat", systemImage: SharedSymbols.find) }
                             .accessibilityIdentifier("chat-find-button")
-                        Button { showSettings = true } label: { Label("Chat settings", systemImage: SharedSymbols.chatOptions) }
-                            .accessibilityIdentifier("chat-settings-button")
-                        Button { showThreads = true } label: { Label("Chats", systemImage: SharedSymbols.history) }
+                        // In a session that is not the Mac's open chat, the settings would change that other chat.
+                        if model.sessionID == nil || model.sessionOpen {
+                            Button { showSettings = true } label: { Label("Chat settings", systemImage: SharedSymbols.chatOptions) }
+                                .accessibilityIdentifier("chat-settings-button")
+                        }
+                        Button { if let showChats { showChats() } else { showThreads = true } } label: { Label("Chats", systemImage: SharedSymbols.history) }
                             .accessibilityIdentifier("threads-button")
                     } label: { Image(systemName: "ellipsis") }
                         .accessibilityLabel("More").accessibilityIdentifier("chat-more-button")
@@ -112,6 +121,8 @@ struct ChatView: View {
             .onChange(of: findKey) { find.update(model.displayItems) }
             .sheet(isPresented: $showThreads) { ThreadsSheet(model: model, avatar: avatar) }
             .sheet(isPresented: $showSettings) { ChatSettingsSheet(model: model) }
+            // Once the Mac opens another chat, the settings of this session would change that one.
+            .onChange(of: model.sessionOpen) { _, open in if !open, model.sessionID != nil { showSettings = false } }
             .sheet(item: $preview) { FilePreviewSheet(client: model.client, target: $0) }
             .sheet(item: $record) { RecordSheet(client: model.client, id: $0.id) }
             .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -1106,10 +1117,13 @@ private struct ChatSettingsSheet: View {
                             Text("What the agent may do without asking. The agent defines the modes.")
                         }
                     }
-                    Section {
-                        Button { Task { if await model.newChat() { dismiss() } } } label: { Label("New chat", systemImage: SharedSymbols.newChat) }
-                            .disabled(locked)
-                            .accessibilityIdentifier("settings-new-chat")
+                    // A session of a Mac starts new chats from the phone's Chats list, not on the Mac.
+                    if model.sessionID == nil {
+                        Section {
+                            Button { Task { if await model.newChat() { dismiss() } } } label: { Label("New chat", systemImage: SharedSymbols.newChat) }
+                                .disabled(locked)
+                                .accessibilityIdentifier("settings-new-chat")
+                        }
                     }
             
                 }.listRowBackground(SharedTheme.card)
@@ -1147,8 +1161,7 @@ private struct ThreadsSheet: View {
                             NavigationLink(value: thread) {
                                 VStack(alignment: .leading) {
                                     Text(thread.title).lineLimit(2)
-                                    Text([thread.folderLabel, thread.updated.formatted(date: .abbreviated, time: .shortened)].filter { !$0.isEmpty }.joined(separator: " · "))
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    SessionCaption(device: thread.device, parts: [thread.folderLabel, thread.updated.formatted(date: .abbreviated, time: .shortened)])
                                 }
                             }
                             .accessibilityIdentifier("thread-\(thread.id)")
@@ -1193,8 +1206,17 @@ private struct ThreadReader: View {
         .themedScreen()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Open on Mac") { Task { if await model.open(thread) { dismissSheet() } } }.accessibilityIdentifier("open-on-mac-button")
+            // A thread synced to the Mac from another device is only read here (decision 7 of sync step 4).
+            if thread.isMacOwn {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Open on Mac") { Task { if await model.open(thread) { dismissSheet() } } }.accessibilityIdentifier("open-on-mac-button")
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let owner = thread.owner {
+                SessionNotice(text: "This chat runs on \(owner.name ?? PhoneSessionDevices.unknownName). Continue it there.",
+                              symbol: owner.symbol ?? SharedSymbols.otherDevice)
             }
         }
         .task { items = await model.thread(thread.id)?.items ?? [] }

@@ -16,9 +16,18 @@ package enum RemoteWire {
 /// creates, or one whose command, script or prompt it changes, waits for Approve on the Mac. Nothing here approves or rejects.
 @MainActor
 package struct RemoteAutomations {
-    package init(api: IronPetAPI, device: String) {
+    /// `sender` is the calling device's kind and name, stamped on the chat messages it sends (sync step 4), so a message from another
+    /// Mac does not show as an iPhone's. Nil stamps it as from an iPhone with no name, as before.
+    package init(api: IronPetAPI, device: String, sender: ChatSender? = nil) {
         self.api = api
         self.device = device
+        self.sender = sender
+    }
+
+    package let sender: ChatSender?
+
+    private var origin: ChatOrigin {
+        sender.map { ChatOrigin.paired(device: device, kind: $0.kind, name: $0.name) } ?? ChatOrigin.ios(device: device)
     }
 
     package let api: IronPetAPI
@@ -107,7 +116,7 @@ package struct RemoteAutomations {
         let text = (args["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw RemoteFailure.invalid("text is empty") }
         guard text.count <= 4000 else { throw RemoteFailure.invalid("text is longer than 4000 characters") }
-        let result = try await api.chat.send(SendChatRequest(text: AutomationAgentPrompts.newAutomation(text), origin: ChatOrigin.ios(device: device)))
+        let result = try await api.chat.send(SendChatRequest(text: AutomationAgentPrompts.newAutomation(text), origin: origin))
         return ["outcome": result.outcome.rawValue]
     }
 

@@ -71,6 +71,8 @@ final class MockIronPetServer: @unchecked Sendable {
     private var _uploadNames: [String: String] = [:]
     private var _uploadDelay: TimeInterval = 0
     private var _sendFails = false
+    private var _sessionConflicts = 0
+    private var _sessionSends: [(thread: String, text: String, clientID: String?)] = []
     private var _chatReadFailures = 0
     private var _chatCursor: (epoch: String, seq: Int, changed: Set<String>)?
     private var _sendDelay: TimeInterval = 0
@@ -205,6 +207,12 @@ final class MockIronPetServer: @unchecked Sendable {
     var uploadDelay: TimeInterval { get { lock.lock(); defer { lock.unlock() }; return _uploadDelay } set { lock.lock(); _uploadDelay = newValue; lock.unlock() } }
     /// The bytes `GET /v1/chat/messages/:id/file` serves for a message id. A message without them gets the Mac's 404 for a missing file.
     func setChatImage(_ data: Data?, for id: String) { lock.lock(); _chatImages[id] = data; lock.unlock() }
+    /// How many sends by session id answer 409 before one goes through, as while a turn runs on the Mac.
+    var sessionConflicts: Int { get { lock.lock(); defer { lock.unlock() }; return _sessionConflicts } set { lock.lock(); _sessionConflicts = newValue; lock.unlock() } }
+    /// The sends by session id the mock Mac took: the session, the text and the client id.
+    var sessionSends: [(thread: String, text: String, clientID: String?)] { lock.lock(); defer { lock.unlock() }; return _sessionSends }
+    /// The messages of a saved thread, which `GET /v1/chat/threads/:id` and a send into it read.
+    func setThreadItems(_ items: [RemoteChatItem], for id: String) { lock.lock(); _threadItems[id] = items; lock.unlock() }
     /// The folder the mock Mac's chat works in. `GET /v1/files/preview` answers for a path inside it, 404 when no file was set for it with
     /// `setFilePreview`, and 403 for any other path, with the Mac's own wording.
     static let previewRoot = "/Users/dev/demo-app"
@@ -731,6 +739,33 @@ extension MockIronPetServer {
             guard let image else { fail(connection, 404, "not_found", "the file is no longer on the Mac"); return true }
             respond(connection, 200, image)
         case (3, "threads") where get: respond(connection, 200, ChatThreadListResponse(threads: chatThreads))
+        case (5, "threads") where post && parts[4] == "messages":
+            // Sync step 4b: a send by session id opens the session first, so it answers 409 while a turn runs in another one.
+            lock.lock()
+            let id = parts[3]
+            let busy = _sessionConflicts > 0 || (_chat.running && _chat.threadID != id)
+            if _sessionConflicts > 0 { _sessionConflicts -= 1 }
+            lock.unlock()
+            if busy { fail(connection, 409, "conflict", "The agent is working. Stop it first, or wait for it to finish."); return true }
+            guard let text = request.json["text"] as? String, !text.isEmpty else { fail(connection, 400, "invalid", "the message is empty"); return true }
+            lock.lock()
+            if _chat.threadID != id {
+                _chat.threadID = id
+                _chat.items = _threadItems[id] ?? []
+                if let thread = _chatThreads.first(where: { $0.id == id }) { _chat.title = thread.title; _chat.folderLabel = thread.folderLabel }
+            }
+            let item = "m-\(_chat.items.count + 1)"
+            _chat.items.append(RemoteChatItem(id: item, kind: "user", date: Date(), origin: "ios", text: text,
+                                              sender: RemoteChatSender(deviceID: "phone-1", kind: "phone", name: "iPhone")))
+            _chat.running = true; _chat.state = "running"
+            _sessionSends.append((id, text, request.json["client_id"] as? String))
+            lock.unlock()
+            respond(connection, 200, RemoteSendResult(outcome: "sent", threadID: id, itemID: item))
+            publish(RemoteEvent.chatItem, id: item)
+        case (7, "threads") where get && parts[4] == "items" && parts[6] == "file":
+            lock.lock(); let image = _chatImages[parts[5]]; _chatImageHits += 1; lock.unlock()
+            guard let image else { fail(connection, 404, "not_found", "the file is no longer on the Mac"); return true }
+            respond(connection, 200, image)
         case (4, "threads") where get:
             lock.lock(); let items = _threadItems[parts[3]]; lock.unlock()
             guard let thread = chatThreads.first(where: { $0.id == parts[3] }), let items else { fail(connection, 404, "not_found", "no thread"); return true }

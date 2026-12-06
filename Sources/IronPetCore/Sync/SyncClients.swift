@@ -11,6 +11,10 @@ import IronPetKit
 /// The token of each peer is in the Keychain under `tokenService`, with the id the peer gave it as the account. `sync_peers` keeps
 /// where the peer listens and its certificate pin, never the token.
 ///
+/// Both Macs in a pair hold a token for each other (sync step 4, decision 4). With `issuer` set, this Mac gives the other Mac a token
+/// for itself with the pairing request and keeps it working once the pairing went through. A pair made before step 4, or whose token
+/// did not arrive, gets one after its next sync (`PUT /v1/sync/peer-token`). Remove and a revoke by the other Mac revoke it too.
+///
 /// `remove` stops a loop and drops the peer and its token at once, and asks the other Mac to forget this one (decision 6). Until
 /// that Mac answers, the request waits in the Keychain under `forgetService`, token included, and is sent again at launch and
 /// every `interval`. Data the two already synced stays on both. When the other Mac removes this one, its next answer is 401, and this
@@ -63,6 +67,17 @@ package final class SyncClients {
     /// The last send of the forget requests. Sends run one after another, outside the queue.
     private var sendTail: Task<Void, Never>?
     private var forgetTimer: Task<Void, Never>?
+    /// Gives the Macs this one pairs to a token for this Mac. Nil gives none: they can only read this Mac's sessions.
+    package var issuer: PeerTokenIssuer?
+    /// The peers whose token for this Mac is being given now, so two runs do not give two.
+    private var offering: Set<String> = []
+    /// When each peer that did not take a token is asked again, the wait before that (`offerWait`), and the address and pin the
+    /// token named (`PeerTokenIssuer.key`). A new address or pin is offered at once, whatever the wait.
+    private var offerRetry: [String: (after: Date, wait: TimeInterval, endpoint: String)] = [:]
+    /// The clock of `offerRetry`. Tests set it.
+    package var now: () -> Date = Date.init
+    package static let offerRetryFirst: TimeInterval = 60
+    package static let offerRetryMost: TimeInterval = 3600
 
     package init(database: Database, secrets: any SecretStore, interval: Duration = .seconds(60), debounce: Duration = .seconds(2),
                  reload: @escaping @MainActor () -> Void = {},
@@ -78,6 +93,9 @@ package final class SyncClients {
         self.forget = forget
     }
 
+    /// The tokens other Macs gave this one for themselves, in the same Keychain service as the tokens of the Macs this one paired to.
+    package var peerTokens: PeerTokens { PeerTokens(secrets: secrets) }
+
     /// This Mac's node id. Nil when `ironpet.db` has no change log.
     package var nodeID: String? { NodeIdentity.nodeID(in: database) }
 
@@ -86,7 +104,30 @@ package final class SyncClients {
 
     package func loop(for nodeID: String) -> SyncLoop? { loops[nodeID] }
 
-    /// True when a token of a Mac this Mac paired to, or a waiting forget request, is in the Keychain but reading it needs the user,
+    /// A client for the Mac `nodeID` with a token this Mac holds for it: the one it got by pairing to that Mac, or the one that Mac
+    /// gave this one when it paired here (sync step 4). Nil when this Mac holds neither, or the Keychain needs the user.
+    package func client(for nodeID: String) -> IronPetClient? {
+        guard let record = peers.peer(nodeID: nodeID) else { return nil }
+        switch record.direction {
+        case .outbound:
+            guard let url = record.endpoint, let token = tokens[nodeID] else { return nil }
+            return IronPetClient(endpoint: ServerEndpoint(baseURL: url, pin: record.pin), token: token, node: self.nodeID)
+        case .inbound:
+            do {
+                guard let offer = try peerTokens.read(nodeID: nodeID) else { return nil }
+                return IronPetClient(endpoint: offer.serverEndpoint, token: offer.token, node: self.nodeID)
+            } catch SecretStoreError.interactionNeeded {
+                // After an update changed the app's signature: the Devices page offers Allow Keychain access.
+                keychainAccessNeeded = true
+                return nil
+            } catch {
+                return nil
+            }
+        }
+    }
+
+    /// True when a token of a Mac this Mac paired to, a token a Mac that paired here gave this one, or a waiting forget request is in
+    /// the Keychain but reading it needs the user,
     /// as after an update changed the app's signature. Those loops wait until the user presses Allow Keychain access on the Devices
     /// page (`grantKeychainAccess`).
     package private(set) var keychainAccessNeeded = false {
@@ -104,6 +145,13 @@ package final class SyncClients {
         started = true
         sendForgets()
         startLoops(allowingPrompt: false)
+        checkPeerTokens(allowingPrompt: false)
+    }
+
+    /// A token another Mac gave this one cannot be read without the Keychain dialog (`RemoteService.onPeerTokenLocked`, on a sync
+    /// request of that Mac): the Devices page offers Allow Keychain access.
+    package func peerTokenLocked() {
+        keychainAccessNeeded = true
     }
 
     /// Allow Keychain access on the Devices page: reads the tokens and the waiting forget requests with the Keychain dialog allowed,
@@ -112,6 +160,7 @@ package final class SyncClients {
         started = true
         keychainAccessNeeded = false
         await startLoops(allowingPrompt: true).value
+        await checkPeerTokens(allowingPrompt: true).value
         sendForgets(allowingPrompt: true)
         await forgetsSettled()
     }
@@ -152,6 +201,33 @@ package final class SyncClients {
         }
     }
 
+    /// Reads the tokens that Macs which paired to this one gave it (`PeerTokens`, accounts `peer.<node>`), off the main actor. Nothing
+    /// is kept: a read with the dialog allowed lets later reads pass without it, and one that needs the user shows Allow Keychain
+    /// access. A missing token is no error here: that Mac learns it at its next sync (`SyncPage.peerTokenMissing`) and gives a new one.
+    @discardableResult
+    private func checkPeerTokens(allowingPrompt: Bool) -> Task<Void, Never> {
+        let nodes = peers.all().filter { $0.direction == .inbound && $0.kind == .mac }.map(\.nodeID)
+        guard !nodes.isEmpty else { return Task {} }
+        let tokens = peerTokens
+        return Task { [weak self] in
+            let locked = await Task.detached { () -> Bool in
+                var locked = false
+                for node in nodes {
+                    do { _ = try tokens.read(nodeID: node, allowingPrompt: allowingPrompt) } catch SecretStoreError.interactionNeeded {
+                        locked = true
+                    } catch {
+                        NSLog("ironpet: could not read the token of a Mac that paired to this one: %@", error.localizedDescription)
+                        // After a press of Allow Keychain access, a denied dialog keeps the button so the user can try again.
+                        if allowingPrompt { locked = true }
+                    }
+                }
+                return locked
+            }.value
+            guard let self, self.started, locked else { return }
+            self.keychainAccessNeeded = true
+        }
+    }
+
     /// Stops every loop. What they applied or pushed stays.
     package func stop() {
         started = false
@@ -174,13 +250,22 @@ package final class SyncClients {
     /// expires, or the pairing cannot be kept (`add`).
     @discardableResult
     package func pair(_ link: PairingLink, deviceName: String, onWaiting: @Sendable () -> Void = {}) async throws -> SyncPeerRecord {
-        let flow = PairingFlow(link: link, deviceName: deviceName, nodeID: nodeID, kind: .mac)
+        let offer = issuer?.offer()
+        let flow = PairingFlow(link: link, deviceName: deviceName, nodeID: nodeID, kind: .mac, peer: offer)
         let device: PairedDevice
         do { device = try await flow.run(onWaiting: onWaiting) } catch ClientError.pairingDenied {
             // The other Mac also refuses an Allow when it paired to this Mac while its bubble waited (`RemoteService.decide`).
             throw Refused("The other Mac did not allow the pairing. If it paired to this Mac meanwhile, the two already sync.")
         }
-        return try add(device)
+        let record = try add(device)
+        // The other Mac kept the token when the user allowed it; from now on it works here. When this fails, the next sync gives a new one.
+        if let offer, let issuer {
+            issuer.revoke(nodeID: record.nodeID)
+            do { try issuer.register(offer, nodeID: record.nodeID, name: record.name) } catch {
+                NSLog("ironpet: the token for %@ could not be kept; it gets another after the next sync: %@", record.name, error.localizedDescription)
+            }
+        }
+        return record
     }
 
     /// Keeps a finished pairing: the token in the Keychain, the peer in `sync_peers` as outbound, and a loop that starts now. A
@@ -205,6 +290,7 @@ package final class SyncClients {
         // The other Mac handed out a new token, so the one under the old pairing's id is of no use.
         if let previous = old?.deviceID, previous != device.deviceID { try? secrets.delete(service: Self.tokenService, account: previous) }
         started = true
+        offerRetry[node] = nil
         run(record, token: device.token)
         return peers.peer(nodeID: node) ?? record
     }
@@ -218,7 +304,10 @@ package final class SyncClients {
     package func remove(nodeID: String) -> Bool {
         guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return false }
         loops.removeValue(forKey: nodeID)?.stop()
+        offerRetry[nodeID] = nil
         let token = tokens.removeValue(forKey: nodeID)
+        // Before the row goes: the issuer finds this Mac's token for the other one through it.
+        issuer?.revoke(nodeID: nodeID)
         peers.remove(nodeID: nodeID)
         if let device = record.deviceID {
             let secrets = secrets, name = record.name, endpoint = record.endpoint, pin = record.pin, forget = forget
@@ -252,8 +341,10 @@ package final class SyncClients {
     private func revoked(nodeID: String) {
         loops.removeValue(forKey: nodeID)?.stop()
         tokens.removeValue(forKey: nodeID)
+        offerRetry[nodeID] = nil
         guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return }
         NSLog("ironpet: %@ no longer accepts this Mac; removing it", record.name)
+        issuer?.revoke(nodeID: nodeID)
         peers.remove(nodeID: nodeID)
         if let device = record.deviceID {
             let secrets = secrets
@@ -425,8 +516,62 @@ package final class SyncClients {
             guard let self, let loop, self.loops[node] === loop else { return }
             self.revoked(nodeID: node)
         }
+        loop.onSynced = { [weak self, weak loop] report in
+            let missing = report.peerTokenMissing
+            Task { @MainActor in
+                guard let self, let loop, self.loops[node] === loop else { return }
+                // The other Mac cannot read the token this Mac gave it, so it no longer counts as confirmed and a new one goes.
+                if missing { self.issuer?.unconfirm(nodeID: node) }
+                self.offerToken(to: node, peer: peer)
+            }
+        }
         loops[node] = loop
         loop.start()
+    }
+
+    /// After a sync with `node`: until that Mac confirmed it holds a token of this Mac that names where this Mac listens now, this Mac
+    /// makes one and gives it with `PUT /v1/sync/peer-token`. That covers a pair from step 3, a token given with the pairing request
+    /// that the other Mac did not keep (before step 4, or a failed Keychain write), and a changed address or certificate pin. A Mac
+    /// that does not take it is asked again after `offerRetry`'s wait, not after every sync.
+    private func offerToken(to node: String, peer: any SyncPeer) {
+        guard let issuer, !offering.contains(node), !issuer.isCurrent(for: node), let record = peers.peer(nodeID: node),
+              record.direction == .outbound, let offer = issuer.offer(), let client = peer as? any PeerTokenReceiver else { return }
+        let endpoint = PeerTokenIssuer.key(endpoint: offer.endpoint, pin: offer.pin)
+        if let retry = offerRetry[node], now() < retry.after, retry.endpoint == endpoint { return }
+        offering.insert(node)
+        Task { [weak self] in
+            var refusal: Error?
+            do { try await client.offerPeerToken(offer) } catch { refusal = error }
+            guard let self else { return }
+            offering.remove(node)
+            if let refusal {
+                NSLog("ironpet: %@ did not take a token for this Mac: %@", record.name, refusal.localizedDescription)
+                retryOffer(to: node, endpoint: endpoint, after: refusal)
+                return
+            }
+            // Removed while the request ran: the token is not made to work.
+            guard peers.peer(nodeID: node)?.direction == .outbound else { return }
+            do {
+                try issuer.confirm(offer, nodeID: node, name: record.name)
+                offerRetry[node] = nil
+            } catch {
+                NSLog("ironpet: the token for %@ could not be kept: %@", record.name, error.localizedDescription)
+                retryOffer(to: node, endpoint: endpoint, after: error)
+            }
+        }
+    }
+
+    private func retryOffer(to node: String, endpoint: String, after error: Error) {
+        let wait = Self.offerWait(after: error, previous: offerRetry[node]?.wait)
+        offerRetry[node] = (now().addingTimeInterval(wait), wait, endpoint)
+    }
+
+    /// How long this Mac waits before it offers a token again after `error`. A Mac before step 4 answers 404 and is asked again after
+    /// `offerRetryMost`, since it may have updated meanwhile. Any other failure doubles `previous`, from `offerRetryFirst` up to
+    /// `offerRetryMost`.
+    package static func offerWait(after error: Error, previous: TimeInterval?) -> TimeInterval {
+        if case ClientError.api(404, _, _) = error { return offerRetryMost }
+        return min(max((previous ?? 0) * 2, offerRetryFirst), offerRetryMost)
     }
 
     /// A pull from `node` brought new changes: the stores read their tables again and the other peers get a run, so the changes go on.

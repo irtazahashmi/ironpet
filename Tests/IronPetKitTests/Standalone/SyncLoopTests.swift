@@ -187,14 +187,16 @@ final class SyncLoopTests: XCTestCase {
         XCTAssertEqual(record.deviceID, "d1")
         XCTAssertEqual(record.name, "Studio")
         XCTAssertEqual(record.state(), .reachable)
-        let success = try XCTUnwrap(record.lastSuccess)
+        let first = try XCTUnwrap(record.lastSuccess)
 
+        // The loop runs every 100 ms, so another run may succeed before the peer goes away: compare with the last success it kept.
         peer.unreachable = true
         await poll { phone.peers.all().first?.unreachableSince != nil }
         loop.stop()
         let failed = try XCTUnwrap(phone.peers.all().first)
+        let success = try XCTUnwrap(failed.lastSuccess)
+        XCTAssertGreaterThanOrEqual(success, first)
         XCTAssertEqual(failed.unreachableSince, success, "unreachable since the last success")
-        XCTAssertEqual(failed.lastSuccess, success)
         XCTAssertEqual(failed.state(now: success.addingTimeInterval(121)), .unreachable(since: success))
     }
 
@@ -281,9 +283,9 @@ final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched 
         if fails { throw URLError(.networkConnectionLost) }
     }
 
-    func syncChanges(since vector: SyncVector, limit: Int?) async throws -> SyncPage {
+    func syncChanges(since vector: SyncVector, limit: Int?, stream: SyncStream) async throws -> SyncPage {
         try call()
-        var page = try database.syncPage(since: vector, limit: limit ?? SyncExchange.defaultLimit, maxBytes: SyncExchange.maxPageBytes)
+        var page = try database.syncPage(since: vector, stream: stream, limit: limit ?? SyncExchange.defaultLimit, maxBytes: SyncExchange.maxPageBytes)
         if namesNode { page.node = database.nodeID }
         lock.withLock { state.served += page.changes.count }
         return page
@@ -295,10 +297,10 @@ final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched 
         lock.withLock { state.pushSizes.append(size) }
         guard size <= PeerSync.maxBodyBytes else { throw URLError(.dataLengthExceedsMaximum) }
         try SyncExchange.check(push, own: try XCTUnwrap(database.nodeID))
-        let have = try database.syncVector()
+        let have = try database.syncVector(push.stream ?? .records)
         if let node = SyncExchange.gap(push, have: have) { throw SyncExchange.Invalid("gap at \(node)") }
         let before = try database.changes().count
         try database.apply(push.changes)
-        return SyncPushResult(accepted: try database.changes().count - before, have: try database.syncVector())
+        return SyncPushResult(accepted: try database.changes().count - before, have: try database.syncVector(push.stream ?? .records))
     }
 }

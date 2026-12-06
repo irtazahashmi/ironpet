@@ -1,46 +1,67 @@
 import IronPetKit
 import SwiftUI
 
-/// The conversations kept on this phone. Tapping one opens it in the chat.
+/// The Chats list of the standalone phone (mockup 01a): New chat, then every session the phone has, its own and those synced from the
+/// Macs, newest first. Each device's open chat carries the device's icon and name. Tapping one opens it in the chat. Only the phone's own
+/// sessions can be deleted: the device that owns a session is the only one that deletes it (decision 8 of sync step 4).
 struct StandaloneHistoryView: View {
     let agent: StandaloneAgentModel
+    let sync: StandaloneSync
+    var thisDevice = UIDevice.current.name
     @Environment(\.dismiss) private var dismiss
-    @State private var conversations: [StoredConversation] = []
+    @State private var sessions: [ChatSessionSummary] = []
+    @State private var labels: [String: PhoneSessionDevice] = [:]
 
     var body: some View {
         NavigationStack {
-            Group {
-                if conversations.isEmpty {
-                    ContentUnavailableView("No earlier conversations", systemImage: SharedSymbols.chat,
-                                           description: Text("A conversation is saved as you talk, and starting a new one keeps the old one here."))
-                } else {
-                    List {
-                        ForEach(conversations) { conversation in
+            List {
+                Group {
+                    Section {
+                        Button {
+                            agent.newConversation()
+                            dismiss()
+                        } label: { Label("New chat", systemImage: SharedSymbols.newChat) }
+                            .accessibilityIdentifier("standalone-new-chat")
+                    }
+                    Section {
+                        ForEach(sessions) { session in
                             Button {
-                                agent.open(conversation)
+                                agent.open(sessionID: session.id)
                                 dismiss()
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(conversation.title).lineLimit(2)
-                                    Text(conversation.updated.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
+                                    Text(session.title).lineLimit(2)
+                                    SessionCaption(device: labels[session.id]?.label,
+                                                   parts: [session.updated.formatted(date: .abbreviated, time: .shortened)])
                                 }
                             }
                             .foregroundStyle(.primary)
+                            .deleteDisabled(!session.isLocal)
+                            .accessibilityIdentifier("session-\(session.id)")
                         }
                         .onDelete { offsets in
-                            for index in offsets { agent.chats.delete(id: conversations[index].id) }
+                            for index in offsets where sessions[index].isLocal { agent.chats.delete(id: sessions[index].id) }
                             reload()
                         }
+                    } header: {
+                        Text("Saved chats")
+                    } footer: {
+                        if sessions.isEmpty { Text("A conversation is saved as you talk, and starting a new one keeps the old one here.") }
                     }
                 }
+                .listRowBackground(SharedTheme.card)
             }
-            .navigationTitle("History")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Chats")
+            .themedScreen()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear(perform: reload)
+            .onChange(of: sync.revision) { reload() }
         }
         .accessibilityIdentifier("standalone-history")
     }
 
-    private func reload() { conversations = agent.chats.conversations().reversed() }
+    private func reload() {
+        sessions = agent.chats.sessions()
+        labels = sync.sessionDevices(thisDevice: thisDevice).labels(current: agent.chats.currentSessions())
+    }
 }

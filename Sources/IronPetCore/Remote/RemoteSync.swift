@@ -16,32 +16,49 @@ package struct RemoteSync {
         }
     }
 
-    /// `{"vector": {node: sequence}, "limit": n}`. A missing vector is the empty one: everything.
-    package func changes(_ body: [String: Any]) throws -> [String: Any] {
+    /// `{"vector": {node: sequence}, "limit": n, "stream": "chats"}`. A missing vector is the empty one: everything. A missing
+    /// stream is `records`. `peerTokenMissing` is asked only for a `chats` page, and its answer goes on that page
+    /// (`SyncPage.peerTokenMissing`), so a `records` page never reads the Keychain.
+    package func changes(_ body: [String: Any], peerTokenMissing: () -> Bool = { false }) throws -> [String: Any] {
         let vector = try Self.vector(body["vector"], name: "vector")
+        let stream = try Self.stream(body["stream"])
         let limit: Int?
         switch body["limit"] {
         case nil, is NSNull: limit = nil
         case let number as NSNumber where Self.isInteger(number) && number.intValue > 0: limit = number.intValue
         default: throw RemoteFailure.invalid("limit must be a whole number above 0")
         }
-        return RemoteWire.object(try sync.changes(since: vector, limit: limit))
+        var page = try sync.changes(since: vector, limit: limit, stream: stream)
+        if stream == .chats, peerTokenMissing() { page.peerTokenMissing = true }
+        return RemoteWire.object(page)
     }
 
-    /// A `SyncPush` as JSON: `{"since": vector, "changes": [...]}`, both required.
+    /// A `SyncPush` as JSON: `{"since": vector, "changes": [...], "stream": "chats"}`, `since` and `changes` required.
     package func push(_ body: [String: Any]) throws -> [String: Any] {
         guard body["changes"] is [Any] else { throw RemoteFailure.invalid("changes must be a list") }
         // `since` is required: without it the Mac could not tell a batch that starts past what it has.
         guard body["since"] is [String: Any] else { throw RemoteFailure.invalid("since must be the vector the Mac last sent") }
         let since = try Self.vector(body["since"], name: "since")
-        let push: SyncPush
+        let stream = try Self.stream(body["stream"])
+        var push: SyncPush
         do {
             let data = try JSONSerialization.data(withJSONObject: ["since": since, "changes": body["changes"] ?? []])
             push = try WireJSON.makeDecoder().decode(SyncPush.self, from: data)
         } catch {
             throw RemoteFailure.invalid("changes must be change log entries")
         }
+        push.stream = stream == .records ? nil : stream
         return RemoteWire.object(try sync.push(push))
+    }
+
+    private static func stream(_ value: Any?) throws -> SyncStream {
+        switch value {
+        case nil, is NSNull: return .records
+        case let name as String:
+            guard let stream = SyncStream(rawValue: name) else { throw RemoteFailure.invalid("stream must be records or chats") }
+            return stream
+        default: throw RemoteFailure.invalid("stream must be records or chats")
+        }
     }
 
     private static func vector(_ value: Any?, name: String) throws -> SyncVector {

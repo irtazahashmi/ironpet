@@ -2,9 +2,10 @@ import Foundation
 
 extension StandaloneDatabase {
     /// Applies a batch of changes from another device with the Mac's merge engine (`SyncLog.merge`): the log takes every new change and
-    /// the winning versions, and the phone's tables take the merged values of the inbox, memory pages and facts, and automations. Nothing
-    /// written here is logged again as a change of the phone. Chats, meetings and screen text are merged into the log only, and so are
-    /// the record types the phone does not keep (notifications, agents, memory links, dashboards).
+    /// the winning versions, and the phone's tables take the merged values of the inbox, memory pages and facts, automations, and the
+    /// chat sessions of other devices. Nothing written here is logged again as a change of the phone. Meetings and screen text are
+    /// merged into the log only, and so are the record types the phone does not keep (notifications, agents, memory links, dashboards)
+    /// and the current sessions, which `LocalChatStore.currentSessions` reads from the log.
     ///
     /// Applying the same batch twice changes nothing. Returns how many changes won. Throws when the database runs on memory only, so the
     /// caller keeps its place in the other device's log and sends the batch again at the next launch.
@@ -30,7 +31,7 @@ private struct StandaloneTables {
 
     /// Pages before the facts on them. A deleted page comes after the facts, so a fact that moved off it is moved before the delete
     /// forgets what is left on the page.
-    private static let order = [SyncLog.inboxItem, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.automation]
+    private static let order = [SyncLog.inboxItem, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.automation, SyncLog.chatThread]
 
     mutating func write() throws {
         let rank = Dictionary(uniqueKeysWithValues: Self.order.enumerated().map { ($1, $0) })
@@ -43,6 +44,7 @@ private struct StandaloneTables {
             case SyncLog.memoryEntity: try memoryEntity(record.id)
             case SyncLog.memoryClaim: try memoryClaim(record.id)
             case SyncLog.automation: try automation(record.id)
+            case SyncLog.chatThread: try chat(record.id)
             default: break
             }
         }
@@ -226,6 +228,75 @@ private struct StandaloneTables {
             INSERT INTO standalone_automations(id, name, enabled, host, definition) VALUES(?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET name = excluded.name, enabled = excluded.enabled, host = excluded.host, definition = excluded.definition
             """, [id, name, enabled, host, definition])
+    }
+}
+
+// MARK: Chats
+
+extension StandaloneTables {
+    /// A session of another device is stored as a conversation owned by that device, with all its messages as the log holds them now.
+    /// The phone's own sessions are written by `LocalChatStore` and stay as they are, except a delete by their owner. The merge keeps
+    /// only a delete that the session's owner made (`SyncMerge`), so a delete from another device never removes one. Synced sessions do not count against the 50-conversation cap.
+    fileprivate func chat(_ id: String) throws {
+        guard let chat = try SyncLog.chat(db, id) else { return }
+        if chat.deleted {
+            try db.execute("DELETE FROM standalone_messages WHERE conversation = ?", [id])
+            try db.execute("DELETE FROM standalone_conversations WHERE id = ?", [id])
+            return
+        }
+        guard let owner = chat.owner, owner != node else { return }
+        let stored = try db.rows("SELECT saved FROM standalone_conversations WHERE id = ?", [id]).first?.first as? Int64
+        let next = try db.rows("SELECT COALESCE(MAX(saved), 0) + 1 FROM standalone_conversations").first?.first as? Int64
+        let saved = stored ?? next ?? 1
+        try db.execute("""
+            INSERT INTO standalone_conversations(id, updated, saved, owner, title) VALUES(?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET updated = excluded.updated, owner = excluded.owner, title = excluded.title
+            """, [id, chat.updated.timeIntervalSince1970, saved, owner, chat.text("title")])
+        try db.execute("DELETE FROM standalone_messages WHERE conversation = ?", [id])
+        var position: Int64 = 0
+        for (entry, value) in chat.items {
+            guard let message = Self.message(entry: entry, value, owner: owner, session: id) else { continue }
+            try db.execute("INSERT INTO standalone_messages(conversation, position, id, role, text, image) VALUES(?, ?, ?, ?, ?, ?)",
+                           [id, position, message.id, message.role.rawValue, message.text, message.image?.reference])
+            position += 1
+        }
+    }
+
+    /// A Mac chat item (`{"id": …, "kind": {"<kind>": {"_0": …}}}`) as a line the phone can show. Kinds the phone has no line for
+    /// become readable `tool` lines: a tool step its summary, a form its question and answers, a notice its first line, and a
+    /// screenshot a line that holds a `SyncedImage` placeholder. Nil for an item that shows nothing: an empty reply or notice, or a
+    /// kind this build does not know.
+    static func message(entry: String, _ value: String, owner: String, session: String) -> StoredChatMessage? {
+        let object = SyncLog.object(value)
+        guard let kind = object["kind"] as? [String: Any], let (name, payload) = kind.first else { return nil }
+        let fields = payload as? [String: Any] ?? [:]
+        let text = fields["_0"] as? String
+        let id = object["id"] as? String ?? entry
+        switch name {
+        case "user": return text.map { StoredChatMessage(id: id, role: .user, text: $0) }
+        case "assistant":
+            guard let text, !text.isEmpty else { return nil }
+            return StoredChatMessage(id: id, role: .assistant, text: text)
+        case "error": return text.map { StoredChatMessage(id: id, role: .error, text: $0) }
+        case "tool": return text.map { StoredChatMessage(id: id, role: .tool, text: $0) }
+        case "screenshot":
+            return StoredChatMessage(id: id, role: .tool, text: "Image", image: SyncedImage(node: owner, session: session, item: id))
+        case "form":
+            let form = fields["_0"] as? [String: Any] ?? [:]
+            var lines = [form["message"] as? String ?? "Form"]
+            if form["skipped"] as? Bool == true {
+                lines.append("Skipped")
+            } else {
+                for line in form["lines"] as? [[String: Any]] ?? [] {
+                    lines.append("\(line["question"] as? String ?? ""): \(line["answer"] as? String ?? "")")
+                }
+            }
+            return StoredChatMessage(id: id, role: .tool, text: lines.joined(separator: "\n"))
+        case "notice":
+            guard let label = text?.split(separator: "\n", maxSplits: 1).first.map(String.init), !label.isEmpty else { return nil }
+            return StoredChatMessage(id: id, role: .tool, text: label)
+        default: return nil
+        }
     }
 }
 

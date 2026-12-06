@@ -8,8 +8,8 @@ import IronPetKit
 ///
 /// Only the inbox, notifications, the agents list and memory are written here. Automations and dashboards are files: an apply marks
 /// them in `sync_files_pending`, and their stores write the merged values into the files once the transaction is done
-/// (`AutomationStore.applySynced`, `DashboardStore.applySynced`). Chats, meetings and screen text are merged into the log only: their
-/// files are written by later steps of sync.
+/// (`AutomationStore.applySynced`, `DashboardStore.applySynced`). Chat threads are marked the same way and written by
+/// `ThreadStore.applySynced`. Meetings and screen text are merged into the log only: their files are written by a later step of sync.
 extension SyncLog {
     /// Applies a batch of changes from other nodes. Call it in a `Database.write` of its own. Returns what the merge did, or nil when
     /// the database has no change log. The stores read their tables again afterwards. `replay` is `merge`'s.

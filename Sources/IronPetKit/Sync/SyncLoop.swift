@@ -217,8 +217,5 @@ public final class SyncLoop {
         }
     }
 
-    private func ownSequence() -> Int64 {
-        guard let node = local.nodeID else { return 0 }
-        return ((try? local.syncVector()) ?? [:])[node] ?? 0
-    }
+    private func ownSequence() -> Int64 { ((try? local.ownSequence()) ?? nil) ?? 0 }
 }

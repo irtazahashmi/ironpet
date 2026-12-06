@@ -67,6 +67,25 @@ public enum RemoteChatRow: Equatable, Sendable {
     case unsupported(String)
 }
 
+/// The paired device that sent a chat message: the id of its token on the Mac that ran the turn, `phone` or `mac`, and its name.
+public struct RemoteChatSender: Codable, Equatable, Hashable, Sendable {
+    public var deviceID: String
+    public var kind: String
+    public var name: String
+
+    enum CodingKeys: String, CodingKey {
+        case kind, name
+        case deviceID = "device_id"
+    }
+
+    public init(deviceID: String, kind: String, name: String) {
+        self.deviceID = deviceID; self.kind = kind; self.name = name
+    }
+
+    /// True when another Mac sent it.
+    public var isMac: Bool { kind == "mac" }
+}
+
 public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String
     /// `user`, `assistant`, `tool`, `error`, `screenshot` or `form` today. The Mac may add more.
@@ -76,6 +95,8 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
     public var order: Int64?
     /// The client a user message came from: `ios`, `telegram`, `voice`... Nil for the Mac.
     public var origin: String?
+    /// The paired device that sent a user message, with its kind and name. Nil for a message typed on the Mac and from an older Mac.
+    public var sender: RemoteChatSender?
     public var reply: RemoteChatReply?
     /// The selection from another app that went with this message. Nil on older Macs.
     public var selection: RemoteChatSelection?
@@ -87,13 +108,15 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
     public var lines: [RemoteFormLine]?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, date, order, origin, reply, selection, text, ok, skipped, lines
+        case id, kind, date, order, origin, sender, reply, selection, text, ok, skipped, lines
         case fileName = "file_name"
         case isImage = "is_image"
     }
 
     public init(id: String, kind: String, date: Date? = nil, order: Int64? = nil, origin: String? = nil, reply: RemoteChatReply? = nil, selection: RemoteChatSelection? = nil, text: String? = nil,
-                ok: Bool? = nil, fileName: String? = nil, isImage: Bool? = nil, skipped: Bool? = nil, lines: [RemoteFormLine]? = nil) {
+                ok: Bool? = nil, fileName: String? = nil, isImage: Bool? = nil, skipped: Bool? = nil, lines: [RemoteFormLine]? = nil,
+                sender: RemoteChatSender? = nil) {
+        self.sender = sender
         self.id = id; self.kind = kind; self.date = date; self.order = order; self.origin = origin; self.reply = reply; self.selection = selection; self.text = text; self.ok = ok
         self.fileName = fileName; self.isImage = isImage; self.skipped = skipped; self.lines = lines
     }
@@ -106,6 +129,7 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
         date = try? c.decodeIfPresent(Date.self, forKey: .date)
         order = try? c.decodeIfPresent(Int64.self, forKey: .order)
         origin = try c.decodeIfPresent(String.self, forKey: .origin)
+        sender = try? c.decodeIfPresent(RemoteChatSender.self, forKey: .sender)
         reply = try? c.decodeIfPresent(RemoteChatReply.self, forKey: .reply)
         selection = try? c.decodeIfPresent(RemoteChatSelection.self, forKey: .selection)
         text = try c.decodeIfPresent(String.self, forKey: .text)
@@ -474,6 +498,24 @@ public struct RemoteChatSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+/// A device as a session list labels it: its name and an SF Symbol for its kind (sync step 4).
+public struct RemoteDeviceLabel: Codable, Equatable, Hashable, Sendable {
+    public var name: String
+    public var symbol: String
+
+    public init(name: String, symbol: String) { self.name = name; self.symbol = symbol }
+}
+
+/// The device that runs a thread synced to the Mac from another device. Its name and symbol are missing from a Mac that does not
+/// know the device.
+public struct RemoteThreadOwner: Codable, Equatable, Hashable, Sendable {
+    public var node: String
+    public var name: String?
+    public var symbol: String?
+
+    public init(node: String, name: String? = nil, symbol: String? = nil) { self.node = node; self.name = name; self.symbol = symbol }
+}
+
 /// A saved thread in the list.
 public struct RemoteChatThread: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String
@@ -483,17 +525,24 @@ public struct RemoteChatThread: Codable, Equatable, Hashable, Identifiable, Send
     public var agent: String
     public var automationName: String?
     public var voice: Bool?
+    /// The device whose open chat this thread is, for the label in the list. Nil for any other thread and from a Mac before sync step 4.
+    public var device: RemoteDeviceLabel?
+    /// The device that runs the thread when it is not the Mac's own. The phone only reads such a thread in remote mode (decision 7).
+    public var owner: RemoteThreadOwner?
+
+    /// The Mac runs this thread, so the phone can open it there and chat in it.
+    public var isMacOwn: Bool { owner == nil }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, updated, agent, voice
+        case id, title, updated, agent, voice, device, owner
         case folderLabel = "folder_label"
         case automationName = "automation_name"
     }
 
     public init(id: String, title: String, folderLabel: String = "", updated: Date = Date(timeIntervalSince1970: 1_700_000_000), agent: String = "claude",
-                automationName: String? = nil, voice: Bool? = nil) {
+                automationName: String? = nil, voice: Bool? = nil, device: RemoteDeviceLabel? = nil, owner: RemoteThreadOwner? = nil) {
         self.id = id; self.title = title; self.folderLabel = folderLabel; self.updated = updated; self.agent = agent
-        self.automationName = automationName; self.voice = voice
+        self.automationName = automationName; self.voice = voice; self.device = device; self.owner = owner
     }
 
     public init(from decoder: Decoder) throws {
@@ -505,6 +554,8 @@ public struct RemoteChatThread: Codable, Equatable, Hashable, Identifiable, Send
         agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? ""
         automationName = try c.decodeIfPresent(String.self, forKey: .automationName)
         voice = try c.decodeIfPresent(Bool.self, forKey: .voice)
+        device = try? c.decodeIfPresent(RemoteDeviceLabel.self, forKey: .device)
+        owner = try? c.decodeIfPresent(RemoteThreadOwner.self, forKey: .owner)
     }
 }
 
@@ -545,7 +596,20 @@ public struct RemoteChatThreadDetail: Codable, Equatable, Sendable {
 /// What a message went into: `sent` started a turn, `queued` waits for the running one, `to_job` went to a background job.
 public struct RemoteSendResult: Codable, Equatable, Sendable {
     public var outcome: String
-    public init(outcome: String) { self.outcome = outcome }
+    /// The session the message went into, for a send by session id.
+    public var threadID: String?
+    /// The user message the send made, when it started a turn. Only a send with a client id by session id names it.
+    public var itemID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case outcome
+        case threadID = "thread_id"
+        case itemID = "item_id"
+    }
+
+    public init(outcome: String, threadID: String? = nil, itemID: String? = nil) {
+        self.outcome = outcome; self.threadID = threadID; self.itemID = itemID
+    }
 }
 
 public struct RemoteUpload: Codable, Equatable, Sendable {

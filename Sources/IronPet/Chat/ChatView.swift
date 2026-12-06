@@ -138,6 +138,16 @@ struct ChatView: View {
 
     private var headerControls: some View {
         HStack(spacing: 2) {
+            // A session of another device names that device, as Previous chats does (sync step 4c).
+            if let device = session.sessionDevice {
+                Label(device.label.name, systemImage: device.label.symbol)
+                    .scaledFont(12)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.trailing, 6)
+                    .help(device.notice ?? "This chat runs on \(device.label.name). Messages go there, and its agent answers.")
+                    .accessibilityIdentifier("chat-device")
+            }
             agentSwitcher
             settingsButton
         }
@@ -235,28 +245,10 @@ struct ChatView: View {
     }
 
     private var historyMenu: some View {
-        Menu {
-            if session.history.isEmpty { Text("No previous chats") }
-            ForEach(session.history) { thread in
-                Button {
-                    session.open(thread)
-                    showSettings = false
-                } label: {
-                    if thread.isAutomationRun {
-                        Label("\(thread.automationName ?? thread.title) — automation run", systemImage: "gearshape.2")
-                    } else if thread.voice == true {
-                        Label(thread.title, systemImage: SharedSymbols.microphoneActive)
-                    } else {
-                        Text("\(thread.title) — \(URL(fileURLWithPath: thread.workspace).lastPathComponent)")
-                    }
-                }
-            }
-        } label: {
-            Label("Previous chats", systemImage: SharedSymbols.history)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        HistoryMenuButton(history: session.history, open: { thread in
+            session.open(thread)
+            showSettings = false
+        }, delete: { session.delete($0) })
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -891,13 +883,17 @@ struct ChatView: View {
                            onAsk: { askAbout(item) }, onCopy: { copyText(item, text) },
                            onCorrect: { correction = WordCorrection(heard: SelectionProbe.selectedText() ?? "") },
                            onHoverChange: { hoverChanged(item.id, $0) },
-                           source: item.origin, answeredBy: item.answeredBy, find: highlights[item.id],
+                           source: item.origin, sender: item.sender, answeredBy: item.answeredBy, find: highlights[item.id],
                            expanded: expandedMessages.contains(item.id),
                            onToggleExpand: { if !expandedMessages.insert(item.id).inserted { expandedMessages.remove(item.id) } })
             case .screenshot(let path):
                 HStack {
                     Spacer(minLength: 60)
-                    Thumbnail(path: path, height: 110)
+                    if SyncedImage(reference: path) != nil {
+                        SyncedThumbnail(reference: path, height: 110, load: session.syncedImage, reachable: session.sessionDevice?.access == .online)
+                    } else {
+                        Thumbnail(path: path, height: 110)
+                    }
                 }
             case .assistant(let text):
                 AssistantBubble(text: text, date: item.date, highlighted: highlightedID == item.id,
@@ -1040,7 +1036,11 @@ struct ChatView: View {
             BackgroundCapsuleButton(session: session)
                 .frame(maxWidth: .infinity)
             queueRows
+            if let notice = session.sessionDevice?.notice {
+                ReadOnlyNotice(symbol: session.sessionDevice?.label.symbol ?? SharedSymbols.otherDevice, text: notice, newChat: session.newChat)
+            }
             composerBar
+                .disabled(session.sessionDevice?.notice != nil)
         }
         .chatColumn(maxWidth: Self.composerWidth, padding: 12, includesPadding: true)
         .padding(.top, 6)
@@ -1058,7 +1058,8 @@ struct ChatView: View {
                 } else {
                     Button(action: chooseFiles) { Image(systemName: SharedSymbols.attach) }
                         .buttonStyle(GlassCircleButtonStyle())
-                        .help("Attach files")
+                        .help(session.sessionDevice == nil ? "Attach files" : "Files stay on this Mac: only text goes to another device's chat")
+                        .disabled(session.sessionDevice != nil)
                 }
                 composerField
                 if voiceActive {
@@ -1520,6 +1521,8 @@ private struct UserBubble: View {
     @State private var hovering = false
     /// Where the message came from when it was not typed in this chat, such as "telegram".
     var source: String?
+    /// The paired device that sent it, for a message from an iPhone or another Mac.
+    var sender: ChatSender?
     /// The model that answered this turn, when it was not the chat model.
     var answeredBy: String?
     var find: ChatFind.RowHighlight?
@@ -1584,9 +1587,9 @@ private struct UserBubble: View {
                     Image(systemName: "square.grid.2x2").scaledFont(9)
                     Text("Dashboard").scaledFont(10)
                 }
-                if source == ChatOrigin.iosClient {
-                    Image(systemName: SharedSymbols.sourceIPhone).scaledFont(9)
-                    Text(ChatOrigin.badge(for: source)?.label ?? "").scaledFont(10)
+                if source == ChatOrigin.iosClient || source == ChatOrigin.macClient {
+                    Image(systemName: source == ChatOrigin.macClient ? SharedSymbols.sourceMac : SharedSymbols.sourceIPhone).scaledFont(9)
+                    Text(ChatOrigin.badge(for: source, sender: sender)?.label ?? "").scaledFont(10)
                 }
                 if let answeredBy { Text("Answered by \(answeredBy)").scaledFont(10) }
                 if let date { Text(timeFormatter.string(from: date)).scaledFont(10) }
@@ -1595,7 +1598,7 @@ private struct UserBubble: View {
             .help(source == ChatOrigin.telegramClient ? "Sent from Telegram" : source == ChatOrigin.automationClient ? "Sent by an automation"
                   : source == ChatOrigin.jobClient ? "Sent to a background job" : source == ChatOrigin.voiceClient ? "Said in voice mode"
                   : source == ChatOrigin.dashboardClient ? "Sent by a dashboard"
-                  : ChatOrigin.badge(for: source)?.help ?? "")
+                  : ChatOrigin.badge(for: source, sender: sender)?.help ?? "")
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 50)

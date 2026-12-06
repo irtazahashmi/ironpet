@@ -17,8 +17,10 @@ package final class ChatSession {
             reply: Reply? = nil,
             selection: FrontSelection? = nil,
             meta: [ItemMeta]? = nil,
-            metaSent: Bool? = nil
+            metaSent: Bool? = nil,
+            sender: ChatSender? = nil
         ) {
+            self.sender = sender
             self.id = id
             self.kind = kind
             self.date = date
@@ -47,6 +49,8 @@ package final class ChatSession {
         package var date: Date? = Date()
         /// The `client` of the `ChatOrigin` a user message came from when it was not typed here. Nil for the Mac.
         package var origin: String?
+        /// The paired device that sent a user message, with its kind and name. Nil for a message typed here and for other clients.
+        package var sender: ChatSender?
         /// The earlier message this one answers, when the user used Reply.
         package var reply: Reply?
         /// Text selected in another app that went with this user message. Older saved threads lack it.
@@ -496,8 +500,25 @@ package final class ChatSession {
 
     /// The IronPet thread. It is the first agent session's id and never changes, so memory search hits stay valid.
     package private(set) var threadID: String? {
-        didSet { if persists { UserDefaults.standard.set(threadID, forKey: threadKey) } }
+        didSet {
+            guard persists else { return }
+            UserDefaults.standard.set(threadID, forKey: threadKey)
+            // Other devices label the chat each agent has open (sync step 4).
+            SyncFiles.shared?.current(agent: ownerAgentID, thread: threadID)
+        }
     }
+    /// The device that runs the open thread, for a thread synced from another device. Nil for this Mac's own.
+    package private(set) var threadOwner: String?
+    /// Whether this Mac runs the open thread. A thread of another device is read here and never gets a turn on this Mac: a message,
+    /// an automation's prompt or a notice that would start one is refused.
+    package var isLocalThread: Bool { threadOwner.map { $0 == ThreadStore.localNode } ?? true }
+    /// A turn runs on the other Mac in the session of that Mac this chat shows (`RemoteSessionChat`). This Mac runs nothing.
+    package private(set) var remoteRunning = false {
+        willSet { changes.send() }
+        didSet { if remoteRunning != oldValue { publish(.chatState) } }
+    }
+    /// Notices that came while a thread of another device was open. They go into the next thread of this Mac the chat shows.
+    private var heldNotices: [(kind: String, text: String, title: String?, triggersTurn: Bool)] = []
     /// The agent session the thread runs on. Differs from `threadID` after a rollover; nil before the first turn and
     /// between a rollover and the first turn of the new session.
     package private(set) var agentSessionID: String?
@@ -587,7 +608,7 @@ package final class ChatSession {
 
     package init(restore: Bool = true, speech: SpeechOutput? = nil, agentID: String = AgentOwner.defaultID) {
         ownerAgentID = AgentOwner.id(agentID)
-        history = ThreadStore.recent(agent: ownerAgentID)
+        history = ThreadStore.recent(agent: ownerAgentID, synced: ownerAgentID == AgentOwner.defaultID)
         self.speech = speech ?? UnsupportedSpeechOutput()
         persists = restore
         recents = (UserDefaults.standard.stringArray(forKey: "recentWorkspaces") ?? [])
@@ -890,6 +911,8 @@ package final class ChatSession {
         shutdownAgent()
         items = []
         threadID = nil
+        threadOwner = nil
+        remoteRunning = false
         agentSessionID = nil
         previousSessions = []
         pendingHandoff = nil
@@ -899,6 +922,7 @@ package final class ChatSession {
         subagentCalls = [:]
         state = .idle
         lastRunDuration = nil
+        postHeldNotices()
     }
 
     package func open(_ thread: ChatThread) {
@@ -912,27 +936,59 @@ package final class ChatSession {
 
     private func apply(_ thread: ChatThread, reason: String) {
         ChatLog.note("thread \(thread.id) loaded (\(thread.items.count) items), replacing thread \(threadID ?? "none"): \(reason)")
-        if let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
+        // A thread of another device names that device's agent and folder: this Mac runs no turn in it, so its own chat keeps the
+        // agent and folder the next local turn uses. The test is `isLocalThread`'s: only sync writes an owner into a thread file
+        // here, so a thread with one is another device's also at launch, when agent 1's chat restores it before the log is open.
+        let local = thread.owner.map { $0 == ThreadStore.localNode } ?? true
+        if local, let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
         items = thread.items
+        threadOwner = thread.owner
+        remoteRunning = false
         threadID = thread.id
         var kind = thread
         kind.items = []
         earlierCache = (thread.id, kind)
-        agentSessionID = thread.activeSession
+        // Another device's thread names that device's agent session, which no agent here has: a fork automation gets none.
+        agentSessionID = local ? thread.activeSession : nil
         previousSessions = thread.previousSessions ?? []
         pendingHandoff = thread.handoff
         jobMessages = []
         state = .idle
+        guard local else { return }
         let url = URL(fileURLWithPath: thread.workspace)
         workspace = url
         needsWorkspace = false
         if url != Self.scratchWorkspace { recents = [url] + recents.filter { $0 != url }.prefix(7) }
+        postHeldNotices()
+    }
+
+    // MARK: Another Mac's session
+
+    /// Shows the messages of the other Mac's chat while it has this session open, and whether a turn runs there. Only for the open
+    /// thread of another device: this Mac's own threads are never written from outside. Nothing is saved, as for any such thread.
+    package func mirror(_ items: [Item], running: Bool, thread: String) {
+        guard !isLocalThread, threadID == thread else { return }
+        if items != self.items { self.items = items }
+        remoteRunning = running
+    }
+
+    /// Adds a message to the open thread of another device: one sent from here until the other Mac has it, or an error.
+    package func mirror(appending item: Item, thread: String) {
+        guard !isLocalThread, threadID == thread else { return }
+        items.append(item)
+    }
+
+    package func mirror(running: Bool, thread: String) {
+        guard !isLocalThread, threadID == thread else { return }
+        remoteRunning = running
     }
 
     /// Writes the thread in the background. The snapshot is cheap to take: it shares the items array, and the encode and
     /// the file write run on `threadSaver`'s queue. `immediately` skips the wait, for the end of a turn.
+    /// A thread of another device is written only by sync (`ThreadStore.applySynced`): a save here would put back what the chat
+    /// loaded over a newer synced file.
     private func saveThread(immediately: Bool = false) {
-        guard let threadID, let workspace else { return }
+        guard let threadID, let workspace, isLocalThread else { return }
         let firstPrompt = items.lazy.compactMap { item -> String? in
             if case .user(let text) = item.kind { return text } else { return nil }
         }.first ?? "Chat"
@@ -955,6 +1011,8 @@ package final class ChatSession {
         thread.session = agentSessionID == threadID ? nil : agentSessionID
         thread.previousSessions = previousSessions.isEmpty ? nil : previousSessions
         thread.handoff = pendingHandoff
+        // The reply still streaming is logged once, with its final text, by the save at the end of the turn.
+        if isRunning, let last = items.last, case .assistant = last.kind { thread.streaming = last.id }
         if immediately { threadSaver.scheduleNow(thread) } else { threadSaver.schedule(thread) }
         var summary = thread
         summary.items = []
@@ -974,7 +1032,7 @@ package final class ChatSession {
 
     /// Reloads the thread list after something else saved a thread, such as an automation run.
     package func refreshHistory() {
-        let saved = ThreadStore.recent(agent: ownerAgentID)
+        let saved = ThreadStore.recent(agent: ownerAgentID, synced: ownerAgentID == AgentOwner.defaultID)
         // The open thread may not be on disk yet, or only in an older state.
         if let live = liveSummary, saved.first(where: { $0.id == live.id }).map({ $0.updatedAt < live.updatedAt }) ?? true {
             history = ThreadStore.recent(merging: live, into: saved)
@@ -1035,7 +1093,7 @@ package final class ChatSession {
     package func submitLocal(_ text: String, files: [URL], reply: Reply?, selection: FrontSelection? = nil, spoken: Bool = false,
                               voiceInput: Bool = false) -> LocalSend {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty || !files.isEmpty else { return .ignored }
+        guard !prompt.isEmpty || !files.isEmpty, isLocalThread else { return .ignored }
         speech.stop()
         // This stop ends the reading of the turn before it. A steered message joins the running turn, whose reply is read again.
         turnSpeechStops = speech.stopCount
@@ -1061,6 +1119,8 @@ package final class ChatSession {
     private func start(prompt: String, shots: [URL], from client: ChatOrigin? = nil, reply: Reply? = nil,
                        selection: FrontSelection? = nil, automation: String? = nil, silent: Bool = false, spoken: Bool = false,
                        readAloudBySender: Bool = false, voiceInput: Bool = false) -> Bool {
+        // The last guard: whatever asked for the turn, none runs in a thread of another device.
+        guard isLocalThread else { return false }
         var prompt = prompt
         let pendingMeta = items.flatMap { $0.meta != nil && $0.metaSent != true ? $0.meta! : [] }
         // A notice turn with nothing left to deliver (a message went first and took it) has nothing to do.
@@ -1080,12 +1140,13 @@ package final class ChatSession {
         if background, state == .done || state == .failed { state = .idle }
         if prompt.isEmpty, !silent { prompt = client == nil ? "Help me with what's on my screen." : "Help me with the attached file." }
         let origin = client?.client ?? (automation != nil ? Self.automationOrigin : spoken ? Self.voiceOrigin : nil)
+        let sender = client?.sender
         splitReply = nil
         let spokenTurn = !silent && automation == nil && (spoken || readAloudBySender || voiceInput)
         let modelForTurn = turnModel(spoken: spokenTurn)
         if !silent {
-            items += shots.map { Item(kind: .screenshot($0.path), origin: origin) }
-            var user = Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection)
+            items += shots.map { Item(kind: .screenshot($0.path), origin: origin, sender: sender) }
+            var user = Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection, sender: sender)
             user.answeredBy = answeringModelName(modelForTurn)
             items.append(user)
         }
@@ -1289,9 +1350,9 @@ package final class ChatSession {
                replySpoken(afterSpokenMessage: message.spoken) {
                 turnSpeaks = true
             }
-            items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin) }
+            items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin, sender: message.origin?.sender) }
             let prompt = Self.displayText(message)
-            var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection)
+            var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection, sender: message.origin?.sender)
             user.answeredBy = answeringModelName(turnModel(spoken: message.isSpokenTurn))
             items.append(user)
             if let sender = message.origin, stops != generation {
@@ -1338,6 +1399,10 @@ package final class ChatSession {
                         voiceInput: Bool = false) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty else { return }
+        guard isLocalThread else {
+            onTurn?(origin, .failed("This chat runs on another device."))
+            return
+        }
         guard !isRunning else {
             queue.append(QueuedMessage(text: prompt, attachments: files, origin: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput))
             onTurn?(origin, .queued)
@@ -1354,7 +1419,7 @@ package final class ChatSession {
     @discardableResult
     package func submitFromAutomation(_ text: String, automation: String) -> Bool {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !hasAutomationRun(automation) else { return false }
+        guard !prompt.isEmpty, !hasAutomationRun(automation), isLocalThread else { return false }
         guard !isRunning else {
             queue.append(QueuedMessage(text: prompt, attachments: [], automation: automation))
             return true
@@ -1369,6 +1434,14 @@ package final class ChatSession {
     package func postSystemNotice(kind: String, text: String, title: String?, triggersTurn: Bool) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
+        // A thread of another device is never saved or run here, so a notice put in it would show in that device's chat and be lost.
+        // It waits for the next thread of this Mac instead, replacing an earlier one of its kind as it would in the chat.
+        guard isLocalThread else {
+            heldNotices.removeAll { $0.kind == kind }
+            heldNotices.append((kind, text, title, triggersTurn))
+            ChatLog.note("\(kind) notice held: thread \(threadID ?? "none") runs on another device")
+            return
+        }
         items.removeAll { $0.metaSent != true && $0.meta?.contains { $0.source == kind } == true }
         let visible = title.map { $0.components(separatedBy: .newlines).joined(separator: " ") + "\n\n" + body } ?? ""
         items.append(Item(kind: .notice(visible), origin: nil, meta: [ItemMeta(source: kind, text: body)]))
@@ -1378,6 +1451,13 @@ package final class ChatSession {
         } else {
             start(prompt: "", shots: [], silent: true)
         }
+    }
+
+    private func postHeldNotices() {
+        guard isLocalThread, !heldNotices.isEmpty else { return }
+        let held = heldNotices
+        heldNotices = []
+        for notice in held { postSystemNotice(kind: notice.kind, text: notice.text, title: notice.title, triggersTurn: notice.triggersTurn) }
     }
 
     /// True while a message from this automation is queued or its turn is running.
@@ -1620,7 +1700,7 @@ package final class ChatSession {
     }
 
     package func retryAfterFix() {
-        guard let turn = lastTurn, !isRunning else { return }
+        guard let turn = lastTurn, !isRunning, isLocalThread else { return }
         items.removeAll { if case .error = $0.kind { return true } else { return false } }
         run(turn)
     }

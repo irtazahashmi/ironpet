@@ -14,19 +14,19 @@ package final class SyncAPI {
 
     package init(database: Database) { self.database = database }
 
-    /// What this Mac has of every node's log.
-    package func vector() throws -> SyncVector {
+    /// What this Mac has of every node's log in `stream`.
+    package func vector(_ stream: SyncStream = .records) throws -> SyncVector {
         try call { db in
             _ = try Self.node(db)
-            return try SyncExchange.vector(db)
+            return try SyncExchange.vector(db, stream: stream)
         }
     }
 
-    /// A page of the changes past `since`. `limit` nil is `SyncExchange.defaultLimit`; it is held to 1 to 1000.
-    package func changes(since: SyncVector, limit: Int? = nil) throws -> SyncPage {
+    /// A page of the changes of `stream` past `since`. `limit` nil is `SyncExchange.defaultLimit`; it is held to 1 to 1000.
+    package func changes(since: SyncVector, limit: Int? = nil, stream: SyncStream = .records) throws -> SyncPage {
         try call { db in
             let node = try Self.node(db)
-            var page = try SyncExchange.page(db, since: since, limit: limit ?? SyncExchange.defaultLimit)
+            var page = try SyncExchange.page(db, since: since, stream: stream, limit: limit ?? SyncExchange.defaultLimit)
             page.node = node
             return page
         }
@@ -39,13 +39,14 @@ package final class SyncAPI {
             let result = try database.write { db in
                 let own = try Self.node(db)
                 try SyncExchange.check(push, own: own)
-                let have = try SyncExchange.vector(db)
+                let stream = push.stream ?? .records
+                let have = try SyncExchange.vector(db, stream: stream)
                 try SyncExchange.checkNodes(push, have: have)
                 if let node = SyncExchange.gap(push, have: have) {
                     throw APIError.conflict("the batch starts past what this Mac has of \(node); ask for its vector again")
                 }
                 let accepted = push.changes.isEmpty ? 0 : try apply(db, push.changes)
-                return SyncPushResult(accepted: accepted, have: try SyncExchange.vector(db))
+                return SyncPushResult(accepted: accepted, have: try SyncExchange.vector(db, stream: stream))
             }
             if result.accepted > 0 { applied?() }
             return result

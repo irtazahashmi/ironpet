@@ -100,7 +100,8 @@ final class StandaloneDatabaseTests: XCTestCase {
         XCTAssertTrue(changes.allSatisfy { $0.nodeID == node && $0.id.hasPrefix(node + ":") }, "every baseline is the phone's")
         let records = Set(changes.map { "\($0.recordType)/\($0.recordID)" })
         XCTAssertEqual(records, ["memory_entity/topic:anna", "memory_entity/topic:about me: work", "inbox_item/phone-1", "inbox_item/phone-2",
-                                 "chat_thread/conv-0", "chat_thread/conv-1", "meeting/rec-1"], "pages are logged in the Mac's memory model")
+                                 "chat_thread/conv-0", "chat_thread/conv-1", "meeting/rec-1", "chat_current/\(node)"],
+                       "pages are logged in the Mac's memory model, and the chat open after the import as the phone's current one")
         XCTAssertEqual(changes.filter { $0.recordType == "chat_thread" && $0.op == .append }.count, 6, "one append per line")
         XCTAssertEqual(changes.filter { $0.recordID == "phone-2" }.map(\.op).last, .delete, "a done item is off the list, as on the Mac")
 
@@ -223,9 +224,10 @@ final class StandaloneDatabaseTests: XCTestCase {
         XCTAssertTrue(appends.allSatisfy { $0.recordType == "chat_thread" && $0.recordID == "c1" && $0.field == "items" })
         let node = try XCTUnwrap(database.nodeID)
         XCTAssertTrue(changes.allSatisfy { $0.nodeID == node })
-        XCTAssertTrue(try changes.allSatisfy { $0.agentID == (try agent(database)) })
+        XCTAssertTrue(try changes.filter { $0.recordType == "chat_thread" }.allSatisfy { $0.agentID == (try agent(database)) })
         XCTAssertEqual(appends[0].value, #"{"id":"\#(user.id)","kind":{"user":{"_0":"Plan my week"}}}"#, "the Mac's chat item shape")
-        XCTAssertEqual(changes.filter { $0.op == .set }.map(\.field).sorted(), ["agent_id", "title"])
+        XCTAssertEqual(changes.filter { $0.op == .set && $0.recordType == "chat_thread" }.map(\.field).sorted(), ["agent_id", "owner", "title"])
+        XCTAssertEqual(changes.filter { $0.recordType == SyncLog.chatCurrent }.map(\.value), ["\"c1\""], "the open chat, logged once")
     }
 
     func testAReplyThatGrewIsAppendedAgainUnderTheSameID() throws {

@@ -36,8 +36,14 @@ enum PreviewRenderer {
             return
         }
 
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "sessions" {
+            renderSessionDevices(to: dir)
+            return
+        }
+
         let spriteB = arguments.firstIndex(of: "--sprite-b").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
         renderSeveralAgents(to: dir, spriteA: sprite, spriteB: spriteB)
+        renderSessionDevices(to: dir)
         renderReplyDraft(to: dir)
         renderWeeklyReview(to: dir, config: config)
         for (file, preview) in [("chat", ChatSession.Preview.done), ("chat-approval", .approval), ("chat-markdown", .markdown), ("chat-form", .form), ("chat-rows", .rows)] {
@@ -1515,4 +1521,117 @@ extension PreviewRenderer {
             JournalEntry(day: key(2), body: "- Read mail.\n\n_Screen activity was not recorded._", finalized: true, updated: now, screenRecorded: false),
         ]
     }
+}
+
+// MARK: Sessions of other devices (sync step 4c)
+
+extension PreviewRenderer {
+    /// Previous chats with each device's open chat labelled (mockup 01b), a session of an unreachable Mac and of a phone with their
+    /// notices (mockup 03), and a session of a reachable Mac with its device in the header. Sample devices in an in-memory database.
+    static func renderSessionDevices(to dir: URL) {
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(HistoryMenuPreview(history: sampleHistory).padding(24), to: dir, "chat-history-devices" + suffix, scheme: scheme)
+        }
+        guard let database = try? Database(path: nil, migrations: AppMigrations.all) else { return }
+        let filesBefore = SyncFiles.shared
+        SyncFiles.shared = SyncFiles(database: database)
+        defer {
+            SyncFiles.shared = filesBefore
+            ChatDevices.shared = nil
+        }
+        let now = Date()
+        let peers = SyncPeerStore(database: database)
+        try? peers.recordSuccess(SyncPeerRecord(nodeID: "node-studio", name: "Studio Mac", kind: .mac, direction: .outbound, deviceID: "dev-studio",
+                                                endpoint: URL(string: "https://studio.local:8443")), at: now.addingTimeInterval(-25 * 60))
+        try? peers.recordSuccess(SyncPeerRecord(nodeID: "node-mini", name: "Mac mini", kind: .mac, direction: .outbound, deviceID: "dev-mini",
+                                                endpoint: URL(string: "https://mini.local:8443")), at: now)
+        try? RemoteStore(database: database).add(RemoteDevice(id: "dev-phone", name: "iPhone", created: now, lastSeen: now, nodeID: "node-phone",
+                                                              kind: .phone), tokenHash: "preview-phone")
+        ChatDevices.shared = ChatDevices(database: database, clients: nil, thisName: { "MacBook Pro" },
+                                         connect: { $0 == "node-mini" ? PreviewSessionClient() : nil })
+        let sample = ChatSession(restore: false)
+        sample.loadPreview(.done)
+        for (file, owner) in [("chat-session-unreachable", "node-studio"), ("chat-session-phone", "node-phone"), ("chat-session-online", "node-mini")] {
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                let session = ChatSession(restore: false)
+                session.open(ChatThread(id: "preview-\(owner)", title: "Review comments on PR #631", workspace: "/Users/ana/ironpet", updatedAt: now,
+                                        items: sample.items, agent: "claude", owner: owner))
+                render(ChatView(session: chatModel(session)).frame(width: 520, height: 640).panel(), to: dir, file + suffix, scheme: scheme)
+            }
+        }
+    }
+
+    private static var sampleHistory: [ChatThreadInfo] {
+        let now = Date()
+        func thread(_ id: String, _ title: String, _ workspace: String, owner: String? = nil, device: ChatDeviceLabel? = nil,
+                    automation: String? = nil, voice: Bool? = nil) -> ChatThreadInfo {
+            var info = ChatThreadInfo(id: id, title: title, workspace: workspace, updatedAt: now, agent: "claude", automation: automation,
+                                      automationName: automation == nil ? nil : title, voice: voice)
+            info.owner = owner
+            info.device = device
+            return info
+        }
+        return [
+            thread("t1", "Fix outbox delete flake", "/Users/ana/ironpet", device: ChatDeviceLabel(name: "MacBook Pro", symbol: SharedSymbols.sourceMac)),
+            thread("t2", "Plan the coupon rollout", "", owner: "node-phone", device: ChatDeviceLabel(name: "iPhone", symbol: SharedSymbols.sourceIPhone),
+                   voice: true),
+            thread("t3", "Triage Renovate PRs", "/Users/ana/renovate", owner: "node-studio",
+                   device: ChatDeviceLabel(name: "Studio Mac", symbol: SharedSymbols.sourceMac)),
+            thread("t4", "Morning brief", "", automation: "morning-brief"),
+            thread("t5", "Summarise standup notes", "/Users/ana/notes"),
+            thread("t6", "Review PR #631 comments", "/Users/ana/ironpet", owner: "node-studio"),
+            thread("t7", "Draft release notes 1.42", "/Users/ana/ironpet"),
+        ]
+    }
+}
+
+/// `--render-previews` only: Previous chats as its `NSMenu` draws it, which an offscreen snapshot cannot capture. The rows, labels
+/// and Delete come from the same `HistoryMenu` code the menu uses.
+private struct HistoryMenuPreview: View {
+    let history: [ChatThreadInfo]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(history.enumerated()), id: \.element.id) { index, thread in
+                row(thread, highlighted: index == 0)
+            }
+            Divider().padding(.vertical, 5)
+            HStack(spacing: 6) {
+                Image(systemName: "trash").frame(width: 16)
+                Text("Delete a chat")
+                Spacer(minLength: 24)
+                Image(systemName: SharedSymbols.chevron).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 22)
+        }
+        .font(.system(size: 13))
+        .padding(5)
+        .frame(width: 460)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.12)))
+    }
+
+    private func row(_ thread: ChatThreadInfo, highlighted: Bool) -> some View {
+        HStack(spacing: 6) {
+            if let symbol = HistoryMenu.symbol(thread) { Image(systemName: symbol).frame(width: 16) }
+            Text(HistoryMenu.title(thread)).lineLimit(1)
+            Spacer(minLength: 24)
+            if let device = thread.device {
+                Label(device.name, systemImage: device.symbol).foregroundStyle(highlighted ? Color.white.opacity(0.85) : .secondary)
+            }
+        }
+        .foregroundStyle(highlighted ? Color.white : .primary)
+        .padding(.horizontal, 10)
+        .frame(height: 22)
+        .background(highlighted ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 5))
+    }
+}
+
+/// A reachable Mac for the online preview: its chat never changes.
+private struct PreviewSessionClient: RemoteSessionClient {
+    func send(threadID: String, text: String, clientID: String) async throws -> RemoteSendResult { RemoteSendResult(outcome: "sent") }
+    func openChat(etag: String?, agentId: String?) async throws -> ChatRead { .notModified }
+    func stop(agentId: String?) async throws {}
+    func image(_ image: SyncedImage) async throws -> Data { throw ClientError.timedOut }
 }

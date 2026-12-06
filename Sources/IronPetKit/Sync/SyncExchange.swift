@@ -4,6 +4,14 @@ import Foundation
 /// counts as 0.
 public typealias SyncVector = [String: Int64]
 
+/// A part of the change log that two nodes exchange with a vector of its own. `records` is everything but chats; `chats` is the chat
+/// sessions, each device's current session and each device's name (sync step 4). Chats got their own vector because the `records`
+/// vector had already counted past the chat rows logged before step 4, so in one vector that history would never be sent.
+public enum SyncStream: String, Codable, Sendable, CaseIterable {
+    case records
+    case chats
+}
+
 /// One page of changes the asking node lacks, from `POST /v1/sync/changes`.
 public struct SyncPage: Codable, Equatable, Sendable {
     /// In log order per node: nodes by id, each node's changes by sequence.
@@ -17,13 +25,28 @@ public struct SyncPage: Codable, Equatable, Sendable {
     public var have: SyncVector
     /// The answering node's id, so a device paired before node ids were exchanged learns its peer's. A Mac before sync step 3 sends none.
     public var node: String?
+    /// The stream the page is of. A node before sync step 4 sends none and answers every request with `records`, so an asker that
+    /// asked for `chats` and gets no stream back skips the chats with that peer.
+    public var stream: SyncStream?
+    /// True when the answering Mac holds no token for the asking Mac that it can read now (sync step 4, decision 4): it never got
+    /// one, lost it, or the Keychain needs the user there. The asking Mac then gives it a new one. Sent only on `chats` pages; nil
+    /// otherwise, and from a node before this step.
+    public var peerTokenMissing: Bool?
 
-    public init(changes: [Change], vector: SyncVector, more: Bool, have: SyncVector, node: String? = nil) {
+    public init(changes: [Change], vector: SyncVector, more: Bool, have: SyncVector, node: String? = nil, stream: SyncStream? = nil,
+                peerTokenMissing: Bool? = nil) {
         self.changes = changes
         self.vector = vector
         self.more = more
         self.have = have
         self.node = node
+        self.stream = stream
+        self.peerTokenMissing = peerTokenMissing
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case changes, vector, more, have, node, stream
+        case peerTokenMissing = "peer_token_missing"
     }
 }
 
@@ -32,10 +55,13 @@ public struct SyncPage: Codable, Equatable, Sendable {
 public struct SyncPush: Codable, Equatable, Sendable {
     public var since: SyncVector
     public var changes: [Change]
+    /// The stream of `since` and of every change. Nil is `records`, as a node before sync step 4 sends it.
+    public var stream: SyncStream?
 
-    public init(since: SyncVector, changes: [Change]) {
+    public init(since: SyncVector, changes: [Change], stream: SyncStream? = nil) {
         self.since = since
         self.changes = changes
+        self.stream = stream
     }
 }
 
@@ -53,11 +79,20 @@ public struct SyncPushResult: Codable, Equatable, Sendable {
 /// The wire exchange of the change log between two nodes. Each side tells the other what it has as a `SyncVector`, and gets back the
 /// changes it lacks, in pages. The Mac (`SyncAPI`) and the standalone iPhone read their own `sync_changes` through the same functions.
 ///
-/// Chats, meetings and screen text are not exchanged yet (sync steps 4 and 7). Their rows are left out of pages and out of the vector,
-/// so a vector only counts what can be sent and two nodes that have exchanged everything hold the same vector.
+/// Each `SyncStream` has its own vector and pages: a vector counts only the rows of its stream. Meetings and screen text are not
+/// exchanged yet (sync step 7). Their rows are left out of every page and vector, so a vector only counts what can be sent and two
+/// nodes that have exchanged everything hold the same vectors.
 package enum SyncExchange {
     /// The record types whose changes are not exchanged yet.
-    package static let unsentTypes: Set<String> = [SyncLog.chatThread, SyncLog.meeting, SyncLog.screen]
+    package static let unsentTypes: Set<String> = [SyncLog.meeting, SyncLog.screen]
+    /// The record types of the `chats` stream. Every other type that is sent is in `records`.
+    package static let chatTypes: Set<String> = [SyncLog.chatThread, SyncLog.chatCurrent, SyncLog.device]
+
+    /// The stream a record type is sent in. Nil for a type that is not exchanged.
+    package static func stream(of type: String) -> SyncStream? {
+        if unsentTypes.contains(type) { return nil }
+        return chatTypes.contains(type) ? .chats : .records
+    }
 
     /// The most changes one page or one push carries.
     package static let maxChanges = 1000
@@ -69,20 +104,30 @@ package enum SyncExchange {
     /// The most nodes a vector may name. Step 2 has two; the cap only keeps a request from building a huge query.
     package static let maxNodes = 64
 
-    private static var unsentList: [String] { unsentTypes.sorted() }
-    private static var unsentPlaceholders: String { unsentList.map { _ in "?" }.joined(separator: ", ") }
+    /// The SQL condition on `record_type` that keeps a stream's rows, and its arguments.
+    private static func filter(_ stream: SyncStream) -> (sql: String, args: [Database.Value]) {
+        switch stream {
+        case .records:
+            let types = (unsentTypes.union(chatTypes)).sorted()
+            return ("record_type NOT IN (\(types.map { _ in "?" }.joined(separator: ", ")))", types)
+        case .chats:
+            let types = chatTypes.sorted()
+            return ("record_type IN (\(types.map { _ in "?" }.joined(separator: ", ")))", types)
+        }
+    }
 
     // MARK: Reading
 
-    /// This node's vector: the highest sequence of each node in `sync_changes`, over the changes that are exchanged.
-    package static func vector(_ db: Database.Connection) throws -> SyncVector {
+    /// This node's vector of `stream`: the highest sequence of each node in `sync_changes`, over that stream's changes.
+    package static func vector(_ db: Database.Connection, stream: SyncStream = .records) throws -> SyncVector {
+        let filter = filter(stream)
         var vector: SyncVector = [:]
         for node in try nodes(db) {
             // Read from the node's newest row back, on the (node_id, sequence) index, so the cost does not grow with the log.
             let row = try db.rows("""
-                SELECT sequence FROM sync_changes WHERE node_id = ? AND record_type NOT IN (\(unsentPlaceholders))
+                SELECT sequence FROM sync_changes WHERE node_id = ? AND \(filter.sql)
                 ORDER BY sequence DESC LIMIT 1
-                """, [node] + unsentList).first
+                """, [node] + filter.args).first
             if let sequence = row?[0] as? Int64 { vector[node] = sequence }
         }
         return vector
@@ -101,18 +146,20 @@ package enum SyncExchange {
     /// The changes past `since`, up to `limit` and `maxBytes` of JSON, ordered by node id and then sequence. Every page is a prefix of
     /// each node's changes past `since`, so asking again with the page's `vector` neither repeats nor skips a change, wherever a request
     /// was cut off.
-    package static func page(_ db: Database.Connection, since: SyncVector, limit: Int = defaultLimit, maxBytes: Int = maxPageBytes) throws -> SyncPage {
+    package static func page(_ db: Database.Connection, since: SyncVector, stream: SyncStream = .records, limit: Int = defaultLimit,
+                             maxBytes: Int = maxPageBytes) throws -> SyncPage {
         try check(since)
         let limit = min(max(limit, 1), maxChanges)
+        let filter = filter(stream)
         // One query per node, each a seek on the (node_id, sequence) index past what the asker has, so a page costs what it returns and
         // not the size of the log.
         var rows: [[Database.Value]] = []
         for node in try nodes(db) where rows.count <= limit {
             rows += try db.rows("""
                 SELECT \(SyncLog.changeColumns), sequence FROM sync_changes
-                WHERE node_id = ? AND sequence > ? AND record_type NOT IN (\(unsentPlaceholders))
+                WHERE node_id = ? AND sequence > ? AND \(filter.sql)
                 ORDER BY sequence LIMIT ?
-                """, [node, since[node] ?? 0] + unsentList + [limit + 1 - rows.count])
+                """, [node, since[node] ?? 0] + filter.args + [limit + 1 - rows.count])
         }
         let encoder = WireJSON.makeEncoder()
         var changes: [Change] = []
@@ -135,7 +182,7 @@ package enum SyncExchange {
             changes.append(change)
             vector[change.nodeID] = max(vector[change.nodeID] ?? 0, sequence)
         }
-        return SyncPage(changes: changes, vector: vector, more: more, have: try self.vector(db))
+        return SyncPage(changes: changes, vector: vector, more: more, have: try self.vector(db, stream: stream), stream: stream)
     }
 
     // MARK: Checking
@@ -161,8 +208,8 @@ package enum SyncExchange {
         }
     }
 
-    /// Checks a batch a node received before it is applied: at most `maxChanges`, none from the receiving node itself (`own`), none of a
-    /// type that is not exchanged, each well formed, and each node's changes in sequence order past `since`. A change of `own` is refused
+    /// Checks a batch a node received before it is applied: at most `maxChanges`, none from the receiving node itself (`own`), each of a
+    /// type of the push's stream, each well formed, and each node's changes in sequence order past `since`. A change of `own` is refused
     /// because a sequence of this node's that it never wrote would block its next local change.
     package static func check(_ push: SyncPush, own: String) throws {
         try check(push.since)
@@ -173,7 +220,8 @@ package enum SyncExchange {
             guard node != own else { throw Invalid("\(change.id) is a change of this node") }
             guard isNodeID(node), let sequence = change.sequence else { throw Invalid("\(change.id) is not a change id") }
             guard change.version.node == node else { throw Invalid("\(change.id) has a version of another node") }
-            guard !unsentTypes.contains(change.recordType) else { throw Invalid("\(change.recordType) changes are not exchanged yet") }
+            guard let stream = stream(of: change.recordType) else { throw Invalid("\(change.recordType) changes are not exchanged yet") }
+            guard stream == push.stream ?? .records else { throw Invalid("\(change.recordType) changes are in the \(stream.rawValue) stream") }
             guard !change.recordType.isEmpty, !change.recordID.isEmpty else { throw Invalid("\(change.id) names no record") }
             guard (try? JSONSerialization.jsonObject(with: Data(change.value.utf8), options: .fragmentsAllowed)) != nil else {
                 throw Invalid("\(change.id) has a value that is not JSON")

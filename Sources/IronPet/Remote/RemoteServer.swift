@@ -6,6 +6,8 @@ import HummingbirdCore
 import HummingbirdWebSocket
 import IronPetCore
 import class IronPetKit.IronPetClient
+import struct IronPetKit.PeerTokenOffer
+import enum IronPetKit.SyncStream
 import enum IronPetKit.VoiceWire
 import Logging
 import NIOCore
@@ -283,7 +285,16 @@ final class RemoteServer {
             // A node id or kind that is neither a string nor null is passed on as an invalid one, so it gets 400 rather than being dropped.
             let text = { (key: String) -> String? in body[key].flatMap { $0 is NSNull ? nil : $0 as? String ?? "" } }
             let node = text("node_id"), kind = text("device_kind")
-            switch service.pair(code: body["code"] as? String ?? "", deviceName: body["device_name"] as? String ?? "", publicKey: key, nodeID: node, kind: kind) {
+            // A Mac's token for itself (sync step 4). One that does not decode is refused, not dropped.
+            var peer: PeerTokenOffer?
+            if let raw = body["peer"], !(raw is NSNull) {
+                guard let data = try? JSONSerialization.data(withJSONObject: raw), let offer = try? JSONDecoder().decode(PeerTokenOffer.self, from: data) else {
+                    return Self.error(400, "invalid", "peer must be {token, device_id, endpoint, pin}")
+                }
+                peer = offer
+            }
+            switch service.pair(code: body["code"] as? String ?? "", deviceName: body["device_name"] as? String ?? "", publicKey: key, nodeID: node, kind: kind,
+                                peer: peer) {
             case .accepted(let accepted):
                 return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn])
             case .invalid(let message): return Self.error(400, "invalid", message)
@@ -364,16 +375,33 @@ final class RemoteServer {
     private func addSyncRoutes(to router: Router<RemoteContext>) {
         router.post("/v1/sync/changes") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.syncCall(request, context) { try RemoteSync(api: $0).changes(body) }
+            // The Keychain is read here, off the main actor, and only for a `chats` page: `syncCall` runs its body on the main actor.
+            let missing = body["stream"] as? String == SyncStream.chats.rawValue && context.device.map(self.service.peerTokenMissing(for:)) == true
+            return await self.syncCall(request, context) { try RemoteSync(api: $0).changes(body) { missing } }
         }
         router.post("/v1/sync/push") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.syncCall(request, context) { try RemoteSync(api: $0).push(body) }
         }
+        // A Mac that paired to this one gives it a token for itself (sync step 4, decision 4).
+        router.put("/v1/sync/peer-token") { [self] request, context in
+            let body = try await Self.object(request, context)
+            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+            do {
+                let data = try JSONSerialization.data(withJSONObject: body)
+                guard let offer = try? JSONDecoder().decode(PeerTokenOffer.self, from: data) else { throw RemoteFailure.invalid("the body must be {token, device_id, endpoint, pin}") }
+                try self.service.acceptPeerToken(offer, from: device)
+                return Self.json(200, ["saved": true])
+            } catch {
+                return Self.errorResponse(RemoteFailure(error))
+            }
+        }
     }
 
     private func syncCall(_ request: Request, _ context: RemoteContext, _ body: @MainActor (IronPetAPI) throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        // One connection per pair: the token this Mac gave a Mac it paired to is for the chat, and the sync runs from this Mac.
+        if service.isPeerDevice(device) { return Self.error(403, "forbidden", "this Mac syncs with yours from its side") }
         let node = request.headers[.ironpetNode]
         if let node, !SyncPeerStore.isValidNodeID(node) { return Self.error(400, "invalid", "\(IronPetClient.nodeHeader) must be a node id") }
         let response = await phoneFour(context) { api, _ in try body(api) }
@@ -418,48 +446,48 @@ final class RemoteServer {
     private func addAutomationRoutes(to router: Router<RemoteContext>) {
         router.get("/v1/automations") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).list(agentId: agent) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).list(agentId: agent) }
         }
         router.post("/v1/automations") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context, status: 201) { try RemoteAutomations(api: $0, device: $1).create(body) }
+            return await self.phoneFour(context, status: 201) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).create(body) }
         }
         router.post("/v1/automations/request") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1).request(body) }
+            return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).request(body) }
         }
         router.get("/v1/automations/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).get(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).get(id) }
         }
         router.patch("/v1/automations/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).update(id, body) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).update(id, body) }
         }
         router.delete("/v1/automations/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).delete(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).delete(id) }
         }
         router.get("/v1/automations/:id/history") { [self] request, context in
             let id = Self.parameter(context, "id"), query = Self.query(request)
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).history(id, query: query) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).history(id, query: query) }
         }
         router.get("/v1/automations/:id/log") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).log(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).log(id) }
         }
         router.post("/v1/automations/:id/pause") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).pause(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).pause(id) }
         }
         router.post("/v1/automations/:id/resume") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1).resume(id) }
+            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).resume(id) }
         }
         router.post("/v1/automations/:id/run-now") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1).runNow(id) }
+            return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).runNow(id) }
         }
     }
 
@@ -608,9 +636,9 @@ final class RemoteServer {
     }
 
     /// Runs a phase 4 call on the main actor with the API and the calling device's id.
-    private func phoneFour(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (IronPetAPI, String) async throws -> [String: Any]) async -> Response {
+    private func phoneFour(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (IronPetAPI, RemoteDevice) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(status, try await body(api, device.id)) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        do { return Self.json(status, try await body(api, device)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
     /// The shared chat and uploads (phase 3).
@@ -658,6 +686,19 @@ final class RemoteServer {
             }
             HopLog.mark("mac.transcript")
             return response
+        }
+        // Sync step 4: a message into a session by id. A session that is not open is opened first, so a running turn answers 409 and
+        // the device sends again. A session another device runs is 403.
+        router.post("/v1/chat/threads/:id/messages") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            let sends = self.sends
+            return await self.session(id, context) { try await $0.send(into: id, body, ledger: sends) }
+        }
+        // The image of a message in a session this Mac runs, as raw bytes.
+        router.get("/v1/chat/threads/:id/items/:item/file") { [self] request, context in
+            let id = Self.parameter(context, "id"), item = Self.parameter(context, "item")
+            return await self.sessionFile(id, item: item, context)
         }
         router.post("/v1/chat/current/stop") { [self] request, context in await self.chat(context, request) { await $0.stop() } }
         router.post("/v1/chat/background/clear") { [self] request, context in await self.chat(context, request) { await $0.clearFinishedBackground() } }
@@ -734,11 +775,28 @@ final class RemoteServer {
     private func chat(_ context: RemoteContext, _ request: Request, status: Int = 200, _ body: @MainActor (RemoteChat) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         do {
-            let chat = try RemoteChat(api: api, device: device.id, uploads: uploads, agentId: Self.query(request)["agentId"]?.first)
+            let chat = try RemoteChat(api: api, device: device.id, uploads: uploads, agentId: Self.query(request)["agentId"]?.first,
+                                      sender: Self.sender(device))
             return Self.json(status, try await body(chat))
         } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
+    }
+
+    /// A chat call about the session `id`, on the chat of the agent that owns it. A session this Mac does not run is 403 `read_only`.
+    private func session(_ id: String, _ context: RemoteContext, _ body: @MainActor (RemoteChat) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do {
+            let chat = try RemoteChat(api: api, device: device.id, uploads: uploads, thread: id, sender: Self.sender(device))
+            return Self.json(200, try await body(chat))
+        } catch {
+            return Self.errorResponse(RemoteFailure(error))
+        }
+    }
+
+    /// The calling device as the sender stamped on its chat messages.
+    nonisolated static func sender(_ device: RemoteDevice) -> ChatSender {
+        ChatSender(device: device.id, kind: device.kind.rawValue, name: device.name)
     }
 
     /// Pet, bubbles, agents, alerts, today and assets (phase 2).
@@ -840,6 +898,18 @@ final class RemoteServer {
         }
     }
 
+    /// The image of a message in a session this Mac runs. `no-store`, as for the open chat.
+    private func sessionFile(_ id: String, item: String, _ context: RemoteContext) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do {
+            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, thread: id).file(thread: id, item: item)
+            let headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
+            return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+        } catch {
+            return Self.errorResponse(RemoteFailure(error))
+        }
+    }
+
     private func filePreview(_ path: String, thread: String?, agentId: String?, _ context: RemoteContext) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         do {
@@ -855,7 +925,7 @@ final class RemoteServer {
     /// Runs a call on `IronPetAPI` on the main actor and turns its result or error into a response.
     private func resources(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteResources) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(status, try await body(RemoteResources(api: api, device: device.id))) } catch {
+        do { return Self.json(status, try await body(RemoteResources(api: api, device: device.id, sender: Self.sender(device)))) } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
     }
@@ -942,7 +1012,7 @@ final class RemoteServer {
                             guard case .text(let text) = message else { continue }
                             if let frame = Self.chatSendFrame(text) {
                                 // The send runs on its own task, so one slow message does not hold up the next frame or a ping.
-                                Task { send.yield(await Self.answer(frame, api: api, device: device.id, uploads: uploads, sends: sends)) }
+                                Task { send.yield(await Self.answer(frame, api: api, device: device, uploads: uploads, sends: sends)) }
                                 continue
                             }
                             let reply = await rpc.handle(line: Data(text.utf8), connection: connection, allowed: ["session.hello"])
@@ -969,23 +1039,41 @@ final class RemoteServer {
     /// means a phone that sent `since` hears `resumed` after the replayed events, or `resync` when the Mac cannot replay.
     nonisolated static let socketCapabilities = ["chat.send", "events.resume"]
 
-    /// The frame when `text` is a `chat.send` frame: `{"kind":"chat.send","client_id","text","reply"?,"spoken"?}`.
+    /// The frame when `text` is a `chat.send` frame: `{"kind":"chat.send","client_id","text","reply"?,"spoken"?,"agent_id"?,"thread_id"?}`.
+    /// `agent_id` names the agent whose open chat takes it, agent 1 when left out. `thread_id` sends it into that session instead, as
+    /// `POST /v1/chat/threads/:id/messages` does.
     private nonisolated static func chatSendFrame(_ text: String) -> [String: Any]? {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], object["kind"] as? String == "chat.send" else { return nil }
         return object
     }
 
     /// The `chat.ack` frame for a sent message, or a `chat.nack` with the reason. Both carry the phone's `client_id`.
-    private nonisolated static func answer(_ frame: [String: Any], api: IronPetAPI, device: String, uploads: RemoteUploads, sends: RemoteSendLedger) async -> String {
+    private nonisolated static func answer(_ frame: [String: Any], api: IronPetAPI, device: RemoteDevice, uploads: RemoteUploads, sends: RemoteSendLedger) async -> String {
         let clientID = frame["client_id"] as? String ?? ""
         HopLog.mark("mac.recv")
         var body: [String: Any] = ["text": frame["text"] as? String ?? ""]
         if let reply = frame["reply"] { body["reply"] = reply }
         if frame["spoken"] as? Bool == true { body["spoken"] = true }
+        let agentId = frame["agent_id"] as? String ?? frame["agentId"] as? String
+        let thread = frame["thread_id"] as? String
+        let sender = Self.sender(device)
         do {
-            let ack = try await MainActor.run { RemoteChat(api: api, device: device, uploads: uploads) }.send(clientID: clientID, body, ledger: sends)
-            var object: [String: Any] = ["kind": "chat.ack", "client_id": ack.clientID, "outcome": ack.outcome, "seq": ack.seq]
-            if let item = ack.itemID { object["item_id"] = item }
+            var object: [String: Any] = ["kind": "chat.ack", "client_id": clientID]
+            if let thread {
+                body["client_id"] = clientID
+                let result = try await MainActor.run { try RemoteChat(api: api, device: device.id, uploads: uploads, thread: thread, sender: sender) }
+                    .send(into: thread, body, ledger: sends)
+                object["outcome"] = result["outcome"]
+                object["thread_id"] = thread
+                object["seq"] = await MainActor.run { api.events.lastSeq }
+                if let item = result["item_id"] { object["item_id"] = item }
+            } else {
+                let ack = try await MainActor.run { try RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId, sender: sender) }
+                    .send(clientID: clientID, body, ledger: sends)
+                object["outcome"] = ack.outcome
+                object["seq"] = ack.seq
+                if let item = ack.itemID { object["item_id"] = item }
+            }
             HopLog.mark("mac.ack")
             return text(object)
         } catch {

@@ -30,10 +30,12 @@ final class RemoteSyncTests: XCTestCase {
         }
     }
 
-    private func vector(_ database: Database) throws -> SyncVector { try database.read { try SyncExchange.vector($0) } }
+    private func vector(_ database: Database, _ stream: SyncStream = .records) throws -> SyncVector {
+        try database.read { try SyncExchange.vector($0, stream: stream) }
+    }
 
-    private func macChanges() throws -> [Change] {
-        try h.database.read { try SyncLog.changes($0) }.filter { !SyncExchange.unsentTypes.contains($0.recordType) }
+    private func macChanges(_ stream: SyncStream = .records) throws -> [Change] {
+        try h.database.read { try SyncLog.changes($0) }.filter { SyncExchange.stream(of: $0.recordType) == stream }
     }
 
     func testThePhonePullsFiveHundredChangesInPagesAndMatchesTheMac() async throws {
@@ -52,6 +54,46 @@ final class RemoteSyncTests: XCTestCase {
         XCTAssertFalse(received.contains { $0.recordType == SyncLog.chatThread })
         XCTAssertEqual(try vector(phone), try vector(h.database))
         XCTAssertEqual(pages.last?.have, try vector(h.database))
+        XCTAssertEqual(pages.last?.stream, .records)
+    }
+
+    /// Sync step 4: chats have their own stream, with a vector of its own, so the chat history logged before the step goes out even
+    /// to a phone whose `records` vector is past it. A push names its stream, and a change of the other stream is refused.
+    func testChatsGoInTheirOwnStream() async throws {
+        try log(h.database, 3, type: SyncLog.chatThread)
+        try log(h.database, 2, type: SyncLog.dashboard)
+        try log(h.database, 1, type: SyncLog.meeting)
+        let records = try await client.syncChanges(since: [:], limit: 1000)
+        try phone.write { _ = try SyncLog.merge($0, records.changes) }
+        XCTAssertEqual(records.changes, try macChanges(.records))
+
+        let chats = try await client.syncChanges(since: [:], limit: 1000, stream: .chats)
+        XCTAssertEqual(chats.stream, .chats)
+        XCTAssertEqual(chats.changes, try macChanges(.chats))
+        XCTAssertEqual(chats.changes.map(\.recordType), Array(repeating: SyncLog.chatThread, count: 3))
+        try phone.write { _ = try SyncLog.merge($0, chats.changes) }
+        XCTAssertEqual(try vector(phone, .chats), try vector(h.database, .chats))
+        XCTAssertEqual(chats.have, try vector(h.database, .chats))
+        XCTAssertNotEqual(chats.have, records.have, "each stream counts only its own rows")
+
+        try phone.write { db in
+            try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.chatThread, id: "phone-chat", fields: [("title", "On the phone")]), agent: nil)
+        }
+        let phoneNode = try XCTUnwrap(NodeIdentity.nodeID(in: phone))
+        let mine = try phone.read { try SyncExchange.page($0, since: chats.have, stream: .chats, limit: 1000) }.changes
+        XCTAssertEqual(mine.map(\.nodeID), [phoneNode])
+        do {
+            _ = try await client.pushChanges(SyncPush(since: chats.have, changes: mine))
+            XCTFail("a chat change was taken in the records stream")
+        } catch ClientError.api(let status, _, _) {
+            XCTAssertEqual(status, 400)
+        }
+        let result = try await client.pushChanges(SyncPush(since: chats.have, changes: mine, stream: .chats))
+        XCTAssertEqual(result.accepted, 1)
+        XCTAssertEqual(result.have, try vector(h.database, .chats))
+
+        let bad = try await h.request("POST", "/v1/sync/changes", token: token, body: ["stream": "meetings"])
+        XCTAssertEqual(bad.status, 400)
     }
 
     func testThePhonePushesWhatTheMacLacks() async throws {

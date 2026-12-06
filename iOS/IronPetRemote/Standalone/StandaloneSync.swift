@@ -1,6 +1,7 @@
 import Foundation
 import IronPetKit
 import Observation
+import UIKit
 
 /// The standalone phone's sync with each Mac it is paired with: one `SyncLoop` per pairing in the Keychain (sync step 3c), and what the
 /// Devices section shows about each. Remote mode never makes one.
@@ -8,14 +9,19 @@ import Observation
 final class StandaloneSync {
     @ObservationIgnored let loops: SyncLoops
     @ObservationIgnored let database: StandaloneDatabase
+    /// Reads the names the devices synced (`SyncLog.device`) and logs this phone's.
+    @ObservationIgnored private let chats: LocalChatStore
     @ObservationIgnored private weak var model: AppModel?
     /// Bumped after each run and each change of the list, so the Devices section reads `sync_peers` again.
     private(set) var revision = 0
 
-    /// `applied` is called after a run that changed something here, so the inbox count follows.
-    init(model: AppModel, database: StandaloneDatabase, applied: @escaping () -> Void = {}) {
+    /// `applied` is called after a run that changed something here, so the inbox count follows. `deviceName` is the name the other
+    /// devices show for this phone's sessions.
+    init(model: AppModel, database: StandaloneDatabase, deviceName: String = UIDevice.current.name, applied: @escaping () -> Void = {}) {
         self.model = model
         self.database = database
+        chats = LocalChatStore(database: database)
+        chats.logDevice(name: deviceName)
         var bump: () -> Void = {}
         var revoked: (String) -> Void = { _ in }
         loops = SyncLoops { [weak model] device in
@@ -80,6 +86,13 @@ final class StandaloneSync {
             database.peers.remove(nodeID: record.nodeID)
         }
         revision += 1
+    }
+
+    /// The devices that run the sessions the phone shows, with whether each is reachable now (sync step 4d). It changes after each run.
+    func sessionDevices(thisDevice: String, now: Date = Date()) -> PhoneSessionDevices {
+        _ = revision
+        return PhoneSessionDevices(thisNode: database.nodeID, thisName: thisDevice, pairings: model?.pairings ?? PairedDevices(),
+                                   records: database.peers.all(), named: chats.devices(), now: now)
     }
 
     /// The rows of the Devices section: this phone, then each paired Mac with its status.

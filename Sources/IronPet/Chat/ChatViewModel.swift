@@ -80,6 +80,11 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var backgroundIndicator: BackgroundIndicator = .idle
     @Published private(set) var backgroundIdleSummary = "Nothing ran in the background."
     @Published private(set) var history: [ChatThreadInfo] = []
+    /// The device that runs the open thread when it is not this Mac, and whether this Mac can chat in it (sync step 4c).
+    @Published private(set) var sessionDevice: ChatSessionDevice?
+    /// Reads `sessionDevice` again while such a thread is open, so the notice follows the device's reachability.
+    private var deviceTicker: Task<Void, Never>?
+    static let deviceRefresh: Duration = .seconds(10)
     @Published private(set) var options: ChatOptions
 
     private let persists: Bool
@@ -215,6 +220,26 @@ final class ChatViewModel: ObservableObject {
         backgroundIdleSummary = api.backgroundIdleSummary()
         history = snapshot.threads
         options = snapshot.options
+        refreshDevice()
+    }
+
+    /// Reads the open thread's device again. Starting or stopping the chat with another Mac follows from it (`ChatAPI.sessionDevice`).
+    func refreshDevice() {
+        let device = api.sessionDevice()
+        if device != sessionDevice { sessionDevice = device }
+        guard device != nil else {
+            deviceTicker?.cancel()
+            deviceTicker = nil
+            return
+        }
+        guard deviceTicker == nil else { return }
+        deviceTicker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.deviceRefresh)
+                guard let self, !Task.isCancelled else { return }
+                self.refreshDevice()
+            }
+        }
     }
 
     func refreshAll() async { apply(api.snapshot()) }
@@ -226,7 +251,11 @@ final class ChatViewModel: ObservableObject {
         if let index = items.lastIndex(where: { $0.id == id }) { items[index] = item } else { items.append(item) }
     }
 
-    func refreshStatus() async { status = await api.status() }
+    func refreshStatus() async {
+        let before = status.threadID
+        status = await api.status()
+        if status.threadID != before { refreshDevice() }
+    }
 
     func refreshBackground() async {
         let work = await api.backgroundWork()
@@ -379,7 +408,8 @@ final class ChatViewModel: ObservableObject {
 
     func sendSpokenNow(_ text: String) async {
         let result = try? await api.send(SendChatRequest(text: text, origin: nil, spoken: true))
-        if result?.outcome == .needsFolder || result == nil {
+        // Another device's session takes only text, and nothing while read-only: the draft stays.
+        if result?.outcome == .needsFolder || result == nil || (result?.outcome == .ignored && sessionDevice != nil) {
             restore(ChatRestoredDraft(text: text, files: [], reply: nil, selection: nil))
             await refreshOptions()
         }
@@ -437,7 +467,8 @@ final class ChatViewModel: ObservableObject {
         attachedSelection = nil
         let result = try? await api.send(SendChatRequest(text: text, origin: nil, files: files, reply: reply, selection: selection,
                                                          voiceInput: viaVoice ? true : nil))
-        if result?.outcome == .needsFolder || result == nil {
+        // Another device's session takes only text, and nothing while read-only: the draft stays.
+        if result?.outcome == .needsFolder || result == nil || (result?.outcome == .ignored && sessionDevice != nil) {
             draftHasVoice = viaVoice
             restore(ChatRestoredDraft(text: text, files: files, reply: reply, selection: selection))
             await refreshOptions()
@@ -494,8 +525,12 @@ final class ChatViewModel: ObservableObject {
 
     // MARK: Threads, agent and folder
 
-    func open(_ thread: ChatThreadInfo) { read { _ in try? await self.api.openThread(thread.id) } }
-    func newChat() { read { _ in await self.api.newChat() } }
+    func open(_ thread: ChatThreadInfo) { read { _ in try? await self.api.openThread(thread.id); self.refreshDevice() } }
+    func newChat() { read { _ in await self.api.newChat(); self.refreshDevice() } }
+    /// Deletes a chat of this Mac on every device. Previous chats offers it only for this Mac's own (decision 8 of sync step 4).
+    func delete(_ thread: ChatThreadInfo) { read { _ in try? await self.api.deleteThread(thread.id); self.refreshDevice() } }
+    /// An image of another device's session, from that device. Throws a line naming the device when it cannot be fetched.
+    func syncedImage(_ reference: String) async throws -> Data { try await api.syncedImage(reference) }
     func setAgent(_ agent: ChatNamedInfo) { read { _ in try? await self.api.setAgent(agent.id) } }
     func use(_ url: URL) { read { _ in try? await self.api.useFolder(url.path) } }
     func useNoProject() { read { _ in await self.api.useNoProject() } }

@@ -5,9 +5,18 @@ import IronPetKit
 /// `IronPetKit` types the phone decodes, and they never reach into a store: everything goes through the API namespaces.
 @MainActor
 package struct RemoteResources {
-    package init(api: IronPetAPI, device: String) {
+    /// `sender` is the calling device's kind and name, stamped on the chat messages it sends (sync step 4), so a message from another
+    /// Mac does not show as an iPhone's. Nil stamps it as from an iPhone with no name, as before.
+    package init(api: IronPetAPI, device: String, sender: ChatSender? = nil) {
         self.api = api
         self.device = device
+        self.sender = sender
+    }
+
+    package let sender: ChatSender?
+
+    private var origin: ChatOrigin {
+        sender.map { ChatOrigin.paired(device: device, kind: $0.kind, name: $0.name) } ?? ChatOrigin.ios(device: device)
     }
 
     package let api: IronPetAPI
@@ -139,7 +148,7 @@ package struct RemoteResources {
 
     /// One chat message from this device. It goes into the chat that is open, like any other client's, and is not read aloud.
     private func ask(_ text: String) async throws -> [String: Any] {
-        let result = try await api.chat.send(SendChatRequest(text: text, origin: ChatOrigin.ios(device: device)))
+        let result = try await api.chat.send(SendChatRequest(text: text, origin: origin))
         return RemoteWire.object(RemoteSendResult(outcome: result.outcome.rawValue))
     }
 
