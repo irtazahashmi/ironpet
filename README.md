@@ -21,29 +21,33 @@ A little assistant that lives on your device, with a pet that can run your agent
 ## What it does
 
 - **Watches your agents.** Cursor, Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi report to Ghost through hooks. He shows the most urgent state with a count badge, sums up what each agent did, and a click jumps to its terminal tab or editor. [Agents](https://ironpet.ai/docs/agents/)
-- **Chat.** <kbd>⌥⌘G</kbd> or a click on Ghost opens a chat with any coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), in your current project. Edits and commands wait for **Allow / Deny**. [Chat](https://ironpet.ai/docs/chat/)
-- **Voice.** Dictate into the chat or any app, hear replies read aloud, or press <kbd>⌃⇧V</kbd> and talk to the chat, all on models that run on your Mac or on a transcription server you choose. [Voice](https://ironpet.ai/docs/voice/)
+- **Chat.** <kbd>⌥⌘G</kbd> or a click on Ghost opens a chat with any coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), in your current project. Edits and commands wait for **Allow / Deny**. No coding agent on your Mac? The built-in agent runs with your own model API key. [Chat](https://ironpet.ai/docs/chat/)
+- **Writes for you.** Press <kbd>⌃⌥R</kbd> in any message field and Ghost writes the reply there, in the tone of the app, or rewrites what you selected. It learns your writing rules per app or website from what you send and how you edit its drafts. [Fill this field](https://ironpet.ai/docs/using-ironpet/#fill-this-field)
+- **Voice.** Dictate into the chat or any app, hear replies read aloud, or press <kbd>⌃⇧V</kbd> or say "Hey Ghost" and talk to the chat, all on models that run on your Mac or on a speech server you choose. [Voice](https://ironpet.ai/docs/voice/)
 - **Screen help.** Ask about the front window or a region you drag, and, if you turn it on, let agents search what was on your screen or operate other apps. [Screen help](https://ironpet.ai/docs/screen/), [Desktop control](https://ironpet.ai/docs/desktop/)
-- **Journal.** Ghost writes a short entry about what you did each day from what it already records, and shows the days as a timeline you can open and ask about. [Journal](https://ironpet.ai/docs/journal/)
+- **Journal and weekly review.** Ghost writes a short entry about what you did each day and shows the days as a timeline you can ask about. Once a week it tells you where your time went and offers to automate the routines that cost the most. [Journal](https://ironpet.ai/docs/journal/), [Weekly review](https://ironpet.ai/docs/weekly-review/)
 - **Remembers.** Ghost learns about you, your projects and the people you work with, as pages you can read and edit, and every new chat starts with them. [Memory](https://ironpet.ai/docs/memory/)
 - **Automations.** Break reminders, scheduled jobs, PR, CI and Sentry alerts, watchers and background jobs, which your agent can create for you. [Automations](https://ironpet.ai/docs/automations/), [Alerts](https://ironpet.ai/docs/alerts/)
 - **Inbox and dashboards.** Action items from meetings and what watchers find wait in the Inbox; ask Ghost for a small dashboard and it appears in the sidebar. [Inbox](https://ironpet.ai/docs/inbox/), [Dashboards](https://ironpet.ai/docs/dashboards/)
-- **Meetings.** Transcripts and summaries of your calls, with speakers recognised on your Mac. [Meetings](https://ironpet.ai/docs/meetings/)
+- **Meetings.** Record calls, or a meeting in the room on your Mac or iPhone, and get a transcript and summary with speakers recognised on your Mac. [Meetings](https://ironpet.ai/docs/meetings/)
+- **Connections.** Sign in to Composio once and every agent can use Gmail, Calendar, Slack and your other apps. [Connections](https://ironpet.ai/docs/connections/)
 - **Several pets, iPhone and Telegram.** Add pets that each run a chat of their own, and reach your pet from the [iPhone app](https://apps.apple.com/us/app/ironpet/id6837698861) or a Telegram bot. [Pets](https://ironpet.ai/docs/pets/), [iPhone](https://ironpet.ai/docs/iphone/), [Telegram](https://ironpet.ai/docs/telegram/)
 
-Voice, screen capture, desktop control, meetings, the iPhone API and Telegram stay off until you turn them on. See [Privacy](https://ironpet.ai/docs/privacy/) and [SECURITY.md](SECURITY.md).
+Voice, screen capture, desktop control, meetings, connections, the iPhone API and Telegram stay off until you turn them on. See [Privacy](https://ironpet.ai/docs/privacy/) and [SECURITY.md](SECURITY.md).
 
 | | |
 | --- | --- |
-| <img src="docs/screenshots/agents.png" alt="The ironpet window listing sessions that need input, are working, failed and are done"> | <img src="docs/screenshots/chat-approval.png" alt="The chat waiting for Allow or Deny before running a command"> |
-| **Agents:** every Cursor and Claude Code session, most urgent first | **Approvals:** edits and commands wait for you |
-| <img src="docs/screenshots/alerts.png" alt="The Alerts section with a failed CI run, a review request and an approval"> | <img src="docs/screenshots/reminder.png" alt="Ghost drinking water next to a break reminder"> |
+| <img src="docs/screenshots/real-agents-dark-collapsed.png" alt="The ironpet window listing sessions that need you, are working and are finished"> | <img src="docs/screenshots/chat-approval.png" alt="The chat waiting for Allow or Deny before running a command"> |
+| **Agents:** every agent session, most urgent first | **Approvals:** edits and commands wait for you |
+| <img src="docs/screenshots/real-alerts-dark-collapsed.png" alt="The Alerts section with a failed CI run, review requests and an approval"> | <img src="docs/screenshots/reminder.png" alt="Ghost drinking water next to a break reminder"> |
 | **Alerts:** CI, reviews and Sentry, with Ask Ghost | **Breaks:** Ghost drinks along with you |
-| <img src="docs/screenshots/inbox.png" alt="The Inbox with two action items from a meeting and an email from the Gmail watcher"> | <img src="docs/screenshots/dashboard.png" alt="A Work dashboard in the sidebar with counts, the agents that need you and a chart"> |
-| **Inbox:** meeting action items and what watchers find | **Dashboards:** small apps Ghost builds for you |
-| <img src="docs/screenshots/memory.png" alt="Ghost's memory page about Maya Chen, with three facts, their sources and a link to her project"> | <img src="docs/screenshots/welcome-back.png" alt="Ghost waving with a welcome back bubble that lists what happened while you were away"> |
+| <img src="docs/screenshots/real-inbox-dark-collapsed.png" alt="The Inbox with items from a watcher, chats and screen capture"> | <img src="docs/screenshots/dashboard-window-dark.png" alt="A Work dashboard in the sidebar with counts, the agents that need you and a chart"> |
+| **Inbox:** what watchers, chats and meetings leave for you | **Dashboards:** small apps Ghost builds for you |
+| <img src="docs/screenshots/memory-person-dark.png" alt="Ghost's memory page about Maya Chen, with three facts, their sources and a link to her project"> | <img src="docs/screenshots/welcome-back.png" alt="Ghost waving with a welcome back bubble that lists what happened while you were away"> |
 | **Memory:** facts about you, your projects and people | **Welcome back:** what happened while you were away |
-| <img src="docs/screenshots/two-pets.png" alt="Ghost and Bunny, two pets for two agents, side by side"> | <img src="docs/screenshots/agent-switcher.png" alt="Bunny's chat, with the agent switcher in its header"> |
+| <img src="docs/screenshots/timeline.png" alt="The Timeline with a journal entry for each day: what you shipped, reviewed and decided"> | <img src="docs/screenshots/real-weekly-time-dark.png" alt="Where your active time went today and this week, per app"> |
+| **Journal:** a timeline of what you did each day | **Weekly review:** where your time went |
+| <img src="docs/screenshots/agents-two-pets.png" alt="Ghost and Bunny, two pets for two agents, side by side"> | <img src="docs/screenshots/chat-agent-switcher.png" alt="Bunny's chat, with the agent switcher in its header"> |
 | **Several pets:** each with its own chat | **Their own chats:** switch between them in the header |
 
 ## Install
@@ -62,7 +66,7 @@ cd ironpet
 ./scripts/install.sh
 ```
 
-ironpet needs macOS 14 or later and at least one agent CLI that is signed in. Building also needs the Xcode command line tools, Bun and npm. [Getting started](https://ironpet.ai/docs/getting-started/) has the full requirements, the permissions macOS asks for, and what the onboarding window sets up. [Uninstall](https://ironpet.ai/docs/uninstall/) explains how to remove it.
+ironpet needs macOS 14 or later, and an agent: one you already have signed in, such as Claude Code, Cursor, Codex or Gemini CLI, or the built-in agent with an Anthropic, OpenAI or OpenRouter API key. Building also needs the Xcode command line tools, Bun and npm. [Getting started](https://ironpet.ai/docs/getting-started/) has the full requirements, the permissions macOS asks for, and what the onboarding window sets up. [Uninstall](https://ironpet.ai/docs/uninstall/) explains how to remove it.
 
 ### On your iPhone
 
