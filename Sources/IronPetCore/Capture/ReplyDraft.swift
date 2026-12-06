@@ -339,7 +339,9 @@ package enum ReplyDraft {
                     """)
             }
         }
-        if kind != .document, !fills {
+        // A short field (search box, single value) is no conversation. Every other draft, including the message box of an app
+        // the kind table does not name, is written as the user.
+        if kind != .document, !(fills && short) {
             parts.append(identityBlock(userNames: userNames, mode: mode))
         }
         if kind == .document {

@@ -314,6 +314,13 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertFalse(search.contains("Who is who"), "S1")
     }
 
+    func testAnAppTheKindTableDoesNotNameStillGetsTheIdentityBlock() {
+        let prompt = ReplyDraft.prompt(conversation: "Ana Lopez\nCan you send the tool?", appName: "Unknown Chat", windowTitle: nil, context: "",
+                                       petName: "Ghost", kind: .other, userNames: ["Sam Rivera"])
+        XCTAssertTrue(prompt.contains("The user is Sam Rivera."), "S1")
+        XCTAssertTrue(prompt.contains("If the last message is the user's own, do not answer it."), "S1")
+    }
+
     func testNoReplyWithAHookNoticeAfterItStillCountsAsNoReply() {
         let raw = "NO_REPLY\nNotice: Stop says: Remember to run the tests before you finish."
         XCTAssertTrue(ReplyDraft.isNoReply(raw), "S3")
