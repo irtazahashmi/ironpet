@@ -46,6 +46,10 @@ public enum APIPath {
     public static let filePreview = "/v1/files/preview"
     public static let chatThreads = "/v1/chat/threads"
     public static func chatThread(_ id: String) -> String { "/v1/chat/threads/\(id)" }
+    /// POST a message into a session by id. The Mac opens the session first when it is not open (sync step 4).
+    public static func chatThreadMessages(_ id: String) -> String { "/v1/chat/threads/\(id)/messages" }
+    /// GET the image of a message in a session by id.
+    public static func chatThreadItemFile(_ id: String, item: String) -> String { "/v1/chat/threads/\(id)/items/\(item)/file" }
     public static let chatSend = "/v1/chat/current/messages"
     public static let chatStop = "/v1/chat/current/stop"
     /// Stops one row of the background work list. A background id can hold `:`, so the client escapes it.
@@ -115,4 +119,6 @@ public enum APIPath {
     /// `syncPush` with the changes the Mac lacks.
     public static let syncChanges = "/v1/sync/changes"
     public static let syncPush = "/v1/sync/push"
+    /// PUT a `PeerTokenOffer`: a Mac that paired to this one gives it a token for itself (sync step 4, decision 4).
+    public static let syncPeerToken = "/v1/sync/peer-token"
 }

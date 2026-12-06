@@ -1,6 +1,7 @@
 import Foundation
 import IronPetCore
 import struct IronPetKit.PairingLink
+import struct IronPetKit.ServerEndpoint
 import SwiftUI
 
 /// Runs the remote API for the Mac app: starts and stops the server when the settings change, shows the pairing bubble, and holds what the
@@ -281,6 +282,7 @@ final class RemoteController: ObservableObject {
     /// shows its Allow bubble. Returns the other Mac's name.
     func pairWithMac(link text: String, onWaiting: @escaping @Sendable () -> Void = {}) async throws -> String {
         guard let syncClients else { throw SyncClients.Refused("Sync is not available on this Mac.") }
+        watchSyncClients()
         let link: PairingLink
         do { link = try PairingLink(parsing: text) } catch {
             throw SyncClients.Refused("That is not a pairing link. On the other Mac, open Settings › Devices and press Copy pairing link.")
@@ -313,7 +315,22 @@ final class RemoteController: ObservableObject {
 
     /// `SyncClients` may be made after this controller (tests attach it later), so the page hooks in again when it opens.
     private func watchSyncClients() {
-        syncClients?.onChange = { [weak self] in self?.refreshStatus() }
+        guard let syncClients else { return }
+        syncClients.onChange = { [weak self] in self?.refreshStatus() }
+        // Both Macs in a pair hold a token for each other (sync step 4): this Mac keeps the ones it gets, and gives the Macs it pairs to
+        // one for itself while its server listens.
+        service.peerTokens = syncClients.peerTokens
+        guard syncClients.issuer == nil else { return }
+        syncClients.issuer = PeerTokenIssuer(service: service) { [weak self] in
+            // `SyncClients` asks on the main actor, when it pairs or after a sync.
+            MainActor.assumeIsolated { self?.peerEndpoint }
+        }
+    }
+
+    /// Where another Mac reaches this one, for the token this Mac gives it. Nil while the server does not listen or has no address.
+    private var peerEndpoint: ServerEndpoint? {
+        guard case .listening = status, let base = endpoint.baseURL(port: settings.config.remote.port), let url = URL(string: base) else { return nil }
+        return ServerEndpoint(baseURL: url, pin: endpoint.pinsCertificate ? service.identity.fingerprint : nil)
     }
 
     /// Allow Keychain access on the Devices page: reads the tokens with the Keychain dialog allowed and starts the loops that waited.

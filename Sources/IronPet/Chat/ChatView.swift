@@ -891,7 +891,7 @@ struct ChatView: View {
                            onAsk: { askAbout(item) }, onCopy: { copyText(item, text) },
                            onCorrect: { correction = WordCorrection(heard: SelectionProbe.selectedText() ?? "") },
                            onHoverChange: { hoverChanged(item.id, $0) },
-                           source: item.origin, answeredBy: item.answeredBy, find: highlights[item.id],
+                           source: item.origin, sender: item.sender, answeredBy: item.answeredBy, find: highlights[item.id],
                            expanded: expandedMessages.contains(item.id),
                            onToggleExpand: { if !expandedMessages.insert(item.id).inserted { expandedMessages.remove(item.id) } })
             case .screenshot(let path):
@@ -1520,6 +1520,8 @@ private struct UserBubble: View {
     @State private var hovering = false
     /// Where the message came from when it was not typed in this chat, such as "telegram".
     var source: String?
+    /// The paired device that sent it, for a message from an iPhone or another Mac.
+    var sender: ChatSender?
     /// The model that answered this turn, when it was not the chat model.
     var answeredBy: String?
     var find: ChatFind.RowHighlight?
@@ -1584,9 +1586,9 @@ private struct UserBubble: View {
                     Image(systemName: "square.grid.2x2").scaledFont(9)
                     Text("Dashboard").scaledFont(10)
                 }
-                if source == ChatOrigin.iosClient {
-                    Image(systemName: SharedSymbols.sourceIPhone).scaledFont(9)
-                    Text(ChatOrigin.badge(for: source)?.label ?? "").scaledFont(10)
+                if source == ChatOrigin.iosClient || source == ChatOrigin.macClient {
+                    Image(systemName: source == ChatOrigin.macClient ? SharedSymbols.sourceMac : SharedSymbols.sourceIPhone).scaledFont(9)
+                    Text(ChatOrigin.badge(for: source, sender: sender)?.label ?? "").scaledFont(10)
                 }
                 if let answeredBy { Text("Answered by \(answeredBy)").scaledFont(10) }
                 if let date { Text(timeFormatter.string(from: date)).scaledFont(10) }
@@ -1595,7 +1597,7 @@ private struct UserBubble: View {
             .help(source == ChatOrigin.telegramClient ? "Sent from Telegram" : source == ChatOrigin.automationClient ? "Sent by an automation"
                   : source == ChatOrigin.jobClient ? "Sent to a background job" : source == ChatOrigin.voiceClient ? "Said in voice mode"
                   : source == ChatOrigin.dashboardClient ? "Sent by a dashboard"
-                  : ChatOrigin.badge(for: source)?.help ?? "")
+                  : ChatOrigin.badge(for: source, sender: sender)?.help ?? "")
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 50)

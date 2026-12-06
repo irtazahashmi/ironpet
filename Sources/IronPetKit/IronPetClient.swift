@@ -144,6 +144,12 @@ public final class IronPetClient: @unchecked Sendable {
     /// Unpairs this device on the Mac.
     public func revokeSelf() async throws { _ = try await perform(request("DELETE", APIPath.deviceMe)) }
 
+    /// Gives the Mac this client is paired to a token for this Mac, so it can call this one too (sync step 4, decision 4). Only a Mac
+    /// may send it. A Mac before step 4 answers 404.
+    public func offerPeerToken(_ offer: PeerTokenOffer) async throws {
+        _ = try await perform(request("PUT", APIPath.syncPeerToken, body: try encoder.encode(offer)))
+    }
+
     // MARK: Inbox
 
     /// The inbox. A Mac older than this build answers its own list, and one that has no such route answers 404, which the caller shows as empty.
@@ -296,6 +302,33 @@ public final class IronPetClient: @unchecked Sendable {
     /// Sends a message into the chat the Mac has open. `uploadIDs` come from `upload`. `clientID` is a UUID the phone made for this message.
     @discardableResult
     public func sendMessage(text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil, agentId: String? = nil, spoken: Bool = false) async throws -> RemoteSendResult {
+        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken)
+        return try await post(RemoteSendResult.self, APIPath.chatSend, query: Self.agentQuery(agentId), json: body)
+    }
+
+    /// Sends a message into the session `threadID` of the Mac (sync step 4). The Mac opens the session first when it is not open, and
+    /// answers 409 (`ClientError.api` with status 409) while a turn runs there, so the caller keeps the message and sends it again.
+    /// A session the Mac does not run is 403 `read_only`. `clientID` makes a resend create nothing.
+    @discardableResult
+    public func sendMessage(threadID: String, text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil,
+                            spoken: Bool = false) async throws -> RemoteSendResult {
+        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken)
+        return try await post(RemoteSendResult.self, APIPath.chatThreadMessages(threadID), json: body)
+    }
+
+    /// The image of the message `itemID` in the session `threadID`, from the Mac that runs it. It throws the Mac's reason, such as
+    /// "the file is no longer on the Mac".
+    public func downloadChatImage(threadID: String, itemID: String) async throws -> Data {
+        try await perform(request("GET", APIPath.chatThreadItemFile(threadID, item: itemID)))
+    }
+
+    /// The image a synced session holds as a reference (`ironpet-image://<node>/<session>/<item>`), from the device that made it. The
+    /// caller picks the client for `image.node`.
+    public func downloadChatImage(_ image: SyncedImage) async throws -> Data {
+        try await downloadChatImage(threadID: image.session, itemID: image.item)
+    }
+
+    private static func messageBody(text: String, uploadIDs: [String], reply: RemoteReplyRef?, clientID: String?, spoken: Bool) -> [String: Any] {
         var body: [String: Any] = ["text": text]
         if spoken { body["spoken"] = true }
         // The Mac dedupes on the client id, so a send that is repeated over HTTPS after the socket lost its ack creates one message.
@@ -306,7 +339,7 @@ public final class IronPetClient: @unchecked Sendable {
             if let selection = reply.selectionText { quote["selection_text"] = selection }
             body["reply"] = quote
         }
-        return try await post(RemoteSendResult.self, APIPath.chatSend, query: Self.agentQuery(agentId), json: body)
+        return body
     }
 
     public func stopChat(agentId: String? = nil) async throws { try await post(APIPath.chatStop, query: Self.agentQuery(agentId)) }

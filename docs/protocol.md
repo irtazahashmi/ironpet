@@ -92,9 +92,12 @@ A phone also sends a chat message as a text frame, so a typed message needs no H
 
 The frames are:
 
-- Phone to Mac: `{"kind":"chat.send","client_id":"<UUID the phone made>","text":"...","reply":{"item_id","selection_text"?}?}`.
-- Mac to phone, taken: `{"kind":"chat.ack","client_id","outcome","item_id"?,"seq"}`, where `outcome` is the same word `POST /v1/chat/current/messages` returns.
-- Mac to phone, refused: `{"kind":"chat.nack","client_id","code","message"}`, for a bad `client_id` or an empty text. The message was not sent.
+- Phone to Mac: `{"kind":"chat.send","client_id":"<UUID the phone made>","text":"...","reply":{"item_id","selection_text"?}?,"agent_id"?,"thread_id"?}`.
+  `agent_id` names the agent whose open chat takes the message, agent 1 when it is left out. `thread_id` sends it into that session instead,
+  as `POST /v1/chat/threads/:id/messages` does (see "Sessions by id").
+- Mac to phone, taken: `{"kind":"chat.ack","client_id","outcome","item_id"?,"seq","thread_id"?}`, where `outcome` is the same word `POST /v1/chat/current/messages` returns.
+- Mac to phone, refused: `{"kind":"chat.nack","client_id","code","message"}`, for a bad `client_id`, an empty text, an unknown agent, or a
+  session that is busy (`conflict`), unknown (`not_found`) or another device's (`read_only`). The message was not sent.
 
 `item_id` is the new user message, and is absent when the message waits in the queue. `seq` is the event bus position when the Mac took
 the message. The Mac keeps the last 512 acks for each device by `client_id`. A second `chat.send` with the same id, or `POST
@@ -333,7 +336,7 @@ Every `chat.*` call takes an optional `agentId` and acts on that agent's chat, o
 `ChatOpenRequest` is `{"id","agentId"?}`, `ChatFormTarget` is `{"id","agentId"?}`, and `SendChatRequest`, `DecideApprovalRequest`,
 `AnswerFormRequest` and `SetMode` carry `agentId` too.
 
-`origin` is `{"client", "ref", "device"}`. `client` is the kind of sender such as `ios` or `telegram`, `ref` is its own id for the conversation, and `device` is the paired device's id when there is one. "My screen" in the turn means that device's screen (see "Clients and capabilities"). `chat.send` with an empty text and no `origin` returns `{"outcome": "ignored"}`. With an `origin` it fails with `invalid`. `chat.thread` returns a tuple in Swift, so it is not on the wire yet.
+`origin` is `{"client", "ref", "device", "sender"?}`. `client` is the kind of sender such as `ios`, `mac` (another Mac, since sync step 4) or `telegram`, `ref` is its own id for the conversation, and `device` is the paired device's id when there is one. `sender` is `{"device", "kind", "name"}` for a paired device, and a `ChatItem` the message made carries it as `sender`. "My screen" in the turn means that device's screen (see "Clients and capabilities"). `chat.send` with an empty text and no `origin` returns `{"outcome": "ignored"}`. With an `origin` it fails with `invalid`. `chat.thread` returns a tuple in Swift, so it is not on the wire yet.
 
 ### `memory`
 
@@ -660,12 +663,15 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/usage` | none |
 | `POST /v1/sync/changes` | none |
 | `POST /v1/sync/push` | none |
+| `PUT /v1/sync/peer-token` | none |
 | `GET /v1/chat/current` | `chat.snapshot` |
 | `GET /v1/chat/messages/:id` | none |
 | `GET /v1/chat/messages/:id/file` | none |
 | `GET /v1/files/preview` | none |
 | `GET /v1/chat/threads` | `chat.threads` |
 | `GET /v1/chat/threads/:id` | none |
+| `POST /v1/chat/threads/:id/messages` | none |
+| `GET /v1/chat/threads/:id/items/:item/file` | none |
 | `POST /v1/chat/current/messages` | `chat.send` |
 | `POST /v1/chat/current/stop` | `chat.stop` |
 | `POST /v1/chat/background/:id/stop` | none |
@@ -704,6 +710,31 @@ audio, or an area that is not on the wire yet.
 
 `GET /v1/records/:id` has no RPC method. It resolves a public id from chat (`meeting_…`, `auto_…`, `screen_…`, and the other
 record prefixes) and answers `{kind, ref, key}` plus the record's fields when the Mac can read that kind. A kind with no reader answers with the three keys only. An unknown id is 404.
+
+### Sessions by id
+
+Since sync step 4 a paired device can chat in a given session of a Mac, not only in the open one.
+
+- `POST /v1/chat/threads/:id/messages` takes the body of `POST /v1/chat/current/messages` (`text`, `upload_ids`, `reply`, `spoken`,
+  `client_id`) and answers `{"outcome", "thread_id", "item_id"?}`. The session's own agent takes it, whatever `agentId` says. A session that
+  is not open is opened first, as `POST /v1/chat/open/:id` does, so the Mac answers `409 conflict` while a turn runs or a question waits,
+  and the device sends again later. Into the open session, a message during a turn is queued or steered as on the open chat. With
+  `client_id`, a resend returns the first answer and sends nothing. `item_id` is the new user message, only with a `client_id`.
+- `GET /v1/chat/threads/:id/items/:item/file` answers the image of a `screenshot` message in the session as raw bytes, `no-store`, with the
+  same refusals as `GET /v1/chat/messages/:id/file`. The open session is read as it is now, another one from its file.
+- A session another device runs (a thread synced to this Mac) answers `403 read_only` on both. An unknown one is `404`.
+
+Each message carries the device that sent it, as `sender: {"device_id", "kind", "name"}` on the item: `kind` is `phone` or `mac`, `name`
+is the device's name on the Mac that ran the turn, and `origin` is `ios` or `mac`. The session syncs with its messages, so every device
+shows the same sender.
+
+`PUT /v1/sync/peer-token` takes `{"token", "device_id", "endpoint", "pin"?}` from a Mac that paired to this one: a token for that Mac, the
+id of its row there, where it listens and its certificate's SHA-256. This Mac keeps it in the Keychain and calls that Mac's chat with it.
+Only a device of kind `mac` with a node id that syncs to this Mac may send it (`403` otherwise); `endpoint` is `https`, or `http` on
+loopback only. A Mac whose address is a plain `http` front gives no token. A Mac sends it after a sync when the other Mac holds no token of
+its own, as for a pair made before step 4. A Mac that pairs sends the same object as `peer` in `POST /v1/pair`, and the other Mac keeps it
+when the user allows the pairing. That token has the access of any device token except the sync routes and `PUT /v1/sync/peer-token`,
+which answer it `403`, since the sync runs from the Mac that pasted the link. Removing the pair on either Mac revokes both tokens.
 
 ### Reading the chat over REST
 

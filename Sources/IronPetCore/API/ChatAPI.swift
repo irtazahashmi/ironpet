@@ -3,10 +3,11 @@ import Foundation
 /// Who sent a chat message when it was not typed on the Mac. The chat tells the sender how its turn goes (`ChatAPI.onTurn`),
 /// so a client only hears about its own messages.
 package struct ChatOrigin: Codable, Equatable, Hashable {
-    package init(client: String, ref: String, device: String? = nil) {
+    package init(client: String, ref: String, device: String? = nil, sender: ChatSender? = nil) {
         self.client = client
         self.ref = ref
         self.device = device
+        self.sender = sender
     }
 
     /// The kind of client: `telegram`, `ios`.
@@ -16,6 +17,8 @@ package struct ChatOrigin: Codable, Equatable, Hashable {
     /// The paired device the message came from, the id of its `ClientSession.deviceID`. Nil for clients that are not a device, such as
     /// Telegram, and for the Mac's own input box. "My screen" in this turn means this device's screen.
     package var device: String?
+    /// The paired device's kind and name, for the message the chat shows. Nil for a client that is not a paired device.
+    package var sender: ChatSender?
 
     package static let telegramClient = "telegram"
     /// Messages an automation sent into the chat.
@@ -26,18 +29,65 @@ package struct ChatOrigin: Codable, Equatable, Hashable {
     package static let voiceClient = "voice"
     /// Something the user sent from the iPhone app.
     package static let iosClient = "ios"
+    /// Something the user sent from another Mac paired with this one (sync step 4).
+    package static let macClient = "mac"
     /// A prompt a button on a dashboard sent. `ref` is the dashboard's id.
     package static let dashboardClient = "dashboard"
 
-    /// The badge under a message that came from the iPhone. Nil for any other client.
-    package static func badge(for client: String?) -> (label: String, help: String)? {
-        client == iosClient ? ("iPhone", "Sent from iPhone") : nil
+    /// The badge under a message that came from the iPhone or another Mac. Nil for any other client. `sender` names the device.
+    package static func badge(for client: String?, sender: ChatSender? = nil) -> (label: String, help: String)? {
+        switch client {
+        case iosClient:
+            let name = sender?.name ?? "iPhone"
+            return ("iPhone", "Sent from \(name)")
+        case macClient:
+            let name = sender?.name ?? "another Mac"
+            return (sender?.name ?? "Mac", "Sent from \(name)")
+        default:
+            return nil
+        }
     }
 
     package static func telegram(chat: Int64) -> ChatOrigin { ChatOrigin(client: telegramClient, ref: String(chat)) }
 
     /// A message from a paired iPhone. Its `ref` and `device` are both the device id.
     package static func ios(device: String) -> ChatOrigin { ChatOrigin(client: iosClient, ref: device, device: device) }
+
+    // `sender` is what the chat shows, not who the sender is: a phone's message from the chat route (with a sender) and its voice
+    // socket (`RemoteVoice`, without one) are the same origin, so its turn events and spoken reply reach it either way.
+    package static func == (lhs: ChatOrigin, rhs: ChatOrigin) -> Bool {
+        lhs.client == rhs.client && lhs.ref == rhs.ref && lhs.device == rhs.device
+    }
+
+    package func hash(into hasher: inout Hasher) {
+        hasher.combine(client)
+        hasher.combine(ref)
+        hasher.combine(device)
+    }
+
+    /// A message from a paired device: `ios` for a phone, `mac` for another Mac, with the device's kind (`phone` or `mac`, as
+    /// `SyncPeerKind`) and name stamped on it.
+    package static func paired(device: String, kind: String, name: String) -> ChatOrigin {
+        ChatOrigin(client: kind == ChatSender.mac ? macClient : iosClient, ref: device, device: device,
+                   sender: ChatSender(device: device, kind: kind, name: name))
+    }
+}
+
+/// The paired device a user message came from, as the Mac that ran the turn knew it: the id of its token on that Mac, its kind
+/// (`phone` or `mac`) and its name. It is saved with the message, so it syncs with the session and every device shows the same sender.
+package struct ChatSender: Codable, Equatable, Hashable, Sendable {
+    package init(device: String, kind: String, name: String) {
+        self.device = device
+        self.kind = kind
+        self.name = name
+    }
+
+    package static let phone = "phone"
+    package static let mac = "mac"
+
+    package var device: String
+    package var kind: String
+    package var name: String
 }
 
 package typealias ChatItem = ChatSession.Item
@@ -821,6 +871,8 @@ package final class ChatAPI {
 
     /// A saved thread to read, without opening it.
     package func thread(_ id: String) async throws -> (info: ChatThreadInfo, items: [ChatItem]) {
+        // The open thread's latest messages may still be waiting for their background write.
+        session.threadSaver.flush(id: id)
         guard let thread = ThreadStore.load(id) else { throw APIError.notFound("no thread with id \"\(id)\"") }
         return (Self.info(thread, ref: records?.ref(.chat, id)), thread.items)
     }

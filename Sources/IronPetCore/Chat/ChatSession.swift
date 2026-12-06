@@ -17,8 +17,10 @@ package final class ChatSession {
             reply: Reply? = nil,
             selection: FrontSelection? = nil,
             meta: [ItemMeta]? = nil,
-            metaSent: Bool? = nil
+            metaSent: Bool? = nil,
+            sender: ChatSender? = nil
         ) {
+            self.sender = sender
             self.id = id
             self.kind = kind
             self.date = date
@@ -47,6 +49,8 @@ package final class ChatSession {
         package var date: Date? = Date()
         /// The `client` of the `ChatOrigin` a user message came from when it was not typed here. Nil for the Mac.
         package var origin: String?
+        /// The paired device that sent a user message, with its kind and name. Nil for a message typed here and for other clients.
+        package var sender: ChatSender?
         /// The earlier message this one answers, when the user used Reply.
         package var reply: Reply?
         /// Text selected in another app that went with this user message. Older saved threads lack it.
@@ -1108,12 +1112,13 @@ package final class ChatSession {
         if background, state == .done || state == .failed { state = .idle }
         if prompt.isEmpty, !silent { prompt = client == nil ? "Help me with what's on my screen." : "Help me with the attached file." }
         let origin = client?.client ?? (automation != nil ? Self.automationOrigin : spoken ? Self.voiceOrigin : nil)
+        let sender = client?.sender
         splitReply = nil
         let spokenTurn = !silent && automation == nil && (spoken || readAloudBySender || voiceInput)
         let modelForTurn = turnModel(spoken: spokenTurn)
         if !silent {
-            items += shots.map { Item(kind: .screenshot($0.path), origin: origin) }
-            var user = Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection)
+            items += shots.map { Item(kind: .screenshot($0.path), origin: origin, sender: sender) }
+            var user = Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection, sender: sender)
             user.answeredBy = answeringModelName(modelForTurn)
             items.append(user)
         }
@@ -1317,9 +1322,9 @@ package final class ChatSession {
                replySpoken(afterSpokenMessage: message.spoken) {
                 turnSpeaks = true
             }
-            items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin) }
+            items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin, sender: message.origin?.sender) }
             let prompt = Self.displayText(message)
-            var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection)
+            var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection, sender: message.origin?.sender)
             user.answeredBy = answeringModelName(turnModel(spoken: message.isSpokenTurn))
             items.append(user)
             if let sender = message.origin, stops != generation {
