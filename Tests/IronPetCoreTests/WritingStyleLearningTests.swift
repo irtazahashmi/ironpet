@@ -146,6 +146,32 @@ final class WritingStyleLearningTests: XCTestCase {
         XCTAssertTrue(report.sentScopes.isEmpty)
     }
 
+    func testAScopeLeftOutByTheCapIsAskedOnTheNextRun() async throws {
+        let count = WritingStyleLearning.maxScopesPerRun + 1
+        for site in 0..<count {
+            for step in 0..<5 {
+                try addSent("hi \(step)", app: safari, title: "Chat", url: "https://s\(String(format: "%02d", site)).example.com/c", at: Double(site * 10 + step))
+            }
+        }
+        let first = FakeAgent("Short messages")
+        let report = await run(first)
+        XCTAssertEqual(report.sentScopes.count, WritingStyleLearning.maxScopesPerRun)
+        let left = try XCTUnwrap(WritingStyleScopeFilter.missing(from: report.sentScopes, count: count))
+
+        let second = FakeAgent("Short messages")
+        let next = await run(second, at: now.addingTimeInterval(WritingStyleLearning.interval))
+        XCTAssertEqual(next.sentScopes, [left], "only the scope the cap left out, with no new message")
+    }
+
+    func testAFailedAnswerIsAskedAgainTheNextDayWithoutANewMessage() async throws {
+        try addSlackMessages()
+        await run(FakeAgent([.failure(ReflectionError("timeout"))]))
+        XCTAssertTrue(slackRules().isEmpty)
+        let report = await run(FakeAgent("No greeting"), at: now.addingTimeInterval(WritingStyleLearning.interval))
+        XCTAssertEqual(report.sentScopes, [slackScope])
+        XCTAssertEqual(slackRules().map(\.text), ["No greeting"])
+    }
+
     // MARK: Acceptance
 
     /// Scenario 4: a deleted learned rule does not come back, even with other case and a full stop.
@@ -172,12 +198,13 @@ final class WritingStyleLearningTests: XCTestCase {
         try rules.edit(greeting.id, text: "No greeting, start with the answer")
 
         try addSlackMessages(1, from: 2_000)
-        let agent = FakeAgent("Use emoji sparingly")
+        let agent = FakeAgent("No greeting\nUse emoji sparingly")
         await run(agent, at: now.addingTimeInterval(WritingStyleLearning.interval))
         let edited = try XCTUnwrap(rules.rule(greeting.id))
         XCTAssertEqual(edited.text, "No greeting, start with the answer")
         XCTAssertTrue(edited.edited && edited.enabled)
-        XCTAssertEqual(Set(slackRules().map(\.text)), ["No greeting, start with the answer", "Use emoji sparingly"])
+        XCTAssertEqual(Set(slackRules().map(\.text)), ["No greeting, start with the answer", "Use emoji sparingly"],
+                       "the old wording does not come back next to the user's")
         let kept = try XCTUnwrap(agent.prompts.first?.components(separatedBy: "<kept_rules>").last?.components(separatedBy: "</kept_rules>").first)
         XCTAssertTrue(kept.contains("No greeting, start with the answer"))
     }
@@ -211,5 +238,21 @@ final class WritingStyleLearningTests: XCTestCase {
         try rules.delete(old.id)
         let saved = try rules.replaceLearned(["Old rule", "New rule", "new rule.", ""], scope: slackScope, source: .sent, now: now)
         XCTAssertEqual(saved.map(\.text), ["New rule"])
+    }
+
+    func testEditingALearnedRuleRemembersItsOldTextAsDeleted() throws {
+        let learned = try rules.add("No greeting", scope: slackScope, source: .sent, now: t0)
+        try rules.edit(learned.id, text: "No greeting, start with the answer")
+        XCTAssertTrue(rules.isDeleted("No greeting", scope: slackScope))
+        let mine = try rules.add("Sign with my name", scope: slackScope, source: .user, now: t0)
+        try rules.edit(mine.id, text: "Sign with my first name")
+        XCTAssertFalse(rules.isDeleted("Sign with my name", scope: slackScope), "a rule the user added is theirs to reword")
+    }
+}
+
+/// The site among `s00.example.com` ... that `scopes` does not hold.
+private enum WritingStyleScopeFilter {
+    static func missing(from scopes: [WritingRuleScope], count: Int) -> WritingRuleScope? {
+        (0..<count).map { WritingRuleScope.website("s\(String(format: "%02d", $0)).example.com") }.first { !scopes.contains($0) }
     }
 }

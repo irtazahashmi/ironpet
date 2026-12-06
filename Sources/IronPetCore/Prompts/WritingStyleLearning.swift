@@ -52,7 +52,8 @@ package enum WritingStyleLearning {
         return now.timeIntervalSince(lastRun) >= interval
     }
 
-    /// Runs every step, then records the run, also when a step learned nothing, so a failing agent is asked again only the next day.
+    /// Runs every step, then records the run for `isDue`, also when a step learned nothing. Each step keeps its own cursor per scope, so
+    /// a scope a step skipped or could not answer is asked again on a later run.
     @discardableResult
     package static func run(_ context: Context) async -> Report {
         var report = Report()
@@ -89,12 +90,23 @@ package enum WritingStyleLearning {
             .sorted { ($1.messages.count, $0.scope.description) < ($0.messages.count, $1.scope.description) }
     }
 
-    /// For each scope with enough messages and a message sent since the last run, asks the agent for rules and replaces that scope's
-    /// observed rules with the answer. A failed or empty answer leaves the scope's rules alone. Returns the scopes that got an answer.
+    /// The scopes to ask, in order: only those with a message sent after the scope's cursor (or with no cursor), never-answered scopes
+    /// first, then the longest unanswered, then the most messages. A scope the cap leaves out this run is near the front next run.
+    package static func order(_ groups: [ScopeMessages], cursors: [WritingRuleScope: Date]) -> [ScopeMessages] {
+        let due = groups.filter { group in cursors[group.scope].map { group.newest > $0 } ?? true }
+        return due.enumerated().sorted { a, b in
+            let left = cursors[a.element.scope] ?? .distantPast, right = cursors[b.element.scope] ?? .distantPast
+            return (left, a.offset) < (right, b.offset)
+        }.map(\.element)
+    }
+
+    /// For each scope with enough messages and a message sent since its last answer, at most `maxScopesPerRun`, asks the agent for rules and replaces that scope's
+    /// observed rules with the answer. A failed or empty answer leaves the scope's rules and its cursor alone, so the next run asks again. Returns the scopes that got an
+    /// answer.
     package static func learnFromSent(_ context: Context) async -> [WritingRuleScope] {
-        let last = context.rules.lastLearningRun()
+        let cursors = context.rules.sentCursors()
         let sent = context.capture.sentMessages(app: nil, limit: sentMessageLimit)
-        let due = groups(sent, privacy: context.privacy, now: context.now).filter { group in last.map { group.newest > $0 } ?? true }
+        let due = order(groups(sent, privacy: context.privacy, now: context.now), cursors: cursors)
         var answered: [WritingRuleScope] = []
         for group in due.prefix(maxScopesPerRun) {
             let existing = context.rules.rules()
@@ -102,7 +114,9 @@ package enum WritingStyleLearning {
             guard case .success(let answer) = await context.runner(prompt) else { continue }
             let texts = rules(from: answer)
             guard !texts.isEmpty else { continue }
-            _ = try? context.rules.replaceLearned(texts, scope: group.scope, scopeName: group.name, source: .sent, now: context.now)
+            guard (try? context.rules.replaceLearned(texts, scope: group.scope, scopeName: group.name, source: .sent, now: context.now)) != nil
+            else { continue }
+            try? context.rules.setSentCursor(group.scope, context.now)
             answered.append(group.scope)
         }
         return answered
