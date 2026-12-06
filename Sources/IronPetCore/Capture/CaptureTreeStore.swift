@@ -129,10 +129,9 @@ extension CaptureStore {
         let recent = try db.rows("SELECT id, label FROM capture_block_seen WHERE window_id = ? AND kind = 'new' AND seen >= ?", [windowId, at - Self.sentWindow])
         for row in pending {
             let key = row[0] as? String ?? "", draft = CaptureBlocks.normalize(row[1] as? String ?? ""), cleared = row[2] as? Double ?? at
-            let label = recent.first(where: { CaptureBlocks.normalize($0[1] as? String ?? "").contains(draft) })?[1] as? String
             if draft.count >= 3, let hit = recent.first(where: { CaptureBlocks.normalize($0[1] as? String ?? "").contains(draft) }) {
                 try db.execute("UPDATE capture_block_seen SET kind = 'sent' WHERE id = ?", [hit[0]])
-                try markSent(db, windowId: windowId, key: key, at: at, message: label)
+                try markSent(db, windowId: windowId, key: key, at: at, message: hit[1] as? String)
             } else if cleared < at - Self.sentWindow {
                 try db.execute("UPDATE capture_draft SET status = 'discarded' WHERE window_id = ? AND key = ?", [windowId, key])
             }

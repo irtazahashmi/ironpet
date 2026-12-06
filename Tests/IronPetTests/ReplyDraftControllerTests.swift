@@ -413,8 +413,6 @@ final class ReplyDraftControllerTests: XCTestCase {
         XCTAssertFalse(WebEditor.isChromiumWebEditor(ancestorRoles: ["AXGroup", "AXScrollArea"], frameworks: ["Electron Framework.framework"]))
     }
 
-    // MARK: S3
-
     // MARK: Recording drafts for edit learning (#679)
 
     func testAWholeFieldDraftThatLandedIsRecordedAndARewriteOrAClipboardCopyIsNot() async {
@@ -430,6 +428,8 @@ final class ReplyDraftControllerTests: XCTestCase {
         await run(Field(), outcome: .copied(.pasteBlocked))
         XCTAssertEqual(recorded.count, 1, "a rewrite changes part of the field, and a copy may never reach it")
     }
+
+    // MARK: S3
 
     func testASelectionIsRewrittenInPlaceWithTheRestOfTheFieldAsContext() async {
         let spy = Spy()
