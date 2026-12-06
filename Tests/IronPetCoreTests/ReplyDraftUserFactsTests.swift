@@ -101,6 +101,13 @@ final class ReplyDraftUserFactsTests: XCTestCase {
         XCTAssertFalse(text.contains("office rent"), "S4")
     }
 
+    func testTheMacAccountNameCountsAsTheUsersOwnBeforeMemoryKnowsIt() throws {
+        try note("Sam pays the office rent every month.", work: true)
+        let conversation = "Ana Lopez\nThanks Sam\nAna Lopez\nSee you, Sam"
+        XCTAssertTrue(store.draftRecall(naming: conversation, bytes: 1_500).contains("office rent"), "without own names Sam reads as someone: S4")
+        XCTAssertFalse(store.draftRecall(naming: conversation, bytes: 1_500, ownNames: ["Sam Rivera"]).contains("office rent"), "S4")
+    }
+
     func testAWorkNoteDoesNotGetInThroughALowercaseWordThatIsAlsoAName() throws {
         try note("Paid the quarterly tax bill of 2,400 euros.", work: true)
         _ = try store.remember("Bill Chen runs the climbing club.", scope: .people, person: "Bill Chen", source: "chat:b").get()

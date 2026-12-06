@@ -1310,19 +1310,20 @@ package final class EntityMemoryStore: MemoryStore {
 
     /// The facts about the user for a reply draft of `conversation`: every pinned fact, then the newest others within `bytes`. The limit
     /// counts only the others, so pinned facts are never cut. A note about current work stays out unless it names someone in the
-    /// conversation (see `conversationNames`).
-    package func draftRecall(naming conversation: String, bytes: Int) -> String {
-        Self.draftFacts(claims(of: "me"), names: conversationNames(in: conversation), bytes: bytes)
+    /// conversation (see `conversationNames`). `ownNames` are names the user goes by that the About me page may not have yet, such as
+    /// the Mac account's full name and the display names in Settings.
+    package func draftRecall(naming conversation: String, bytes: Int, ownNames: [String] = []) -> String {
+        Self.draftFacts(claims(of: "me"), names: conversationNames(in: conversation, ownNames: ownNames), bytes: bytes)
     }
 
     /// The people the conversation names: the names and aliases of person pages it contains, with each word of the page's name, and
     /// the names `ReplyDraft.names` finds in it that are not the name of a project, organization, topic or tool page. Those found names
-    /// leave out every word of the About me page's name and aliases, since the user is not someone else.
-    package func conversationNames(in conversation: String) -> [String] {
+    /// leave out every word of the About me page's name and aliases and of `ownNames`, since the user is not someone else.
+    package func conversationNames(in conversation: String, ownNames extra: [String] = []) -> [String] {
         let text = conversation.lowercased()
         let words = Self.capitalizedWords(conversation)
         let own = userIdentity()
-        let ownNames = Set(([own.name].compactMap { $0 } + own.aliases).flatMap { [$0] + $0.split(separator: " ").map(String.init) }.map { $0.lowercased() })
+        let ownNames = Set(([own.name].compactMap { $0 } + own.aliases + extra).flatMap { [$0] + $0.split(separator: " ").map(String.init) }.map { $0.lowercased() })
         var seen: Set<String> = []
         // A one-word name counts only where it is capitalized, so a page named "Will" is not found in "I will".
         func appears(_ name: String) -> Bool {
