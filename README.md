@@ -16,7 +16,7 @@ A little assistant that lives on your device, with a pet that can run your agent
 
 <p align="center"><a href="https://ironpet.ai/videos/intro.mp4"><img src="docs/readme/intro-video.jpg" width="720" alt="Play the ironpet intro video, 53 seconds with voiceover"></a></p>
 
-<p align="center"><img src="docs/screenshots/pets.png" width="720" alt="The six pets waving: Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat"></p>
+<p align="center"><a href="https://ironpet.ai/docs/pets/"><img src="docs/readme/pets-and-dream-pet.png" width="760" alt="The six pets waving: Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat, next to a question mark for your dream pet, which your pet can draw for you"></a></p>
 
 ## What it does
 
