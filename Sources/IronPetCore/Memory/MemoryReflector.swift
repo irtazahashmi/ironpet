@@ -374,8 +374,11 @@ package final class MemoryReflector {
                     }
                     continue
                 }
+                // Pins and the work tag are about the user's own page; outside text never writes it.
+                let own = proposal.scope == .me
                 switch store.replace(proposal.replaces, with: proposal.text, scope: proposal.scope, person: proposal.person,
-                                     project: input.project, entity: proposal.entity, source: input.source, reason: proposal.reason, changeSource: input.changeSource) {
+                                     project: input.project, entity: proposal.entity, source: input.source, reason: proposal.reason, changeSource: input.changeSource,
+                                     pin: own && proposal.pinned, work: own ? proposal.work : nil) {
                 case .success(let note):
                     outcome.saved.append(note.text)
                 case .failure(let failure):
@@ -604,7 +607,7 @@ package final class MemoryReflector {
 
     package struct Proposal: Equatable {
         package init(scope: MemoryScope, text: String, person: String? = nil, entity: String? = nil, replaces: [String],
-                     reason: String? = nil, evidence: String? = nil) {
+                     reason: String? = nil, evidence: String? = nil, pinned: Bool = false, work: Bool? = nil) {
             self.scope = scope
             self.text = text
             self.person = person
@@ -612,6 +615,8 @@ package final class MemoryReflector {
             self.replaces = replaces
             self.reason = reason
             self.evidence = evidence
+            self.pinned = pinned
+            self.work = work
         }
 
         package var scope: MemoryScope
@@ -625,6 +630,10 @@ package final class MemoryReflector {
         package var reason: String?
         /// A quote from the input that shows it. A replace from outside text needs one that is really in the text.
         package var evidence: String?
+        /// A fact about the user that does not change (name, birth date and place, family, citizenship). Only a `me` note is pinned.
+        package var pinned: Bool
+        /// Whether a `me` note is about current work. Nil when the answer does not say.
+        package var work: Bool?
     }
 
     package static func prompt(input: String, kind: String, notes: [(String, String)], outside: Bool, hasProject: Bool, projectName: String? = nil,
@@ -660,7 +669,8 @@ package final class MemoryReflector {
                   let text = entry["text"] as? String else { return nil }
             return Proposal(scope: scope, text: text, person: entry["person"] as? String, entity: entry["entity"] as? String,
                             replaces: (entry["replaces"] as? [Any] ?? []).compactMap { $0 as? String },
-                            reason: entry["reason"] as? String, evidence: entry["evidence"] as? String)
+                            reason: entry["reason"] as? String, evidence: entry["evidence"] as? String,
+                            pinned: entry["pinned"] as? Bool ?? false, work: entry["work"] as? Bool)
         }
     }
 
