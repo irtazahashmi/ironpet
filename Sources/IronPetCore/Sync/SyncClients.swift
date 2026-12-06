@@ -71,8 +71,7 @@ package final class SyncClients {
     package var issuer: PeerTokenIssuer?
     /// The peers whose token for this Mac is being given now, so two runs do not give two.
     private var offering: Set<String> = []
-    /// When each peer that did not take a token is asked again, and the wait before that. A Mac before step 4 (404) is asked again
-    /// after an hour, since it may have updated; any other refusal waits twice as long each time, from a minute up to an hour.
+    /// When each peer that did not take a token is asked again, and the wait before that (`offerWait`).
     private var offerRetry: [String: (after: Date, wait: TimeInterval)] = [:]
     /// The clock of `offerRetry`. Tests set it.
     package var now: () -> Date = Date.init
@@ -246,6 +245,7 @@ package final class SyncClients {
         // The other Mac handed out a new token, so the one under the old pairing's id is of no use.
         if let previous = old?.deviceID, previous != device.deviceID { try? secrets.delete(service: Self.tokenService, account: previous) }
         started = true
+        offerRetry[node] = nil
         run(record, token: device.token)
         return peers.peer(nodeID: node) ?? record
     }
@@ -259,6 +259,7 @@ package final class SyncClients {
     package func remove(nodeID: String) -> Bool {
         guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return false }
         loops.removeValue(forKey: nodeID)?.stop()
+        offerRetry[nodeID] = nil
         let token = tokens.removeValue(forKey: nodeID)
         // Before the row goes: the issuer finds this Mac's token for the other one through it.
         issuer?.revoke(nodeID: nodeID)
@@ -295,6 +296,7 @@ package final class SyncClients {
     private func revoked(nodeID: String) {
         loops.removeValue(forKey: nodeID)?.stop()
         tokens.removeValue(forKey: nodeID)
+        offerRetry[nodeID] = nil
         guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return }
         NSLog("ironpet: %@ no longer accepts this Mac; removing it", record.name)
         issuer?.revoke(nodeID: nodeID)
@@ -495,19 +497,32 @@ package final class SyncClients {
             offering.remove(node)
             if let refusal {
                 NSLog("ironpet: %@ did not take a token for this Mac: %@", record.name, refusal.localizedDescription)
-                let tooOld: Bool
-                if case ClientError.api(404, _, _) = refusal { tooOld = true } else { tooOld = false }
-                let wait = tooOld ? Self.offerRetryMost : min(max((offerRetry[node]?.wait ?? 0) * 2, Self.offerRetryFirst), Self.offerRetryMost)
-                offerRetry[node] = (now().addingTimeInterval(wait), wait)
+                retryOffer(to: node, after: refusal)
                 return
             }
-            offerRetry[node] = nil
             // Removed while the request ran: the token is not made to work.
             guard peers.peer(nodeID: node)?.direction == .outbound else { return }
-            do { try issuer.confirm(offer, nodeID: node, name: record.name) } catch {
+            do {
+                try issuer.confirm(offer, nodeID: node, name: record.name)
+                offerRetry[node] = nil
+            } catch {
                 NSLog("ironpet: the token for %@ could not be kept: %@", record.name, error.localizedDescription)
+                retryOffer(to: node, after: error)
             }
         }
+    }
+
+    private func retryOffer(to node: String, after error: Error) {
+        let wait = Self.offerWait(after: error, previous: offerRetry[node]?.wait)
+        offerRetry[node] = (now().addingTimeInterval(wait), wait)
+    }
+
+    /// How long this Mac waits before it offers a token again after `error`. A Mac before step 4 answers 404 and is asked again after
+    /// `offerRetryMost`, since it may have updated meanwhile. Any other failure doubles `previous`, from `offerRetryFirst` up to
+    /// `offerRetryMost`.
+    package static func offerWait(after error: Error, previous: TimeInterval?) -> TimeInterval {
+        if case ClientError.api(404, _, _) = error { return offerRetryMost }
+        return min(max((previous ?? 0) * 2, offerRetryFirst), offerRetryMost)
     }
 
     /// A pull from `node` brought new changes: the stores read their tables again and the other peers get a run, so the changes go on.

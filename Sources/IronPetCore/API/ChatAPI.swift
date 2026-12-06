@@ -785,7 +785,7 @@ package final class ChatAPI {
         let refs = records?.refs(.chat, history.map(\.id)) ?? [:]
         let node = ThreadStore.localNode
         // Each device's open chat carries the device's label (mockup 01b). Without the devices, as in most tests, no row has one.
-        let devices = ChatDevices.shared?.current(tokens: false)
+        let devices = ChatDevices.shared?.current()
         let open = devices == nil ? [] : ChatSessionsAPI().current()
         return history.map { thread in
             var info = Self.info(thread, ref: refs[thread.id])
@@ -945,7 +945,7 @@ package final class ChatAPI {
             endRemote()
             return nil
         }
-        let devices = ChatDevices.shared?.current()
+        let devices = ChatDevices.shared?.current(tokenFor: owner, held: remote?.threadID == id ? true : nil)
         let device = devices?.device(owner) ?? SessionDevice(node: owner, name: SessionDevices.unknownName, kind: .unknown)
         var access = devices?.access(owner: owner) ?? .readOnly("\(device.name) is not paired with this Mac. This chat is read-only.")
         if access == .online {
@@ -977,9 +977,10 @@ package final class ChatAPI {
     /// line that names the device when it cannot be fetched: not reachable, not a Mac, or the file is gone there.
     package func syncedImage(_ reference: String) async throws -> Data {
         guard let image = SyncedImage(reference: reference) else { throw APIError.invalid("not an image of another device") }
-        let devices = ChatDevices.shared?.current()
+        let client = ChatDevices.shared?.client(for: image.node)
+        let devices = ChatDevices.shared?.current(tokenFor: image.node, held: client != nil)
         let name = devices?.device(image.node).name ?? SessionDevices.unknownName
-        guard devices?.access(owner: image.node) == .online, let client = ChatDevices.shared?.client(for: image.node) else {
+        guard devices?.access(owner: image.node) == .online, let client else {
             throw APIError.unavailable("The image is on \(name).")
         }
         do { return try await client.image(image) } catch {

@@ -267,7 +267,7 @@ private func snapshot(thread: String, running: Bool, items: [RemoteChatItem]) ->
                        agent: RemoteChatAgent(id: "claude", name: "Claude Code"), items: items)
 }
 
-/// The other Mac's chat routes, scripted.
+/// The other Mac's chat routes, scripted. Unchecked: the tests and `RemoteSessionChat` touch it only on the main actor.
 private final class FakeSessionClient: RemoteSessionClient, @unchecked Sendable {
     var busy = 0
     var failure: Error?

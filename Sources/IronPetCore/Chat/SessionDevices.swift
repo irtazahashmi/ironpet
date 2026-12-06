@@ -131,11 +131,13 @@ package final class ChatDevices {
         self.connect = connect
     }
 
-    /// The devices as the tables have them now. Without `tokens` no Mac counts as one this Mac can chat with, and the Keychain is not
-    /// read: the labels of Previous chats need only names.
-    package func current(tokens readTokens: Bool = true) -> SessionDevices {
+    /// The devices as the tables have them now, with whether this Mac holds a token for `node`, the one Mac the caller asks about.
+    /// This runs on the main actor, so the Keychain is read for that Mac alone, and not at all when `held` answers it (a chat with that
+    /// Mac already runs). Without `node` no Mac counts as one this Mac can chat with: the labels of Previous chats need only names.
+    package func current(tokenFor node: String? = nil, held: Bool? = nil) -> SessionDevices {
         let peers = SyncPeerStore(database: database).all()
-        let tokens = readTokens ? Set(peers.filter { $0.kind == .mac }.map(\.nodeID).filter { client(for: $0) != nil }) : []
+        var tokens: Set<String> = []
+        if let node, peers.contains(where: { $0.nodeID == node && $0.kind == .mac }), held ?? (client(for: node) != nil) { tokens.insert(node) }
         return SessionDevices(thisNode: NodeIdentity.nodeID(in: database), thisName: thisName(), devices: RemoteStore(database: database).devices(),
                               peers: peers, tokens: tokens, now: now())
     }

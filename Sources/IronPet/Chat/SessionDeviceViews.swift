@@ -42,6 +42,8 @@ struct SyncedThumbnail: View {
     let reference: String
     let height: CGFloat
     let load: (String) async throws -> Data
+    /// Whether the session's device is reachable now. A placeholder loads again when it becomes reachable.
+    var reachable = false
 
     @State private var image: NSImage?
     @State private var failure: String?
@@ -75,8 +77,9 @@ struct SyncedThumbnail: View {
                 .accessibilityIdentifier("synced-image-placeholder")
             }
         }
-        .task(id: reference) {
-            guard SyncedImageCache.image(reference) == nil else { return }
+        .task(id: "\(reference) \(reachable)") {
+            guard SyncedImageCache.image(reference) == nil, image == nil else { return }
+            failure = nil
             do {
                 let data = try await load(reference)
                 guard let loaded = NSImage(data: data) else {

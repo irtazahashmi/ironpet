@@ -890,7 +890,7 @@ struct ChatView: View {
                 HStack {
                     Spacer(minLength: 60)
                     if SyncedImage(reference: path) != nil {
-                        SyncedThumbnail(reference: path, height: 110, load: session.syncedImage)
+                        SyncedThumbnail(reference: path, height: 110, load: session.syncedImage, reachable: session.sessionDevice?.access == .online)
                     } else {
                         Thumbnail(path: path, height: 110)
                     }
