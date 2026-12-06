@@ -16,6 +16,8 @@ package final class RemoteSessionChat {
     /// when its address or pin changes, so a client made before then gets 401 or reaches nobody.
     private let reconnect: (@MainActor () -> (any RemoteSessionClient)?)?
     private var reconnected: Date?
+    /// Counts the clients taken by `renewClient`, so a send that failed on an old client knows a poll took a new one meanwhile.
+    private var clientGeneration = 0
     package static let reconnectInterval: TimeInterval = 30
     private weak var session: ChatSession?
     /// Who this Mac is, for the message shown until the other Mac's copy arrives.
@@ -117,6 +119,7 @@ package final class RemoteSessionChat {
         guard sending == nil else { return }
         sending = Task { [weak self] in
             while let self, !Task.isCancelled, let next = self.waiting.first {
+                let generation = self.clientGeneration
                 do {
                     let text: String
                     if case .user(let typed) = next.item.kind { text = typed } else { text = "" }
@@ -129,8 +132,12 @@ package final class RemoteSessionChat {
                     await self.sleep(self.retryInterval)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    // The other Mac swapped its token or moved: the message goes again with the token this Mac holds now.
-                    if self.renewClient(after: error) { continue }
+                    // The other Mac swapped its token or moved. A 401 means it refused the message, so the message goes again with the
+                    // token this Mac holds now, which a poll may have taken meanwhile. After a transport failure the other Mac may have
+                    // taken it already, and a new token would not match its record of the client id, so only the next message uses
+                    // the new client.
+                    let renewed = generation != self.clientGeneration || self.renewClient(after: error)
+                    if renewed, error as? ClientError == .unauthorized { continue }
                     self.waiting.removeAll { $0.clientID == next.clientID }
                     self.session?.mirror(appending: ChatItem(kind: .error("\(self.deviceName) did not take the message: \(error.localizedDescription)")),
                                          thread: self.threadID)
@@ -153,6 +160,7 @@ package final class RemoteSessionChat {
         reconnected = now
         guard let fresh = reconnect() else { return false }
         client = fresh
+        clientGeneration += 1
         etag = nil
         return true
     }

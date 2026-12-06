@@ -237,6 +237,22 @@ final class MacToMacChatTests: XCTestCase {
         XCTAssertEqual(SyncClients.offerWait(after: busy, previous: SyncClients.offerRetryMost), SyncClients.offerRetryMost)
     }
 
+    /// A new address is offered at once, even while B waits to ask again after a refusal.
+    func testANewAddressSkipsTheWaitAfterARefusal() async throws {
+        macA.service.peerTokens = nil
+        let (nodeA, nodeB) = try await pairBToA(settled: false)
+        let clients = try XCTUnwrap(macB.api.syncClients)
+        try await wait(2)
+        XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "A kept no token")
+
+        macA.service.peerTokens = PeerTokens(secrets: secretsA)
+        endpointB.value = ServerEndpoint(baseURL: URL(string: "http://localhost:\(macB.port)")!)
+        clients.loop(for: nodeA)?.syncNow()
+        try await poll { PeerTokens(secrets: self.secretsA).token(nodeID: nodeB)?.endpoint.host == "localhost" }
+        XCTAssertEqual(PeerTokens(secrets: secretsA).token(nodeID: nodeB)?.endpoint.host, "localhost")
+        XCTAssertTrue(try XCTUnwrap(clients.issuer).isCurrent(for: nodeA))
+    }
+
     /// When B's address changes, B gives A a token with the new address after the next sync.
     func testANewAddressIsSentAgain() async throws {
         let (nodeA, nodeB) = try await pairBToA()

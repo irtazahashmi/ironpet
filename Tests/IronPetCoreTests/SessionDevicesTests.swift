@@ -160,6 +160,45 @@ final class SessionDevicesTests: XCTestCase {
         chat.cancel()
     }
 
+    /// The poll and the send both hit the swapped token. Whichever renews the client first, the message goes with the new one.
+    func testASendThatRacesAPollsRenewalStillGoes() async {
+        let old = FakeSessionClient()
+        old.failure = ClientError.unauthorized
+        old.readFailure = ClientError.unauthorized
+        let fresh = FakeSessionClient()
+        var reconnects = 0
+        let (_, chat) = openRemote(old) {
+            reconnects += 1
+            return fresh
+        }
+        chat.start()
+        chat.send("Hi")
+        await poll { fresh.sent.count == 1 }
+        XCTAssertEqual(fresh.sent.map(\.text), ["Hi"])
+        XCTAssertEqual(reconnects, 1, "one renewal for the poll and the send")
+        chat.cancel()
+    }
+
+    /// A new client that is refused too does not start a loop: the Keychain is read again only after `reconnectInterval`, so the
+    /// message is dropped with the reason.
+    func testARefusedNewClientIsNotRenewedAgainAtOnce() async {
+        let old = FakeSessionClient()
+        old.failure = ClientError.unauthorized
+        let fresh = FakeSessionClient()
+        fresh.failure = ClientError.unauthorized
+        var reconnects = 0
+        let (session, chat) = openRemote(old) {
+            reconnects += 1
+            return fresh
+        }
+        chat.send("Hi")
+        await poll { session.items.contains { if case .error = $0.kind { true } else { false } } }
+        XCTAssertEqual(reconnects, 1)
+        XCTAssertEqual(old.sent.count + fresh.sent.count, 2)
+        XCTAssertEqual(session.items.last?.kind, .error("Studio Mac did not take the message: \(ClientError.unauthorized.localizedDescription)"))
+        chat.cancel()
+    }
+
     /// The other Mac's messages map onto this Mac's kinds. An image stays there and becomes a reference this Mac fetches.
     func testTheOtherMacsMessagesMapOntoTheTranscript() {
         let shot = UUID().uuidString
@@ -293,6 +332,7 @@ private func snapshot(thread: String, running: Bool, items: [RemoteChatItem]) ->
 private final class FakeSessionClient: RemoteSessionClient, @unchecked Sendable {
     var busy = 0
     var failure: Error?
+    var readFailure: Error?
     var sent: [(thread: String, text: String, clientID: String)] = []
     var reads: [String?] = []
     var stops: [String?] = []
@@ -311,6 +351,7 @@ private final class FakeSessionClient: RemoteSessionClient, @unchecked Sendable 
 
     func openChat(etag: String?, agentId: String?) async throws -> ChatRead {
         reads.append(agentId)
+        if let readFailure { throw readFailure }
         guard let chat else { return .notModified }
         return .snapshot(chat, etag: nil)
     }
