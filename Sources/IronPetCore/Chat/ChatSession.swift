@@ -923,7 +923,10 @@ package final class ChatSession {
 
     private func apply(_ thread: ChatThread, reason: String) {
         ChatLog.note("thread \(thread.id) loaded (\(thread.items.count) items), replacing thread \(threadID ?? "none"): \(reason)")
-        if let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
+        // A thread of another device names that device's agent and folder: this Mac runs no turn in it, so its own chat keeps the
+        // agent and folder the next local turn uses.
+        let local = thread.isOwned(by: ThreadStore.localNode)
+        if local, let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
         items = thread.items
         threadOwner = thread.owner
         threadID = thread.id
@@ -935,6 +938,7 @@ package final class ChatSession {
         pendingHandoff = thread.handoff
         jobMessages = []
         state = .idle
+        guard local else { return }
         let url = URL(fileURLWithPath: thread.workspace)
         workspace = url
         needsWorkspace = false

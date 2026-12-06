@@ -171,11 +171,19 @@ final class SyncChatsTests: XCTestCase {
         XCTAssertTrue(ChatSessionsAPI().list().contains { $0.id == "phone-chat" && $0.owner == phoneNode && !$0.isLocal })
 
         let session = ChatSession(restore: false)
+        session.workspace = dir
         session.open(saved)
         XCTAssertFalse(session.isLocalThread)
+        XCTAssertEqual(session.workspace, dir, "the phone's chat has no folder, and the next local turn keeps this Mac's")
         XCTAssertEqual(session.submitLocal("Run it here", files: [], reply: nil), .ignored)
         XCTAssertFalse(session.submitFromAutomation("Check", automation: "auto"))
+        var events: [ChatSession.TurnEvent] = []
+        session.onTurn = { events.append($1) }
+        session.submit("From the remote app", from: ChatOrigin(client: "test", ref: "1"))
+        XCTAssertEqual(events, [.failed("This chat runs on another device.")])
+        session.retryAfterFix()
         XCTAssertFalse(session.isRunning)
+        XCTAssertEqual(session.items.map(\.kind), saved.items.map(\.kind))
         session.newChat()
         XCTAssertTrue(session.isLocalThread)
 
@@ -221,6 +229,36 @@ final class SyncChatsTests: XCTestCase {
         on(b)
         XCTAssertEqual(ThreadStore.load("streamed")?.items.map(\.kind), [.user("Explain"), .assistant("Hello world")])
         XCTAssertEqual(ThreadStore.load("repeats")?.items.map(\.kind), [.user("Q"), .assistant("The answer")])
+    }
+
+    /// Scenario 3 through a real turn: a save while the reply streams leaves it out, and the save at the end of the turn logs it once,
+    /// with its final text.
+    func testATurnLogsItsStreamedReplyOnceWithTheFinalText() async throws {
+        let session = ChatSession(restore: false)
+        session.workspace = dir
+        session.threadSaver = ThreadSaver(delay: 0)
+        var deliver: [(AgentEvent) -> Void] = []
+        session.turnRunner = { _, onEvent in deliver.append(onEvent) }
+        XCTAssertEqual(session.submitLocal("Explain", files: [], reply: nil), .sent)
+        let end = Date().addingTimeInterval(5)
+        while deliver.isEmpty, Date() < end { try await Task.sleep(nanoseconds: 5_000_000) }
+        let send = try XCTUnwrap(deliver.first)
+        send(.session("live"))
+        send(.assistant("Hello"))
+        // The agent names its session again mid-turn, which saves the thread while the reply streams.
+        send(.session("live"))
+        session.threadSaver.flush()
+        a.files.wait()
+        let reply = try XCTUnwrap(session.items.last { if case .assistant = $0.kind { true } else { false } })
+        XCTAssertTrue(try chatChanges(a.database, node: a.node, id: "live").filter { $0.entry == reply.id.uuidString }.isEmpty)
+
+        send(.assistant(" world"))
+        send(.finished(error: nil))
+        session.threadSaver.flush()
+        a.files.wait()
+        let appends = try chatChanges(a.database, node: a.node, id: "live").filter { $0.entry == reply.id.uuidString }
+        XCTAssertEqual(appends.count, 1)
+        XCTAssertTrue(appends.first?.value.contains("Hello world") == true)
     }
 
     /// A save during a turn keeps no stamp, so when the app quits in the turn the next launch's catch-up logs the text it ended with.
