@@ -50,7 +50,7 @@ package struct RemoteMemory {
             earlier: detail.earlier.map(fact),
             linkGroups: detail.linkGroups.map { group in
                 RemoteMemoryLinkGroup(title: group.title, links: group.items.map {
-                    RemoteMemoryLink(id: $0.ref, name: $0.name, type: $0.type.rawValue, typeLabel: $0.type.label, mentions: $0.count, lastSeen: $0.lastSeen)
+                    RemoteMemoryLink(id: $0.ref, name: $0.name, type: $0.type.rawValue, typeLabel: $0.relation ?? $0.type.label, mentions: $0.count, lastSeen: $0.lastSeen)
                 })
             }, updated: detail.updated, firstSeen: detail.firstSeen))
     }
