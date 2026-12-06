@@ -291,8 +291,8 @@ final class AXCaptureSource: CaptureSource {
     }
 }
 
-/// A collapsed disclosure control. It is opened by setting `AXExpanded` when the app allows that, else by pressing it when it offers
-/// the press action, and closed the same way. Nothing else is done to it.
+/// A collapsed disclosure control. It is opened by setting `AXExpanded` when the app allows that, and closed the same way. It is never
+/// pressed and receives no other action. When `AXExpanded` is not settable it is left as it is.
 private struct AXDisclosure: Expandable {
     let element: AXUIElement
     init(_ element: AXUIElement) { self.element = element }
@@ -302,11 +302,7 @@ private struct AXDisclosure: Expandable {
 
     private func set(_ open: Bool) -> Bool {
         var settable: DarwinBoolean = false
-        if AXUIElementIsAttributeSettable(element, "AXExpanded" as CFString, &settable) == .success, settable.boolValue {
-            return AXUIElementSetAttributeValue(element, "AXExpanded" as CFString, open as CFBoolean) == .success
-        }
-        var actions: CFArray?
-        guard AXUIElementCopyActionNames(element, &actions) == .success, (actions as? [String])?.contains("AXPress") == true else { return false }
-        return AXUIElementPerformAction(element, "AXPress" as CFString) == .success
+        guard AXUIElementIsAttributeSettable(element, "AXExpanded" as CFString, &settable) == .success, settable.boolValue else { return false }
+        return AXUIElementSetAttributeValue(element, "AXExpanded" as CFString, open as CFBoolean) == .success
     }
 }

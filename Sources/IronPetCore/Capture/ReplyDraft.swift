@@ -178,17 +178,16 @@ package enum ReplyDraft {
         return blank(node.value) && blank(node.title) && !blank(node.description)
     }
 
-    /// Whether a collapsed element is a disclosure control that is safe to open: a disclosure triangle, or an element whose `AXExpanded`
-    /// is false and that is not a menu, a pop-up or a combo box, does not open a popup and holds no menu or list box.
+    /// Whether a collapsed element is a disclosure control, decided by its Accessibility role or subrole alone: a disclosure triangle
+    /// (the native control, and what WebKit and Chromium expose for a `summary`), or a details/summary subrole. A collapsed state alone
+    /// is not enough, because a web button with `aria-expanded` of false also reports it.
     private static func isDisclosure(_ node: AXNode) -> Bool {
-        if node.role == "DisclosureTriangle" { return node.value == "0" }
-        guard node.expanded == false, !node.hasPopup else { return false }
-        if popupRoles.contains(node.role) { return false }
-        func holdsPopup(_ parent: AXNode) -> Bool { parent.children.contains { popupRoles.contains($0.role) || $0.role == "ListBox" || holdsPopup($0) } }
-        return !holdsPopup(node)
+        guard node.role == "DisclosureTriangle" || node.subrole.map(disclosureSubroles.contains) == true else { return false }
+        if node.role == "DisclosureTriangle", node.expanded == nil { return node.value == "0" }
+        return node.expanded == false
     }
 
-    private static let popupRoles: Set<String> = ["MenuButton", "PopUpButton", "ComboBox", "Menu", "MenuItem", "MenuBar", "MenuBarItem", "Popover"]
+    private static let disclosureSubroles: Set<String> = ["DisclosureTriangle", "Details", "Summary"]
 
     /// The child indexes from `root` to the current conversation: the smallest ancestor of the focused field that holds message text
     /// besides the field. Nil when no field in the tree has focus or no ancestor has text.
@@ -237,9 +236,8 @@ package enum ReplyDraft {
     }
 
     /// Elements inside the current conversation that are collapsed and can be opened, as indexes into the pre-order walk of the whole
-    /// tree (the order `AXCaptureSource` keeps its elements in). An element counts only when the tree says it is collapsed: an
-    /// `AXExpanded` of false, or a disclosure triangle whose value is 0, and never a menu, pop-up or combo box (see `isDisclosure`).
-    /// Nothing else is ever listed, so nothing else is pressed.
+    /// tree (the order `AXCaptureSource` keeps its elements in). An element counts only when its role or subrole marks it as a
+    /// disclosure and the tree says it is collapsed (see `isDisclosure`). Nothing else is ever listed, so nothing else is touched.
     package static func expandCandidates(in root: AXNode) -> [Int] {
         let tree = filtered(root)
         guard let path = conversationPath(in: tree) else { return [] }

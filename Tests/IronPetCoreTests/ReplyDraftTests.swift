@@ -103,14 +103,14 @@ final class ReplyDraftTests: XCTestCase {
     private final class Log { var events: [String] = [] }
 
     func testOnlyCollapsedDisclosuresInTheConversationAreCandidates() {
-        let outside = AXNode(role: "Group", children: [AXNode(role: "Group", expanded: false)])
+        let outside = AXNode(role: "Group", children: [AXNode(role: "DisclosureTriangle", expanded: false)])
         let area = AXNode(role: "Group", children: [
-            AXNode(role: "Group", expanded: false), AXNode(role: "Button", title: "Reply"), AXNode(role: "Group", expanded: true),
+            AXNode(role: "Group", subrole: "Summary", expanded: false), AXNode(role: "Button", title: "Reply"), AXNode(role: "Group", subrole: "Summary", expanded: true),
             AXNode(role: "DisclosureTriangle", value: "0"), AXNode(role: "DisclosureTriangle", value: "1"), text("Hello."),
             AXNode(role: "TextArea", focused: true),
         ])
         let root = AXNode(role: "Window", children: [outside, area])
-        // Pre-order: 0 window, 1 outside, 2 its child, 3 area, 4 collapsed group, 5 button, 6 open group, 7 closed triangle.
+        // Pre-order: 0 window, 1 outside, 2 its child, 3 area, 4 collapsed summary, 5 button, 6 open summary, 7 closed triangle.
         XCTAssertEqual(ReplyDraft.expandCandidates(in: root), [4, 7], "S4")
     }
 
@@ -364,35 +364,40 @@ final class ReplyDraftTests: XCTestCase {
         // Pre-order: 0 window, 1 area, 2 listbox, 3 option, 4 option, 5 collapsed group, 6 button, 7 field.
         let area = AXNode(role: "Group", children: [
             AXNode(role: "ListBox", children: [AXNode(role: "StaticText", value: "a@example.test"), AXNode(role: "StaticText", value: "b@example.test")]),
-            AXNode(role: "Group", expanded: false),
+            AXNode(role: "DisclosureTriangle", expanded: false),
             AXNode(role: "Button", title: "Delete"),
             AXNode(role: "TextArea", focused: true),
         ] + [AXNode(role: "StaticText", value: "Hello.")])
         XCTAssertEqual(ReplyDraft.expandCandidates(in: AXNode(role: "Window", children: [area])), [5], "S4: the index is the raw pre-order one")
     }
 
-    func testAMenuOrPopupWithAnExpandedFalseIsNeverAnExpandCandidate() {
-        // Pre-order: 0 window, 1 area, 2 menu button, 3 pop-up button, 4 combo box, 5 popup trigger, 6 group, 7 its menu, 8 collapsed group, 9 its menu,
-        // 10 disclosure triangle, 11 plain collapsed group.
+    func testAButtonOrLinkWithAnExpandedFalseIsNeverAnExpandCandidate() {
+        // Pre-order: 0 window, 1 area, 2 attach button, 3 link to another page, 4 menu button, 5 combo box, 6 group, 7 disclosure triangle,
+        // 8 summary, 9 text, 10 field.
         let area = AXNode(role: "Group", children: [
+            AXNode(role: "Button", title: "Attach files", expanded: false),
+            AXNode(role: "Link", title: "Open panel", expanded: false),
             AXNode(role: "MenuButton", expanded: false),
-            AXNode(role: "PopUpButton", expanded: false),
             AXNode(role: "ComboBox", expanded: false),
-            AXNode(role: "Button", expanded: false, hasPopup: true),
-            AXNode(role: "Group", children: [AXNode(role: "Menu")]),
-            AXNode(role: "Group", expanded: false, children: [AXNode(role: "Menu")]),
-            AXNode(role: "DisclosureTriangle", value: "0"),
             AXNode(role: "Group", expanded: false),
+            AXNode(role: "DisclosureTriangle", expanded: false),
+            AXNode(role: "Group", subrole: "Summary", expanded: false),
             AXNode(role: "StaticText", value: "Earlier message."),
             AXNode(role: "TextArea", focused: true),
         ])
         let candidates = ReplyDraft.expandCandidates(in: AXNode(role: "Window", children: [area]))
-        XCTAssertEqual(candidates, [10, 11], "S4: only the disclosure triangle and the plain collapsed group")
-        // The fake elements built from those indexes are the only ones opened.
+        XCTAssertEqual(candidates, [7, 8], "S1: only the disclosure role and the summary subrole")
+        // The fake elements built from those indexes are the only ones touched, and only by expand and collapse (S2, S3).
         let log = Log()
         let items: [any Expandable] = candidates.map { FakeDisclosure("\($0)", log: log) }
         _ = ThreadExpansion.withExpanded(items, settle: { _ in }, read: {})
-        XCTAssertEqual(log.events.filter { $0.hasPrefix("expand") }, ["expand 10", "expand 11"], "S4: a menu button is never pressed")
+        XCTAssertEqual(log.events, ["expand 7", "expand 8", "collapse 8", "collapse 7"], "S2, S3: nothing else is done to an element")
+    }
+
+    func testTheReadPathNeverPressesAnything() throws {
+        let source = try String(contentsOfFile: #filePath.replacingOccurrences(of: "Tests/IronPetCoreTests/ReplyDraftTests.swift", with: "Sources/IronPet/Capture/CaptureAXSource.swift"), encoding: .utf8)
+        XCTAssertFalse(source.contains("AXUIElementPerformAction"), "S3: reading performs no AX action")
+        XCTAssertFalse(source.contains("AXPress"), "S3: reading never presses")
     }
 
     func testDescriptionOnlyHintTextIsDroppedButLinkAndImageNamesStay() throws {
