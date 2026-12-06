@@ -83,6 +83,8 @@ struct RemoteGate: RouterMiddleware {
             return RemoteServer.error(401, "unauthorized", "unauthorized")
         case .limited(let seconds):
             return RemoteServer.limited(seconds)
+        case .unavailable:
+            return RemoteServer.error(503, "unavailable", "the paired devices could not be read; try again")
         }
     }
 }

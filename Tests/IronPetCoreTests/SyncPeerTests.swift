@@ -185,6 +185,20 @@ final class SyncPeerTests: XCTestCase {
         XCTAssertTrue(service.store.peers.all().isEmpty)
     }
 
+    /// #668: a device that syncs forgets this Mac on a 401, so a token check whose read of `remote_devices` fails is `unavailable`
+    /// (503), not `unauthorized`. A token the table does not hold is still `unauthorized`.
+    func testATokenCheckThatCannotReadTheDevicesIsUnavailableNotUnauthorized() throws {
+        let database = try database()
+        let service = service(database)
+        let (_, poll) = try pair(service, nodeID: phoneNode)
+        guard case .allowed(let token, _, _, _) = poll else { return XCTFail("not allowed") }
+        guard case .device = service.authenticate(authorization: "Bearer \(token)", origin: nil) else { return XCTFail("the token does not work") }
+        XCTAssertEqual(service.authenticate(authorization: "Bearer ipt_wrong", origin: nil), .unauthorized)
+
+        try database.write { try $0.execute("DROP TABLE remote_devices") }
+        XCTAssertEqual(service.authenticate(authorization: "Bearer \(token)", origin: nil), .unavailable)
+    }
+
     /// A sync that was on its way when the device was revoked does not add it back.
     func testASyncThatEndsAfterRevokeRecordsNothing() throws {
         let service = service(try database())
