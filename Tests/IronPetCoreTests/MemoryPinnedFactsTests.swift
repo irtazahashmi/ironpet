@@ -73,22 +73,9 @@ final class MemoryPinnedFactsTests: XCTestCase {
         let pinned = try XCTUnwrap(claim(note.text))
         XCTAssertTrue(store.setPinned(pinned.id, true))
         _ = try store.remember("Likes green tea.", scope: .me, source: "chat:b").get()
-        // The pinned line is longer than the budget but within twice it.
-        let bytes = pinned.note.line.utf8.count / 2 + 2
-        let recalled = store.recall(.me, project: nil, bytes: bytes, naming: "")
+        let recalled = store.recall(.me, project: nil, bytes: 10, naming: "")
         XCTAssertTrue(recalled.hasPrefix(pinned.note.line), recalled)
         XCTAssertFalse(recalled.contains("green tea"))
-    }
-
-    func testTooManyPinnedClaimsStopAtTwiceTheBudget() throws {
-        for n in 1...30 {
-            let note = try store.remember("Pinned fact number \(n) about the user.", scope: .me, source: "chat:p\(n)").get()
-            XCTAssertTrue(store.setPinned(try XCTUnwrap(claim(note.text)).id, true))
-        }
-        let recalled = store.recall(.me, project: nil, bytes: 400, naming: "")
-        XCTAssertLessThanOrEqual(recalled.utf8.count, 800 + 80, recalled)
-        XCTAssertTrue(recalled.components(separatedBy: "\n")[0].contains("Pinned fact number 1 about"), "the oldest pinned come first")
-        XCTAssertTrue(recalled.contains("more pinned notes not shown"), recalled)
     }
 
     func testAPinThatTheScanGivesAgainPinsTheNoteAlreadyThere() async {

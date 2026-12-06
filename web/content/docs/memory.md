@@ -44,7 +44,7 @@ Turn learning off with **Learn from chats** in Settings → Memory (`memory.refl
 
 ## In chat
 
-Every new chat starts with up to about 4 KB of your own claims, 6 KB of the current project's and 2 KB about people (the people the first message names, then the most recently noted). Pinned claims on your page come first, so newer notes never push them out. They can take up to twice your page's share (about 8 KB) before the rest are left out with a note saying how many. The rest are added newest first, and only whole claims.
+Every new chat starts with up to about 4 KB of your own claims, 6 KB of the current project's and 2 KB about people (the people the first message names, then the most recently noted). Pinned claims on your page come first and are always included, so newer notes never push them out. The rest are added newest first, and only whole claims.
 
 Say "forget that I use pnpm" and your pet removes the claim and tells you what went. The removed claim stays in the page's history until you undo it.
 
