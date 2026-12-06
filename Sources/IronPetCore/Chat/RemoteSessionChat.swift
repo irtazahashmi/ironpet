@@ -11,7 +11,12 @@ package final class RemoteSessionChat {
     /// The agent that runs the session on its Mac. Nil is that Mac's agent 1.
     package let agentID: String?
     package let owner: String
-    private let client: any RemoteSessionClient
+    private var client: any RemoteSessionClient
+    /// A client with the token this Mac holds for the other Mac now. That Mac swaps its token after the first sync of a pairing and
+    /// when its address or pin changes, so a client made before then gets 401 or reaches nobody.
+    private let reconnect: (@MainActor () -> (any RemoteSessionClient)?)?
+    private var reconnected: Date?
+    package static let reconnectInterval: TimeInterval = 30
     private weak var session: ChatSession?
     /// Who this Mac is, for the message shown until the other Mac's copy arrives.
     private let sender: ChatSender
@@ -31,7 +36,7 @@ package final class RemoteSessionChat {
 
     package init(threadID: String, agentID: String?, owner: String, deviceName: String, sender: ChatSender, client: any RemoteSessionClient,
                  session: ChatSession, busyInterval: Duration = .milliseconds(700), idleInterval: Duration = .seconds(4),
-                 retryInterval: Duration = .seconds(2)) {
+                 retryInterval: Duration = .seconds(2), reconnect: (@MainActor () -> (any RemoteSessionClient)?)? = nil) {
         self.threadID = threadID
         self.agentID = agentID
         self.owner = owner
@@ -42,6 +47,7 @@ package final class RemoteSessionChat {
         self.busyInterval = busyInterval
         self.idleInterval = idleInterval
         self.retryInterval = retryInterval
+        self.reconnect = reconnect
     }
 
     /// Starts reading the other Mac's chat. A read runs at once.
@@ -86,7 +92,10 @@ package final class RemoteSessionChat {
     /// The other Mac's chat now. Its messages replace what shows when it has this session open; messages still waiting stay below them.
     package func poll() async {
         let read: ChatRead
-        do { read = try await client.openChat(etag: etag, agentId: agentID) } catch { return }
+        do { read = try await client.openChat(etag: etag, agentId: agentID) } catch {
+            _ = renewClient(after: error)
+            return
+        }
         guard case .snapshot(let snapshot, let tag) = read else {
             if let shown { session?.mirror(shown + waiting.map(\.item), running: running, thread: threadID) }
             return
@@ -120,6 +129,8 @@ package final class RemoteSessionChat {
                     await self.sleep(self.retryInterval)
                 } catch {
                     guard !Task.isCancelled else { return }
+                    // The other Mac swapped its token or moved: the message goes again with the token this Mac holds now.
+                    if self.renewClient(after: error) { continue }
                     self.waiting.removeAll { $0.clientID == next.clientID }
                     self.session?.mirror(appending: ChatItem(kind: .error("\(self.deviceName) did not take the message: \(error.localizedDescription)")),
                                          thread: self.threadID)
@@ -127,6 +138,23 @@ package final class RemoteSessionChat {
             }
             self?.sending = nil
         }
+    }
+
+    /// After `error`, takes a new client when the old one may hold a token or an address the other Mac no longer has. At most once per
+    /// `reconnectInterval`, since each one reads the Keychain on the main actor and an unreachable Mac fails every poll.
+    private func renewClient(after error: Error) -> Bool {
+        guard let reconnect, let failure = error as? ClientError else { return false }
+        switch failure {
+        case .unauthorized, .transport, .timedOut: break
+        default: return false
+        }
+        let now = Date()
+        if let reconnected, now.timeIntervalSince(reconnected) < Self.reconnectInterval { return false }
+        reconnected = now
+        guard let fresh = reconnect() else { return false }
+        client = fresh
+        etag = nil
+        return true
     }
 
     private func sleep(_ duration: Duration) async {

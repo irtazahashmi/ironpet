@@ -55,6 +55,7 @@ final class MacToMacChatTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        ChatDevices.shared = nil
         macA.api.syncClients?.stop()
         macB.api.syncClients?.stop()
         await macA.stop()

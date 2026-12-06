@@ -955,7 +955,8 @@ package final class ChatAPI {
                     let me = ChatSender(device: devices?.thisNode ?? "", kind: ChatSender.mac, name: devices?.thisName ?? "Mac")
                     // The session's own agent on that Mac, as sync wrote it into the thread file. Nil is that Mac's agent 1.
                     let chat = RemoteSessionChat(threadID: id, agentID: ThreadStore.load(id)?.agentId, owner: owner, deviceName: device.name,
-                                                 sender: me, client: client, session: session)
+                                                 sender: me, client: client, session: session,
+                                                 reconnect: { ChatDevices.shared?.client(for: owner) })
                     remote = chat
                     chat.start()
                 }

@@ -71,8 +71,9 @@ package final class SyncClients {
     package var issuer: PeerTokenIssuer?
     /// The peers whose token for this Mac is being given now, so two runs do not give two.
     private var offering: Set<String> = []
-    /// When each peer that did not take a token is asked again, and the wait before that (`offerWait`).
-    private var offerRetry: [String: (after: Date, wait: TimeInterval)] = [:]
+    /// When each peer that did not take a token is asked again, the wait before that (`offerWait`), and the address and pin the
+    /// token named (`PeerTokenIssuer.key`). A new address or pin is offered at once, whatever the wait.
+    private var offerRetry: [String: (after: Date, wait: TimeInterval, endpoint: String)] = [:]
     /// The clock of `offerRetry`. Tests set it.
     package var now: () -> Date = Date.init
     package static let offerRetryFirst: TimeInterval = 60
@@ -486,9 +487,10 @@ package final class SyncClients {
     /// that the other Mac did not keep (before step 4, or a failed Keychain write), and a changed address or certificate pin. A Mac
     /// that does not take it is asked again after `offerRetry`'s wait, not after every sync.
     private func offerToken(to node: String, peer: any SyncPeer) {
-        guard let issuer, !offering.contains(node), !issuer.isCurrent(for: node), offerRetry[node].map({ now() >= $0.after }) ?? true,
-              let record = peers.peer(nodeID: node), record.direction == .outbound, let offer = issuer.offer(),
-              let client = peer as? any PeerTokenReceiver else { return }
+        guard let issuer, !offering.contains(node), !issuer.isCurrent(for: node), let record = peers.peer(nodeID: node),
+              record.direction == .outbound, let offer = issuer.offer(), let client = peer as? any PeerTokenReceiver else { return }
+        let endpoint = PeerTokenIssuer.key(endpoint: offer.endpoint, pin: offer.pin)
+        if let retry = offerRetry[node], now() < retry.after, retry.endpoint == endpoint { return }
         offering.insert(node)
         Task { [weak self] in
             var refusal: Error?
@@ -497,7 +499,7 @@ package final class SyncClients {
             offering.remove(node)
             if let refusal {
                 NSLog("ironpet: %@ did not take a token for this Mac: %@", record.name, refusal.localizedDescription)
-                retryOffer(to: node, after: refusal)
+                retryOffer(to: node, endpoint: endpoint, after: refusal)
                 return
             }
             // Removed while the request ran: the token is not made to work.
@@ -507,14 +509,14 @@ package final class SyncClients {
                 offerRetry[node] = nil
             } catch {
                 NSLog("ironpet: the token for %@ could not be kept: %@", record.name, error.localizedDescription)
-                retryOffer(to: node, after: error)
+                retryOffer(to: node, endpoint: endpoint, after: error)
             }
         }
     }
 
-    private func retryOffer(to node: String, after error: Error) {
+    private func retryOffer(to node: String, endpoint: String, after error: Error) {
         let wait = Self.offerWait(after: error, previous: offerRetry[node]?.wait)
-        offerRetry[node] = (now().addingTimeInterval(wait), wait)
+        offerRetry[node] = (now().addingTimeInterval(wait), wait, endpoint)
     }
 
     /// How long this Mac waits before it offers a token again after `error`. A Mac before step 4 answers 404 and is asked again after

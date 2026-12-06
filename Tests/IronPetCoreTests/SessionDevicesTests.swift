@@ -71,12 +71,13 @@ final class SessionDevicesTests: XCTestCase {
                    items: [ChatItem(kind: .user("Earlier"))], agent: "claude", agentId: "agent_b2", owner: owner)
     }
 
-    private func openRemote(_ client: FakeSessionClient) -> (ChatSession, RemoteSessionChat) {
+    private func openRemote(_ client: FakeSessionClient, reconnect: (@MainActor () -> (any RemoteSessionClient)?)? = nil) -> (ChatSession, RemoteSessionChat) {
         let session = ChatSession(restore: false)
         session.open(remoteThread())
         let chat = RemoteSessionChat(threadID: "b-thread", agentID: "agent_b2", owner: "node-b", deviceName: "Studio Mac",
                                      sender: ChatSender(device: "node-a", kind: "mac", name: "MacBook Pro"), client: client, session: session,
-                                     busyInterval: .milliseconds(10), idleInterval: .milliseconds(10), retryInterval: .milliseconds(10))
+                                     busyInterval: .milliseconds(10), idleInterval: .milliseconds(10), retryInterval: .milliseconds(10),
+                                     reconnect: reconnect)
         return (session, chat)
     }
 
@@ -135,6 +136,27 @@ final class SessionDevicesTests: XCTestCase {
         await poll { session.items.contains { if case .error = $0.kind { true } else { false } } }
         XCTAssertEqual(session.items.last?.kind, .error("Studio Mac did not take the message: this session runs on another device"))
         XCTAssertEqual(client.sent.count, 1)
+        chat.cancel()
+    }
+
+    /// The other Mac swapped its token (after the first sync of a pairing, or a new address) while its session was open here. The
+    /// old client gets 401, so the message goes again once with the token this Mac holds now, and reaches the other Mac.
+    func testAMessageGoesAgainWithTheNewTokenAfterTheOtherMacSwappedIt() async {
+        let old = FakeSessionClient()
+        old.failure = ClientError.unauthorized
+        let fresh = FakeSessionClient()
+        var reconnects = 0
+        let (session, chat) = openRemote(old) {
+            reconnects += 1
+            return fresh
+        }
+        chat.send("Hi")
+        await poll { fresh.sent.count == 1 }
+        XCTAssertEqual(old.sent.count, 1)
+        XCTAssertEqual(fresh.sent.map(\.text), ["Hi"])
+        XCTAssertEqual(old.sent.first?.clientID, fresh.sent.first?.clientID, "the same message, not a second one")
+        XCTAssertEqual(reconnects, 1)
+        XCTAssertFalse(session.items.contains { if case .error = $0.kind { true } else { false } })
         chat.cancel()
     }
 
