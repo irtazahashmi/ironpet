@@ -94,7 +94,11 @@ package enum SyncMerge {
         }
 
         /// Adds what `change` tells.
+        /// A delete tells nothing: a page is ordered by node, so another device's delete can come a page before the changes that
+        /// made the session, and would pass as its owner's. The owner's own changes come in sequence order, so the change that made
+        /// the session is never later than the owner's delete.
         mutating func see(_ change: Change) {
+            guard change.op != .delete else { return }
             if owner == nil, change.op == .set, change.field == "owner", let named = SyncLog.value(change.value) as? String { owner = named }
             if first.map({ change.version < $0.version }) ?? true { first = (change.version, change.nodeID) }
         }
@@ -282,7 +286,7 @@ extension SyncLog {
         let owner = try db.rows("SELECT value FROM sync_versions WHERE record_type = ? AND record_id = ? AND field = 'owner'", [chatThread, id])
         hint.owner = (owner.first?[0] as? String).map(value) as? String
         // Versions are zero-padded text, so the smallest string is the earliest version.
-        let first = try db.rows("SELECT version, node_id FROM sync_changes WHERE record_type = ? AND record_id = ? ORDER BY version LIMIT 1", [chatThread, id])
+        let first = try db.rows("SELECT version, node_id FROM sync_changes WHERE record_type = ? AND record_id = ? AND op <> 'delete' ORDER BY version LIMIT 1", [chatThread, id])
         if let row = first.first, let version = (row[0] as? String).flatMap(FieldVersion.init), let node = row[1] as? String {
             hint.first = (version, node)
         }

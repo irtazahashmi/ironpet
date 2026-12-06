@@ -423,6 +423,12 @@ final class SyncChatsTests: XCTestCase {
         XCTAssertFalse(chat.deleted)
         XCTAssertEqual(chat.owner, "zz-owner")
 
+        // A device that knows nothing of a session gets a non-owner's delete one page before the owner's changes: it is dropped.
+        let other = try Database(path: nil, migrations: AppMigrations.all)
+        try other.write { _ = try SyncLog.merge($0, [deleted]) }
+        try other.write { _ = try SyncLog.merge($0, [made]) }
+        XCTAssertEqual(try other.read { try SyncLog.chat($0, "s1") }?.deleted, false)
+
         let byOwner = Change(id: "zz-owner:2", recordType: SyncLog.chatThread, recordID: "s1", field: "", op: .delete, value: "null",
                              version: FieldVersion(wallMs: 3_000, counter: 0, node: "zz-owner"), nodeID: "zz-owner", agentID: nil)
         try database.write { _ = try SyncLog.merge($0, [byOwner]) }
