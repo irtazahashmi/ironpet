@@ -152,7 +152,8 @@ struct WritingStyleSettingsBody: View {
         }
         .formStyle(.grouped)
         .onAppear { state.reload() }
-        .sheet(isPresented: $adding) {
+        // A refusal shown in the sheet would otherwise stay under the list after Cancel.
+        .sheet(isPresented: $adding, onDismiss: { state.clearMessage() }) {
             AddWritingRuleSheet(state: state, initialScope: state.filter ?? .all)
         }
     }
@@ -210,7 +211,7 @@ private struct WritingRuleRow: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .labelsHidden()
-                .accessibilityLabel(rule.enabled ? "Rule on" : "Rule off")
+                .accessibilityLabel("Follow this rule")
                 .help(rule.enabled ? "Drafts follow this rule. Turn it off to pause it." : "Paused. Drafts do not follow this rule.")
             Button {
                 // Drop an unsaved edit first, so losing focus to the dialog saves nothing and the deleted text is the stored one.
