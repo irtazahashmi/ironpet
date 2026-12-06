@@ -72,6 +72,7 @@ When this Mac is paired with other Macs or phones (see [Several devices](/docs/i
   - A device that is not paired with this Mac: "<device> is not paired with this Mac. This chat is read-only." Messages are never relayed through another Mac.
   - A paired Mac that this Mac has not reached yet: "<Mac> has not been reached yet. This chat is read-only."
   - A Mac reached in the last 2 minutes that has not given this Mac a token yet: "<Mac> has not given this Mac access to its chats yet. This chat is read-only until the two sync." This happens right after you pair two Macs, until their next sync.
+  - A reachable Mac whose token or address this Mac cannot read at the moment, for example while **Settings → Devices** shows **Keychain access needed**: "<Mac> cannot be reached from this Mac now. This chat is read-only."
 - **Images.** A screenshot stays on the device that took it. Another device loads it from there when you open the chat and that device is reachable. Otherwise a placeholder says "The image is on <device>."
 - **Deleting.** Only the device that runs a chat can delete it, and the delete reaches every device. **Delete a chat** lists only this Mac's chats.
 - **What syncs.** The title, the messages, and the final text of each reply, once. A reply that is still streaming reaches the other devices when it is finished; only a Mac or phone chatting in that chat sees it stream. Each device also syncs its name and which chat it has open.
