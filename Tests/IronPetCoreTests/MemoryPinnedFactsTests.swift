@@ -242,5 +242,22 @@ final class MemoryPinnedFactsTests: XCTestCase {
             try $0.rows("SELECT value FROM sync_versions WHERE record_type = ?", ["\(SyncLog.memoryEntity).unpinned"]).compactMap { $0[0] as? String }
         }
         XCTAssertEqual(logged, ["null"], "Forget Everything drops the text the log carried")
+
+        // Learned and pinned again after the forget, then unpinned again: that unpin reaches the other Mac and stays on both.
+        a.now = { now.addingTimeInterval(600) }
+        _ = try a.replace([], with: "Was born in Porto.", scope: .me, source: "chat:c", pin: true, work: false).get()
+        XCTAssertTrue(a.setPinned(try XCTUnwrap(a.claims(of: "me").first).id, false))
+        try sync(a.database, b.database, now: now.addingTimeInterval(600))
+        let key = MemoryNote.normalized("Was born in Porto.")
+        XCTAssertEqual(try unpinnedKeys(a), [key])
+        XCTAssertEqual(try unpinnedKeys(b), [key])
+
+        b.now = { now.addingTimeInterval(700) }
+        _ = try b.replace([], with: "Was born in Porto.", scope: .me, source: "chat:d", pin: true, work: false).get()
+        try sync(a.database, b.database, now: now.addingTimeInterval(700))
+        XCTAssertEqual(a.claims(of: "me").first?.pinned, false)
+        XCTAssertEqual(b.claims(of: "me").first?.pinned, false)
+        XCTAssertEqual(try unpinnedKeys(a), [key])
+        XCTAssertEqual(try unpinnedKeys(b), [key])
     }
 }

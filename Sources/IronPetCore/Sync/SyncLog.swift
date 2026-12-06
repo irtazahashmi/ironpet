@@ -332,13 +332,14 @@ extension SyncLogWriter {
             return try delete(SyncLog.memoryEntity, id)
         }
         try set(SyncLog.memoryEntity, id, Array(zip(columns, row)), rowAgent: nil)
-        // A fact the user unpinned, or edited while pinned, so no node's scan pins it again. Added once, never changed. Migration 609's
+        // A fact the user unpinned, or edited while pinned, so no node's scan pins it again. Replaceable, because Forget Everything leaves
+        // the entry's version behind: unpinning the fact again later must log it again, newer than the page's delete. Migration 609's
         // backfill runs before memory's 630 made the table.
         guard try !TaskStore.columns(db, "memory_unpinned").isEmpty else { return }
         for unpinned in try db.rows("SELECT key, text, at FROM memory_unpinned WHERE entity = ? ORDER BY at, key", [id]) {
             guard let key = unpinned[0] as? String else { continue }
             try append(SyncLog.memoryEntity, id, field: "unpinned", entry: SyncLog.unpinnedEntry(id, key),
-                       value: SyncLog.json(["text": unpinned[1], "at": unpinned[2]]), replaceable: false, rowAgent: nil)
+                       value: SyncLog.json(["text": unpinned[1], "at": unpinned[2]]), replaceable: true, rowAgent: nil)
         }
     }
 
