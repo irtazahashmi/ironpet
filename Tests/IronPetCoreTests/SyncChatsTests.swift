@@ -199,6 +199,14 @@ final class SyncChatsTests: XCTestCase {
         XCTAssertTrue(session.isLocalThread)
         XCTAssertEqual(session.items.map(\.kind), [.notice("Calendar\n\nMeeting in 5 minutes")], "the held notice comes back in this Mac's chat")
 
+        // A notice held while the phone's thread is open also comes back when a thread of this Mac is opened.
+        let own = thread("own", [.init(kind: .user("Hi"))])
+        ThreadStore.save(own)
+        session.open(saved)
+        session.postSystemNotice(kind: "mail", text: "New mail", title: nil, triggersTurn: false)
+        session.open(own)
+        XCTAssertEqual(session.items.map(\.kind), [.user("Hi"), .notice("")])
+
         // A delete on the phone removes the file on A.
         chats.delete(id: "phone-chat")
         try await syncPhone()
