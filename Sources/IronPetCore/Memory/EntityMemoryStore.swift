@@ -1308,6 +1308,64 @@ package final class EntityMemoryStore: MemoryStore {
         return (pinned + (rest.isEmpty ? [] : [rest])).joined(separator: "\n")
     }
 
+    /// The facts about the user for a reply draft of `conversation`: every pinned fact, then the newest others within `bytes`. The limit
+    /// counts only the others, so pinned facts are never cut. A note about current work stays out unless it names someone in the
+    /// conversation (see `conversationNames`).
+    package func draftRecall(naming conversation: String, bytes: Int) -> String {
+        Self.draftFacts(claims(of: "me"), names: conversationNames(in: conversation), bytes: bytes)
+    }
+
+    /// The people the conversation names: the names and aliases of person pages it contains, with each word of the page's name, and
+    /// the names `ReplyDraft.names` finds in it that are not the name of a project, organization, topic or tool page. Those found names
+    /// leave out every word of the About me page's name and aliases, since the user is not someone else.
+    package func conversationNames(in conversation: String) -> [String] {
+        let text = conversation.lowercased()
+        let words = Self.capitalizedWords(conversation)
+        let own = userIdentity()
+        let ownNames = Set(([own.name].compactMap { $0 } + own.aliases).flatMap { [$0] + $0.split(separator: " ").map(String.init) }.map { $0.lowercased() })
+        var seen: Set<String> = []
+        // A one-word name counts only where it is capitalized, so a page named "Will" is not found in "I will".
+        func appears(_ name: String) -> Bool {
+            let lower = name.lowercased()
+            return lower.count >= 3 && (lower.contains(" ") ? text.contains(lower) : words.contains(lower))
+        }
+        let all = entities()
+        var pages: [String] = []
+        for person in all where person.type == .person {
+            let names = [person.name] + person.aliases
+            guard names.contains(where: appears) else { continue }
+            // A note names a person as "Ana" as often as "Ana Lopez", so each part of the page's name counts too. Parts of aliases do
+            // not, since an alias such as "The Boss" would make "the" a name.
+            let parts: [String] = person.name.split(separator: " ").map(String.init).filter { $0.count >= 3 }
+            pages += names + parts
+        }
+        let things = Set(all.filter { $0.type != .person && $0.type != .me }.flatMap { [$0.name] + $0.aliases }.map { $0.lowercased() })
+        // The user's own names leave out only the guessed names, so "Ana" of a matched page "Ana Lopez" stays when the user is "Ana Rivera".
+        let guessed = ReplyDraft.names(in: conversation, limit: 20).filter { !things.contains($0.lowercased()) && !ownNames.contains($0.lowercased()) }
+        return (pages + guessed).filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    /// The lowercased words of `text` that start with a capital letter.
+    private static func capitalizedWords(_ text: String) -> Set<String> {
+        Set(text.split { !$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "'" }.filter { $0.first?.isUppercase == true }.map { $0.lowercased() })
+    }
+
+    /// `draftRecall` on given claims: the pinned ones oldest first, then the newest others within `bytes`, without work notes that
+    /// name none of `names`. A name with a space matches as a phrase without case; a one-word name matches a capitalized whole word,
+    /// so "Bill" does not match "the tax bill".
+    package static func draftFacts(_ claims: [MemoryClaim], names: [String], bytes: Int) -> String {
+        let lowerNames = names.map { $0.lowercased() }.filter { !$0.isEmpty }
+        func namesSomeone(_ text: String) -> Bool {
+            let lower = text.lowercased()
+            let words = capitalizedWords(text)
+            return lowerNames.contains { $0.contains(" ") ? lower.contains($0) : words.contains($0) }
+        }
+        let pinned = claims.filter(\.pinned).sorted { $0.id < $1.id }.map(\.note.line)
+        let others = claims.filter { !$0.pinned && (!$0.work || namesSomeone($0.text)) }
+        let rest = budget(others.sorted { $0.id < $1.id }.map { ($0.note, nil) }, bytes: bytes, grouped: false)
+        return (pinned + (rest.isEmpty ? [] : [rest])).joined(separator: "\n")
+    }
+
     /// Newest first, as whole lines, until the next one would pass `bytes`. Grouped under `## name` headings when `grouped`, which
     /// is how people are shown. When some are left out, one more line says how many and where to find them.
     package static func budget(_ notes: [(note: MemoryNote, section: String?)], bytes: Int, grouped: Bool) -> String {
