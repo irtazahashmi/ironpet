@@ -160,6 +160,40 @@ final class SessionDevicesTests: XCTestCase {
         chat.cancel()
     }
 
+    /// The other Mac becomes unreachable while a message waits for its turn to end: the chat stops, and the message says it was not
+    /// taken rather than look delivered.
+    func testAWaitingMessageSaysSoWhenTheChatEnds() async {
+        let client = FakeSessionClient()
+        client.busy = 1000
+        let (session, chat) = openRemote(client)
+        chat.send("Hi")
+        await poll { client.sent.count >= 1 }
+        chat.cancel(reason: "it cannot be reached from this Mac now")
+        XCTAssertEqual(session.items.last?.kind, .error("Studio Mac did not take the message: it cannot be reached from this Mac now"))
+        let sent = client.sent.count
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(client.sent.count, sent, "nothing goes after the chat ended")
+    }
+
+    /// A poll that started before a newer one was applied does not put back the older chat.
+    func testAnOlderPollDoesNotReplaceANewerOne() async {
+        let client = SlowReadClient()
+        let (session, chat) = openRemote(FakeSessionClient())
+        let remote = RemoteSessionChat(threadID: "b-thread", agentID: "agent_b2", owner: "node-b", deviceName: "Studio Mac",
+                                       sender: ChatSender(device: "node-a", kind: "mac", name: "MacBook Pro"), client: client, session: session)
+        chat.cancel()
+        let older = Task { await remote.poll() }
+        await poll { client.pending.count == 1 }
+        let newer = Task { await remote.poll() }
+        await poll { client.pending.count == 2 }
+        client.answer(1, snapshot(thread: "b-thread", running: true, items: [RemoteChatItem(id: UUID().uuidString, kind: "assistant", text: "Newer")]))
+        await newer.value
+        client.answer(0, snapshot(thread: "b-thread", running: false, items: [RemoteChatItem(id: UUID().uuidString, kind: "assistant", text: "Older")]))
+        await older.value
+        XCTAssertEqual(session.items.map(\.kind), [.assistant("Newer")])
+        XCTAssertTrue(session.remoteRunning)
+    }
+
     /// The poll and the send both hit the swapped token. Whichever renews the client first, the message goes with the new one.
     func testASendThatRacesAPollsRenewalStillGoes() async {
         let old = FakeSessionClient()
@@ -362,4 +396,30 @@ private final class FakeSessionClient: RemoteSessionClient, @unchecked Sendable 
         images.append(image)
         return Data("png".utf8)
     }
+}
+
+/// Reads that wait until the test answers them, in any order.
+@MainActor
+private final class SlowReadClient: RemoteSessionClient {
+    var pending: [CheckedContinuation<ChatRead, Never>] = []
+    private var answered: Set<Int> = []
+
+    func answer(_ index: Int, _ chat: RemoteChatSnapshot) {
+        guard answered.insert(index).inserted else { return }
+        pending[index].resume(returning: .snapshot(chat, etag: nil))
+    }
+
+    nonisolated func send(threadID: String, text: String, clientID: String) async throws -> RemoteSendResult {
+        RemoteSendResult(outcome: "sent", threadID: threadID)
+    }
+
+    nonisolated func openChat(etag: String?, agentId: String?) async throws -> ChatRead {
+        await withCheckedContinuation { continuation in
+            Task { @MainActor in self.pending.append(continuation) }
+        }
+    }
+
+    nonisolated func stop(agentId: String?) async throws {}
+
+    nonisolated func image(_ image: SyncedImage) async throws -> Data { Data() }
 }

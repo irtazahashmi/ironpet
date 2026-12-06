@@ -16,6 +16,9 @@ package final class RemoteSessionChat {
     /// when its address or pin changes, so a client made before then gets 401 or reaches nobody.
     private let reconnect: (@MainActor () -> (any RemoteSessionClient)?)?
     private var reconnected: Date?
+    /// Numbers each `poll`, so a read that started before a newer one was applied does not put back what it saw.
+    private var pollsStarted = 0
+    private var pollApplied = 0
     /// Counts the clients taken by `renewClient`, so a send that failed on an old client knows a poll took a new one meanwhile.
     private var clientGeneration = 0
     package static let reconnectInterval: TimeInterval = 30
@@ -65,12 +68,18 @@ package final class RemoteSessionChat {
         }
     }
 
-    /// Stops reading and sending. Messages the other Mac has not taken are dropped; the window shows the synced session again.
-    package func cancel() {
+    /// Stops reading and sending. Messages the other Mac has not taken are dropped. With `reason`, as when the other Mac can no
+    /// longer be reached while the session stays open, each of them gets an error that says so, so none looks delivered.
+    package func cancel(reason: String? = nil) {
         poller?.cancel()
         poller = nil
         sending?.cancel()
         sending = nil
+        if let reason {
+            for _ in waiting {
+                session?.mirror(appending: ChatItem(kind: .error("\(deviceName) did not take the message: \(reason)")), thread: threadID)
+            }
+        }
         waiting = []
     }
 
@@ -93,11 +102,15 @@ package final class RemoteSessionChat {
 
     /// The other Mac's chat now. Its messages replace what shows when it has this session open; messages still waiting stay below them.
     package func poll() async {
+        pollsStarted += 1
+        let number = pollsStarted
         let read: ChatRead
         do { read = try await client.openChat(etag: etag, agentId: agentID) } catch {
             _ = renewClient(after: error)
             return
         }
+        guard number > pollApplied else { return }
+        pollApplied = number
         guard case .snapshot(let snapshot, let tag) = read else {
             if let shown { session?.mirror(shown + waiting.map(\.item), running: running, thread: threadID) }
             return

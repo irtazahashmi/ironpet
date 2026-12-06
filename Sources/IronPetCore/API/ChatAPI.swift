@@ -963,13 +963,14 @@ package final class ChatAPI {
             }
             if remote == nil { access = .readOnly("\(device.name) cannot be reached from this Mac now. This chat is read-only.") }
         } else {
-            endRemote()
+            // The session stays open but its Mac cannot take messages now: those still waiting say so.
+            endRemote(reason: "it cannot be reached from this Mac now")
         }
         return ChatSessionDevice(label: ChatDeviceLabel(name: device.name, symbol: device.symbol), access: access)
     }
 
-    private func endRemote() {
-        remote?.cancel()
+    private func endRemote(reason: String? = nil) {
+        remote?.cancel(reason: reason)
         remote = nil
         session.mirror(running: false, thread: session.threadID ?? "")
     }
