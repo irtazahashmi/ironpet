@@ -637,7 +637,10 @@ package final class EntityMemoryStore: MemoryStore {
         }
         guard merge else { return update }
         let known = records()
-        let duplicates = known.filter { Self.isUserPage($0, in: known) }
+        // Only the names and addresses this pass gave decide the merge. A name an earlier screen pass added to `me` never does.
+        let builtIn = Set((Self.builtInUserAliases + [Self.defaultUserName]).map(EntityMatcher.fold))
+        let duplicates = known.filter { Self.isUserPage($0, names: Set(names.map(EntityMatcher.fold)).subtracting(builtIn),
+                                                       addresses: Set(emails.map(EntityMatcher.normalize)), in: known) }
         if !duplicates.isEmpty, case .success(let merge) = mergePages(duplicates.map(\.id), into: "me") {
             update.merged = merge.merged.map(\.name)
         }
@@ -712,15 +715,12 @@ package final class EntityMemoryStore: MemoryStore {
         return true
     }
 
-    /// True when a person page is the user, including one made before the user's name was known: it has one of the user's email
-    /// addresses, its name is one of the user's names, or one of its multi-word aliases is. A one-word name such as "Sam" counts only
+    /// True when a person page is the user, including one made before the user's name was known: it has one of `addresses`, its name
+    /// is one of `names`, or one of its multi-word aliases is. Both come from the chat pass that calls it, never from `me` as a whole. A one-word name such as "Sam" counts only
     /// when no other person page fits it, and a one-word alias never does, so a colleague "Sam Lee" with the alias "Sam" stays.
-    private static func isUserPage(_ record: EntityRecord, in known: [EntityRecord]) -> Bool {
-        guard record.type == .person, let me = known.first(where: { $0.type == .me }) else { return false }
-        let addresses = Set(me.identifiers.map(EntityMatcher.normalize))
+    private static func isUserPage(_ record: EntityRecord, names: Set<String>, addresses: Set<String>, in known: [EntityRecord]) -> Bool {
+        guard record.type == .person else { return false }
         if record.identifiers.contains(where: { addresses.contains(EntityMatcher.normalize($0)) }) { return true }
-        let builtIn = Set((builtInUserAliases + [defaultUserName]).map(EntityMatcher.fold))
-        let names = Set(([me.name] + me.aliases).map(EntityMatcher.fold)).subtracting(builtIn)
         let own = EntityMatcher.fold(record.name)
         if names.contains(own) {
             return own.contains(" ") || EntityMatcher.match(name: record.name, type: .person, in: known.filter { $0.type == .person }) == .found(record.id)
