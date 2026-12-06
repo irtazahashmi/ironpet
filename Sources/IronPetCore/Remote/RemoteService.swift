@@ -416,6 +416,8 @@ package final class RemoteService: @unchecked Sendable {
     /// too, once, in the background. A Mac that cannot be reached keeps a token nobody holds any more.
     private func dropPeerToken(of device: RemoteDevice) {
         guard device.kind == .mac, let node = device.nodeID, let tokens = peerTokens else { return }
+        // A leftover row of a Mac that paired here again: the token belongs to the newer pairing, which stays.
+        guard !store.devices().contains(where: { $0.kind == .mac && $0.nodeID == node }) else { return }
         // Deleted even when it cannot be read without the Keychain dialog, so no token of a revoked Mac stays behind.
         let offer = tokens.token(nodeID: node)
         tokens.delete(nodeID: node)

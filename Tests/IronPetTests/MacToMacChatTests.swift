@@ -215,6 +215,17 @@ final class MacToMacChatTests: XCTestCase {
         XCTAssertNil(macB.service.peerDevice(nodeID: nodeA), "B revoked the token it gave A")
     }
 
+    /// Revoking a leftover row of a Mac that paired here again keeps the token of its newer pairing.
+    func testRevokingALeftoverRowOfTheOtherMacKeepsItsToken() async throws {
+        let (_, nodeB) = try await pairBToA()
+        let stale = RemoteDevice(id: UUID().uuidString.lowercased(), name: "Mac B (old)", created: Date(), nodeID: nodeB, kind: .mac)
+        try macA.service.store.add(stale, tokenHash: RemoteHash.hex("ipt_old"))
+
+        XCTAssertTrue(macA.service.revoke(stale.id))
+
+        XCTAssertNotNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "the newer pairing's token stays")
+    }
+
     /// A pairing request may carry a token only from a Mac that names its node, and only one of the shape a Mac hands out.
     func testAPairingRequestCarriesATokenOnlyFromAMac() async throws {
         let offer: [String: Any] = ["token": "ipt_" + String(repeating: "a", count: 43), "device_id": "d1", "endpoint": "https://mac-b.local:8443", "pin": "ab"]
