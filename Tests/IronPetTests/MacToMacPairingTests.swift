@@ -54,7 +54,8 @@ final class MacToMacPairingTests: XCTestCase {
         try await poll { self.pairingBubble(on: self.macA) != nil }
         let bubble = try XCTUnwrap(pairingBubble(on: macA))
         XCTAssertEqual(bubble.symbol, "laptopcomputer")
-        XCTAssertTrue(bubble.title.hasPrefix("Allow \(macB.controller.machineName) to connect"))
+        // The bubble shows the name as pairing cleans it: at most 60 characters, which a CI runner's host name can exceed.
+        XCTAssertTrue(bubble.title.hasPrefix("Allow \(RemoteService.cleanName(macB.controller.machineName)) to connect"), bubble.title)
         try macA.pressBubble(String(bubble.id.dropFirst(Announcer.remotePairingID("").count)), "Allow")
         let name = try await pairing.value
         XCTAssertFalse(name.isEmpty)
