@@ -276,6 +276,7 @@ private struct ReplyDraftPickers: View {
     let spawner: ProcessSpawner
     @ObservedObject private var store = SettingsAPI.live
     @State private var installed: [ACPAgent] = []
+    @State private var names = ""
 
     private var config: Config.ReplyDraft { store.config.replyDraft }
 
@@ -312,6 +313,10 @@ private struct ReplyDraftPickers: View {
             ForEach(modelChoices, id: \.id) { Text($0.name).tag($0.id) }
         }
         .help("Without an agent, the active chat's agent writes the draft. Cheapest is Haiku for Claude Code and the agent's default for the others.")
+        TextField("Names in chat apps", text: $names)
+            .onAppear { names = config.myNames.joined(separator: ", ") }
+            .onChange(of: names) { _, value in store.update { $0.replyDraft.myNames = value.split(separator: ",").map(String.init) } }
+            .help("How you appear in Slack, Teams and other chats, separated by commas. Reply drafts are always written as you. Your Mac account name is always included.")
     }
 
     /// A model id from one agent means nothing to another, so a change clears it.

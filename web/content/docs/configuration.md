@@ -43,7 +43,7 @@ List only the keys you want to change. Anything missing uses the default.
   "review": { "enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": [] },
   "desktopControl": { "enabled": false },
   "memory": { "reflect": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "noteMaxLength": 240 },
-  "replyDraft": { "agent": null, "model": null },
+  "replyDraft": { "agent": null, "model": null, "myNames": [] },
   "remote": { "enabled": false, "port": 47380, "address": "", "machineName": "" },
   "updates": { "checkAutomatically": true, "installAutomatically": true },
   "chat": { "background": "default", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60, "sessionRolloverMB": 50, "sessionRetentionDays": 14 },
@@ -167,6 +167,7 @@ Pair, revoke and remove devices in Settings → Devices, including another Mac (
 
 - `agent` is `null` (or empty) for the agent of the active chat, or an agent id to have that agent write the drafts. Settings → General shows it as "Reply draft agent" under the Fill this field shortcut. The weekly reply voice job uses the same agent.
 - `model` is `null` for the agent's cheap model (`haiku` for Claude Code, the default for the others), `"default"` for the agent's own default, or a model id such as `sonnet` or `opus`. Without `agent`, the id goes to the active chat's agent.
+- `myNames` (empty by default) lists the names you appear under in chat apps, such as a Slack display name. Settings → General shows it as "Names in chat apps". Your Mac account's full name is always used too. Every draft is written as you, and when the last message in the chat is your own, the draft is a short follow-up or nothing.
 - If the picked agent is not installed, the draft fails at once and the message names Settings.
 
 ## Memory

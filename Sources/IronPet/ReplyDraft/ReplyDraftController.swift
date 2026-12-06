@@ -30,6 +30,8 @@ final class ReplyDraftController: ObservableObject {
         /// What ironpet knows about the user and the people named in the conversation.
         var context: (String) -> String = { _ in "" }
         var petName: () -> String = { ConfigStore.shared.config.pet.name }
+        /// The names the user goes by: the Mac account's full name and the display names from `replyDraft.myNames`.
+        var userNames: () -> [String] = { ReplyDraft.userNames(fullName: NSFullUserName(), configured: ConfigStore.shared.config.replyDraft.myNames) }
         /// The text of a kind's tone prompt, from Settings → Prompts, through `IronPetAPI`.
         var tone: (ReplyKind) -> String = { _ in "" }
         /// The user's own sent messages and style profile for this app and kind (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
@@ -152,7 +154,8 @@ final class ReplyDraftController: ObservableObject {
         description?.nearby = ReplyDraft.nearbyText(in: window.root)
         let prompt = ReplyDraft.prompt(conversation: conversation, appName: app.name, windowTitle: window.title,
                                        context: deps.context(conversation), mode: mode, petName: deps.petName(), tone: deps.tone(kind),
-                                       voice: deps.voice(kind, app, window.title, window.url, conversation), kind: kind, field: description)
+                                       voice: deps.voice(kind, app, window.title, window.url, conversation), kind: kind, field: description,
+                                       userNames: deps.userNames())
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
         switch answer {
