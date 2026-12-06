@@ -89,7 +89,7 @@ package final class CaptureStore: @unchecked Sendable {
             INSERT INTO sqlite_sequence(name, seq) SELECT 'capture', seq FROM capture_old_sequence;
             DROP TABLE capture_old_sequence;
             """),
-        .init(622, "capture: drafts the reply hotkey wrote, paired with the message the user sent", sql: """
+        .init(632, "capture: drafts the reply hotkey wrote, paired with the message the user sent", sql: """
             CREATE TABLE capture_reply_draft(id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, app_name TEXT NOT NULL, title TEXT NOT NULL,
                                              url TEXT, window_key TEXT NOT NULL, scope TEXT NOT NULL, text TEXT NOT NULL, written REAL NOT NULL,
                                              sent_text TEXT, sent REAL);
