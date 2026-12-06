@@ -201,6 +201,35 @@ final class SyncMacToMacTests: XCTestCase {
         XCTAssertTrue(clients.pendingForgets().isEmpty)
     }
 
+    /// #668, decision 6 from the other side: A removed B, so A answers 401. B forgets A at that run as Remove does (loop, row and
+    /// token gone, the Devices page told), sends no forget request, and keeps the data.
+    func testAMacThatAnswers401IsForgottenWithoutAForgetRequest() async throws {
+        let calls = ForgetCalls()
+        clients.stop()
+        clients = makeClients(interval: .milliseconds(100)) { endpoint, token in calls.add(endpoint, token) }
+        _ = try file(tasksA, "Reply to Maya")
+        try clients.add(try pairing())
+        let nodeA = try node(a)
+        let loop = try XCTUnwrap(clients.loop(for: nodeA))
+        try await poll { loop.lastSynced != nil }
+        var changes = 0
+        clients.onChange = { changes += 1 }
+
+        peer.revoked = true
+        loop.syncNow()
+        try await poll { self.clients.peers.peer(nodeID: nodeA) == nil }
+        try await poll { (try? self.secrets.get(service: SyncClients.tokenService, account: "dev-b")) == nil }
+
+        XCTAssertEqual(clients.running, [])
+        XCTAssertNil(clients.peers.peer(nodeID: nodeA))
+        XCTAssertNil(try secrets.get(service: SyncClients.tokenService, account: "dev-b"))
+        XCTAssertEqual(changes, 1, "the Devices page hears of it")
+        await clients.forgetsSettled()
+        XCTAssertTrue(calls.all.isEmpty, "A already forgot B")
+        XCTAssertTrue(clients.pendingForgets().isEmpty)
+        XCTAssertTrue(tasksB.suggestions.contains { $0.title == "Reply to Maya" }, "data already synced stays")
+    }
+
     /// A forget list in the Keychain that no longer decodes is replaced, so Remove still drops the token and keeps the request.
     func testAForgetListThatDoesNotDecodeDoesNotBlockRemove() async throws {
         clients.stop()
@@ -466,7 +495,7 @@ private final class ServingMac: SyncPeer, @unchecked Sendable { // `state` is to
 
     private let api: SyncAPI
     private let lock = NSLock()
-    private var state = (calls: 0, pages: 0, served: 0, failAt: Int?.none, connections: [Connection]())
+    private var state = (calls: 0, pages: 0, served: 0, failAt: Int?.none, revoked: false, connections: [Connection]())
 
     init(_ api: SyncAPI) { self.api = api }
 
@@ -477,12 +506,18 @@ private final class ServingMac: SyncPeer, @unchecked Sendable { // `state` is to
         get { lock.withLock { state.failAt } }
         set { lock.withLock { state.failAt = newValue } }
     }
+    /// A revoked B's token: every request answers 401.
+    var revoked: Bool {
+        get { lock.withLock { state.revoked } }
+        set { lock.withLock { state.revoked = newValue } }
+    }
 
     func connected(endpoint: ServerEndpoint, token: String, node: String?) {
         lock.withLock { state.connections.append(Connection(endpoint: endpoint, token: token, node: node)) }
     }
 
     private func call() throws {
+        if revoked { throw ClientError.unauthorized }
         let fails: Bool = lock.withLock {
             state.calls += 1
             return state.calls == state.failAt

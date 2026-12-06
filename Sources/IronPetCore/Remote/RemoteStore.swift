@@ -156,8 +156,10 @@ package final class RemoteStore: @unchecked Sendable {
     }
 
     /// The device whose token hashes to `hash`. Every row is compared, so the time does not tell how much of a hash matched.
-    package func device(tokenHash hash: String) -> RemoteDevice? {
-        let rows = (try? database.read { try $0.rows("SELECT \(Self.deviceColumns), token_hash FROM remote_devices") }) ?? []
+    /// The device that holds the token with `hash`, nil when none does. Throws when the table cannot be read, so the caller does not
+    /// take a failed read for a revoked token: a device that syncs forgets this Mac on a 401.
+    package func device(tokenHash hash: String) throws -> RemoteDevice? {
+        let rows = try database.read { try $0.rows("SELECT \(Self.deviceColumns), token_hash FROM remote_devices") }
         var found: RemoteDevice?
         for row in rows {
             if let stored = row[9] as? String, RemoteHash.equal(stored, hash) { found = Self.device(row) }

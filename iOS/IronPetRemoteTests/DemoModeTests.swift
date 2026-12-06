@@ -16,6 +16,8 @@ private final class CountingCredentialStore: CredentialStore {
     func loadAll() -> PairedDevices { loads += 1; return PairedDevices() }
     func saveAll(_ devices: PairedDevices) throws { saves += 1 }
     func deleteAll() { deletes += 1 }
+    func loadForgets() -> [PairedDevice] { [] }
+    func saveForgets(_ list: [PairedDevice]) throws {}
 }
 
 @MainActor

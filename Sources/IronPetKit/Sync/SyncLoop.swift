@@ -18,6 +18,9 @@ public final class SyncLoop {
     /// Called on the main actor when a run learns the peer's node id and it differs from the one the loop was made with, as for a Mac
     /// paired before node ids were exchanged. The phone keeps it with the pairing.
     public var onPeerNode: ((String) -> Void)?
+    /// Called on the main actor when the peer answered a run with 401: it revoked this device's token, as when the user removed this
+    /// device there (decision 6 of sync step 3). The owner forgets the peer too. The loop keeps running until the owner stops it.
+    public var onUnauthorized: (() -> Void)?
 
     /// Where the loop records each run's outcome for its peer in `sync_peers`: a success sets the peer's last success, a failure marks
     /// it unreachable since then. A run cancelled by `stop` records nothing.
@@ -192,6 +195,7 @@ public final class SyncLoop {
             let message = error.localizedDescription
             if message != lastError { NSLog("ironpet: sync with the Mac failed, trying again later: %@", message) }
             lastError = message
+            if (error as? ClientError) == .unauthorized { onUnauthorized?() }
         }
         if again {
             again = false

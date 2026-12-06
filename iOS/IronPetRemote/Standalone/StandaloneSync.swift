@@ -17,6 +17,7 @@ final class StandaloneSync {
         self.model = model
         self.database = database
         var bump: () -> Void = {}
+        var revoked: (String) -> Void = { _ in }
         loops = SyncLoops { [weak model] device in
             let peer = IronPetClient(endpoint: device.endpoint, token: device.token, node: database.nodeID)
             let loop = SyncLoop(local: database, peer: peer, registration: SyncLoop.Registration(store: database.peers, device: device))
@@ -25,9 +26,11 @@ final class StandaloneSync {
                 if report.applied > 0 { applied() }
             }
             loop.onPeerNode = { node in model?.learnedNode(node, deviceID: device.deviceID) }
+            loop.onUnauthorized = { revoked(device.deviceID) }
             return loop
         }
         bump = { [weak self] in self?.revision += 1 }
+        revoked = { [weak self] id in Task { await self?.revoked(deviceID: id) } }
         follow(model.syncDevices)
     }
 
@@ -45,7 +48,11 @@ final class StandaloneSync {
         follow(model?.syncDevices ?? [])
     }
 
-    func start() { loops.start() }
+    /// Starts the loops and sends the waiting requests to forget this phone, so a removed Mac that is back hears of it now.
+    func start() {
+        loops.start()
+        model?.forgets.send()
+    }
     func stop() { loops.stop() }
 
     /// The user removed a Mac (decision 6): its loop stops, the pairing and its row in `sync_peers` go, and the Mac is asked to forget
@@ -55,8 +62,21 @@ final class StandaloneSync {
         // The pairing goes before the first suspension, so a `follow` while the loop's last run ends cannot make a new loop for the
         // Mac. Then the loop, so no run that ends later records the Mac again once its row is gone.
         model.forget(deviceID: deviceID)
-        await loops.removeAndWait(deviceID: deviceID)
-        for record in database.peers.all() where record.deviceID == deviceID || record.nodeID == device.nodeID {
+        await drop(device)
+    }
+
+    /// The Mac answered 401: the user removed this phone there, so the Mac revoked its token. The phone forgets the Mac as `remove`
+    /// does, without asking the Mac to forget it, which it already did. Data already synced stays.
+    func revoked(deviceID: String) async {
+        guard let model, let device = model.pairings.devices.first(where: { $0.deviceID == deviceID }) else { return }
+        model.removePairing(deviceID: deviceID)
+        await drop(device)
+    }
+
+    /// Stops the loop of a Mac whose pairing is gone and drops its row, after a run on its way ended, so nothing records it again.
+    private func drop(_ device: PairedDevice) async {
+        await loops.removeAndWait(deviceID: device.deviceID)
+        for record in database.peers.all() where record.deviceID == device.deviceID || record.nodeID == device.nodeID {
             database.peers.remove(nodeID: record.nodeID)
         }
         revision += 1

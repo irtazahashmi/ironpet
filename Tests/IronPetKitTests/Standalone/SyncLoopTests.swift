@@ -140,6 +140,27 @@ final class SyncLoopTests: XCTestCase {
         XCTAssertEqual(peer.calls, calls, "a stopped loop makes no more requests")
     }
 
+    /// #668: a peer that answers 401 revoked this device, and the loop tells its owner. A run that fails for another reason does not.
+    @MainActor
+    func testAPeerThatAnswers401IsReportedAsRevoked() async throws {
+        let phone = try database(), mac = try database()
+        let peer = DatabasePeer(mac)
+        peer.unreachable = true
+        let loop = SyncLoop(local: phone, peer: peer, interval: .milliseconds(50), debounce: .seconds(3600))
+        var revoked = 0
+        loop.onUnauthorized = { revoked += 1 }
+        loop.start()
+        await poll { peer.calls >= 2 }
+        XCTAssertEqual(revoked, 0, "an unreachable Mac is not a removal")
+
+        peer.unreachable = false
+        peer.revoked = true
+        await poll { revoked > 0 }
+        loop.stop()
+        XCTAssertGreaterThan(revoked, 0)
+        XCTAssertEqual(loop.lastError, ClientError.unauthorized.localizedDescription)
+    }
+
     // MARK: The peer registry (#664)
 
     private func pairedMac(_ mac: StandaloneDatabase, node: Bool) throws -> PairedDevice {
@@ -224,7 +245,7 @@ final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched 
     /// Whether its pages name its node, as a Mac from sync step 3 on does.
     private let namesNode: Bool
     private let lock = NSLock()
-    private var state = (calls: 0, served: 0, pushSizes: [Int](), failAtCall: Int?.none, unreachable: false)
+    private var state = (calls: 0, served: 0, pushSizes: [Int](), failAtCall: Int?.none, unreachable: false, revoked: false)
 
     init(_ database: StandaloneDatabase, namesNode: Bool = true) {
         self.database = database
@@ -242,8 +263,17 @@ final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched 
         get { lock.withLock { state.unreachable } }
         set { lock.withLock { state.unreachable = newValue } }
     }
+    /// The Mac revoked the token: every request answers 401.
+    var revoked: Bool {
+        get { lock.withLock { state.revoked } }
+        set { lock.withLock { state.revoked = newValue } }
+    }
 
     private func call() throws {
+        if revoked {
+            lock.withLock { state.calls += 1 }
+            throw ClientError.unauthorized
+        }
         let fails: Bool = lock.withLock {
             state.calls += 1
             return state.unreachable || state.calls == state.failAtCall

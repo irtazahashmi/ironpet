@@ -13,7 +13,8 @@ import IronPetKit
 ///
 /// `remove` stops a loop and drops the peer and its token at once, and asks the other Mac to forget this one (decision 6). Until
 /// that Mac answers, the request waits in the Keychain under `forgetService`, token included, and is sent again at launch and
-/// every `interval`. Data the two already synced stays on both.
+/// every `interval`. Data the two already synced stays on both. When the other Mac removes this one, its next answer is 401, and this
+/// Mac forgets it the same way, with no request to send.
 @MainActor
 package final class SyncClients {
     package nonisolated static let tokenService = "ironpet.sync-peer"
@@ -91,7 +92,8 @@ package final class SyncClients {
     package private(set) var keychainAccessNeeded = false {
         didSet { if keychainAccessNeeded != oldValue { onChange?() } }
     }
-    /// Runs on the main actor when `keychainAccessNeeded` changes. The Devices page sets it.
+    /// Runs on the main actor when `keychainAccessNeeded` changes and when a peer that revoked this Mac is dropped. The Devices page
+    /// sets it.
     package var onChange: (@MainActor () -> Void)?
 
     /// Starts a loop for every outbound peer whose token the Keychain holds, as at launch. The tokens are read off the main actor and
@@ -143,7 +145,10 @@ package final class SyncClients {
             }.value
             guard let self, self.started else { return }
             if locked { self.keychainAccessNeeded = true }
-            for (record, token) in found where self.loops[record.nodeID] == nil { self.run(record, token: token) }
+            // A Remove during the Keychain read dropped the row, so that peer gets no loop.
+            for (record, token) in found where self.loops[record.nodeID] == nil && self.peers.peer(nodeID: record.nodeID)?.direction == .outbound {
+                self.run(record, token: token)
+            }
         }
     }
 
@@ -240,6 +245,21 @@ package final class SyncClients {
         }
         sendForgets()
         return true
+    }
+
+    /// The Mac `nodeID` answered 401: it revoked this Mac's token, because the user removed this Mac there. This Mac forgets it as
+    /// `remove` does, without asking it to forget this one, which it already did. Data the two synced stays.
+    private func revoked(nodeID: String) {
+        loops.removeValue(forKey: nodeID)?.stop()
+        tokens.removeValue(forKey: nodeID)
+        guard let record = peers.peer(nodeID: nodeID), record.direction == .outbound else { return }
+        NSLog("ironpet: %@ no longer accepts this Mac; removing it", record.name)
+        peers.remove(nodeID: nodeID)
+        if let device = record.deviceID {
+            let secrets = secrets
+            Task.detached { try? secrets.delete(service: Self.tokenService, account: device) }
+        }
+        onChange?()
     }
 
     /// The forget requests not answered yet, read without a Keychain dialog. Empty when the Keychain needs the user.
@@ -401,6 +421,10 @@ package final class SyncClients {
             return record
         }
         let loop = SyncLoop(local: local, peer: peer, interval: interval, debounce: debounce, registration: registration)
+        loop.onUnauthorized = { [weak self, weak loop] in
+            guard let self, let loop, self.loops[node] === loop else { return }
+            self.revoked(nodeID: node)
+        }
         loops[node] = loop
         loop.start()
     }

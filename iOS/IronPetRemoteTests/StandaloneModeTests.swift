@@ -97,6 +97,53 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(items.map(\.title), ["Call Anna"], "data stays")
     }
 
+    /// #668, decision 6: Remove of a Mac that cannot be reached keeps the request to forget the phone, in the credential store next to
+    /// the pairings, and sends it when the Mac answers.
+    func testRemovingAMacThatIsAwayKeepsTheRequestUntilItAnswers() async throws {
+        let store = MemoryCredentialStore()
+        let reachable = Flag()
+        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults)) { _, token in
+            guard reachable.value else { throw URLError(.cannotConnectToHost) }
+            reachable.sent.append(token)
+        }
+        model.choose(.standalone)
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let sync = StandaloneSync(model: model, database: agent.database)
+        try sync.add(mac("a"))
+
+        await sync.remove(deviceID: "a")
+        await model.forgets.settled()
+        XCTAssertEqual(store.forgets.map(\.deviceID), ["a"], "the request waits while the Mac is away")
+        XCTAssertEqual(store.loadAll().devices, [], "the pairing is gone at once")
+
+        reachable.value = true
+        sync.start()
+        await model.forgets.settled()
+        XCTAssertEqual(store.forgets, [])
+        XCTAssertEqual(reachable.sent, [mac("a").token])
+        sync.stop()
+        model.forgets.stop()
+    }
+
+    /// #668: a Mac that revoked this phone (the user removed it there) is forgotten as by Remove, and the data stays.
+    func testAMacThatRevokedThePhoneIsForgotten() async throws {
+        let store = MemoryCredentialStore()
+        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
+        model.choose(.standalone)
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
+        let sync = StandaloneSync(model: model, database: agent.database)
+        try sync.add(mac("a"))
+        try sync.add(mac("b"))
+
+        await sync.revoked(deviceID: "a")
+        XCTAssertEqual(sync.loops.deviceIDs, ["b"])
+        XCTAssertEqual(store.loadAll().devices, [mac("b")])
+        XCTAssertEqual(agent.database.peers.all().map(\.nodeID), ["node_00000000000000bb"])
+        let items = try await agent.inbox.items()
+        XCTAssertEqual(items.map(\.title), ["Call Anna"], "data stays")
+    }
+
     /// #666: a Mac is reachable while its last success is under 2 minutes old, then unreachable since that success.
     func testDeviceRowsShowReachableOrUnreachableSince() {
         let now = Date()
@@ -192,4 +239,9 @@ final class StandaloneModeTests: XCTestCase {
         let found = try await agent.memory.search("meetings")
         XCTAssertFalse(found.hasPrefix("Nothing"))
     }
+}
+
+private final class Flag: @unchecked Sendable { // touched from the forget closure and the test, one at a time
+    var value = false
+    var sent: [String] = []
 }

@@ -74,6 +74,8 @@ package enum RemoteAuthResult: Equatable {
     case device(RemoteDevice)
     case unauthorized
     case limited(retryAfter: Int)
+    /// The device table could not be read. The server answers 503, never 401, since a device that syncs takes a 401 for a removal.
+    case unavailable
 }
 
 /// The rules of the remote API that do not depend on HTTP: pairing, device tokens, rate limits and open sockets. The server calls it from
@@ -295,7 +297,12 @@ package final class RemoteService: @unchecked Sendable {
     /// Reads a bearer token and finds its device. With `count` false nothing is recorded, for a check that another request repeats.
     package func authenticate(authorization: String?, origin: String?, count: Bool = true) -> RemoteAuthResult {
         let at = now()
-        if let token = Self.bearer(authorization), let device = store.device(tokenHash: RemoteHash.hex(token)) {
+        let found: RemoteDevice?
+        do { found = try Self.bearer(authorization).flatMap { try store.device(tokenHash: RemoteHash.hex($0)) } } catch {
+            NSLog("ironpet: could not read the paired devices to check a token: %@", error.localizedDescription)
+            return .unavailable
+        }
+        if let device = found {
             guard count else { return .device(device) }
             lock.lock()
             var bucket = buckets[device.id] ?? Bucket(tokens: Self.burst, updated: at)
