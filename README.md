@@ -4,7 +4,7 @@
 
 A little assistant that lives on your device, with a pet that can run your agents. Ghost, a chibi direwolf in a Night's Watch cloak, floats above your windows, remembers what matters, keeps an inbox, reacts to what Cursor and Claude Code are doing, and opens a chat where you can type, dictate or show him your screen at your desk, or from a paired iPhone.
 
-Website, docs and downloads: [ironpet.ai](https://ironpet.ai).
+Website, docs and downloads: [ironpet.ai](https://ironpet.ai). The iPhone app is on the [App Store](https://apps.apple.com/us/app/ironpet/id6837698861).
 
 <p align="center"><img src="docs/screenshots/pet.gif" width="560" alt="Ghost works while an agent runs, cheers when it finishes, asks before running a command, then drinks water with a break reminder"></p>
 
@@ -21,7 +21,7 @@ Website, docs and downloads: [ironpet.ai](https://ironpet.ai).
 - **Automations.** Break reminders, scheduled jobs, PR, CI and Sentry alerts, watchers and background jobs, which your agent can create for you. [Automations](https://ironpet.ai/docs/automations/), [Alerts](https://ironpet.ai/docs/alerts/)
 - **Inbox and dashboards.** Action items from meetings and what watchers find wait in the Inbox; ask Ghost for a small dashboard and it appears in the sidebar. [Inbox](https://ironpet.ai/docs/inbox/), [Dashboards](https://ironpet.ai/docs/dashboards/)
 - **Meetings.** Transcripts and summaries of your calls, with speakers recognised on your Mac. [Meetings](https://ironpet.ai/docs/meetings/)
-- **Several pets, iPhone and Telegram.** Add pets that each run a chat of their own, and reach your pet from a paired iPhone or a Telegram bot. [Pets](https://ironpet.ai/docs/pets/), [iPhone](https://ironpet.ai/docs/iphone/), [Telegram](https://ironpet.ai/docs/telegram/)
+- **Several pets, iPhone and Telegram.** Add pets that each run a chat of their own, and reach your pet from the [iPhone app](https://apps.apple.com/us/app/ironpet/id6837698861) or a Telegram bot. [Pets](https://ironpet.ai/docs/pets/), [iPhone](https://ironpet.ai/docs/iphone/), [Telegram](https://ironpet.ai/docs/telegram/)
 
 Voice, screen capture, desktop control, meetings, the iPhone API and Telegram stay off until you turn them on. See [Privacy](https://ironpet.ai/docs/privacy/) and [SECURITY.md](SECURITY.md).
 
@@ -55,6 +55,12 @@ cd ironpet
 ```
 
 ironpet needs macOS 14 or later and at least one agent CLI that is signed in. Building also needs the Xcode command line tools, Bun and npm. [Getting started](https://ironpet.ai/docs/getting-started/) has the full requirements, the permissions macOS asks for, and what the onboarding window sets up. [Uninstall](https://ironpet.ai/docs/uninstall/) explains how to remove it.
+
+### On your iPhone
+
+<a href="https://apps.apple.com/us/app/ironpet/id6837698861"><img src="web/public/app-store-badge.svg" height="40" alt="Download ironpet on the App Store"></a>
+
+Approve agent commands, chat with your pet, use voice mode and clear your Inbox away from your desk. The app pairs with ironpet on your Mac in Settings → Devices and talks only to it, over your Wi-Fi or Tailscale, with no ironpet cloud or account. It needs iOS 17 or later; **Try the demo** shows every tab with sample data before you pair. [iPhone](https://ironpet.ai/docs/iphone/)
 
 ## How it works
 
