@@ -52,9 +52,9 @@ final class SyncMacToMacTests: XCTestCase {
     }
 
     /// Clients whose requests to forget this Mac go to `forget`, as `DELETE /v1/devices/me` on the other Mac would.
-    private func makeClients(interval: Duration = .seconds(60), forget: @escaping SyncClients.Forget) -> SyncClients {
+    private func makeClients(interval: Duration = .seconds(60), secrets store: (any SecretStore)? = nil, forget: @escaping SyncClients.Forget) -> SyncClients {
         let peer = peer!
-        return SyncClients(database: b, secrets: secrets, interval: interval, debounce: .milliseconds(50), reload: { [weak self] in self?.reloadB() },
+        return SyncClients(database: b, secrets: store ?? secrets, interval: interval, debounce: .milliseconds(50), reload: { [weak self] in self?.reloadB() },
                            connect: { _, _, _ in peer }, forget: forget)
     }
 
@@ -198,6 +198,47 @@ final class SyncMacToMacTests: XCTestCase {
         try await poll { self.clients.peers.peer(nodeID: nodeA) != nil }
         clients.remove(nodeID: nodeA)
         await clients.forgetsSettled()
+        XCTAssertTrue(clients.pendingForgets().isEmpty)
+    }
+
+    /// Decision of #667: at launch B reads the tokens without a Keychain dialog. When the Keychain needs the user (after an update
+    /// changed the app's signature), the loop and a waiting forget request wait, `keychainAccessNeeded` is set, and Allow Keychain
+    /// access reads them with the dialog and starts them.
+    func testALockedKeychainWaitsForAllowKeychainAccess() async throws {
+        let calls = ForgetCalls()
+        let locked = LockedSecretStore(secrets)
+        clients.stop()
+        clients = makeClients(secrets: locked) { endpoint, token in
+            calls.add(endpoint, token)
+            throw URLError(.cannotConnectToHost)
+        }
+        // One Mac paired out, and one removed whose forget request waits.
+        try clients.add(try pairing(token: "ipt_gone", deviceID: "dev-gone"))
+        clients.remove(nodeID: try node(a))
+        await clients.forgetsSettled()
+        try clients.add(try pairing())
+        clients.stop()
+        let nodeA = try node(a)
+
+        locked.locked = true
+        let before = calls.all.count
+        clients = makeClients(secrets: locked) { endpoint, token in calls.add(endpoint, token) }
+        var changes = 0
+        clients.onChange = { changes += 1 }
+        clients.start()
+        try await poll { self.clients.keychainAccessNeeded }
+        await clients.forgetsSettled()
+        XCTAssertTrue(clients.keychainAccessNeeded)
+        XCTAssertEqual(changes, 1, "the Devices page hears of it")
+        XCTAssertEqual(clients.running, [], "no loop before the user allows it")
+        XCTAssertEqual(calls.all.count, before, "the forget request waits too")
+        XCTAssertEqual(locked.promptedReads, 0, "nothing at launch asked the user")
+
+        await clients.grantKeychainAccess()
+        XCTAssertFalse(clients.keychainAccessNeeded)
+        XCTAssertEqual(clients.running, [nodeA])
+        XCTAssertGreaterThan(locked.promptedReads, 0)
+        XCTAssertEqual(calls.all.last?.token, "ipt_gone", "the forget request went out after Allow")
         XCTAssertTrue(clients.pendingForgets().isEmpty)
     }
 
@@ -442,4 +483,32 @@ private final class ForgetCalls: @unchecked Sendable { // `state` is touched onl
     var failure: (any Error)? { lock.withLock { state.failure } }
     func add(_ endpoint: ServerEndpoint, _ token: String) { lock.withLock { state.all.append(Call(endpoint: endpoint, token: token)) } }
     func fail(_ error: (any Error)?) { lock.withLock { state.failure = error } }
+}
+
+/// A Keychain that, while `locked`, needs the user for every read: a read that forbids the dialog throws `interactionNeeded`, and
+/// one that allows it counts as the user's Allow.
+private final class LockedSecretStore: SecretStore, @unchecked Sendable { // `state` is touched only under `lock`.
+    private let base: InMemorySecretStore
+    private let lock = NSLock()
+    private var state = (locked: false, promptedReads: 0)
+
+    init(_ base: InMemorySecretStore) { self.base = base }
+
+    var locked: Bool {
+        get { lock.withLock { state.locked } }
+        set { lock.withLock { state.locked = newValue } }
+    }
+    var promptedReads: Int { lock.withLock { state.promptedReads } }
+
+    func get(service: String, account: String) throws -> Data? { try get(service: service, account: account, allowingPrompt: true) }
+    func get(service: String, account: String, allowingPrompt: Bool) throws -> Data? {
+        let value = try base.get(service: service, account: account)
+        guard value != nil else { return nil }
+        let isLocked = locked
+        if isLocked, !allowingPrompt { throw SecretStoreError.interactionNeeded }
+        if isLocked { lock.withLock { state.promptedReads += 1 } }
+        return value
+    }
+    func set(_ value: Data, service: String, account: String) throws { try base.set(value, service: service, account: account) }
+    func delete(service: String, account: String) throws { try base.delete(service: service, account: account) }
 }
