@@ -91,6 +91,8 @@ The two devices no longer sync, and data they already synced stays on both. The 
 
 A phone paired with one Mac before this version keeps that Mac in both modes, with no new pairing.
 
+A Mac keeps the token of each Mac it paired to in the Keychain (`ironpet.sync-peer`). After an update, macOS may ask again before ironpet reads it. ironpet then starts without the prompt, and the Devices page shows **Keychain access needed** with **Allow Keychain access**. Until you press it, the Mac does not sync with the Macs it paired to. Press it and answer the macOS prompt to start syncing again.
+
 ## Network and security
 
 | Setting | Key | Notes |
