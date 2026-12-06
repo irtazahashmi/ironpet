@@ -45,7 +45,7 @@ final class ReplyDraftUserFactsTests: XCTestCase {
 
     // MARK: Scenario 1
 
-    func testPinnedFactsAndTheUsersNameSurviveFiftyNewerNotes() throws {
+    func testPinnedFactsAndTheUsersNameSurviveFiftyNewerNotes() async throws {
         store.recordUser(UserIdentity(name: "Sam Rivera", aliases: ["Sammy R"], identifiers: ["sam@example.test"]), source: "chat:a", merge: false)
         try note("Is called Sam Rivera.", pinned: true)
         try note("Was born in Porto.", pinned: true)
@@ -62,7 +62,7 @@ final class ReplyDraftUserFactsTests: XCTestCase {
         XCTAssertTrue(text.contains("Their email addresses: sam@example.test."), "S1")
     }
 
-    func testPinnedFactsAreNeverCutAndTheLimitCountsOnlyTheOthers() throws {
+    func testPinnedFactsAreNeverCutAndTheLimitCountsOnlyTheOthers() async throws {
         for index in 1...30 { try note("Pinned fact number \(index) about the user that never changes.", pinned: true) }
         try note("Likes green tea.")
         let facts = store.draftRecall(naming: "", bytes: 100)
@@ -72,7 +72,7 @@ final class ReplyDraftUserFactsTests: XCTestCase {
         XCTAssertTrue(lines[0].contains("Pinned fact number 1 "), "pinned facts come first, oldest first: S1")
     }
 
-    func testTheIdentityLineIsLeftOutWhenTheIdentityIsEmpty() {
+    func testTheIdentityLineIsLeftOutWhenTheIdentityIsEmpty() async {
         let text = prompt("Ana Lopez\nAre you coming on Friday?")
         XCTAssertFalse(text.contains("In chat apps they appear as"), "S1")
         XCTAssertFalse(text.contains("are the user's own. They are one person"), "S1")
@@ -81,7 +81,7 @@ final class ReplyDraftUserFactsTests: XCTestCase {
 
     // MARK: Scenario 4
 
-    func testAWorkNoteStaysOutUnlessItNamesSomeoneInTheConversation() throws {
+    func testAWorkNoteStaysOutUnlessItNamesSomeoneInTheConversation() async throws {
         try note("Paid the quarterly tax bill of 2,400 euros with Ana.", work: true)
         try note("Prefers short messages.")
         _ = try store.remember("Ana Lopez is a friend from the climbing club.", scope: .people, person: "Ana Lopez", source: "chat:b").get()
@@ -94,28 +94,28 @@ final class ReplyDraftUserFactsTests: XCTestCase {
         XCTAssertTrue(withAna.contains("quarterly tax bill"), "S4: \(withAna)")
     }
 
-    func testTheUsersOwnNameDoesNotCountAsSomeoneInTheConversation() throws {
+    func testTheUsersOwnNameDoesNotCountAsSomeoneInTheConversation() async throws {
         store.recordUser(UserIdentity(name: "Sam Rivera"), source: "chat:a", merge: false)
         try note("Sam pays the office rent every month.", work: true)
         let text = prompt("Ana Lopez\nThanks Sam\nAna Lopez\nSee you, Sam")
         XCTAssertFalse(text.contains("office rent"), "S4")
     }
 
-    func testTheMacAccountNameCountsAsTheUsersOwnBeforeMemoryKnowsIt() throws {
+    func testTheMacAccountNameCountsAsTheUsersOwnBeforeMemoryKnowsIt() async throws {
         try note("Sam pays the office rent every month.", work: true)
         let conversation = "Ana Lopez\nThanks Sam\nAna Lopez\nSee you, Sam"
         XCTAssertTrue(store.draftRecall(naming: conversation, bytes: 1_500).contains("office rent"), "without own names Sam reads as someone: S4")
         XCTAssertFalse(store.draftRecall(naming: conversation, bytes: 1_500, ownNames: ["Sam Rivera"]).contains("office rent"), "S4")
     }
 
-    func testAWorkNoteDoesNotGetInThroughALowercaseWordThatIsAlsoAName() throws {
+    func testAWorkNoteDoesNotGetInThroughALowercaseWordThatIsAlsoAName() async throws {
         try note("Paid the quarterly tax bill of 2,400 euros.", work: true)
         _ = try store.remember("Bill Chen runs the climbing club.", scope: .people, person: "Bill Chen", source: "chat:b").get()
         let text = prompt("Bill Chen\nAre you coming on Friday?")
         XCTAssertFalse(text.contains("quarterly tax bill"), "\"bill\" in the note is not Bill Chen: S4")
     }
 
-    func testAPersonWhoSharesTheUsersFirstNameStillCounts() throws {
+    func testAPersonWhoSharesTheUsersFirstNameStillCounts() async throws {
         store.recordUser(UserIdentity(name: "Ana Rivera"), source: "chat:a", merge: false)
         try note("Split the rent deposit with Ana.", work: true)
         _ = try store.remember("Ana Lopez is a friend from the climbing club.", scope: .people, person: "Ana Lopez", source: "chat:b").get()
@@ -125,7 +125,7 @@ final class ReplyDraftUserFactsTests: XCTestCase {
 
     // MARK: Scenario 5
 
-    func testASlackDraftAnswersAnasLastMessageAsSam() throws {
+    func testASlackDraftAnswersAnasLastMessageAsSam() async throws {
         store.recordUser(UserIdentity(name: "Sam Rivera"), source: "chat:a", merge: false)
         let text = prompt("Sam Rivera\nI sent the slides.\nAna Lopez\nThanks! Can you share the notes too?")
         XCTAssertTrue(text.contains(#"Messages from "Sam Rivera" are the user's own."#), "S5")
