@@ -1,0 +1,149 @@
+import IronPetKit
+import SwiftUI
+import UIKit
+
+/// The Paired devices section of mockup 04a: this phone, then each paired Mac with its status, swipe to Remove, and Pair a new device.
+/// Standalone Settings and the remote's Device sheet both show it.
+struct PairedDevicesSection: View {
+    let rows: [DeviceRow]
+    /// Set in remote mode, where tapping a Mac makes it the one the remote uses.
+    var select: ((String) -> Void)?
+    let remove: (String) -> Void
+    let pair: () -> Void
+
+    var body: some View {
+        Section {
+            ForEach(rows) { row in
+                if row.isThisDevice {
+                    label(row)
+                } else {
+                    Group {
+                        if let select {
+                            Button { select(row.id) } label: { label(row) }.foregroundStyle(.primary)
+                        } else {
+                            label(row)
+                        }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Remove", role: .destructive) { remove(row.id) }.accessibilityIdentifier("device-remove-\(row.id)")
+                    }
+                }
+            }
+            Button("Pair a new device", action: pair).accessibilityIdentifier("pair-new-device")
+        } header: {
+            Text("Paired devices")
+        } footer: {
+            Text("Swipe a device to remove it.")
+        }
+    }
+
+    private func label(_ row: DeviceRow) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(row.name, systemImage: row.symbol).labelStyle(DeviceLabelStyle())
+                if let status = row.status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if let trailing = row.trailing { Text(trailing).foregroundStyle(.secondary) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("device-row-\(row.id)")
+    }
+}
+
+/// The icon close to the name, as in the mockup, instead of the list's icon column.
+private struct DeviceLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) { configuration.icon.font(.body); configuration.title }
+    }
+}
+
+/// "Pair a new device": the same steps, Scan and pasted link as the first pairing screen, in a sheet. A phone only pairs to a Mac
+/// (decision 4 of sync step 3), so the link is always a Mac's.
+struct PairDeviceSheet: View {
+    let paired: (PairedDevice) throws -> Void
+    @State private var pairing: PairingModel
+    @State private var scanning = false
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    /// `nodeID` is this phone's node id, sent so the Mac lists it as a sync peer. `paired` keeps the new Mac; when it throws the sheet
+    /// stays open with the reason.
+    init(nodeID: @escaping () -> String?, paired: @escaping (PairedDevice) throws -> Void) {
+        self.paired = paired
+        _pairing = State(initialValue: PairingModel(deviceName: UIDevice.current.name, nodeID: nodeID, onPaired: { _ in }))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 28) {
+                    PairingControls(pairing: pairing, scanning: $scanning)
+                    if let error {
+                        Label(error, systemImage: SharedSymbols.warning).foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("pair-device-error")
+                    }
+                }.padding()
+            }
+            .navigationTitle("Pair a new device")
+            .navigationBarTitleDisplayMode(.inline)
+            .themedScreen()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { pairing.cancel(); dismiss() }.accessibilityIdentifier("pair-device-cancel")
+                }
+            }
+            .sheet(isPresented: $scanning) {
+                ScannerSheet { code in
+                    scanning = false
+                    pairing.linkText = code
+                    pairing.submit(code)
+                }
+            }
+        }
+        .onAppear {
+            pairing.onPaired = { device in
+                do {
+                    try paired(device)
+                    dismiss()
+                } catch let failure {
+                    error = failure.localizedDescription
+                }
+            }
+        }
+        .accessibilityIdentifier("pair-device-sheet")
+    }
+}
+
+#if DEBUG
+/// The standalone Settings' Devices section with sample data, for screenshots (`--preview-devices`). Nothing is read or paired.
+struct DevicesPreview: View {
+    var body: some View {
+        let now = Date()
+        let calendar = Calendar.current
+        // 09:12 today, as in the mockup, or ten minutes ago before then: a last success in the future would read as reachable.
+        let morning = min(calendar.date(bySettingHour: 9, minute: 12, second: 0, of: now) ?? now, now.addingTimeInterval(-600))
+        let records = [
+            SyncPeerRecord(nodeID: "node_00000000000000aa", name: "MacBook Pro", kind: .mac, direction: .outbound, deviceID: "a", lastSuccess: now),
+            SyncPeerRecord(nodeID: "node_00000000000000bb", name: "Studio test", kind: .mac, direction: .outbound, deviceID: "b", lastSuccess: morning,
+                           unreachableSince: morning),
+        ]
+        let pairings = PairedDevices(records.map {
+            PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.20:7443")!), token: "", deviceID: $0.deviceID ?? "", nodeID: $0.nodeID, name: $0.name)
+        })
+        return NavigationStack {
+            Form {
+                Section("Mode") {
+                    LabeledContent("This phone", value: "Runs IronPet on its own")
+                    Button("Use a computer instead") {}
+                }
+                PairedDevicesSection(rows: DeviceRow.rows(thisDevice: "iPhone", pairings: pairings, records: records, now: now), remove: { _ in }, pair: {})
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") {} } }
+        }
+    }
+}
+#endif

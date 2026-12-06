@@ -39,7 +39,17 @@ struct IronPetRemoteApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { RootView(model: model).preferredColorScheme(Self.forcedScheme) }
+        WindowGroup {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--preview-devices") {
+                DevicesPreview().preferredColorScheme(Self.forcedScheme)
+            } else {
+                RootView(model: model).preferredColorScheme(Self.forcedScheme)
+            }
+            #else
+            RootView(model: model).preferredColorScheme(Self.forcedScheme)
+            #endif
+        }
     }
 }
 

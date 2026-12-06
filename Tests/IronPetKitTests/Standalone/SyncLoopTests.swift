@@ -219,7 +219,7 @@ private final class Lines: @unchecked Sendable { // `stored` is touched only und
 }
 
 /// A peer on a second database, with the checks `SyncAPI.push` makes. It counts requests and can fail one, or all while unreachable.
-private final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched only under `lock`.
+final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched only under `lock`.
     private let database: StandaloneDatabase
     /// Whether its pages name its node, as a Mac from sync step 3 on does.
     private let namesNode: Bool
