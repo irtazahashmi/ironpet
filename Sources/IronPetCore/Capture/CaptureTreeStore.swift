@@ -126,14 +126,16 @@ extension CaptureStore {
     package func settleDrafts(_ db: Database.Connection, windowId: Int64, at: Double) throws {
         let pending = try db.rows("SELECT key, text, cleared FROM capture_draft WHERE window_id = ? AND status = 'draft' AND cleared IS NOT NULL", [windowId])
         guard !pending.isEmpty else { return }
-        let recent = try db.rows("SELECT id, label FROM capture_block_seen WHERE window_id = ? AND kind = 'new' AND seen >= ?", [windowId, at - Self.sentWindow])
+        let recent = try db.rows("SELECT id, label, seen FROM capture_block_seen WHERE window_id = ? AND kind = 'new' AND seen >= ?", [windowId, at - Self.sentWindow])
         for row in pending {
             let key = row[0] as? String ?? "", draft = CaptureBlocks.normalize(row[1] as? String ?? ""), cleared = row[2] as? Double ?? at
             if draft.count >= 3, let hit = recent.first(where: { CaptureBlocks.normalize($0[1] as? String ?? "").contains(draft) }) {
                 try db.execute("UPDATE capture_block_seen SET kind = 'sent' WHERE id = ?", [hit[0]])
-                // The message showed up while the field still held it, so the field's last copy is the whole message. The block's
-                // label is one line that can hold the author and time, so it is not the sent text.
-                try markSent(db, windowId: windowId, key: key, at: at)
+                // When the message showed up while the field still held it, the field's last copy is the whole message. When it
+                // showed up with the field already empty, the user may have typed after the last copy, so no pair is kept. The
+                // block's label is one line that can hold the author and time, so it is never the sent text.
+                let whole = (hit[2] as? Double ?? at) < cleared
+                try markSent(db, windowId: windowId, key: key, at: at, pair: whole)
             } else if cleared < at - Self.sentWindow {
                 try db.execute("UPDATE capture_draft SET status = 'discarded' WHERE window_id = ? AND key = ?", [windowId, key])
             }
@@ -142,11 +144,13 @@ extension CaptureStore {
 
     /// Marks a draft sent and pairs it with the reply draft IronPet wrote in that window, if one is waiting. `message` is the text of
     /// the block that matched, when there is one: the field's copy is from the last capture, and the user may have typed after it.
-    private func markSent(_ db: Database.Connection, windowId: Int64, key: String, at: Double, message: String? = nil) throws {
+    /// With `pair` false the send still ends the wait, but no pair is kept: an empty sent text shares no word with the draft.
+    private func markSent(_ db: Database.Connection, windowId: Int64, key: String, at: Double, message: String? = nil, pair: Bool = true) throws {
         let row = try db.rows("SELECT text, updated FROM capture_draft WHERE window_id = ? AND key = ?", [windowId, key]).first
         let field = row?[0] as? String ?? ""
         try db.execute("UPDATE capture_draft SET status = 'sent', updated = ? WHERE window_id = ? AND key = ?", [at, windowId, key])
-        try pairReplyDraft(db, windowId: windowId, sent: Self.sentText(field: field, message: message), fieldSeen: row?[1] as? Double ?? 0, at: at)
+        let sent = pair ? Self.sentText(field: field, message: message) : ""
+        try pairReplyDraft(db, windowId: windowId, sent: sent, fieldSeen: row?[1] as? Double ?? 0, at: at)
     }
 
     /// The sent text: the one line of the message that holds the field's last copy, else that copy. The message's other lines are its
