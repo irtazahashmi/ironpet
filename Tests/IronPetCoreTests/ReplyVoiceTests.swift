@@ -92,4 +92,36 @@ final class ReplyVoiceTests: XCTestCase {
             XCTAssertTrue(text.isEmpty, "\(app) gives no examples")
         }
     }
+
+    // MARK: Scopes for Settings → Writing style
+
+    func testSentScopesAreTheAppsAndTheHostsOfBrowserPagesOnceEach() throws {
+        try addSent("hey", at: 1)
+        try addSent("hey again", title: "#random", at: 2)
+        try addSent("Hi Ana", app: "com.apple.Safari", title: "Inbox", url: "https://www.mail.example.com/inbox", at: 3)
+        try addSent("draft only", app: "com.apple.Notes", title: "Notes", at: 4, status: "open")
+        let scopes = store.sentScopes(privacy: CapturePrivacy())
+        XCTAssertEqual(Set(scopes.map(\.scope)), [.app(bundleId: slack.bundleId), .website("mail.example.com")])
+        XCTAssertEqual(scopes.first { $0.scope == .website("mail.example.com") }?.name, "mail.example.com")
+    }
+
+    func testSentScopesLeaveOutDeniedAppsPrivateWindowsAndDeniedHosts() throws {
+        let privacy = CapturePrivacy()
+        privacy.setExcluded(["com.denied.app"])
+        let browser = "com.apple.Safari"
+        try addSent("hey", at: 1)
+        try addSent("secret", app: "com.denied.app", at: 2)
+        try addSent("secret", app: browser, title: "Private Browsing - Mail", url: "https://private.example.com/a", at: 3)
+        try addSent("secret", app: browser, title: "Bank", url: "https://vault.bitwarden.com/x", at: 4)
+        XCTAssertEqual(store.sentScopes(privacy: privacy).map(\.scope), [.app(bundleId: slack.bundleId)])
+    }
+
+    func testManyPagesOfOneHostCountAsOneScopeAndDoNotPushOutAnApp() throws {
+        try addSent("hey", at: 0)
+        for page in 1...30 {
+            try addSent("reply \(page)", app: "com.apple.Safari", title: "Thread \(page)", url: "https://mail.example.com/t/\(page)", at: Double(page))
+        }
+        let scopes = store.sentScopes(privacy: CapturePrivacy(), windows: 40, limit: 2)
+        XCTAssertEqual(Set(scopes.map(\.scope)), [.website("mail.example.com"), .app(bundleId: slack.bundleId)])
+    }
 }

@@ -125,6 +125,30 @@ package enum ReplyVoice {
 }
 
 extension CaptureStore {
+    /// The apps and websites the user sent messages in, as writing rule scopes: a browser page's host, otherwise the app. For the scope
+    /// picker in Settings → Writing style. A window that `ReplyVoice.isAllowed` refuses (a denied app, a private window, a denied host)
+    /// adds nothing. Windows are read newest first, at most `windows` of them, and at most `limit` scopes come back.
+    package func sentScopes(privacy: CapturePrivacy, windows: Int = 5_000, limit: Int = 200, now: Date = Date()) -> [WritingScopeOption] {
+        let sql = """
+            SELECT w.app, w.app_name, w.title, w.url FROM capture_draft d JOIN capture_window w ON w.id = d.window_id
+            WHERE d.status = 'sent' GROUP BY w.id ORDER BY MAX(d.updated) DESC LIMIT ?
+            """
+        let rows = (try? database.read { try $0.rows(sql, [Int64(windows)]) }) ?? []
+        var seen = Set<WritingRuleScope>()
+        var options: [WritingScopeOption] = []
+        for row in rows where options.count < limit {
+            guard let bundle = row[0] as? String, !bundle.isEmpty else { continue }
+            let app = CaptureApp(bundleId: bundle, name: row[1] as? String ?? bundle)
+            let url = row[3] as? String
+            let window = SentMessage(text: "", app: app, title: row[2] as? String ?? "", url: url, windowId: 0, at: now)
+            guard ReplyVoice.isAllowed(window, privacy: privacy, now: now) else { continue }
+            let scope = WritingRuleScope.resolve(bundleId: bundle, url: url)
+            guard seen.insert(scope).inserted else { continue }
+            options.append(WritingScopeOption(scope: scope, name: WritingScopeOption.name(of: scope, appName: app.name)))
+        }
+        return options
+    }
+
     /// Messages the user sent, newest first. `app` limits them to one bundle id. The text is the redacted text capture stored.
     package func sentMessages(app: String?, limit: Int = 100) -> [SentMessage] {
         var sql = """

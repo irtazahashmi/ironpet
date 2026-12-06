@@ -240,7 +240,10 @@ package final class IronPetAPI {
     /// The chat of an agent: agent 1 for nil or empty. An id no agent has is `notFound`, and an agent that is not running is `unavailable`.
     package func chat(for agentId: String?) throws -> ChatAPI { try chats.api(for: agentId) }
 
-    package func attach(capture control: CaptureControl) { screen = ScreenAPI(control: control) }
+    package func attach(capture control: CaptureControl) {
+        screen = ScreenAPI(control: control)
+        writingStyle.sentScopes = { [weak control] in control?.sentScopes() ?? [] }
+    }
 
     package func attach(journal api: JournalAPI) { journal = api }
 

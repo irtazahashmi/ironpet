@@ -42,6 +42,14 @@ extension CaptureService: CaptureControl {
 
     func seenApps() -> [(bundleId: String, name: String, captures: Int)] { store.seenApps() }
 
+    /// Empty with capture off, as drafts read no sent message then. The never-capture list applies as it does to drafts.
+    func sentScopes() -> [WritingScopeOption] {
+        let config = live()
+        guard config.enabled else { return [] }
+        privacy.setExcluded(config.excludedApps)
+        return store.sentScopes(privacy: privacy)
+    }
+
     func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure> {
         ScreenMCP.call(name, args, store: store, projectRules: projectRules())
     }

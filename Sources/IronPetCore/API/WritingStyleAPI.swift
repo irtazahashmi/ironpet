@@ -36,8 +36,15 @@ package final class WritingStyleAPI {
         }
     }
 
+    /// The apps and websites the user sent messages in. Screen capture sets it once it exists; empty until then.
+    package var sentScopes: () -> [WritingScopeOption] = { [] }
+
     /// Every rule, in the order they were added.
     package func list() -> [WritingRule] { store.rules() }
+
+    /// The apps and websites to filter by or to add a rule for: those with rules and those the user sent messages in, by name.
+    /// All apps is not in the list.
+    package func scopeChoices() -> [WritingScopeOption] { WritingScopeOption.merged(rules: store.rules(), others: sentScopes()) }
 
     package func get(_ id: String) throws -> WritingRule {
         guard let rule = store.rule(id) else { throw APIError.notFound("no writing rule with id \"\(id)\"") }

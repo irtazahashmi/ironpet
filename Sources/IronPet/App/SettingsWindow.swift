@@ -39,6 +39,8 @@ final class SettingsModel: ObservableObject {
     var memory: MemorySettingsModel?
     /// The prompts ironpet sends on its own. Nil in preview renders until one sets it.
     var prompts: PromptsAPI?
+    /// The writing rules reply drafts follow. Nil in preview renders until one sets it.
+    var writingStyle: WritingStyleAPI?
     /// Opens the main window on its Screen section.
     var showScreenSection: () -> Void = {}
     /// Opens the main window on its Memory section.
@@ -164,6 +166,7 @@ struct SettingsView: View {
         Page(tag: "memory", title: "Memory", symbol: SharedSymbols.memory),
         Page(tag: "inbox", title: "Inbox", symbol: "tray"),
         Page(tag: "prompts", title: "Prompts", symbol: "text.bubble"),
+        Page(tag: "writing", title: "Writing style", symbol: "pencil.and.list.clipboard"),
         Page(tag: "automations", title: "Automations", symbol: "clock.arrow.2.circlepath"),
         Page(tag: "integrations", title: "Integrations", symbol: "puzzlepiece.extension"),
         Page(tag: "connections", title: "Connections", symbol: "link"),
@@ -222,6 +225,7 @@ struct SettingsView: View {
         case "memory": MemorySettings(model: model)
         case "inbox": InboxSettings(model: model)
         case "prompts": PromptsSettings(model: model)
+        case "writing": WritingStyleSettings(model: model)
         case "automations": AutomationSettingsPage(model: model)
         case "connections": ConnectionsSettings(model: model)
         case "integrations": IntegrationsSettings(telegram: model.telegram)

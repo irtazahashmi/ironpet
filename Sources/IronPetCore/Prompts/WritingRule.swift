@@ -179,3 +179,80 @@ package enum WritingStyle {
         return header + "\n" + lines.joined(separator: "\n")
     }
 }
+
+/// A scope the user can pick for a new rule or filter the list by, with the name to show.
+package struct WritingScopeOption: Hashable, Sendable, Identifiable {
+    package init(scope: WritingRuleScope, name: String) {
+        self.scope = scope
+        self.name = name
+    }
+
+    package var scope: WritingRuleScope
+    /// The app's name, or the website's host.
+    package var name: String
+    package var id: String { scope.description }
+
+    /// How a rule's scope reads in a list: "All apps", the app's name (its bundle id when the name is not known), or the host.
+    package static func name(of scope: WritingRuleScope, appName: String? = nil) -> String {
+        switch scope {
+        case .all: return "All apps"
+        case .app(let id): return appName.flatMap { $0.isEmpty ? nil : $0 } ?? id
+        case .website(let host): return host
+        }
+    }
+
+    /// The scopes of `rules` and of `others`, once each, without all apps, sorted by name. A rule's own app name wins over another's.
+    package static func merged(rules: [WritingRule], others: [WritingScopeOption]) -> [WritingScopeOption] {
+        var byScope: [WritingRuleScope: String] = [:]
+        for option in others where option.scope != .all { byScope[option.scope] = option.name }
+        for rule in rules where rule.scope != .all {
+            if let name = rule.scopeName, !name.isEmpty {
+                byScope[rule.scope] = name
+            } else if byScope[rule.scope] == nil {
+                byScope[rule.scope] = name(of: rule.scope)
+            }
+        }
+        return byScope.map { WritingScopeOption(scope: $0.key, name: $0.value) }
+            .sorted { ($0.name.localizedLowercase, $0.id) < ($1.name.localizedLowercase, $1.id) }
+    }
+}
+
+extension WritingStyle {
+    /// What Settings → Writing style lists. `scope` nil is every rule. `.all` is only the all-apps rules. An app or website is its own rules
+    /// and then the all-apps rules, as a draft there follows them. `query` matches the text or the scope's name, ignoring case and
+    /// diacritics. Rules keep the order they were added within each group; without a scope, all-apps rules come first and the rest by
+    /// scope name. `names` gives an app's name when its rules have none, as the row shows it.
+    package static func listed(_ rules: [WritingRule], scope: WritingRuleScope?, query: String,
+                               names: [WritingRuleScope: String] = [:]) -> [WritingRule] {
+        let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        func name(_ rule: WritingRule) -> String { WritingScopeOption.name(of: rule.scope, appName: rule.scopeName ?? names[rule.scope]) }
+        func matches(_ rule: WritingRule) -> Bool {
+            let haystack = rule.text + " " + name(rule)
+            return words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+        let ordered = rules.enumerated().sorted { ($0.element.created, $0.offset) < ($1.element.created, $1.offset) }.map(\.element)
+        let picked: [WritingRule]
+        switch scope {
+        case nil:
+            picked = ordered.filter { $0.scope == .all }
+                + ordered.filter { $0.scope != .all }.enumerated()
+                    .sorted { (name($0.element).localizedLowercase, $0.element.scope.description, $0.offset)
+                        < (name($1.element).localizedLowercase, $1.element.scope.description, $1.offset) }
+                    .map(\.element)
+        case .all?:
+            picked = ordered.filter { $0.scope == .all }
+        case let own?:
+            picked = ordered.filter { $0.scope == own } + ordered.filter { $0.scope == .all }
+        }
+        return words.isEmpty ? picked : picked.filter(matches)
+    }
+
+    /// The label for where a rule came from.
+    package static func sourceLabel(_ source: WritingRuleSource) -> String {
+        switch source {
+        case .user: return "Added by you"
+        case .edits: return "Learned from edits"
+        case .sent: return "From messages you sent"
+        }
+    }
+}

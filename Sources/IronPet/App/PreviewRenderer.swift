@@ -386,6 +386,18 @@ enum PreviewRenderer {
         PromptStore.defaultText = shippedDefault
         PromptStore.directory = savedFolder
         try? FileManager.default.removeItem(at: promptFolder)
+        // Settings → Writing style: made-up rules for Slack, a mail website and all apps, one paused and one edited, unfiltered and
+        // filtered by Slack. The file is in a temp folder.
+        let writingFolder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-writing-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: writingFolder) }
+        let writingStyle = sampleWritingStyle(file: writingFolder.appendingPathComponent("writing-style.json"))
+        settingsModel.writingStyle = writingStyle
+        let slackScope = WritingRuleScope.app(bundleId: "com.tinyspeck.slackmacgap")
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(WritingStyleSettingsBody(api: writingStyle).frame(width: 560, height: 640).panel(), to: dir, "settings-writing" + suffix, scheme: scheme)
+            render(WritingStyleSettingsBody(api: writingStyle, filter: slackScope).frame(width: 560, height: 480).panel(),
+                   to: dir, "settings-writing-slack" + suffix, scheme: scheme)
+        }
         // Settings → Voice with voice notes on: the speech section has no Speak replies picker.
         var speechOn = patterned
         speechOn.voice.enabled = true
@@ -395,7 +407,7 @@ enum PreviewRenderer {
         }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
-        for tab in ["general", "screen"] {
+        for tab in ["general", "screen", "writing"] {
             settingsModel.tab = tab
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(SettingsView(model: settingsModel).frame(height: 600), to: dir, "settings-window-\(tab)" + suffix, scheme: scheme)
@@ -539,6 +551,33 @@ enum PreviewRenderer {
             setup.loadPreview(state, offer: offer)
             render(BuiltinAgentCard(session: model, setup: setup).padding(16).frame(width: 520).panel(), to: dir, "builtin-agent-\(name)")
         }
+    }
+
+    /// Made-up writing rules over a temp file, with two apps and a website in the scope picker.
+    private static func sampleWritingStyle(file: URL) -> WritingStyleAPI {
+        let api = WritingStyleAPI(store: WritingStyleStore(file: file))
+        let slack = WritingRuleScope.app(bundleId: "com.tinyspeck.slackmacgap")
+        let mail = WritingRuleScope.website("mail.example.com")
+        let samples: [(String, WritingRuleScope, String?, WritingRuleSource)] = [
+            ("Write in English with colleagues", .all, nil, .user),
+            ("No em dashes", .all, nil, .user),
+            ("Short and casual, no greeting", slack, "Slack", .sent),
+            ("Answer in one or two lines, then a question if one is needed", slack, "Slack", .edits),
+            ("Lowercase is fine", slack, "Slack", .sent),
+            ("Open with \"Hi\" and the first name", mail, nil, .sent),
+            ("End emails with a clear question when one is needed", mail, nil, .edits),
+            ("Sign off with \"Best, Alex\"", mail, nil, .user),
+        ]
+        var added: [WritingRule] = []
+        for (text, scope, name, source) in samples {
+            if let rule = try? api.add(AddWritingRuleRequest(text: text, scope: scope, scopeName: name, source: source)) { added.append(rule) }
+        }
+        if let lower = added.first(where: { $0.text == "Lowercase is fine" }) { _ = try? api.setEnabled(lower.id, false) }
+        if let question = added.first(where: { $0.text.hasPrefix("Answer in one") }) {
+            _ = try? api.edit(question.id, text: "Answer in one or two lines, then ask a question if one is needed")
+        }
+        api.sentScopes = { [WritingScopeOption(scope: .app(bundleId: "com.linear"), name: "Linear")] }
+        return api
     }
 
     private static func render(_ view: some View, to dir: URL, _ name: String, scheme: ColorScheme = .dark) {
