@@ -109,10 +109,58 @@ final class MemoryFamilyLinksTests: XCTestCase {
         XCTAssertEqual(store.detail("me")?.family, [])
     }
 
+    func testAnAutomationAnswerLinksNoFamilyToTheUser() async {
+        answers = [#"""
+            {"notes":[],"entities":[{"name":"Leo","type":"person"}],"links":[{"from":"me","type":"son","to":"Leo"}]}
+            """#]
+        await reflector.reflectNow(.automation(id: "a", name: "Inbox", answer: "Ana: my son Leo is sick today", agent: "claude"))
+        XCTAssertNoThrow(try store.page("Leo").get(), "the pass ran")
+        XCTAssertEqual(familyLinks(), [], "a \"my son\" in fetched mail is the writer's son")
+    }
+
+    func testAMeetingSummaryLinksNoFamilyToTheUser() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("family-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try "Ana said her son Leo is sick.".write(to: folder.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
+        answers = [#"{"notes":[],"entities":[{"name":"Leo","type":"person"}],"links":[{"from":"me","type":"son","to":"Leo"}]}"#]
+        await reflector.reflectNow(.meeting(folder, agent: "claude"))
+        XCTAssertNoThrow(try store.page("Leo").get(), "the pass ran")
+        XCTAssertEqual(familyLinks(), [], "a meeting summary reports what other people said")
+    }
+
+    func testScreenTextLinksAFamilyMemberToTheUser() async throws {
+        reflector.config = { var memory = Config.Memory(); memory.learnFromScreen = true; return memory }
+        reflector.captures = { [unowned self] in
+            [StoredCapture(id: 1, at: clock, app: "a", appName: "Messages", window: "Leo", trigger: "timer", text: "Leo: love you, mum")]
+        }
+        answers = [#"{"notes":[],"entities":[{"name":"Leo","type":"person"}],"links":[{"from":"Leo","type":"son","to":"me"}]}"#]
+        await reflector.reflectNow(.screen(agent: "claude"))
+        let leo = try store.page("Leo").get()
+        XCTAssertEqual(familyLinks().map { [$0.type, $0.to] }, [["son", leo.entity.id]])
+    }
+
+    func testACompanyLinkTypedParentIsNotFamily() async throws {
+        await scan("Globex owns Acme", #"""
+            {"notes":[],"entities":[{"name":"Acme","type":"org"},{"name":"Globex","type":"org"}],"links":[{"from":"Globex","type":"parent","to":"Acme"}]}
+            """#)
+        let acme = try store.page("Acme").get()
+        XCTAssertEqual(store.detail(acme.entity.id)?.linkGroups.map(\.title), ["Parent (from)"])
+        XCTAssertNil(store.detail(acme.entity.id)?.relationToUser)
+        // A merge into the user's page can carry such a link over as it is.
+        store.link(from: "me", to: acme.entity.id, type: "partner", source: "chat:x")
+        XCTAssertEqual(store.detail("me")?.family, [], "a company is not family")
+        XCTAssertNil(store.detail(acme.entity.id)?.relationToUser)
+    }
+
     func testTwoRelationsToOnePersonListThemOnceOnTheUsersPage() async throws {
         await scan("Leo is my son", #"{"notes":[],"entities":[{"name":"Leo","type":"person"}],"links":[{"from":"me","type":"child","to":"Leo"}]}"#)
+        store.now = { [unowned self] in clock.addingTimeInterval(60) }
         await scan("Leo is my son", #"{"notes":[],"entities":[{"name":"Leo","type":"person"}],"links":[{"from":"Leo","type":"son","to":"me"}]}"#)
         XCTAssertEqual(store.detail("me")?.family.map(\.name), ["Leo"])
+        XCTAssertEqual(store.detail("me")?.family.map(\.relation), ["Son"], "the newest relation")
+        let leo = try store.page("Leo").get()
+        XCTAssertEqual(store.detail(leo.entity.id)?.relationToUser, .son)
     }
 
     // MARK: Scenario 4, family part

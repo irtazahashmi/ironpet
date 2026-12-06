@@ -258,7 +258,6 @@ extension MemoryLink {
             "works_at": ("Works at", "Employs"),
         ]
         if let pair = table[type] { return outgoing ? pair.0 : pair.1 }
-        if FamilyRelation(rawValue: type) != nil { return familyHeading }
         let words = type.replacingOccurrences(of: "_", with: " ")
         let text = words.prefix(1).uppercased() + words.dropFirst()
         return outgoing ? text : "\(text) (from)"
@@ -287,9 +286,10 @@ extension EntityMemoryStore {
             let outgoing = link.from == entity.id
             let otherID = outgoing ? link.to : link.from
             guard let other = all.first(where: { $0.id == otherID }) else { continue }
-            let heading = MemoryLink.heading(link.type, outgoing: outgoing)
-            // A family link is kept from the user's page to the person's, typed with what the person is to the user.
-            let relation = link.from == "me" ? FamilyRelation(rawValue: link.type) : nil
+            // A family link is kept from the user's page to the person's, typed with what the person is to the user. Only those
+            // go under Family, and only to a person: a `parent` or `partner` link to a company keeps its own heading.
+            let relation = link.from == "me" && (outgoing ? other : entity).type == .person ? FamilyRelation(rawValue: link.type) : nil
+            let heading = relation != nil ? MemoryLink.familyHeading : MemoryLink.heading(link.type, outgoing: outgoing)
             if relation != nil, !outgoing {
                 // The newest link wins when the person has two relations, such as child and son.
                 if relationToUser == nil { relationToUser = relation }

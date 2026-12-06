@@ -35,6 +35,13 @@ package final class MemoryReflector {
 
         fileprivate var isResort: Bool { if case .resort = self { return true } else { return false } }
         fileprivate var isAutomation: Bool { if case .automation = self { return true } else { return false } }
+        /// A chat or the screen, the texts a family link of the user is read from.
+        fileprivate var mayLinkFamily: Bool {
+            switch self {
+            case .thread, .screen: return true
+            case .meeting, .automation, .merge, .resort: return false
+            }
+        }
     }
 
     package struct Outcome: Equatable {
@@ -395,7 +402,9 @@ package final class MemoryReflector {
             for link in Self.parseLinks(answer).prefix(Self.maxNotes) {
                 guard let from = resolve(link.from), let to = resolve(link.to), from != to else { continue }
                 if let family = FamilyRelation.toUser(from: from, type: link.type, to: to) {
-                    guard people.contains(family.person) else { continue }
+                    // Only a chat or the screen: a meeting summary and an automation's answer report what other people said, so a
+                    // "my son" in them is someone else's son.
+                    guard job.mayLinkFamily, people.contains(family.person) else { continue }
                     store.link(from: "me", to: family.person, type: family.relation.rawValue, source: input.source)
                     continue
                 }
