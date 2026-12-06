@@ -309,7 +309,7 @@ final class RemoteController: ObservableObject {
     private func refreshStatus() {
         devices = service.devices
         rowsRead = service.currentTime
-        rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), now: rowsRead)
+        rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), named: service.store.syncedDevices(), now: rowsRead)
         keychainAccessNeeded = syncClients?.keychainAccessNeeded ?? false
     }
 

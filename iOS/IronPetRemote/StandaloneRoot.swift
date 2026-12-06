@@ -60,7 +60,7 @@ struct StandaloneContent: View {
     let switchToRemote: () -> Void
 
     var body: some View {
-        let devices = sync.sessionDevices(thisDevice: UIDevice.current.name)
+        let devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current)
         if let session = agent.syncedSession, case .online(let pairing) = devices.access(owner: session.owner) {
             MacSessionChatView(agent: agent, sync: sync, session: session, pairing: pairing, device: devices.device(session.owner).label)
                 .id("\(session.id)-\(pairing.deviceID)-\(pairing.token.hashValue)")
@@ -85,7 +85,7 @@ struct StandaloneChatView: View {
     /// The open session of another device, with the notice that says why it is read-only here. Nil for the phone's own conversation.
     private var readOnly: (session: StoredConversation, device: PhoneSessionDevice, notice: String)? {
         guard let session = agent.syncedSession else { return nil }
-        let devices = sync.sessionDevices(thisDevice: UIDevice.current.name)
+        let devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current)
         let device = devices.device(session.owner)
         switch devices.access(owner: session.owner) {
         case .readOnly(let notice): return (session, device, notice)

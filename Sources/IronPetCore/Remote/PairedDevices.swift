@@ -13,6 +13,8 @@ package struct PairedDeviceRow: Equatable, Identifiable {
 
     package var link: Link
     package var state: SyncPeerState
+    /// The name the phone itself logged (`SyncLog.device`). It replaces the name given at pairing, so a rename on the phone shows here.
+    package var syncedName: String?
 
     package var id: String {
         switch link {
@@ -23,7 +25,7 @@ package struct PairedDeviceRow: Equatable, Identifiable {
 
     package var name: String {
         switch link {
-        case .inbound(let device): return device.name
+        case .inbound(let device): return syncedName ?? device.name
         case .outbound(let peer): return peer.name
         }
     }
@@ -36,15 +38,16 @@ package enum PairedDevices {
     /// (`sync_peers`) or, for a phone in remote mode that never syncs, any request with its token (`lastSeen`, kept to 30 s). A Mac this
     /// Mac paired to is reachable when the loop's last run worked within that window. Otherwise it is unreachable since that time
     /// (decision 5 of sync step 3).
-    package static func rows(devices: [RemoteDevice], peers: [SyncPeerRecord], now: Date) -> [PairedDeviceRow] {
+    package static func rows(devices: [RemoteDevice], peers: [SyncPeerRecord], named: [SyncedDevice] = [], now: Date) -> [PairedDeviceRow] {
         // The token this Mac gave a Mac it paired to is part of that pairing's row, so it has no row of its own (sync step 4).
         let outboundNodes = Set(peers.filter { $0.direction == .outbound }.map(\.nodeID))
         let inbound = devices.filter { device in !(device.kind == .mac && device.nodeID.map(outboundNodes.contains) == true) }.map { device -> PairedDeviceRow in
             let synced = peers.first { $0.direction == .inbound && $0.deviceID == device.id }?.lastSuccess
             let contact = [synced, device.lastSeen].compactMap { $0 }.max()
-            return PairedDeviceRow(link: .inbound(device), state: state(lastContact: contact, now: now))
+            let syncedName = device.kind == .phone ? device.nodeID.flatMap { node in named.first { $0.node == node && $0.kind == .phone }?.name } : nil
+            return PairedDeviceRow(link: .inbound(device), state: state(lastContact: contact, now: now), syncedName: syncedName)
         }
-        let outbound = peers.filter { $0.direction == .outbound }.map { PairedDeviceRow(link: .outbound($0), state: $0.state(now: now)) }
+        let outbound = peers.filter { $0.direction == .outbound }.map { PairedDeviceRow(link: .outbound($0), state: $0.state(now: now), syncedName: nil) }
         return inbound + outbound
     }
 

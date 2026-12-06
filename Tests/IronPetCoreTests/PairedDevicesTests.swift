@@ -32,6 +32,16 @@ final class PairedDevicesTests: XCTestCase {
                                            .unreachable(since: now.addingTimeInterval(-3 * 3600))])
     }
 
+    /// #696, S2: the name a phone logged for itself replaces the one it gave at pairing, so a rename shows on the Devices page. A Mac
+    /// keeps its own name, and a phone with no record keeps the pairing name.
+    func testAPhoneShowsTheNameItSyncedInPlaceOfItsPairingName() {
+        let renamed = IronPetCore.RemoteDevice(id: "phone", name: "iPhone", created: now, nodeID: "node_p", kind: .phone)
+        let other = IronPetCore.RemoteDevice(id: "phone-2", name: "iPhone", created: now, nodeID: "node_q", kind: .phone)
+        let named = [SyncedDevice(node: "node_p", name: "Work phone", kind: .phone), SyncedDevice(node: "node_a", name: "Studio", kind: .mac)]
+        XCTAssertEqual(PairedDevices.rows(devices: [renamed, other], peers: [], named: named, now: now).map(\.name), ["Work phone", "iPhone"])
+        XCTAssertEqual(PairedDevices.rows(devices: [renamed], peers: [], now: now).map(\.name), ["iPhone"])
+    }
+
     /// Decision 5: the last contact within two minutes is reachable, one older is unreachable since that time. A phone in remote mode
     /// never syncs, so its last request counts.
     func testReachableIsTheLastContactWithinTwoMinutes() {

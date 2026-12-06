@@ -73,7 +73,7 @@ package struct SessionDevices: Equatable, Sendable {
         for device in named where device.node != thisNode {
             found[device.node] = SessionDevice(node: device.node, name: device.name, kind: device.kind == .mac ? .mac : .phone)
         }
-        for row in PairedDevices.rows(devices: devices, peers: peers, now: now) {
+        for row in PairedDevices.rows(devices: devices, peers: peers, named: named, now: now) {
             let node: String?, kind: SyncPeerKind
             switch row.link {
             case .inbound(let device): (node, kind) = (device.nodeID, device.kind)

@@ -7,7 +7,7 @@ import SwiftUI
 struct StandaloneHistoryView: View {
     let agent: StandaloneAgentModel
     let sync: StandaloneSync
-    var thisDevice = UIDevice.current.name
+    var thisDevice = PhoneDeviceName().current
     @Environment(\.dismiss) private var dismiss
     @State private var sessions: [ChatSessionSummary] = []
     @State private var labels: [String: PhoneSessionDevice] = [:]
