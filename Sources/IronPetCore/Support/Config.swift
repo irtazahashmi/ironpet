@@ -873,7 +873,7 @@ package struct Config: Codable, Equatable {
         }
     }
 
-    /// Who writes the reply drafts of the reply shortcut, and the weekly reply voice job, which resolve the same way.
+    /// Who writes the reply drafts of the reply shortcut, and the daily writing rule learning job, which resolve the same way.
     package struct ReplyDraft: Codable, Equatable {
         package init(agent: String? = nil, model: String? = nil, myNames: [String] = []) {
             self.agent = agent

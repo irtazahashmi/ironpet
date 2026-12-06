@@ -51,6 +51,10 @@ package final class WritingStyleStore: @unchecked Sendable {
         var deleted: [WritingRuleTombstone] = []
         /// Set once the edited weekly profiles were turned into rules, so the migration runs once.
         var migratedProfiles: Bool?
+        /// When the daily learning job last ran.
+        var lastLearned: Date?
+        /// Per scope (`WritingRuleScope.description`), when learning from sent messages last got an answer for it.
+        var learnedSent: [String: Date]?
     }
 
     // MARK: Reading
@@ -115,6 +119,12 @@ package final class WritingStyleStore: @unchecked Sendable {
             if let other = stored.rules.first(where: { $0.id != id && $0.scope == rule.scope && WritingStyle.normalised($0.text) == key }) {
                 throw WritingStyleError.duplicate(other)
             }
+            // The first edit of a learned rule remembers the old text as deleted, so learning does not add it back next to the
+            // user's wording.
+            let oldKey = WritingStyle.normalised(rule.text)
+            if rule.source != .user, !rule.edited, oldKey != key, !stored.deleted.contains(where: { $0.scope == rule.scope && $0.text == oldKey }) {
+                stored.deleted.append(WritingRuleTombstone(id: rule.id, scope: rule.scope, text: oldKey, deleted: now))
+            }
             stored.rules[index].text = cleaned
             stored.rules[index].edited = true
             stored.rules[index].updated = now
@@ -139,6 +149,77 @@ package final class WritingStyleStore: @unchecked Sendable {
             let key = WritingStyle.normalised(rule.text)
             stored.deleted.removeAll { $0.scope == rule.scope && $0.text == key }
             stored.deleted.append(WritingRuleTombstone(id: rule.id, scope: rule.scope, text: key, deleted: now))
+        }
+    }
+
+    /// Replaces the learned rules of one scope with `texts`, in one write. Only rules from `source` that are enabled and not edited are
+    /// replaced: rules the user added, edited or switched off stay as they are. A replaceable rule whose text comes back keeps its id
+    /// and dates. A text that is empty, matches a tombstone in the scope or is already a rule there is dropped. Saves and announces
+    /// only when the rules changed. Returns the scope's rules from `source` after the write.
+    @discardableResult
+    package func replaceLearned(_ texts: [String], scope: WritingRuleScope, scopeName: String? = nil, source: WritingRuleSource,
+                                now: Date = Date()) throws -> [WritingRule] {
+        var changed = false
+        let result: [WritingRule] = try locked {
+            var stored = load()
+            let before = stored.rules
+            let replaceable = { (rule: WritingRule) in rule.scope == scope && rule.source == source && rule.enabled && !rule.edited }
+            var wanted: [(text: String, key: String)] = []
+            for text in texts {
+                let cleaned = WritingStyle.cleaned(text)
+                let key = WritingStyle.normalised(cleaned)
+                guard !cleaned.isEmpty, !wanted.contains(where: { $0.key == key }),
+                      !stored.deleted.contains(where: { $0.scope == scope && $0.text == key }) else { continue }
+                wanted.append((cleaned, key))
+            }
+            let keys = Set(wanted.map(\.key))
+            stored.rules.removeAll { replaceable($0) && !keys.contains(WritingStyle.normalised($0.text)) }
+            for item in wanted where !stored.rules.contains(where: { $0.scope == scope && WritingStyle.normalised($0.text) == item.key }) {
+                stored.rules.append(WritingRule(text: item.text, scope: scope, scopeName: scope.isApp ? scopeName : nil, source: source, created: now))
+            }
+            if stored.rules != before {
+                try save(stored)
+                changed = true
+            }
+            return stored.rules.filter { $0.scope == scope && $0.source == source }
+        }
+        if changed { notify() }
+        return result
+    }
+
+    // MARK: Learning job
+
+    /// When the daily learning job last ran, or nil before the first run.
+    package func lastLearningRun() -> Date? {
+        locked { load().lastLearned }
+    }
+
+    /// Records a learning run. No rule changes, so nothing is announced.
+    package func setLastLearningRun(_ date: Date) throws {
+        try locked {
+            var stored = load()
+            stored.lastLearned = date
+            try save(stored)
+        }
+    }
+
+    /// Per scope, when learning from sent messages last got an answer for it. A scope missing here was never answered.
+    package func sentCursors() -> [WritingRuleScope: Date] {
+        locked {
+            var out: [WritingRuleScope: Date] = [:]
+            for (key, date) in load().learnedSent ?? [:] {
+                if let scope = WritingRuleScope(stored: key) { out[scope] = date }
+            }
+            return out
+        }
+    }
+
+    /// Records that learning from sent messages got an answer for `scope`. No rule changes, so nothing is announced.
+    package func setSentCursor(_ scope: WritingRuleScope, _ date: Date) throws {
+        try locked {
+            var stored = load()
+            stored.learnedSent = (stored.learnedSent ?? [:]).merging([scope.description: date]) { _, new in new }
+            try save(stored)
         }
     }
 
@@ -218,10 +299,12 @@ package final class WritingStyleStore: @unchecked Sendable {
             var rules: [Lossy<WritingRule>]?
             var deleted: [Lossy<WritingRuleTombstone>]?
             var migratedProfiles: Bool?
+            var lastLearned: Date?
+            var learnedSent: [String: Date]?
         }
         guard let loose = try? decoder.decode(Loose.self, from: data) else { return Stored() }
         return Stored(rules: (loose.rules ?? []).compactMap(\.value), deleted: (loose.deleted ?? []).compactMap(\.value),
-                      migratedProfiles: loose.migratedProfiles)
+                      migratedProfiles: loose.migratedProfiles, lastLearned: loose.lastLearned, learnedSent: loose.learnedSent)
     }
 
     private func save(_ stored: Stored) throws {
