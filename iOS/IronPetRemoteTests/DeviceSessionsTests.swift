@@ -194,7 +194,7 @@ final class DeviceSessionsTests: XCTestCase {
         await waitUntil { !model.items.isEmpty }
         model.draft = "When you are free"
         await model.send()
-        XCTAssertTrue(model.outbox.first?.isWaiting == true || server.sessionSends.count == 1, "a busy Mac leaves the message waiting, not failed")
+        XCTAssertEqual(model.outbox.first?.isWaiting, true, "a busy Mac leaves the message waiting, not failed")
         XCTAssertFalse(model.outbox.contains { $0.isFailed })
         await waitUntil { server.sessionSends.count == 1 && model.outbox.isEmpty }
         XCTAssertEqual(server.sessionSends.map(\.text), ["When you are free"])

@@ -107,8 +107,11 @@ struct ChatView: View {
                         }
                         Button { find.open() } label: { Label("Find in chat", systemImage: SharedSymbols.find) }
                             .accessibilityIdentifier("chat-find-button")
-                        Button { showSettings = true } label: { Label("Chat settings", systemImage: SharedSymbols.chatOptions) }
-                            .accessibilityIdentifier("chat-settings-button")
+                        // In a session that is not the Mac's open chat, the settings would change that other chat.
+                        if model.sessionID == nil || model.sessionOpen {
+                            Button { showSettings = true } label: { Label("Chat settings", systemImage: SharedSymbols.chatOptions) }
+                                .accessibilityIdentifier("chat-settings-button")
+                        }
                         Button { if let showChats { showChats() } else { showThreads = true } } label: { Label("Chats", systemImage: SharedSymbols.history) }
                             .accessibilityIdentifier("threads-button")
                     } label: { Image(systemName: "ellipsis") }
@@ -118,6 +121,8 @@ struct ChatView: View {
             .onChange(of: findKey) { find.update(model.displayItems) }
             .sheet(isPresented: $showThreads) { ThreadsSheet(model: model, avatar: avatar) }
             .sheet(isPresented: $showSettings) { ChatSettingsSheet(model: model) }
+            // Once the Mac opens another chat, the settings of this session would change that one.
+            .onChange(of: model.sessionOpen) { _, open in if !open, model.sessionID != nil { showSettings = false } }
             .sheet(item: $preview) { FilePreviewSheet(client: model.client, target: $0) }
             .sheet(item: $record) { RecordSheet(client: model.client, id: $0.id) }
             .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -1112,10 +1117,13 @@ private struct ChatSettingsSheet: View {
                             Text("What the agent may do without asking. The agent defines the modes.")
                         }
                     }
-                    Section {
-                        Button { Task { if await model.newChat() { dismiss() } } } label: { Label("New chat", systemImage: SharedSymbols.newChat) }
-                            .disabled(locked)
-                            .accessibilityIdentifier("settings-new-chat")
+                    // A session of a Mac starts new chats from the phone's Chats list, not on the Mac.
+                    if model.sessionID == nil {
+                        Section {
+                            Button { Task { if await model.newChat() { dismiss() } } } label: { Label("New chat", systemImage: SharedSymbols.newChat) }
+                                .disabled(locked)
+                                .accessibilityIdentifier("settings-new-chat")
+                        }
                     }
             
                 }.listRowBackground(SharedTheme.card)

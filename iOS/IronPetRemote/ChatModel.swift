@@ -385,6 +385,11 @@ final class ChatModel: SocketModel {
                 page.threadID = id
                 page.title = saved.thread.title
                 page.folderLabel = saved.thread.folderLabel
+                // The open chat's agent may be another one; the subtitle names the session's.
+                if !saved.thread.agent.isEmpty, saved.thread.agent != fresh.agent.id {
+                    let name = fresh.options.agents.first { $0.id == saved.thread.agent }?.name ?? saved.thread.agent
+                    page.agent = RemoteChatAgent(id: saved.thread.agent, name: name)
+                }
                 page.state = "idle"
                 page.running = false
                 page.activity = nil
@@ -697,6 +702,8 @@ final class ChatModel: SocketModel {
         // A retry starts the waiting clock again, so a message the user retries is not failed for its old age at the next reconnect.
         outbox[index].queuedAt = nil
         outbox[index].restored = false
+        // The Mac may have dropped the uploads since (it forgets them when it quits), so a manual retry uploads the files again.
+        outbox[index].uploadIDs = []
         let message = outbox[index]
         // A voice message without text sends its audio again. One with text only needs the Mac to put it in the chat.
         if message.isTranscribing {
@@ -795,8 +802,10 @@ final class ChatModel: SocketModel {
             }
             errorMessage = nil
         } catch ClientError.api(409, _, _) where sessionID != nil {
-            // A turn runs or a question waits on the Mac (decision 1 of sync step 4). The message waits and goes again on its own.
-            if let index = outbox.firstIndex(where: { $0.id == id }) { outbox[index].uploadIDs = [] }
+            // A turn runs or a question waits on the Mac (decision 1 of sync step 4). The message waits and goes again on its own. The
+            // Mac keeps the uploads until a message uses them, so the retry sends the same ids instead of uploading the files again.
+            // The photos uploaded now are the ones the retry sends, so the transcript shows them from here.
+            sentPhotos.merge(photos) { _, new in new }
             enqueue(id)
             retryWhenIdle()
             return outbox.contains { $0.id == id && $0.isWaiting } ? .offline : .failed
