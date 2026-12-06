@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return controller
     }()
     private var replyDraftOverlay: ReplyDraftOverlay?
-    private var replyVoiceJobRunning = false
+    private var writingStyleLearningRunning = false
     private let replyDraftFallbackPrivacy = CapturePrivacy()
     private lazy var dictationKeys = RecordingKeys(voice: dictation.voice)
     /// Fn hold-to-talk for dictation. Installs its event tap only while the dictation shortcut is "fn".
@@ -797,7 +797,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Every minute the digest checks whether `memory.digestMinutes` have passed. A minute after launch it runs once, so the agents are
         // not started while the app is still coming up. An automated run reads only what it sends.
         timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak reflector, weak self] _ in
-            MainActor.assumeIsolated { reflector?.tick(); self?.runReplyVoiceJobIfDue() }
+            MainActor.assumeIsolated { reflector?.tick(); self?.runWritingStyleLearningIfDue() }
         })
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak reflector] in reflector?.tick() }
@@ -1255,18 +1255,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                          windowTitle: title, url: url, conversation: conversation, kind: kind, rules: api.writingStyle.list())
     }
 
-    /// Once a week the active agent describes how the user writes, per language and kind, from the messages capture stored.
-    private func runReplyVoiceJobIfDue() {
-        guard !TestControl.isEnabled, !replyVoiceJobRunning, config.config.screenCapture.enabled, ReplyVoice.isDue(),
-              let store = capture?.store else { return }
-        let privacy = replyDraftPrivacy()
-        replyVoiceJobRunning = true
+    /// Once a day the active agent turns the messages capture stored into writing rules per app or website.
+    private func runWritingStyleLearningIfDue() {
+        let rules = WritingStyleStore.shared
+        guard !TestControl.isEnabled, !writingStyleLearningRunning, config.config.screenCapture.enabled,
+              WritingStyleLearning.isDue(lastRun: rules.lastLearningRun()), let store = capture?.store else { return }
+        let context = WritingStyleLearning.Context(capture: store, rules: rules, privacy: replyDraftPrivacy()) { [weak self] prompt in
+            await self?.draftReply(prompt, scratch: "writing-style", timeout: WritingStyleLearning.timeout)
+                ?? .failure(ReflectionError("ironpet is closing"))
+        }
+        writingStyleLearningRunning = true
         Task { [weak self] in
-            await ReplyVoice.runJob(store: store, privacy: privacy) { prompt in
-                await self?.draftReply(prompt, scratch: "reply-voice", timeout: ReplyVoice.jobTimeout)
-                    ?? .failure(ReflectionError("ironpet is closing"))
-            }
-            self?.replyVoiceJobRunning = false
+            await WritingStyleLearning.run(context)
+            self?.writingStyleLearningRunning = false
         }
     }
 

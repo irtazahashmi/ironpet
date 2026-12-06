@@ -1,24 +1,15 @@
 import XCTest
 @testable import IronPetCore
 
-/// S7 to S9 of the reply voice: examples in the prompt, the weekly profile job, and what never goes in.
+/// S7 and S9 of the reply voice: examples in the prompt, and what never goes in. Rule learning is in `WritingStyleLearningTests`.
 final class ReplyVoiceTests: XCTestCase {
     private var store: CaptureStore!
-    private var savedFile: URL!
     private let slack = CaptureApp(bundleId: "com.tinyspeck.slackmacgap", name: "Slack")
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUp() {
         super.setUp()
         store = CaptureFixtures.store()
-        savedFile = ReplyVoice.file
-        ReplyVoice.file = FileManager.default.temporaryDirectory.appendingPathComponent("reply-voice-\(UUID().uuidString).json")
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(at: ReplyVoice.file)
-        ReplyVoice.file = savedFile
-        super.tearDown()
     }
 
     @discardableResult
@@ -82,48 +73,9 @@ final class ReplyVoiceTests: XCTestCase {
         XCTAssertLessThan(text.count, ReplyVoice.maxExamplesCharacters + 400)
     }
 
-    // MARK: S8
-
-    func testTheJobGroupsByLanguageAndKindAndWritesAProfileForEach() async throws {
-        #if !canImport(NaturalLanguage)
-        throw XCTSkip("Language detection needs NaturalLanguage, which Linux does not have: every text reads as English there.")
-        #endif
-        for step in 0..<6 {
-            try addSent("Thanks a lot for sending this over, I will have a look tomorrow morning \(step)", at: Double(step))
-            try addSent("Vielen Dank, ich schaue mir das morgen früh in Ruhe an und melde mich dann bei euch \(step)", at: Double(20 + step))
-        }
-        let groups = ReplyVoice.groups(store.sentMessages(app: nil), privacy: CapturePrivacy(), now: t0.addingTimeInterval(1_000))
-        XCTAssertEqual(Set(groups.keys.map(\.language)), ["en", "de"])
-        XCTAssertTrue(groups.keys.allSatisfy { $0.kind == .chat })
-        let written = await ReplyVoice.runJob(store: store, privacy: CapturePrivacy(), runner: { _ in .success("Greeting: none\nLength: short") },
-                                              now: t0.addingTimeInterval(1_000))
-        XCTAssertEqual(Set(written.map(\.language)), ["en", "de"])
-        XCTAssertEqual(ReplyVoice.profiles().map(\.language), ["de", "en"])
-        XCTAssertFalse(ReplyVoice.isDue(now: t0.addingTimeInterval(2_000)))
-        XCTAssertTrue(ReplyVoice.isDue(now: t0.addingTimeInterval(1_000 + ReplyVoice.jobInterval)))
-    }
-
-    func testAnEditedProfileStaysOutOfThePromptAndTheJobKeepsIt() async throws {
-        for step in 0..<6 { try addSent("Thanks a lot for sending this over, I will have a look tomorrow morning \(step)", at: Double(step)) }
-        ReplyVoice.edit(language: "en", kind: "chat", text: "Greeting: always hey\nEmoji: never")
-        let prompt = ReplyDraft.prompt(conversation: "Ana: are you free?", appName: "Slack", windowTitle: nil, context: "", petName: "Ghost",
-                                       voice: block(conversation: "Ana: are you free tomorrow? I would like to talk about the new design for the app"))
-        XCTAssertFalse(prompt.contains("Greeting: always hey"), "writing rules replaced the profile in the prompt")
-        let written = await ReplyVoice.runJob(store: store, privacy: CapturePrivacy(), runner: { _ in .success("generated") })
-        XCTAssertTrue(written.isEmpty)
-        XCTAssertEqual(ReplyVoice.profiles().first?.text, "Greeting: always hey\nEmoji: never")
-        XCTAssertEqual(ReplyVoice.profiles().first?.edited, true)
-    }
-
-    func testAGroupWithTooFewMessagesGetsNoProfile() async throws {
-        try addSent("Thanks a lot for sending this over, I will have a look tomorrow morning", at: 1)
-        let written = await ReplyVoice.runJob(store: store, privacy: CapturePrivacy(), runner: { _ in .success("generated") })
-        XCTAssertTrue(written.isEmpty)
-    }
-
     // MARK: S9
 
-    func testNothingFromDeniedAppsPrivateWindowsOrDeniedHostsReachesExamplesOrProfiles() async throws {
+    func testNothingFromDeniedAppsPrivateWindowsOrDeniedHostsReachesExamplesOrLearning() throws {
         let privacy = CapturePrivacy()
         privacy.setExcluded(["com.denied.app"])
         let browser = "com.apple.Safari"
@@ -134,14 +86,10 @@ final class ReplyVoiceTests: XCTestCase {
         }
         let all = store.sentMessages(app: nil)
         XCTAssertEqual(all.count, 18)
-        XCTAssertTrue(ReplyVoice.groups(all, privacy: privacy).isEmpty, "no profile input from denied sources")
+        XCTAssertTrue(WritingStyleLearning.groups(all, privacy: privacy).isEmpty, "no learning input from denied sources")
         for app in ["com.denied.app", browser] {
             let text = ReplyVoice.examples(all, privacy: privacy, app: CaptureApp(bundleId: app, name: app), windowTitle: nil, url: nil, conversation: "")
             XCTAssertTrue(text.isEmpty, "\(app) gives no examples")
         }
-        var prompts: [String] = []
-        let written = await ReplyVoice.runJob(store: store, privacy: privacy, runner: { prompts.append($0); return .success("x") })
-        XCTAssertTrue(written.isEmpty)
-        XCTAssertTrue(prompts.isEmpty)
     }
 }

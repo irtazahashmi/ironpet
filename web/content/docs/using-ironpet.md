@@ -49,7 +49,9 @@ Some apps, such as Rakuten Viber, do not give their messages to Accessibility. W
 
 With screen capture on, the draft also sees the last messages you sent in the same app (up to 10, from the same window or person first, then the newest), as examples of how you write. Nothing from a password manager, a never-capture app, a private window or a denied address is used. With screen capture off, drafts use the conversation and your rules only.
 
-Writing rules replace the weekly style profiles. If you had edited a profile, the first start after the update turns its text into one rule for all apps, marked as added by you. Profiles you never edited are dropped, and drafts no longer read the profiles in **Settings → Screen → Writing style**.
+With screen capture on, ironpet also learns rules from the messages you send, once a day. It groups your sent messages by app or website, and for each one with at least 5 messages and a new one since the last run, it asks the reply draft agent for up to 8 rules, marked as observed in sent messages. A new run replaces only the observed rules you have not touched. A rule you added, edited or switched off stays as it is, and a rule you deleted is not learned again for that app or website. The same privacy rules apply: messages from a password manager, a never-capture app, a private window or a denied address are never sent.
+
+Writing rules replace the weekly style profiles. If you had edited a profile, the first start after the update turns its text into one rule for all apps, marked as added by you. Profiles you never edited are dropped.
 
 Change or clear the shortcut in **Settings → General → Shortcuts → Fill this field**. It needs Accessibility access.
 
