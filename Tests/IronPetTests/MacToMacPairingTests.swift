@@ -9,12 +9,14 @@ import XCTest
 final class MacToMacPairingTests: XCTestCase {
     private var macA: RemoteServerHarness!
     private var macB: RemoteServerHarness!
+    private var secretsB: InMemorySecretStore!
 
     override func setUp() async throws {
         macA = RemoteServerHarness()
         try await macA.start()
         macB = RemoteServerHarness()
-        macB.api.attach(syncClients: InMemorySecretStore(), database: macB.database)
+        secretsB = InMemorySecretStore()
+        macB.api.attach(syncClients: secretsB, database: macB.database)
     }
 
     override func tearDown() async throws {
@@ -106,6 +108,68 @@ final class MacToMacPairingTests: XCTestCase {
         XCTAssertNil(pairingBubble(on: macB), "B never asked the user")
         XCTAssertEqual(macA.api.syncClients?.running, [])
         macA.api.syncClients?.stop()
+    }
+
+    /// Pairs B to A over the real routes and waits for the first sync. Returns A's node id.
+    @discardableResult
+    private func pairBToA() async throws -> String {
+        let link = try linkA()
+        let pairing = Task { try await self.macB.controller.pairWithMac(link: link) }
+        try await poll { self.pairingBubble(on: self.macA) != nil }
+        let bubble = try XCTUnwrap(pairingBubble(on: macA))
+        try macA.pressBubble(String(bubble.id.dropFirst(Announcer.remotePairingID("").count)), "Allow")
+        _ = try await pairing.value
+        let nodeA = try node(macA.database)
+        let loop = try XCTUnwrap(macB.api.syncClients?.loop(for: nodeA))
+        try await poll { loop.lastSynced != nil }
+        return nodeA
+    }
+
+    /// Sync step 3d: each Devices page lists a phone and a Mac that paired to this Mac and a Mac this Mac paired to, each with its
+    /// status. B lists A as a Mac it paired to; A lists the phone and B as devices that paired to it.
+    func testTheDevicesPagesListEveryPairWithItsStatus() async throws {
+        let phone = try await macA.pairDevice(name: "Ana's phone")
+        let phoneClient = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:\(macA.port)")!), token: phone.token,
+                                        node: "node_anaphone")
+        _ = try await phoneClient.syncChanges(since: [:])
+        let nodeA = try await pairBToA()
+        try await poll { self.macA.service.store.peers.all().count == 2 }
+
+        macA.controller.refreshDevices()
+        macB.controller.refreshDevices()
+        let rowsA = macA.controller.rows
+        XCTAssertEqual(rowsA.count, 2)
+        let kinds = rowsA.compactMap { row -> SyncPeerKind? in if case .inbound(let device) = row.link { return device.kind } else { return nil } }
+        XCTAssertEqual(Set(kinds), [.phone, .mac], "A lists the phone and B as devices that paired to it")
+        XCTAssertEqual(rowsA.map(\.state), [.reachable, .reachable])
+        let rowB = try XCTUnwrap(macB.controller.rows.first)
+        XCTAssertEqual(macB.controller.rows.count, 1)
+        let peerA = try XCTUnwrap(macB.api.syncClients?.peers.peer(nodeID: nodeA))
+        XCTAssertEqual(rowB.link, .outbound(peerA))
+        // B's loop stamps the wall clock, while the harness runs the service on a test clock, so the state is read at the real time.
+        XCTAssertEqual(PairedDevices.rows(devices: [], peers: [peerA], now: Date()).first?.state, .reachable)
+    }
+
+    /// Sync step 3d, scenario 3: B removes A. The loop stops, the token and the row are gone on B, A revokes B's token (it forgets B),
+    /// and what the two synced stays on both.
+    func testRemovingAMacThisMacPairedToStopsTheSyncAndTheOtherMacForgetsIt() async throws {
+        _ = macA.api.tasks.suggest(SuggestTaskRequest(draft: .init(key: "a", title: "Reply to Maya", due: nil), kind: .pr, sourceRef: "pr:1"))
+        let nodeA = try await pairBToA()
+        let clients = try XCTUnwrap(macB.api.syncClients)
+        let deviceID = try XCTUnwrap(clients.peers.peer(nodeID: nodeA)?.deviceID)
+        XCTAssertEqual(macA.service.devices.count, 1)
+
+        macB.controller.remove(peer: nodeA)
+        await clients.forgetsSettled()
+
+        XCTAssertEqual(clients.running, [])
+        XCTAssertNil(clients.peers.peer(nodeID: nodeA))
+        XCTAssertTrue(macB.controller.rows.isEmpty)
+        XCTAssertEqual(macA.service.devices, [], "A revoked the token it gave B")
+        XCTAssertTrue(macA.service.store.peers.all().isEmpty, "A forgot B")
+        XCTAssertTrue(clients.pendingForgets().isEmpty, "nothing waits for A")
+        XCTAssertNil(try secretsB.get(service: SyncClients.tokenService, account: deviceID), "the token is gone from B's Keychain")
+        XCTAssertTrue(macB.api.tasks.suggestions.contains { $0.title == "Reply to Maya" }, "data already synced stays")
     }
 
     func testTextThatIsNotAPairingLinkIsRefusedWithAHint() async throws {

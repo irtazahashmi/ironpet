@@ -15,6 +15,12 @@ final class RemoteController: ObservableObject {
 
     @Published private(set) var status: Status = .off
     @Published private(set) var devices: [RemoteDevice] = []
+    /// The rows of "Devices paired with <Mac>": the devices that paired to this Mac, then the Macs this Mac paired to, with their status.
+    @Published private(set) var rows: [PairedDeviceRow] = []
+    /// When `rows` were read, for the status lines.
+    @Published private(set) var rowsRead = Date()
+    /// A token of a Mac this Mac paired to needs the user's Keychain answer, so its loop waits for Allow Keychain access.
+    @Published private(set) var keychainAccessNeeded = false
     /// The code on screen. It goes away when it is used, expires or five wrong codes close the pairing screen.
     @Published private(set) var pairing: RemotePairingCode?
     @Published private(set) var pairingNote: String?
@@ -38,6 +44,11 @@ final class RemoteController: ObservableObject {
     private var expiry: Task<Void, Never>?
     /// True while the Devices page is open. A code is only made, and made again after it expires, while someone can see it.
     private var pageOpen = false
+    /// Reads the rows again while the Devices page is open, so a status changes without reopening it.
+    private var statusTicker: Task<Void, Never>?
+    /// How often the open Devices page reads the status again. A peer that stops answering shows as unreachable within the two
+    /// minutes of decision 5 plus this.
+    static let statusRefresh: Duration = .seconds(15)
     private let interfaces: () -> [InterfaceAddress]
     private let magicDNS: () async -> String?
     private var magicDNSName: String?
@@ -49,12 +60,12 @@ final class RemoteController: ObservableObject {
         chime = {}
         self.service = service
         server = nil
-        devices = service.devices
         self.status = status
         interfaces = { sample }
         magicDNS = { nil }
         addresses = RemoteNetwork.addresses(from: sample)
         isPreview = true
+        refreshDevices()
     }
 
     init(api: IronPetAPI, settings: SettingsAPI, database: Database, bubbles: BubbleStore, chime: @escaping () -> Void = {}, activity: ActivityLog?,
@@ -70,7 +81,8 @@ final class RemoteController: ObservableObject {
         self.chime = chime
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: storage), now: now)
         server = RemoteServer(api: api, service: service, uploads: uploads)
-        devices = service.devices
+        watchSyncClients()
+        refreshDevices()
         addresses = RemoteNetwork.addresses(from: interfaces())
         service.activity = { event in activity?.record(event) }
         // The name the user gave the Mac in System Settings, which a paired device shows for it.
@@ -207,10 +219,26 @@ final class RemoteController: ObservableObject {
         }
     }
 
-    /// The Devices page appeared: show a code as soon as the server is up.
+    /// The Devices page appeared: show a code as soon as the server is up, and keep the status lines current while it is open.
     func pageAppeared() {
         pageOpen = true
+        watchSyncClients()
         ensurePairing()
+        statusTicker?.cancel()
+        statusTicker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.statusRefresh)
+                guard !Task.isCancelled, let self else { return }
+                self.refreshStatus()
+            }
+        }
+    }
+
+    /// The Devices page went away: the code stops working and the status is no longer read.
+    func pageDisappeared() {
+        statusTicker?.cancel()
+        statusTicker = nil
+        stopPairing()
     }
 
     func stopPairing() {
@@ -262,15 +290,50 @@ final class RemoteController: ObservableObject {
         if link.baseURL.scheme?.lowercased() == "http", !["127.0.0.1", "localhost", "::1"].contains(link.baseURL.host ?? "") {
             throw SyncClients.Refused("That link is not encrypted. On the other Mac, set an https address in Settings › Devices, then copy the pairing link again.")
         }
-        return try await syncClients.pair(link, deviceName: machineName, onWaiting: onWaiting).name
+        let name = try await syncClients.pair(link, deviceName: machineName, onWaiting: onWaiting).name
+        refreshDevices()
+        return name
     }
 
     // MARK: Devices
 
     func refreshDevices() {
-        devices = service.devices
+        refreshStatus()
         // A device that was revoked takes the agent it registered with it.
         agentRecords?.registry.prune(devices: Set(devices.map(\.id)))
+    }
+
+    /// Reads the rows and their status again without pruning agents, so the page's timer never deletes an agent when a read fails.
+    private func refreshStatus() {
+        devices = service.devices
+        rowsRead = service.currentTime
+        rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), now: rowsRead)
+        keychainAccessNeeded = syncClients?.keychainAccessNeeded ?? false
+    }
+
+    /// `SyncClients` may be made after this controller (tests attach it later), so the page hooks in again when it opens.
+    private func watchSyncClients() {
+        syncClients?.onChange = { [weak self] in self?.refreshStatus() }
+    }
+
+    /// Allow Keychain access on the Devices page: reads the tokens with the Keychain dialog allowed and starts the loops that waited.
+    func grantKeychainAccess() {
+        Task { [weak self] in
+            await self?.syncClients?.grantKeychainAccess()
+            self?.refreshDevices()
+        }
+    }
+
+    /// Removes a Mac this Mac paired to: the two stop syncing, and the other Mac is told to forget this one when it can be reached.
+    /// Data already synced stays on both.
+    func remove(peer nodeID: String) {
+        if let syncClients {
+            syncClients.remove(nodeID: nodeID)
+        } else {
+            // The screenshot renderer has no loops, only the row.
+            service.store.peers.remove(nodeID: nodeID)
+        }
+        refreshDevices()
     }
 
     func revoke(_ id: String) {

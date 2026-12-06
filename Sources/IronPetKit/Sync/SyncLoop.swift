@@ -27,10 +27,14 @@ public final class SyncLoop {
         public var nodeID: String?
         /// The row for the peer under a node id.
         public var record: @Sendable (String) -> SyncPeerRecord
+        /// When true, a run records its outcome only while the peer still has a row of the same direction, checked in the same
+        /// write, so a run that ends after the user removed the peer does not add it back. The Mac sets it for the Macs it paired to.
+        public var existingOnly: Bool
 
-        public init(store: SyncPeerStore, nodeID: String?, record: @escaping @Sendable (String) -> SyncPeerRecord) {
+        public init(store: SyncPeerStore, nodeID: String?, existingOnly: Bool = false, record: @escaping @Sendable (String) -> SyncPeerRecord) {
             self.store = store
             self.nodeID = nodeID
+            self.existingOnly = existingOnly
             self.record = record
         }
 
@@ -44,15 +48,26 @@ public final class SyncLoop {
             }
         }
 
+        /// The condition of a record: always true, or with `existingOnly` "the peer still has a row". A run that learned a new node
+        /// id for the peer checks the row under the id the loop was made with.
+        private func known(_ node: String) -> (Database.Connection) throws -> Bool {
+            guard existingOnly else { return { _ in true } }
+            let ids = [node, nodeID].compactMap { $0 }
+            let direction = record(node).direction.rawValue
+            return { db in
+                try ids.contains { !(try db.rows("SELECT 1 FROM sync_peers WHERE node_id = ? AND direction = ?", [$0, direction])).isEmpty }
+            }
+        }
+
         func save(_ result: Result<PeerSync.Report, any Error>, at: Date) {
             do {
                 switch result {
                 case .success(let report):
                     guard let node = report.peerNode ?? nodeID else { return }
-                    try store.recordSuccess(record(node), at: at)
+                    try store.recordSuccess(record(node), at: at, if: known(node))
                 case .failure(let error):
                     guard !(error is CancellationError), let nodeID else { return }
-                    try store.recordFailure(record(nodeID), at: at)
+                    try store.recordFailure(record(nodeID), at: at, if: known(nodeID))
                 }
             } catch {
                 NSLog("ironpet: could not record the sync with peer %@: %@", nodeID ?? "?", error.localizedDescription)
