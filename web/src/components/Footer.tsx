@@ -21,6 +21,7 @@ export function Footer({ release: initialRelease }: { release: Release }) {
         <div>
           <h2>Product</h2>
           <a href={release.dmgUrl}>Download for Mac</a>
+          <a href={site.appStore}>iPhone app</a>
           <Link href="/download/">All install options</Link>
           <Link href="/docs/">Docs</Link>
         </div>

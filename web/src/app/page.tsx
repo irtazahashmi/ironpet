@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AppStoreBadge } from "@/components/AppStoreBadge";
 import { DownloadButtons } from "@/components/DownloadButtons";
 import { GhostDemo } from "@/components/ghost/GhostDemo";
 import { HeroIntroVideo } from "@/components/HeroIntroVideo";
@@ -55,6 +56,25 @@ const memoryPoints = [
   },
 ];
 
+const iphonePoints = [
+  {
+    title: "Approvals",
+    body: "Allow or Deny agent commands and answer their questions wherever you are.",
+  },
+  {
+    title: "Chat and voice",
+    body: "Pick up the chat that's open on your Mac, or talk hands-free from the Action button.",
+  },
+  {
+    title: "Inbox and meetings",
+    body: "Clear follow-ups, read summaries and record in-person meetings from your phone.",
+  },
+  {
+    title: "Widgets and Live Activities",
+    body: "See whether your agents need you without opening the app.",
+  },
+];
+
 const homeFaqQuestions = new Set([
   "What is ironpet, in plain English?",
   "Do I need to be a developer to use it?",
@@ -102,6 +122,11 @@ export default async function Home() {
       <section className="hero">
         <div className="hero-glow" aria-hidden="true" />
         <div className="hero-copy hero-copy-wide">
+          <a className="hero-announce" href="#iphone">
+            <span className="hero-announce-tag">New</span>
+            ironpet for iPhone is on the App Store
+            <span aria-hidden="true">→</span>
+          </a>
           <div className="hero-title-row">
             <h1>Your personal superhero</h1>
             <div id="hero-pet-anchor" className="hero-pet-anchor" aria-hidden="true" />
@@ -212,7 +237,82 @@ export default async function Home() {
         <UseCaseShowcase />
       </section>
 
-      {/* 6. Pick your pet */}
+      {/* 6. iPhone app */}
+      <section className="section" id="iphone" aria-labelledby="iphone-title">
+        <div className="iphone-banner">
+          <div className="iphone-copy">
+            <span className="dev-banner-tag">New on the App Store</span>
+            <h2 id="iphone-title">Your superhero, now in your pocket</h2>
+            <p className="iphone-lede">
+              The ironpet iPhone app keeps you in touch with your pet when you step away from your desk. It talks only
+              to your own Mac, over your Wi-Fi or Tailscale. No ironpet cloud, no account.
+            </p>
+            <ul className="iphone-points">
+              {iphonePoints.map((point) => (
+                <li key={point.title}>
+                  <strong>{point.title}</strong>
+                  <span>{point.body}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="iphone-actions">
+              <AppStoreBadge />
+              <Link className="text-link" href="/docs/iphone/">
+                How pairing works
+              </Link>
+            </div>
+            <p className="iphone-note">
+              Pairs with ironpet on your Mac. No Mac yet? Tap Try the demo in the app to explore it with sample data.
+            </p>
+          </div>
+
+          <div className="iphone-visual" aria-hidden="true">
+            <div className="iphone-frame">
+              <div className="iphone-screen">
+                <div className="iphone-island" />
+                <div className="iphone-app-head">
+                  <img src="/icon.png" alt="" width={34} height={34} />
+                  <div>
+                    <strong>Ghost</strong>
+                    <span>1 agent needs you</span>
+                  </div>
+                </div>
+                <div className="iphone-card">
+                  <span className="iphone-card-label">Claude Code wants to run</span>
+                  <code>npm test -- --watch=false</code>
+                  <div className="iphone-card-buttons">
+                    <span className="is-deny">Deny</span>
+                    <span className="is-allow">Allow</span>
+                  </div>
+                </div>
+                <div className="iphone-row">
+                  <span className="iphone-dot" />
+                  <div>
+                    <strong>Reply to Maya</strong>
+                    <span>From your Q3 launch meeting</span>
+                  </div>
+                </div>
+                <div className="iphone-row">
+                  <span className="iphone-dot is-green" />
+                  <div>
+                    <strong>CI passed on main</strong>
+                    <span>Watcher · 2 min ago</span>
+                  </div>
+                </div>
+                <div className="iphone-tabs">
+                  <span className="is-active">Pet</span>
+                  <span>Chat</span>
+                  <span>Inbox</span>
+                  <span>Agents</span>
+                  <span>More</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 7. Pick your pet */}
       <section className="section pets" aria-labelledby="pets-title">
         <h2 id="pets-title" className="section-title">
           Pick your superhero.
@@ -258,7 +358,7 @@ export default async function Home() {
         </div>
       </section>
 
-      {/* 7. Clean developer bridge banner */}
+      {/* 8. Clean developer bridge banner */}
       <section className="section dev-banner-section" aria-labelledby="dev-banner-title">
         <div className="dev-banner">
           <div className="dev-banner-copy">
@@ -276,7 +376,7 @@ export default async function Home() {
         </div>
       </section>
 
-      {/* 8. Straight answers FAQ */}
+      {/* 9. Straight answers FAQ */}
       {faq.length > 0 && (
         <section className="section faq-section" aria-labelledby="faq-title">
           <h2 id="faq-title" className="section-title">
@@ -296,7 +396,7 @@ export default async function Home() {
         </section>
       )}
 
-      {/* 9. Final CTA */}
+      {/* 10. Final CTA */}
       <section className="section cta" aria-labelledby="cta-title">
         <h2 id="cta-title">Put a personal superhero on your desk.</h2>
         <p className="muted cta-sub">Download for Mac in seconds, open the welcome window, and hand over your first job.</p>

@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AppStoreBadge } from "@/components/AppStoreBadge";
 import { ReleaseDownloadButton, ReleaseNotesLink } from "@/components/ReleaseProvider";
 import { latestRelease } from "@/lib/release";
 import { site } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Download",
-  description: "Download ironpet for macOS: a DMG for Apple silicon, Homebrew, or build it from source on any Mac.",
+  description:
+    "Download ironpet for macOS: a DMG for Apple silicon, Homebrew, or build it from source on any Mac. Get the iPhone app on the App Store.",
 };
 
 const afterDownload = [
@@ -90,6 +92,21 @@ export default async function DownloadPage() {
           <pre>
             <code>{`git clone ${site.repo}.git\ncd ironpet\n./scripts/install.sh`}</code>
           </pre>
+        </section>
+
+        <h2 className="download-subhead">On your iPhone</h2>
+
+        <section className="option" id="iphone">
+          <span className="option-tag">iOS 17 or later</span>
+          <h2>Get the iPhone app</h2>
+          <p>
+            Approve agent commands, chat with your pet, use voice mode and clear your Inbox away from your desk. It pairs
+            with ironpet on your Mac and talks only to it, over your Wi-Fi or Tailscale.
+          </p>
+          <AppStoreBadge />
+          <p className="download-note">
+            Pair it in <strong>Settings → Devices</strong> on your Mac. See <Link href="/docs/iphone/">iPhone</Link>.
+          </p>
         </section>
       </div>
 

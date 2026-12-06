@@ -1,0 +1,84 @@
+name: Deploy website
+
+# Builds ironpet.ai from web/ and publishes it to Netlify. Run it from the Actions tab on main whenever the site should
+# change. Nothing else deploys the site: web/netlify.toml makes Netlify skip the builds it would start for pushes and pull
+# requests, and this job builds on GitHub's runner and uploads the finished web/out, so a deploy costs no Netlify build time.
+#
+# One secret, in the `website` environment and NOT as a repository secret (a repository secret would reach any workflow a
+# writer pushes on any branch):
+#   NETLIFY_AUTH_TOKEN  a Netlify personal access token
+# The environment admits only main (no required reviewers); CONTRIBUTING.md > Website has the setup. The site ID below is
+# not a secret. The actions are pinned to commits because this job holds the token. The job has a read-only token and
+# cannot write to the repository.
+
+on:
+  workflow_dispatch:
+    inputs:
+      production:
+        description: Publish to ironpet.ai. Off makes a draft deploy with its own URL, to look at first.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One deploy at a time. A second request waits instead of cancelling one that is already uploading.
+concurrency:
+  group: website
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: website
+    steps:
+      # The environment limits this too; this stops a copy of the workflow on another branch from going further.
+      - name: Only from main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "error: run this workflow from main, not from $GITHUB_REF" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false # nothing later needs the token, so it must not sit in .git/config
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Deploy
+        working-directory: web
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: fec818a2-7546-424c-9f8e-ec4fa2ab9cfd
+          PRODUCTION: ${{ inputs.production }}
+        run: |
+          set -euo pipefail
+          : "${NETLIFY_AUTH_TOKEN:?add NETLIFY_AUTH_TOKEN to the website environment (CONTRIBUTING.md > Website)}"
+          args=(deploy --no-build --dir out --site "$NETLIFY_SITE_ID" --message "${GITHUB_SHA:0:7}, Actions run $GITHUB_RUN_ID" --json)
+          if [ "$PRODUCTION" = "true" ]; then
+            args+=(--prod)
+          fi
+          npx --yes netlify-cli@27.23.0 "${args[@]}" > "$RUNNER_TEMP/deploy.json"
+          if [ "$PRODUCTION" = "true" ]; then
+            url=$(jq -r '.url' "$RUNNER_TEMP/deploy.json")
+            title="Published ironpet.ai"
+          else
+            url=$(jq -r '.deploy_url' "$RUNNER_TEMP/deploy.json")
+            title="Draft deploy"
+          fi
+          {
+            echo "### $title"
+            echo "From \`${GITHUB_SHA:0:7}\`: $url"
+          } >> "$GITHUB_STEP_SUMMARY"
