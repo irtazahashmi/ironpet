@@ -87,7 +87,7 @@ To stop syncing with a device, remove it:
 - On a Mac, **Revoke** a device that paired to it, or **Remove** a Mac it paired to.
 - On the phone, swipe a Mac in the list and tap **Remove**.
 
-The two devices no longer sync, and data they already synced stays on both. The other device forgets this one the next time the two can reach each other: a Mac you removed from another Mac or from a phone is told at once when it answers. A Mac that cannot be reached is told later, from a Mac at launch and every minute after, and from a phone only at the moment you remove it. A device that a Mac revoked or removed learns it at its next sync and drops that Mac from its own list.
+The two devices no longer sync, and data they already synced stays on both. The other device forgets this one the next time the two can reach each other: a Mac you removed from another Mac or from a phone is told at once when it answers. A Mac that cannot be reached is told later: the Mac or phone you removed it on asks again at launch and every minute until it answers. A device that a Mac revoked or removed learns it at its next sync and drops that Mac from its own list.
 
 A phone paired with one Mac before this version keeps that Mac in both modes, with no new pairing.
 

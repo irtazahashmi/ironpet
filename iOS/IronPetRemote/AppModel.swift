@@ -23,6 +23,8 @@ final class AppModel {
     /// Set when the Mac stopped accepting this phone. The pairing screen shows it once as a sheet with the one action that fixes it.
     var problem: NetworkHealth.Problem?
     @ObservationIgnored let store: CredentialStore
+    /// Removed Macs still to be told to forget this phone, sent again every minute until each answers (decision 6 of sync step 3).
+    @ObservationIgnored let forgets: PendingForgets
     /// Where the event socket keeps the last event it applied. Pairing or unpairing forgets it.
     @ObservationIgnored private let resumeDefaults: UserDefaults
 
@@ -30,8 +32,10 @@ final class AppModel {
     /// The Macs in the Keychain, read again after each change, so the Devices sections and the standalone sync loops follow them.
     private(set) var pairings: PairedDevices
 
-    init(store: CredentialStore, resumeDefaults: UserDefaults = .standard, modeStore: UsageModeStore = UsageModeStore()) {
+    init(store: CredentialStore, resumeDefaults: UserDefaults = .standard, modeStore: UsageModeStore = UsageModeStore(),
+         forget: @escaping PendingForgets.Forget = { try await IronPetClient(endpoint: $0, token: $1).revokeSelf() }) {
         self.store = store
+        forgets = PendingForgets(storage: store, forget: forget)
         self.resumeDefaults = resumeDefaults
         self.modeStore = modeStore
         let all = store.loadAll()
@@ -44,6 +48,7 @@ final class AppModel {
         }
         // A phone paired before the choice existed counts as a remote from now on.
         if modeStore.mode == nil, device != nil { modeStore.mode = .remote }
+        forgets.start()
     }
 
     var mode: UsageMode? {
@@ -93,11 +98,11 @@ final class AppModel {
         return device
     }
 
-    /// Removes the pairing on this phone and then asks the Mac to forget the phone (`DELETE /v1/devices/me`), which only works while the
-    /// Mac is reachable; an unreachable Mac keeps a token nothing uses until it is revoked there. Data already synced stays.
+    /// Removes the pairing on this phone and then asks the Mac to forget the phone (`DELETE /v1/devices/me`). A Mac that cannot be
+    /// reached is asked again every minute and at each launch until it answers (`forgets`). Data already synced stays.
     func forget(deviceID: String) {
         guard let device = removePairing(deviceID: deviceID) else { return }
-        Task.detached { try? await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf() }
+        forgets.add(device)
     }
 
     /// Remote mode uses `deviceID` from now on (decision 7 of sync step 3: remote mode keeps one Mac, the one the user picks).
@@ -160,11 +165,13 @@ final class AppModel {
         phase = .unpaired
     }
 
-    /// Tells the Mac to forget this device, then forgets the token whatever the Mac answered. The remote moves on to the next paired Mac,
-    /// or shows pairing when there is none.
+    /// Tells the Mac to forget this device, then forgets the token whatever the Mac answered. A Mac that cannot be reached is asked
+    /// again later (`forgets`). The remote moves on to the next paired Mac, or shows pairing when there is none.
     func unpair() async {
         if let device {
-            try? await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf()
+            do { try await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf() } catch ClientError.unauthorized {} catch {
+                forgets.add(device)
+            }
         }
         store.delete()
         pairings = store.loadAll()

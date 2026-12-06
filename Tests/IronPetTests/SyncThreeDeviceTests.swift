@@ -20,6 +20,8 @@ final class SyncThreeDeviceTests: XCTestCase {
     /// The phone's Keychain list, in pairing order.
     private var pairings: [PairedDevice] = []
     private var loops: SyncLoops!
+    /// The phone's requests to forget it, as `AppModel.forgets` keeps them in the Keychain.
+    private var forgets: PendingForgets!
 
     override func setUp() async throws {
         macA = RemoteServerHarness()
@@ -32,6 +34,7 @@ final class SyncThreeDeviceTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         phone = StandaloneDatabase(directory: directory.appendingPathComponent("phone", isDirectory: true))
         pairings = []
+        forgets = PendingForgets(storage: InMemoryPendingForgets(), interval: .milliseconds(100))
         let phone = phone!
         loops = SyncLoops { [weak self] device in
             let loop = SyncLoop(local: phone, peer: IronPetClient(endpoint: device.endpoint, token: device.token, node: phone.nodeID),
@@ -44,6 +47,7 @@ final class SyncThreeDeviceTests: XCTestCase {
 
     override func tearDown() async throws {
         loops?.stop()
+        forgets?.stop()
         macA?.api.syncClients?.stop()
         macB?.api.syncClients?.stop()
         await macA?.stop()
@@ -112,15 +116,16 @@ final class SyncThreeDeviceTests: XCTestCase {
         loops.start()
     }
 
-    /// As `StandaloneSync.remove` and `AppModel.forget`: the pairing goes, its loop stops, its row goes, and the Mac is asked to forget
-    /// this phone.
-    private func removeOnPhone(_ device: PairedDevice) async throws {
+    /// As `StandaloneSync.remove` and `AppModel.forget`: the pairing goes, the Mac is asked to forget this phone (and asked again
+    /// while it cannot be reached), its loop stops and its row goes.
+    private func removeOnPhone(_ device: PairedDevice) async {
         pairings.removeAll { $0.deviceID == device.deviceID }
+        forgets.add(device)
         await loops.removeAndWait(deviceID: device.deviceID)
         for record in phone.peers.all() where record.deviceID == device.deviceID || record.nodeID == device.nodeID {
             phone.peers.remove(nodeID: record.nodeID)
         }
-        try await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf()
+        await forgets.settled()
     }
 
     /// As `StandaloneSync.revoked`: the Mac answered 401, so the phone drops the pairing, its loop and its row, and sends nothing.
@@ -363,7 +368,7 @@ final class SyncThreeDeviceTests: XCTestCase {
         let phoneNode = try phoneNode()
         XCTAssertNotNil(macA.service.store.peers.peer(nodeID: phoneNode))
 
-        try await removeOnPhone(deviceA)
+        await removeOnPhone(deviceA)
 
         XCTAssertNil(loops.loop(deviceID: deviceA.deviceID))
         XCTAssertEqual(phone.peers.all().map(\.nodeID), [try node(macB)])
@@ -382,6 +387,28 @@ final class SyncThreeDeviceTests: XCTestCase {
             _ = try await IronPetClient(endpoint: deviceA.endpoint, token: deviceA.token, node: phoneNode).syncChanges(since: [:])
             XCTFail("A still served the removed phone")
         } catch ClientError.unauthorized {}
+    }
+
+    /// Decision 6 for the phone: it removes A while A is off. The request waits on the phone, goes out again on its timer, and when A is
+    /// back on the same address, A forgets the phone. Until then A still lists it.
+    func testThePhoneRemovesAMacThatIsAwayAndTheMacForgetsItWhenBack() async throws {
+        let deviceA = try await pairPhone(with: macA)
+        let phoneNode = try phoneNode()
+        let port = macA.port
+        await macA.stop()
+
+        forgets.start()
+        await removeOnPhone(deviceA)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(forgets.pending.map(\.deviceID), [deviceA.deviceID], "the request waits while A is away")
+        XCTAssertNil(loops.loop(deviceID: deviceA.deviceID))
+        XCTAssertNotNil(macA.service.store.peers.peer(nodeID: phoneNode), "A has not heard yet")
+
+        try await macA.controller.server!.start(port: port)
+        try await poll { self.forgets.pending.isEmpty }
+        XCTAssertTrue(forgets.pending.isEmpty)
+        XCTAssertEqual(macA.service.devices, [], "A revoked the phone's token")
+        XCTAssertNil(macA.service.store.peers.peer(nodeID: phoneNode), "A forgot the phone")
     }
 
     /// B removes A while the phone is paired to A: B stops syncing with A, A forgets B, and the phone keeps syncing with A. What B got

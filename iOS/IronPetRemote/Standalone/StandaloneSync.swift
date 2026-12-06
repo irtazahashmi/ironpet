@@ -48,7 +48,11 @@ final class StandaloneSync {
         follow(model?.syncDevices ?? [])
     }
 
-    func start() { loops.start() }
+    /// Starts the loops and sends the waiting requests to forget this phone, so a removed Mac that is back hears of it now.
+    func start() {
+        loops.start()
+        model?.forgets.send()
+    }
     func stop() { loops.stop() }
 
     /// The user removed a Mac (decision 6): its loop stops, the pairing and its row in `sync_peers` go, and the Mac is asked to forget
