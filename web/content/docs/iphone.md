@@ -102,6 +102,7 @@ On a phone that runs on its own, **Chats** in the chat menu starts with **New ch
   - "<Mac> is unreachable since <time>. This chat is read-only." The Mac has not synced with the phone for over 2 minutes.
   - "<device> is not paired with this iPhone. This chat is read-only." Messages are never relayed through another Mac.
   - "This chat runs on <iPhone>. Continue it there." The chat of another phone.
+  - "<Mac> has not synced with this iPhone yet. This chat is read-only." The Mac is paired with the phone but the two have not synced yet.
 - **On a Mac.** The phone's own chats show on every Mac read-only, labelled with the phone's name, as a Mac cannot send into a phone.
 - **What the phone shows of a Mac's chat.** The messages and the final text of each reply. Tool steps, forms and notices are one line each. A screenshot loads from its Mac while that Mac is reachable; otherwise the line says "The image is on <Mac>."
 

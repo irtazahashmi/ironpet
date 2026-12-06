@@ -149,8 +149,8 @@ package final class ChatDevices {
     }
 
     /// Logs this Mac's name and kind (`SyncLog.device`) when they changed since the last time, so every device names its sessions.
-    package func logThisMac() {
-        let name = thisName()
+    package func logThisMac(name: String? = nil) {
+        let name = name ?? thisName()
         guard name != loggedName else { return }
         do {
             try database.write { try SyncLog.logDevice($0, name: name, kind: .mac) }
@@ -165,12 +165,13 @@ package final class ChatDevices {
     /// Mac already runs). Without `node` no Mac counts as one this Mac can chat with: the labels of Previous chats need only names.
     package func current(tokenFor node: String? = nil, held: Bool? = nil) -> SessionDevices {
         // A rename in Settings reaches the other devices with the next sync after a chat window reads its devices.
-        logThisMac()
+        let name = thisName()
+        logThisMac(name: name)
         let peers = SyncPeerStore(database: database).all()
         var tokens: Set<String> = []
         if let node, peers.contains(where: { $0.nodeID == node && $0.kind == .mac }), held ?? (client(for: node) != nil) { tokens.insert(node) }
         let named = (try? database.read { try SyncLog.devices($0) }) ?? []
-        return SessionDevices(thisNode: NodeIdentity.nodeID(in: database), thisName: thisName(), devices: RemoteStore(database: database).devices(),
+        return SessionDevices(thisNode: NodeIdentity.nodeID(in: database), thisName: name, devices: RemoteStore(database: database).devices(),
                               peers: peers, tokens: tokens, named: named, now: now())
     }
 

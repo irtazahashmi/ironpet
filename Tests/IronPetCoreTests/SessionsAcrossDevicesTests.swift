@@ -145,9 +145,10 @@ final class SessionsAcrossDevicesTests: XCTestCase {
         let onB = devices(on: b, name: "Mac B", now: now)
         XCTAssertEqual(onB.access(owner: a.node),
                        .readOnly("Mac A is unreachable since \(PairedDevices.moment(lastSync, now: now)). This chat is read-only."))
+        // Reached again, A is no longer unreachable. `current()` without `tokenFor:` counts no token, so A waits for the two to sync.
         try pairBToA(lastSync: now)
-        XCTAssertNotEqual(devices(on: b, name: "Mac B", now: now).access(owner: a.node),
-                          .readOnly("Mac A is unreachable since \(PairedDevices.moment(lastSync, now: now)). This chat is read-only."))
+        XCTAssertEqual(devices(on: b, name: "Mac B", now: now).access(owner: a.node),
+                       .readOnly("Mac A has not given this Mac access to its chats yet. This chat is read-only until the two sync."))
     }
 
     /// Scenario 4: every device knows each device's open session and the name and kind of the device, also of a device it is not
@@ -264,8 +265,9 @@ final class SessionsAcrossDevicesTests: XCTestCase {
         XCTAssertEqual(LocalChatStore(database: phone).devices().first { $0.node == a.node }?.name, "Studio")
     }
 
-    /// Only a device names itself: a `device` record another node logged under the phone's node is ignored, as `chat_current` is.
-    func testADeviceRecordLoggedByAnotherNodeIsIgnored() async throws {
+    /// Only a device names itself: a newer `device` record another node logged under the phone's node is not taken as the phone's
+    /// name, as for `chat_current`. It hides the phone's own name, so the phone shows as an unnamed device until it logs its name again.
+    func testADeviceRecordLoggedByAnotherNodeHidesTheName() async throws {
         try await syncAll()
         let forged = Change(id: "\(a.node):999999", recordType: SyncLog.device, recordID: phoneNode, field: "name", op: .set,
                             value: "\"Not the phone\"", version: FieldVersion(wallMs: Int64(Date().timeIntervalSince1970 * 1000) + 60_000, counter: 0, node: a.node),
