@@ -20,6 +20,9 @@ package struct MemoryClaim: Equatable, Identifiable, Codable {
     package let invalidAt: Date?
     /// A pinned claim is never replaced, and a claim that would replace it is added beside it instead.
     package let pinned: Bool
+    /// True when a note on the user's page is about current work: a project, organization, tool, issue or PR, or money. False on
+    /// every other page and on notes written before the scan tagged them.
+    package let work: Bool
 
     package var note: MemoryNote {
         MemoryNote(text: text, date: date.isEmpty ? nil : date, source: sources.last ?? MemoryNote.userSource)
@@ -42,6 +45,22 @@ package struct MemoryEntity: Equatable, Identifiable, Codable {
 
     package var isStub: Bool { type == .person && mentions < EntityMemoryStore.stubMentions }
     package var record: EntityRecord { EntityRecord(id: id, type: type, name: name, aliases: aliases, identifiers: identifiers) }
+}
+
+/// Who the user is, as the `me` page records it: the full name, other names and display names, and email addresses.
+package struct UserIdentity: Equatable {
+    package init(name: String? = nil, aliases: [String] = [], identifiers: [String] = []) {
+        self.name = name
+        self.aliases = aliases
+        self.identifiers = identifiers
+    }
+
+    /// Nil until the user's name is known.
+    package var name: String?
+    package var aliases: [String]
+    package var identifiers: [String]
+
+    package var isEmpty: Bool { name == nil && aliases.isEmpty && identifiers.isEmpty }
 }
 
 /// A typed link from one entity to another, such as `works_on`.
@@ -209,6 +228,15 @@ package final class EntityMemoryStore: MemoryStore {
 
     package func replace(_ replacing: [String], with raw: String, scope: MemoryScope, person: String? = nil, project: ProjectKey? = nil,
                          entity: String? = nil, source: String, reason: String? = nil, changeSource: String? = nil) -> Result<MemoryNote, MemoryError> {
+        replace(replacing, with: raw, scope: scope, person: person, project: project, entity: entity, source: source, reason: reason,
+                changeSource: changeSource, pin: false, work: nil)
+    }
+
+    /// `replace`, as the scan writes a note. `pin` pins the claim, unless the user unpinned or edited that fact (`isUnpinned`). `work`
+    /// tags it as about current work or not; nil leaves the tag of a claim that is already there, and a new claim untagged.
+    package func replace(_ replacing: [String], with raw: String, scope: MemoryScope, person: String? = nil, project: ProjectKey? = nil,
+                         entity: String? = nil, source: String, reason: String? = nil, changeSource: String? = nil,
+                         pin: Bool, work: Bool?) -> Result<MemoryNote, MemoryError> {
         let text: String
         switch MemoryNote.clean(raw) {
         case .success(let cleaned): text = cleaned
@@ -243,6 +271,7 @@ package final class EntityMemoryStore: MemoryStore {
                 if let same = valid.first(where: { MemoryNote.normalized($0.text) == key }) {
                     try db.execute("UPDATE memory_claims SET date = ?, sources = ? WHERE id = ?",
                                    [day, Self.joined(Self.merged(same.sources, [source])), same.id])
+                    try Self.tag(db, same, pin: pin, work: work, also: text)
                     for stale in removed {
                         try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, stale.id])
                     }
@@ -256,14 +285,17 @@ package final class EntityMemoryStore: MemoryStore {
                 if let near = NearDuplicate.best(for: text, in: candidates, text: \.text) {
                     try db.execute("UPDATE memory_claims SET date = ?, sources = ? WHERE id = ?",
                                    [day, Self.joined(Self.merged(near.sources, [source])), near.id])
+                    try Self.tag(db, near, pin: pin, work: work, also: text)
                     for stale in removed {
                         try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, stale.id])
                     }
                     return .success(Written(claim: near.id, removed: removed, note: MemoryNote(text: near.text, date: day, source: source),
                                             target: target, bumped: true))
                 }
-                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, 0, ?, ?, ?)",
-                               [target.id, text, day, source, try Self.reference(.claim, db)] + Provenance.current(db, agent: agent).columns)
+                let pinned = try pin && !Self.isUnpinned(db, entity: target.id, text)
+                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
+                               [target.id, text, day, source, pinned ? 1 : 0, work == true ? 1 : 0, try Self.reference(.claim, db)]
+                                   + Provenance.current(db, agent: agent).columns)
                 let claim = try Self.lastID(db)
                 for stale in removed {
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, stale.id])
@@ -319,8 +351,10 @@ package final class EntityMemoryStore: MemoryStore {
                     return .failure(MemoryError(message: "some of those claims are pinned or no longer hold"))
                 }
                 let sources = merged.reduce([String]()) { Self.merged($0, $1.sources) }
-                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, 0, ?, ?, ?)",
-                               [entity, text, day, Self.joined(sources), try Self.reference(.claim, db)] + Provenance.current(db, agent: agent).columns)
+                // One personal fact among them makes the merged note personal, so a reader that leaves work notes out keeps it.
+                let work = merged.allSatisfy(\.work)
+                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)",
+                               [entity, text, day, Self.joined(sources), work ? 1 : 0, try Self.reference(.claim, db)] + Provenance.current(db, agent: agent).columns)
                 let claim = try Self.lastID(db)
                 for old in merged { try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, old.id]) }
                 return .success((claim, merged))
@@ -386,10 +420,15 @@ package final class EntityMemoryStore: MemoryStore {
             }
         }
         guard !pages.isEmpty else { return .failure(MemoryError(message: "name at least one other page to merge into \(kept.name)")) }
-        guard kept.type != .me, !pages.contains(where: { $0.type == .me }) else {
-            return .failure(MemoryError(message: "the page about the user cannot be merged"))
+        guard !pages.contains(where: { $0.type == .me }) else {
+            return .failure(MemoryError(message: "the page about the user cannot be merged into another page"))
         }
-        if let other = pages.first(where: { $0.type != kept.type }) {
+        // A person page that is the user merges into the user's page. Nothing else does.
+        if kept.type == .me {
+            if let other = pages.first(where: { $0.type != .person }) {
+                return .failure(MemoryError(message: "\(other.name) is a \(other.type.label.lowercased()) page; only person pages merge into the user's page"))
+            }
+        } else if let other = pages.first(where: { $0.type != kept.type }) {
             return .failure(MemoryError(message: "\(other.name) is a \(other.type.label.lowercased()) page and \(kept.name) is a \(kept.type.label.lowercased()) page; only pages of one type merge"))
         }
         do {
@@ -404,6 +443,8 @@ package final class EntityMemoryStore: MemoryStore {
                     let valid = try db.rows("SELECT id FROM memory_claims WHERE entity = ? AND invalid_at IS NULL", [page.id]).compactMap { $0[0] as? Int64 }
                     moved += valid
                     try db.execute("UPDATE memory_claims SET entity = ? WHERE entity = ?", [kept.id, page.id])
+                    try db.execute("UPDATE OR IGNORE memory_unpinned SET entity = ? WHERE entity = ?", [kept.id, page.id])
+                    try db.execute("DELETE FROM memory_unpinned WHERE entity = ?", [page.id])
                     try db.execute("UPDATE memory_changes SET file = ? WHERE file = ?", [kept.id, page.id])
                     try db.execute("UPDATE memory_changes SET previous = ? WHERE action = 'moved' AND previous = ?", [kept.id, page.id])
                     let links = try db.rows("""
@@ -501,7 +542,7 @@ package final class EntityMemoryStore: MemoryStore {
         }
         let identifiers = seen.identifiers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && !WorkItemGuard.isWorkItem($0) }
         let known = records()
-        if seen.type == .person, Self.isUser(name, in: known) { return .success("me") }
+        if seen.type == .person, Self.isUser(name, identifiers: identifiers, in: known) { return .success("me") }
         let id: String
         switch EntityMatcher.match(name: name, identifiers: identifiers, type: seen.type, in: known) {
         case .found(let found): id = found
@@ -537,6 +578,185 @@ package final class EntityMemoryStore: MemoryStore {
             return .failure(MemoryError(message: "could not note the mention: \(error.localizedDescription)"))
         }
         return .success(id)
+    }
+
+    // MARK: The user
+
+    /// The name the `me` page has until the user's own name is known, and the aliases it always keeps.
+    package nonisolated static let defaultUserName = "About me"
+    private nonisolated static let builtInUserAliases = ["me", "about me"]
+
+    /// The user's name, aliases and email addresses from the `me` page. The page's built-in name and aliases are left out.
+    package func userIdentity() -> UserIdentity {
+        guard let me = entities().first(where: { $0.type == .me }) else { return UserIdentity() }
+        let builtIn = Set((Self.builtInUserAliases + [Self.defaultUserName]).map(EntityMatcher.fold))
+        return UserIdentity(name: builtIn.contains(EntityMatcher.fold(me.name)) ? nil : me.name,
+                            aliases: me.aliases.filter { !builtIn.contains(EntityMatcher.fold($0)) }, identifiers: me.identifiers)
+    }
+
+    /// What `recordUser` changed.
+    package struct UserUpdate: Equatable {
+        /// Names and addresses the `me` page did not have before.
+        package var added: [String] = []
+        /// The person pages that were the user and merged into `me`.
+        package var merged: [String] = []
+    }
+
+    /// Adds the names and email addresses a reflection pass saw for the user to the `me` page. The first full name becomes the page's
+    /// name; later names become aliases. A work item, an empty name and an address that is not an email address are skipped. With
+    /// `merge`, every person page that is the user then merges into `me` (see `isUserPage`). Outside text passes `merge: false`, since
+    /// a merge cannot be undone and a misread screen must not fold someone else's page into the user's.
+    @discardableResult
+    package func recordUser(_ seen: UserIdentity, source: String, merge: Bool = true) -> UserUpdate {
+        func usable(_ raw: String?) -> String? {
+            guard let name = MemoryNote.personName(raw), !name.contains("@"), !WorkItemGuard.isWorkItem(name),
+                  CaptureRedactor.redact(name).report.isEmpty else { return nil }
+            return name
+        }
+        // A name or address the user removed from their page is never learned again.
+        let rejected = rejectedUserValues()
+        let fullName = usable(seen.name).flatMap { rejected.contains(EntityMatcher.fold($0)) ? nil : $0 }
+        let names = ([fullName] + seen.aliases.map(usable)).compactMap { $0 }.filter { !rejected.contains(EntityMatcher.fold($0)) }
+        let emails = seen.identifiers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter(Self.isEmail)
+            .filter { !rejected.contains(EntityMatcher.fold($0)) }
+        var update = UserUpdate()
+        guard !names.isEmpty || !emails.isEmpty else { return update }
+        do {
+            update.added = try syncedWrite { db -> [String] in
+                guard let row = try db.rows("SELECT name, aliases, identifiers FROM memory_entities WHERE id = 'me'").first else { return [] }
+                var name = row[0] as? String ?? Self.defaultUserName
+                var aliases = Self.lines(row[1] as? String)
+                var identifiers = Self.lines(row[2] as? String)
+                var added: [String] = []
+                if let fullName, EntityMatcher.fold(name) == EntityMatcher.fold(Self.defaultUserName) {
+                    name = fullName
+                    added.append(fullName)
+                }
+                for alias in names where EntityMatcher.fold(alias) != EntityMatcher.fold(name)
+                    && !aliases.contains(where: { EntityMatcher.fold($0) == EntityMatcher.fold(alias) }) {
+                    aliases.append(alias)
+                    added.append(alias)
+                }
+                // The built-in name stays an alias, so "About me" still finds the page.
+                if !aliases.contains(where: { EntityMatcher.fold($0) == EntityMatcher.fold(Self.defaultUserName) }),
+                   EntityMatcher.fold(name) != EntityMatcher.fold(Self.defaultUserName) {
+                    aliases.append(Self.defaultUserName.lowercased())
+                }
+                for email in emails where !identifiers.contains(where: { EntityMatcher.normalize($0) == EntityMatcher.normalize(email) }) {
+                    identifiers.append(email)
+                    added.append(email)
+                }
+                guard !added.isEmpty else { return [] }
+                try db.execute("UPDATE memory_entities SET name = ?, aliases = ?, identifiers = ? WHERE id = 'me'",
+                               [name, Self.joined(aliases), Self.joined(identifiers)])
+                try Self.addSource(db, "me", source)
+                return added
+            }
+        } catch {
+            return update
+        }
+        guard merge else { return update }
+        let known = records()
+        // Only the names and addresses this pass gave decide the merge. A name an earlier screen pass added to `me` never does.
+        let builtIn = Set((Self.builtInUserAliases + [Self.defaultUserName]).map(EntityMatcher.fold))
+        let duplicates = known.filter { Self.isUserPage($0, names: Set(names.map(EntityMatcher.fold)).subtracting(builtIn),
+                                                       addresses: Set(emails.map(EntityMatcher.normalize)), in: known) }
+        if !duplicates.isEmpty, case .success(let merge) = mergePages(duplicates.map(\.id), into: "me") {
+            update.merged = merge.merged.map(\.name)
+        }
+        return update
+    }
+
+    /// The cursor row that lists the names and addresses the user removed from their page, one folded value per line.
+    package nonisolated static let rejectedUserKey = "memory:user-rejected"
+
+    private func rejectedUserValues() -> Set<String> {
+        Set((index.cursor(Self.rejectedUserKey)?.item ?? "").split(separator: "\n").map(String.init))
+    }
+
+    private func setRejected(adding added: [String] = [], removing removed: [String] = []) {
+        var values = rejectedUserValues().union(added.map(EntityMatcher.fold))
+        values.subtract(removed.map(EntityMatcher.fold))
+        index.setCursor(Self.rejectedUserKey, item: values.filter { !$0.isEmpty }.sorted().joined(separator: "\n"), at: now())
+    }
+
+    /// The user sets their own name on the `me` page. The previous name is dropped, not kept as an alias, and the scan does not learn
+    /// it again. An empty name puts the page back to "About me". The page id stays `me` and the facts are left as they are.
+    package func setUserName(_ raw: String) -> Result<UserIdentity, MemoryError> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name: String
+        if trimmed.isEmpty {
+            name = Self.defaultUserName
+        } else {
+            guard let cleaned = MemoryNote.personName(trimmed) else {
+                return .failure(MemoryError(message: "a name is one line of at most 60 characters"))
+            }
+            guard CaptureRedactor.redact(cleaned).report.isEmpty else {
+                return .failure(MemoryError(message: "the name looks like it holds a key, token or password, so it was not saved"))
+            }
+            name = cleaned
+        }
+        guard let me = entities().first(where: { $0.type == .me }) else { return .failure(MemoryError(message: "there is no page about the user")) }
+        let old = EntityMatcher.fold(me.name)
+        let new = EntityMatcher.fold(name)
+        var aliases = me.aliases.filter { EntityMatcher.fold($0) != new && EntityMatcher.fold($0) != old }
+        for builtIn in Self.builtInUserAliases where builtIn != new && !aliases.contains(where: { EntityMatcher.fold($0) == builtIn }) {
+            aliases.append(builtIn)
+        }
+        do {
+            try syncedWrite { db in
+                try db.execute("UPDATE memory_entities SET name = ?, aliases = ? WHERE id = 'me'", [name, Self.joined(aliases)])
+            }
+        } catch {
+            return .failure(MemoryError(message: "could not save the name: \(error.localizedDescription)"))
+        }
+        let builtIn = Set((Self.builtInUserAliases + [Self.defaultUserName]).map(EntityMatcher.fold))
+        setRejected(adding: old != new && !builtIn.contains(old) ? [me.name] : [], removing: [name])
+        return .success(userIdentity())
+    }
+
+    /// The user removes a wrong alias or email address from the `me` page. The scan does not learn it again. The built-in aliases stay.
+    /// False when the page has no such alias or address.
+    @discardableResult
+    package func removeFromUser(_ value: String) -> Bool {
+        let wanted = EntityMatcher.fold(value)
+        guard !wanted.isEmpty, !Self.builtInUserAliases.contains(wanted), let me = entities().first(where: { $0.type == .me }) else { return false }
+        let aliases = me.aliases.filter { EntityMatcher.fold($0) != wanted }
+        let identifiers = me.identifiers.filter { EntityMatcher.fold($0) != wanted }
+        guard aliases.count != me.aliases.count || identifiers.count != me.identifiers.count else { return false }
+        do {
+            try syncedWrite { db in
+                try db.execute("UPDATE memory_entities SET aliases = ?, identifiers = ? WHERE id = 'me'", [Self.joined(aliases), Self.joined(identifiers)])
+            }
+        } catch {
+            return false
+        }
+        setRejected(adding: [value])
+        return true
+    }
+
+    /// True when a person page is the user, including one made before the user's name was known: it has one of `addresses`, its name
+    /// is one of `names`, or one of its multi-word aliases is. Both come from the chat pass that calls it, never from `me` as a whole. A one-word name such as "Sam" counts only
+    /// when no other person page fits it, and a one-word alias never does, so a colleague "Sam Lee" with the alias "Sam" stays.
+    private static func isUserPage(_ record: EntityRecord, names: Set<String>, addresses: Set<String>, in known: [EntityRecord]) -> Bool {
+        guard record.type == .person else { return false }
+        if record.identifiers.contains(where: { addresses.contains(EntityMatcher.normalize($0)) }) { return true }
+        let own = EntityMatcher.fold(record.name)
+        if names.contains(own) {
+            return own.contains(" ") || EntityMatcher.match(name: record.name, type: .person, in: known.filter { $0.type == .person }) == .found(record.id)
+        }
+        return record.aliases.contains { alias in
+            let folded = EntityMatcher.fold(alias)
+            return folded.contains(" ") && names.contains(folded)
+        }
+    }
+
+    /// True for one `local@domain.tld` address with no spaces.
+    private static func isEmail(_ text: String) -> Bool {
+        let parts = text.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !text.contains(where: \.isWhitespace) else { return false }
+        let domain = parts[1].split(separator: ".", omittingEmptySubsequences: false)
+        return domain.count >= 2 && domain.allSatisfy { !$0.isEmpty }
     }
 
     /// The pages a person's name could mean, when it matches more than one. Nil when it matches none or one, so nothing needs asking.
@@ -750,13 +970,27 @@ package final class EntityMemoryStore: MemoryStore {
         return true
     }
 
-    /// Pins or unpins a valid claim. A pinned claim is not replaced, and a replacement is added beside it.
+    /// Pins or unpins a valid claim. A pinned claim is not replaced, and a replacement is added beside it. The user unpinning a fact is
+    /// remembered, so the scan does not pin it again.
     @discardableResult
     package func setPinned(_ claim: Int64, _ pinned: Bool) -> Bool {
-        (try? syncedWrite { db -> Bool in
-            try db.execute("UPDATE memory_claims SET pinned = ? WHERE id = ? AND invalid_at IS NULL", [pinned ? 1 : 0, claim])
-            return (try db.rows("SELECT changes()").first?.first as? Int64 ?? 0) > 0
+        let at = now()
+        return (try? syncedWrite { db -> Bool in
+            guard let row = try Self.claim(db, id: claim), row.invalidAt == nil else { return false }
+            try db.execute("UPDATE memory_claims SET pinned = ? WHERE id = ?", [pinned ? 1 : 0, claim])
+            if row.pinned, !pinned { try Self.rememberUnpinned(db, entity: row.entity, [row.text], at: at) }
+            return true
         }) ?? false
+    }
+
+    /// The valid pinned claims of a page, oldest first.
+    package func pinnedClaims(of entity: String) -> [MemoryClaim] {
+        (try? database.read { try Self.claims($0, where: "entity = ? AND invalid_at IS NULL AND pinned = 1", order: "id ASC", [entity]) }) ?? []
+    }
+
+    /// True when the user unpinned this fact on the page, or edited it while it was pinned, so the scan must not pin it.
+    package func isUnpinned(_ text: String, entity: String) -> Bool {
+        (try? database.read { try Self.isUnpinned($0, entity: entity, text) }) ?? false
     }
 
     /// Replaces one valid claim with edited text. The previous wording moves to the page's history and is logged in `memory_changes`,
@@ -786,11 +1020,13 @@ package final class EntityMemoryStore: MemoryStore {
                 }
                 let sources = Self.merged(old.sources, [source])
                 let ref = try Self.reference(.claim, db)
-                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)",
-                               [old.entity, text, day, Self.joined(sources), old.pinned ? 1 : 0, ref] + Provenance.current(db, agent: agent).columns)
+                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
+                               [old.entity, text, day, Self.joined(sources), old.pinned ? 1 : 0, old.work ? 1 : 0, ref] + Provenance.current(db, agent: agent).columns)
                 let newID = try Self.lastID(db)
                 try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, old.id])
-                let claim = MemoryClaim(id: newID, ref: ref, entity: old.entity, text: text, date: day, sources: sources, invalidAt: nil, pinned: old.pinned)
+                // The user decided how this pinned fact reads, so the scan never pins either wording on its own again.
+                if old.pinned { try Self.rememberUnpinned(db, entity: old.entity, [old.text, text], at: at) }
+                let claim = MemoryClaim(id: newID, ref: ref, entity: old.entity, text: text, date: day, sources: sources, invalidAt: nil, pinned: old.pinned, work: old.work)
                 return .success((claim, old, entity))
             }
         } catch {
@@ -836,7 +1072,7 @@ package final class EntityMemoryStore: MemoryStore {
                                [entity.id, text, day, source, ref] + Provenance.current(db, agent: agent).columns)
                 let newID = try Self.lastID(db)
                 try db.execute("UPDATE memory_entities SET mentions = mentions + 1 WHERE id = ?", [entity.id])
-                let claim = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: text, date: day, sources: [source], invalidAt: nil, pinned: false)
+                let claim = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: text, date: day, sources: [source], invalidAt: nil, pinned: false, work: false)
                 return .success((claim, entity))
             }
         } catch {
@@ -854,9 +1090,14 @@ package final class EntityMemoryStore: MemoryStore {
         }
     }
 
-    /// Renames a page (except `me`), keeps the previous name as an alias when it differs beyond case, replaces whole-word mentions of
+    /// Renames a page. On `me` it sets the user's name through `setUserName`. Any other page keeps the previous name as an alias when it differs beyond case, replaces whole-word mentions of
     /// the old name in this page's valid facts (keeping previous wordings in history), and retitles all valid claims in the search index.
     package func renamePage(_ pageKey: String, to raw: String, source: String = MemoryNote.userSource) -> Result<MemoryEntity, MemoryError> {
+        if pageKey == "me" || entities().first(where: { $0.type == .me })?.ref == pageKey {
+            return setUserName(raw).flatMap { _ in
+                entities().first { $0.type == .me }.map { .success($0) } ?? .failure(MemoryError(message: "there is no page about the user"))
+            }
+        }
         guard let name = MemoryNote.personName(raw) else {
             return .failure(MemoryError(message: "a page name is one line of at most 60 characters"))
         }
@@ -901,11 +1142,11 @@ package final class EntityMemoryStore: MemoryStore {
                     }
                     let sources = Self.merged(claim.sources, [source])
                     let ref = try Self.reference(.claim, db)
-                    try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)",
-                                   [entity.id, cleaned, day, Self.joined(sources), claim.pinned ? 1 : 0, ref] + Provenance.current(db, agent: agent).columns)
+                    try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
+                                   [entity.id, cleaned, day, Self.joined(sources), claim.pinned ? 1 : 0, claim.work ? 1 : 0, ref] + Provenance.current(db, agent: agent).columns)
                     let newID = try Self.lastID(db)
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, claim.id])
-                    let updated = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: cleaned, date: day, sources: sources, invalidAt: nil, pinned: claim.pinned)
+                    let updated = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: cleaned, date: day, sources: sources, invalidAt: nil, pinned: claim.pinned, work: claim.work)
                     rewritten.append((claim, updated))
                     validIDs.append(newID)
                 }
@@ -957,11 +1198,13 @@ package final class EntityMemoryStore: MemoryStore {
             try db.execute("DELETE FROM memory_claims")
             try db.execute("DELETE FROM memory_entities")
             try db.execute("DELETE FROM memory_unsorted")
+            try db.execute("DELETE FROM memory_unpinned")
             // The change log keeps the deletes, but not the facts and names it logged before.
             try SyncLog.record(db, now: now())
             try SyncLog.forgetMemoryValues(db)
         }
         index.clearNotes()
+        index.setCursor(Self.rejectedUserKey, item: "", at: now())
         for folder in [LegacyMemoryFiles.directory, Self.exportDirectory] {
             try? FileManager.default.removeItem(at: folder)
         }
@@ -985,7 +1228,7 @@ package final class EntityMemoryStore: MemoryStore {
     package func recall(_ scope: MemoryScope, project: ProjectKey?, bytes: Int, naming message: String) -> String {
         switch scope {
         case .me:
-            return Self.budget(notes(of: "me"), bytes: bytes, grouped: false)
+            return Self.pinnedFirst(claims(of: "me"), bytes: bytes)
         case .project:
             guard let project else { return "" }
             return Self.budget(notes(of: Self.projectID(project)), bytes: bytes, grouped: false)
@@ -1053,6 +1296,75 @@ package final class EntityMemoryStore: MemoryStore {
         return (named + rest).flatMap { person in
             claims(of: person.id).reversed().map { ($0.note, person.name) }
         }
+    }
+
+    /// The pinned claims, oldest first, then the newest others that fit in what is left of `bytes`. Pinned claims are always listed, so
+    /// newer notes never push them out. When they alone pass `bytes`, that is logged, since a scan that pins too much grows the prompt.
+    package static func pinnedFirst(_ claims: [MemoryClaim], bytes: Int) -> String {
+        let pinned = claims.filter(\.pinned).sorted { $0.id < $1.id }.map(\.note.line)
+        let used = pinned.reduce(0) { $0 + $1.utf8.count + 1 }
+        if used > bytes { NSLog("ironpet: \(pinned.count) pinned notes take \(used) bytes, over the \(bytes) for the user's page") }
+        let rest = budget(claims.filter { !$0.pinned }.reversed().map { ($0.note, nil) }, bytes: max(0, bytes - used), grouped: false)
+        return (pinned + (rest.isEmpty ? [] : [rest])).joined(separator: "\n")
+    }
+
+    /// The facts about the user for a reply draft of `conversation`: every pinned fact, then the newest others within `bytes`. The limit
+    /// counts only the others, so pinned facts are never cut. A note about current work stays out unless it names someone in the
+    /// conversation (see `conversationNames`). `ownNames` are names the user goes by that the About me page may not have yet, such as
+    /// the Mac account's full name and the display names in Settings.
+    package func draftRecall(naming conversation: String, bytes: Int, ownNames: [String] = []) -> String {
+        Self.draftFacts(claims(of: "me"), names: conversationNames(in: conversation, ownNames: ownNames), bytes: bytes)
+    }
+
+    /// The people the conversation names: the names and aliases of person pages it contains, with each word of the page's name, and
+    /// the names `ReplyDraft.names` finds in it that are not the name of a project, organization, topic or tool page. Those found names
+    /// leave out every word of the About me page's name and aliases and of `ownNames`, since the user is not someone else.
+    package func conversationNames(in conversation: String, ownNames extra: [String] = []) -> [String] {
+        let text = conversation.lowercased()
+        let words = Self.capitalizedWords(conversation)
+        let own = userIdentity()
+        let ownNames = Set(([own.name].compactMap { $0 } + own.aliases + extra).flatMap { [$0] + $0.split(separator: " ").map(String.init) }.map { $0.lowercased() })
+        var seen: Set<String> = []
+        // A one-word name counts only where it is capitalized, so a page named "Will" is not found in "I will".
+        func appears(_ name: String) -> Bool {
+            let lower = name.lowercased()
+            return lower.count >= 3 && (lower.contains(" ") ? text.contains(lower) : words.contains(lower))
+        }
+        let all = entities()
+        var pages: [String] = []
+        for person in all where person.type == .person {
+            let names = [person.name] + person.aliases
+            guard names.contains(where: appears) else { continue }
+            // A note names a person as "Ana" as often as "Ana Lopez", so each part of the page's name counts too. Parts of aliases do
+            // not, since an alias such as "The Boss" would make "the" a name.
+            let parts: [String] = person.name.split(separator: " ").map(String.init).filter { $0.count >= 3 }
+            pages += names + parts
+        }
+        let things = Set(all.filter { $0.type != .person && $0.type != .me }.flatMap { [$0.name] + $0.aliases }.map { $0.lowercased() })
+        // The user's own names leave out only the guessed names, so "Ana" of a matched page "Ana Lopez" stays when the user is "Ana Rivera".
+        let guessed = ReplyDraft.names(in: conversation, limit: 20).filter { !things.contains($0.lowercased()) && !ownNames.contains($0.lowercased()) }
+        return (pages + guessed).filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    /// The lowercased words of `text` that start with a capital letter.
+    private static func capitalizedWords(_ text: String) -> Set<String> {
+        Set(text.split { !$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "'" }.filter { $0.first?.isUppercase == true }.map { $0.lowercased() })
+    }
+
+    /// `draftRecall` on given claims: the pinned ones oldest first, then the newest others within `bytes`, without work notes that
+    /// name none of `names`. A name with a space matches as a phrase without case; a one-word name matches a capitalized whole word,
+    /// so "Bill" does not match "the tax bill".
+    package static func draftFacts(_ claims: [MemoryClaim], names: [String], bytes: Int) -> String {
+        let lowerNames = names.map { $0.lowercased() }.filter { !$0.isEmpty }
+        func namesSomeone(_ text: String) -> Bool {
+            let lower = text.lowercased()
+            let words = capitalizedWords(text)
+            return lowerNames.contains { $0.contains(" ") ? lower.contains($0) : words.contains($0) }
+        }
+        let pinned = claims.filter(\.pinned).sorted { $0.id < $1.id }.map(\.note.line)
+        let others = claims.filter { !$0.pinned && (!$0.work || namesSomeone($0.text)) }
+        let rest = budget(others.sorted { $0.id < $1.id }.map { ($0.note, nil) }, bytes: bytes, grouped: false)
+        return (pinned + (rest.isEmpty ? [] : [rest])).joined(separator: "\n")
     }
 
     /// Newest first, as whole lines, until the next one would pass `bytes`. Grouped under `## name` headings when `grouped`, which
@@ -1262,11 +1574,9 @@ package final class EntityMemoryStore: MemoryStore {
         return others.first { $0.id == id }
     }
 
-    /// True when the name is one of the user's own: the name or an alias of the `me` page.
-    private static func isUser(_ name: String, in known: [EntityRecord]) -> Bool {
-        guard let me = known.first(where: { $0.type == .me }) else { return false }
-        let wanted = EntityMatcher.fold(name)
-        return !wanted.isEmpty && ([me.name] + me.aliases).contains { EntityMatcher.fold($0) == wanted }
+    /// True when the name or an identifier is one of the user's own: the name, an alias or an identifier of the `me` page.
+    private static func isUser(_ name: String, identifiers: [String] = [], in known: [EntityRecord]) -> Bool {
+        EntityMatcher.isUser(name: name, identifiers: identifiers, in: known)
     }
 
     /// The id of a page made from a name: `project:ironpet`, `org:acme`. A project found by its repo has `project:<repo key>` instead.
@@ -1339,6 +1649,31 @@ package final class EntityMemoryStore: MemoryStore {
         try db.execute("UPDATE memory_entities SET identifiers = ? WHERE id = ?", [joined(merged), target.id])
     }
 
+    /// Pins a claim the scan wrote again, unless the user unpinned it or the wording the scan gave (`also`), and sets its work tag.
+    private static func tag(_ db: Database.Connection, _ claim: MemoryClaim, pin: Bool, work: Bool?, also text: String) throws {
+        if pin, !claim.pinned, try !isUnpinned(db, entity: claim.entity, claim.text), try !isUnpinned(db, entity: claim.entity, text) {
+            try db.execute("UPDATE memory_claims SET pinned = 1 WHERE id = ?", [claim.id])
+        }
+        if let work, work != claim.work {
+            try db.execute("UPDATE memory_claims SET work = ? WHERE id = ?", [work ? 1 : 0, claim.id])
+        }
+    }
+
+    private static func rememberUnpinned(_ db: Database.Connection, entity: String, _ texts: [String], at: Date) throws {
+        for text in texts {
+            let key = MemoryNote.normalized(text)
+            guard !key.isEmpty else { continue }
+            try db.execute("INSERT OR REPLACE INTO memory_unpinned(entity, key, text, at) VALUES(?, ?, ?, ?)", [entity, key, text, at.timeIntervalSince1970])
+        }
+    }
+
+    /// The same text, or the same fact in other words (`NearDuplicate`), as one the user unpinned on the page.
+    private static func isUnpinned(_ db: Database.Connection, entity: String, _ text: String) throws -> Bool {
+        let key = MemoryNote.normalized(text)
+        let rows = try db.rows("SELECT key, text FROM memory_unpinned WHERE entity = ?", [entity])
+        return rows.contains { row in (row[0] as? String) == key || NearDuplicate.areNear(row[1] as? String ?? "", text) }
+    }
+
     private static func entityRows(_ db: Database.Connection) throws -> [MemoryEntity] {
         try db.rows("SELECT id, type, name, aliases, identifiers, mentions, ref, sources FROM memory_entities").compactMap { row in
             guard let id = row[0] as? String, let type = (row[1] as? String).flatMap(EntityType.init(rawValue:)),
@@ -1350,19 +1685,20 @@ package final class EntityMemoryStore: MemoryStore {
 
     nonisolated private static func claims(_ db: Database.Connection, where condition: String, order: String = "date DESC, id DESC",
                                            _ args: [Database.Value]) throws -> [MemoryClaim] {
-        try db.rows("SELECT id, entity, text, date, sources, invalid_at, pinned, ref FROM memory_claims WHERE \(condition) ORDER BY \(order)",
+        try db.rows("SELECT id, entity, text, date, sources, invalid_at, pinned, ref, work FROM memory_claims WHERE \(condition) ORDER BY \(order)",
                     args).compactMap(claim)
     }
 
     nonisolated private static func claim(_ db: Database.Connection, id: Int64) throws -> MemoryClaim? {
-        try db.rows("SELECT id, entity, text, date, sources, invalid_at, pinned, ref FROM memory_claims WHERE id = ?", [id]).first.flatMap(claim)
+        try db.rows("SELECT id, entity, text, date, sources, invalid_at, pinned, ref, work FROM memory_claims WHERE id = ?", [id]).first.flatMap(claim)
     }
 
     nonisolated private static func claim(_ row: [Database.Value]) -> MemoryClaim? {
         guard let id = row[0] as? Int64, let entity = row[1] as? String, let text = row[2] as? String,
               let ref = row[7] as? String else { return nil }
         return MemoryClaim(id: id, ref: ref, entity: entity, text: text, date: row[3] as? String ?? "", sources: lines(row[4] as? String),
-                           invalidAt: (row[5] as? Double).map(Date.init(timeIntervalSince1970:)), pinned: (row[6] as? Int64 ?? 0) != 0)
+                           invalidAt: (row[5] as? Double).map(Date.init(timeIntervalSince1970:)), pinned: (row[6] as? Int64 ?? 0) != 0,
+                           work: (row[8] as? Int64 ?? 0) != 0)
     }
 
     nonisolated private static func link(_ row: [Database.Value]) -> MemoryLink? {

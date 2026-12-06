@@ -21,10 +21,10 @@ final class StandaloneChatSyncTests: XCTestCase {
         XCTAssertNil(SyncedImage(reference: "ironpet-image://node_ab12/only-two"))
     }
 
-    /// Migration 622 gives the chats the phone had before it this phone's node, and logs which one is open.
+    /// Migration 633 gives the chats the phone had before it this phone's node, and logs which one is open.
     func testConversationsFromBeforeTheUpdateAreThePhones() throws {
         let path = dir.appendingPathComponent(StandaloneDatabase.fileName)
-        let old = try Database(path: path, migrations: StandaloneDatabase.migrations.filter { $0.version < 622 })
+        let old = try Database(path: path, migrations: StandaloneDatabase.migrations.filter { $0.version < 633 })
         try old.write { db in
             try db.execute("INSERT INTO standalone_conversations(id, updated, saved) VALUES('first', 1, 1), ('second', 2, 2)")
             try db.execute("INSERT INTO standalone_messages(conversation, position, id, role, text) VALUES('second', 0, 'm1', 'user', 'Hi')")

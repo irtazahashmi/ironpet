@@ -27,6 +27,8 @@ final class MemorySectionModel: ObservableObject {
     @Published private(set) var textHits: [MemoryIndex.Hit]?
     /// True while the user has an inline fact editor open, so Esc cancels editing instead of navigating back.
     @Published var isEditing = false
+    /// The user's name, aliases and email addresses, which the About me page shows and lets the user correct.
+    @Published private(set) var user = UserIdentity()
 
     static let debounce: Duration = .milliseconds(250)
     /// The window's model. Tests and `--render-previews` set up its state; the section reads the live memory.
@@ -46,6 +48,7 @@ final class MemorySectionModel: ObservableObject {
     func reload() {
         guard let api = provider() else { rows = []; titles = [:]; detail = nil; return }
         rows = api.browseRows()
+        user = api.userIdentity()
         titles = Dictionary(api.entities().map { ($0.id, $0.type == .me ? "About me" : $0.name) }, uniquingKeysWith: { a, _ in a })
         nav.prune { titles[$0] != nil }
         detail = nav.current.flatMap { api.detail($0) }
@@ -177,6 +180,12 @@ final class MemorySectionModel: ObservableObject {
             reload()
             return nil
         }
+    }
+
+    /// Removes a wrong alias or email address from the About me page; the scan does not learn it again.
+    func removeFromUser(_ value: String) {
+        provider()?.removeFromUser(value)
+        reload()
     }
 
     func forgetPage(_ id: String) {
@@ -686,15 +695,15 @@ private struct MemoryDetailView: View {
                 MemoryBadge(text: detail.entity.type.label)
                 Spacer()
                 HStack(spacing: 2) {
+                    iconButton("pencil", help: isMe ? "Set your name" : "Rename this page", label: isMe ? "Set your name" : "Rename page") {
+                        addingFact = false
+                        editingClaimID = nil
+                        renameDraft = isMe ? (model.user.name ?? "") : detail.entity.name
+                        renameError = nil
+                        renamingPage = true
+                        renameFocused = true
+                    }
                     if detail.entity.type != .me {
-                        iconButton("pencil", help: "Rename this page", label: "Rename page") {
-                            addingFact = false
-                            editingClaimID = nil
-                            renameDraft = detail.entity.name
-                            renameError = nil
-                            renamingPage = true
-                            renameFocused = true
-                        }
                         if !model.mergeCandidates(for: detail.entity).isEmpty {
                             iconButton("arrow.triangle.merge", help: "Merge another \(detail.entity.type.label.lowercased()) page into this one", label: "Merge pages") {
                                 showMergePicker = true
@@ -713,7 +722,7 @@ private struct MemoryDetailView: View {
             if renamingPage {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        TextField("Page name", text: $renameDraft)
+                        TextField(isMe ? "Your name" : "Page name", text: $renameDraft)
                             .textFieldStyle(.plain)
                             .scaledFont(13.5, weight: .medium)
                             .focused($renameFocused)
@@ -727,14 +736,17 @@ private struct MemoryDetailView: View {
                         }
                         .controlSize(.small)
                         .keyboardShortcut(.cancelAction)
-                        Button("Rename", action: saveRename)
+                        Button(isMe ? "Save" : "Rename", action: saveRename)
                             .controlSize(.small)
                             .buttonStyle(.borderedProminent)
-                            .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!isMe && renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .keyboardShortcut(.return, modifiers: .command)
                     }
                     if let renameError {
                         Text(renameError).scaledFont(.caption).foregroundStyle(.red)
+                    } else if isMe {
+                        Text("Ghost learns your name from your mail accounts and chats. Leave it empty to clear it.")
+                            .scaledFont(.caption).foregroundStyle(.secondary)
                     } else {
                         Text("Keeps \"\(detail.entity.name)\" as an alias and updates mentions in this page's facts.")
                             .scaledFont(.caption).foregroundStyle(.secondary)
@@ -742,7 +754,15 @@ private struct MemoryDetailView: View {
                 }
                 .padding(.vertical, 4)
             }
-            if !detail.entity.aliases.isEmpty {
+            if let relation = detail.relationLabel {
+                Label(relation, systemImage: "heart")
+                    .scaledFont(13)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("\(detail.title) is \(relation.lowercased())")
+            }
+            if isMe {
+                userIdentity
+            } else if !detail.entity.aliases.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(detail.entity.aliases.count == 1 ? "Alias:" : "Aliases:")
                         .foregroundStyle(.secondary)
@@ -751,7 +771,7 @@ private struct MemoryDetailView: View {
                 }
                 .scaledFont(13)
             }
-            if !detail.entity.identifiers.isEmpty {
+            if !isMe, !detail.entity.identifiers.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(detail.entity.identifiers, id: \.self) { id in
                         Text(id).scaledFont(12, design: .monospaced).padding(.horizontal, 6).padding(.vertical, 2)
@@ -769,6 +789,43 @@ private struct MemoryDetailView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardMaterial()
+    }
+
+    private var isMe: Bool { detail.entity.type == .me }
+
+    /// The About me page's name, aliases and addresses as Ghost learned them. Each alias and address has a remove button, and
+    /// a removed one is not learned again.
+    private var userIdentity: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Name:").foregroundStyle(.secondary)
+                if let name = model.user.name {
+                    Text(name).textSelection(.enabled)
+                } else {
+                    Text("not known yet").foregroundStyle(.tertiary)
+                }
+            }
+            .scaledFont(13)
+            if !model.user.aliases.isEmpty || !model.user.identifiers.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(model.user.aliases, id: \.self) { alias in removableChip(alias, monospaced: false) }
+                    ForEach(model.user.identifiers, id: \.self) { address in removableChip(address, monospaced: true) }
+                }
+            }
+        }
+    }
+
+    private func removableChip(_ value: String, monospaced: Bool) -> some View {
+        HStack(spacing: 3) {
+            Text(value).scaledFont(12, design: monospaced ? .monospaced : .default).textSelection(.enabled)
+            Button { model.removeFromUser(value) } label: { Image(systemName: "xmark").scaledFont(9, weight: .semibold) }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Remove \(value); Ghost will not learn it again")
+                .accessibilityLabel("Remove \(value)")
+        }
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.07)))
     }
 
     private var meta: String {
@@ -980,7 +1037,7 @@ private struct MemoryDetailView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: item.type.memorySymbol).frame(width: 18)
                                 Text(item.name).scaledFont(13.5)
-                                MemoryBadge(text: item.type.label)
+                                MemoryBadge(text: item.relation ?? item.type.label)
                                 Spacer(minLength: 8)
                                 Text("\(item.count) mention\(item.count == 1 ? "" : "s") · last seen \(MemoryDay.label(item.lastSeen).lowercased())")
                                     .scaledFont(.caption).foregroundStyle(.secondary)
@@ -991,7 +1048,7 @@ private struct MemoryDetailView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(item.name), \(item.type.label), \(group.title)")
+                        .accessibilityLabel("\(item.name), \(item.relation ?? item.type.label), \(group.title)")
                     }
                 }
                 Spacer().frame(height: 8)

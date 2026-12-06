@@ -32,16 +32,20 @@ Claude Code uses its cheap `haiku` model for a pass, and other agents use their 
 The agent answers only with the claims it would save, the people, organizations, projects, tools and topics the text names (at most 10 a pass), and the links it states between them. It gets no tools and a scratch folder, and every permission request is refused. ironpet checks each claim, drops any that holds a key, token or password, and saves the rest.
 
 - **Replacing and refreshing.** Every pass sees the existing facts of the pages the text touches. A restated or near-duplicate fact refreshes the existing note's date and sources instead of adding a copy. A newer claim that makes an older one wrong replaces it; the old claim leaves the page and stays in its history.
+- **Facts that don't change.** A fact about you that won't change, such as your name, birth date and place, your family and your citizenship, is pinned on your page. If you unpin such a fact, or edit it while it is pinned, your pet never pins it again on its own, in either wording, on any Mac you sync with.
+- **Work or personal.** Each note on your page is marked as about your current work (a project, organization, tool, issue or PR, or money) or not. Notes saved before this was added count as not work.
 - **Merging facts.** A page that holds more than 30 claims (`memory.maxClaimsPerEntity`) is merged by the chat's agent: its oldest unpinned facts are combined into fewer. A pinned fact is never merged.
+- **Who you are.** Each pass also looks for your own name, display names and email addresses: the mail accounts you are signed in to, your name in a meeting, a chat app or a calendar, and what you tell ironpet about yourself. They become the name, aliases and addresses of **About me**, so a later mention of any of them lands there. A first name alone counts as you only when no person page has it too. When a chat names you by your full name or an address and a person page has it, that page is merged into **About me** with its facts and links. A one-word name such as "Sam" merges only when no other person page fits it. Screen text and meeting summaries never merge a page. **About me** shows the name, aliases and addresses Ghost learned. Remove a wrong alias or address with its × button, and Ghost does not learn it again.
+- **Your family.** When a chat or your screen says who is in your family or close to you (a spouse or partner, a child, a parent or a sibling), the pass links that person's page to **About me** with what they are to you, such as son or wife, and a chat also pins a fact on your page that names them and says how you are related, such as "Has a son, Leo." Facts about them, like "Plays chess on Tuesdays", go on their own page. Family ties between other people are not kept.
 - **Ambiguous names.** When a name fits two people, ironpet asks you in the alerts rather than guessing which one it means.
-- **Other people's words.** Meeting summaries, screen text and automation answers hold what other people said or wrote, or what was on screen, so they never see or change your own page (**About me**). They can replace an existing fact on another page only when they give both a reason and an exact quote from the text as evidence.
+- **Other people's words.** Meeting summaries, screen text and automation answers hold what other people said or wrote, or what was on screen, so they never see your own page (**About me**), add facts to it or merge a page into it. They can only add your own name and addresses, and screen text can link a family member to **About me**. They can replace an existing fact on another page only when they give both a reason and an exact quote from the text as evidence.
 - **Repeats.** An automation answer that is its quiet reply, or the same as last time, is skipped.
 
 Turn learning off with **Learn from chats** in Settings → Memory (`memory.reflect`). What is said while it's off, or to an agent other than the one you picked, is never read later.
 
 ## In chat
 
-Every new chat starts with up to about 4 KB of your own claims, 6 KB of the current project's and 2 KB about people (the people the first message names, then the most recently noted). Claims are added newest first, and only whole claims.
+Every new chat starts with up to about 4 KB of your own claims, 6 KB of the current project's and 2 KB about people (the people the first message names, then the most recently noted). Pinned claims on your page come first and are always included, so newer notes never push them out. The rest are added newest first, and only whole claims.
 
 Say "forget that I use pnpm" and your pet removes the claim and tells you what went. The removed claim stays in the page's history until you undo it.
 
@@ -70,9 +74,9 @@ It lists every page that has a fact or a recorded mention, in alphabetical order
 
 A person, organization, project, tool or topic your pet sees in a chat, a meeting summary or on screen gets a page at its first mention, even before any fact is filed on it. Such a page shows "Mentioned in N places, no notes yet" and lists the sources. A person appears in the list from their second mention.
 
-A page shows its facts (pinned first), the facts it replaced under **Earlier**, and its links grouped by type. On a page on the Mac you can (on iPhone you can browse, search, pin and forget):
+A page shows its facts (pinned first), the facts it replaced under **Earlier**, and its links grouped by type. **About me** lists your family first under **Family**, each with what they are to you, and a family member's page says so under its name, such as "Your son". On a page on the Mac you can (on iPhone you can browse, search, pin and forget):
 
-- **Rename** a page (except **About me**) using the pencil icon in the page header. The previous name stays as an alias so future mentions still land on the page, whole-word mentions in its facts are updated (with previous wordings kept under **Earlier**), and links from other pages show the new name.
+- **Rename** a page using the pencil icon in the page header. The previous name stays as an alias so future mentions still land on the page, whole-word mentions in its facts are updated (with previous wordings kept under **Earlier**), and links from other pages show the new name. **About me** is the exception: the pencil sets your name, the old name is dropped rather than kept as an alias, and Ghost does not learn it again.
 - **Merge** another page of the same type into the current page using the merge icon in the page header (even when the automatic duplicate banner didn't catch it, such as `GTA 6` and `Grand Theft Auto VI`).
 - **Add** a new fact with **Add fact** in the Facts header.
 - **Edit** a fact inline by hovering it and clicking the pencil icon (or right-clicking it). The previous wording moves under **Earlier** and keeps the fact's pin state and sources.
@@ -86,7 +90,7 @@ A page shows its facts (pinned first), the facts it replaced under **Earlier**, 
 
 When a page may be another page of the same thing, a banner on it names the other pages and their fact counts. For people that means the same first name; for other types a name, alias, acronym or spelling variant, such as "Rabbit Checkout" and "rabbit-checkout".
 
-Its merge button asks you to confirm, then moves their facts and links onto the page you are on, keeps their names as aliases of it so a later note about that name lands there, and removes them. Facts keep their date, sources, pin and where they came from. The merge runs in one transaction, so a failure leaves every page as it was, and it can't be undone. Pages of any type merge, but only with pages of the same type.
+Its merge button asks you to confirm, then moves their facts and links onto the page you are on, keeps their names as aliases of it so a later note about that name lands there, and removes them. Facts keep their date, sources, pin and where they came from. The merge runs in one transaction, so a failure leaves every page as it was, and it can't be undone. Pages of any type merge, but only with pages of the same type. The one exception is a person page that is you, which merges into **About me**.
 
 An agent does the same with `memory_merge`, and a terminal with:
 

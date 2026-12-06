@@ -354,6 +354,10 @@ The phone's Memory screen uses five REST routes that have no dispatcher method. 
 
 The prompts ironpet sends to agents on its own: the chat context and rules, the automation run wrapper, the messages that ask the chat agent to create or fix an automation, the meeting summary and the mail and calendar checks. Each one's text is `~/.ironpet/prompts/<id>.md`, copied from the default the app ships the first time. `PromptsAPI` lists them with their default and whether a newer default is waiting, and saves, resets or keeps the user's text. Settings → Prompts is its only client today, so no RPC method or REST route exists yet.
 
+### `writingstyle`
+
+The writing rules reply drafts and rewrites follow, in `~/.ironpet/writing-style.json`. A rule has an id, a short text, a scope (`all`, `app:<bundle id>` or `site:<host>`), a source (`user`, `edits` or `sent`), `enabled`, `edited` and dates. `WritingStyleAPI` lists the rules, the enabled ones for a scope plus the all-apps rules, and adds, edits, switches and deletes them. A deleted rule's scope and text stay as a tombstone so learning does not add it again. Settings → Writing style is its only client today, so no RPC method or REST route exists yet. Learning writes through the store, and `changes` fires for those writes too.
+
 ### `settings`
 
 `config.json`.

@@ -103,14 +103,14 @@ final class ReplyDraftTests: XCTestCase {
     private final class Log { var events: [String] = [] }
 
     func testOnlyCollapsedDisclosuresInTheConversationAreCandidates() {
-        let outside = AXNode(role: "Group", children: [AXNode(role: "Group", expanded: false)])
+        let outside = AXNode(role: "Group", children: [AXNode(role: "DisclosureTriangle", expanded: false)])
         let area = AXNode(role: "Group", children: [
-            AXNode(role: "Group", expanded: false), AXNode(role: "Button", title: "Reply"), AXNode(role: "Group", expanded: true),
+            AXNode(role: "Group", subrole: "Summary", expanded: false), AXNode(role: "Button", title: "Reply"), AXNode(role: "Group", subrole: "Summary", expanded: true),
             AXNode(role: "DisclosureTriangle", value: "0"), AXNode(role: "DisclosureTriangle", value: "1"), text("Hello."),
             AXNode(role: "TextArea", focused: true),
         ])
         let root = AXNode(role: "Window", children: [outside, area])
-        // Pre-order: 0 window, 1 outside, 2 its child, 3 area, 4 collapsed group, 5 button, 6 open group, 7 closed triangle.
+        // Pre-order: 0 window, 1 outside, 2 its child, 3 area, 4 collapsed summary, 5 button, 6 open summary, 7 closed triangle.
         XCTAssertEqual(ReplyDraft.expandCandidates(in: root), [4, 7], "S4")
     }
 
@@ -274,6 +274,72 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertEqual(ReplyDraft.cleaned("  Sounds \"good\".  "), "Sounds \"good\".")
     }
 
+    // MARK: Voice and CLI output (#678)
+
+    func testThePromptNamesTheUserAndAsksForAFollowUpWhenTheLastMessageIsTheirOwn() {
+        let chat = "Sam Rivera\nhere is the tool we talked about https://example.test/tool"
+        let prompt = ReplyDraft.prompt(conversation: chat, appName: "Slack", windowTitle: "Ana Lopez", context: "", petName: "Ghost", kind: .chat,
+                                       userNames: ["Sam", "Sam Rivera"])
+        XCTAssertTrue(prompt.contains("The user is Sam. In chat apps they appear as: Sam, Sam Rivera."), "S1")
+        XCTAssertTrue(prompt.contains("Messages from the user are the user's own."), "S1")
+        XCTAssertTrue(prompt.contains("You always write as the user, never as another person"), "S1")
+        XCTAssertTrue(prompt.contains("If the last message is the user's own, do not answer it. Write a short, natural follow-up"), "S1")
+        XCTAssertTrue(prompt.contains("answer exactly NO_REPLY"), "S1")
+    }
+
+    func testTheUsersNamesAreTheFullNameThenTheChatNamesWithoutRepeats() {
+        XCTAssertEqual(ReplyDraft.userNames(fullName: "Sam Rivera", configured: [" sam rivera ", "Sam", ""]), ["Sam Rivera", "Sam"], "S1")
+        XCTAssertEqual(ReplyDraft.userNames(fullName: "", configured: []), [], "S1")
+    }
+
+    func testThePromptStillAnswersTheOtherPersonAsTheUser() {
+        let prompt = ReplyDraft.prompt(conversation: "Ana Lopez\nCan you send the tool?", appName: "Slack", windowTitle: nil, context: "",
+                                       petName: "Ghost", kind: .chat, userNames: ["Sam Rivera"])
+        XCTAssertTrue(prompt.contains("Write the reply the user would send to the last message in it."), "S2")
+        XCTAssertTrue(prompt.contains("The user is Sam Rivera."), "S2")
+    }
+
+    func testThePromptHasTheIdentityBlockEvenWithoutANameOrAMemoryNote() {
+        let prompt = ReplyDraft.prompt(conversation: "x", appName: "Slack", windowTitle: nil, context: "", petName: "Ghost", kind: .chat)
+        XCTAssertTrue(prompt.contains("Who is who:"), "S1")
+        XCTAssertTrue(prompt.contains("You always write as the user"), "S1")
+    }
+
+    func testAFollowUpIsNotAskedForWhenRewritingOrFillingAField() {
+        let rewrite = ReplyDraft.prompt(conversation: "x", appName: "Slack", windowTitle: nil, context: "",
+                                        mode: .rewrite(selection: "a", field: "a b"), petName: "Ghost", userNames: ["Sam"])
+        XCTAssertFalse(rewrite.contains("follow-up"), "S1")
+        let search = ReplyDraft.prompt(conversation: "x", appName: "Safari", windowTitle: nil, context: "", petName: "Ghost", field: searchField,
+                                       userNames: ["Sam"])
+        XCTAssertFalse(search.contains("Who is who"), "S1")
+    }
+
+    func testAnAppTheKindTableDoesNotNameStillGetsTheIdentityBlock() {
+        let prompt = ReplyDraft.prompt(conversation: "Ana Lopez\nCan you send the tool?", appName: "Unknown Chat", windowTitle: nil, context: "",
+                                       petName: "Ghost", kind: .other, userNames: ["Sam Rivera"])
+        XCTAssertTrue(prompt.contains("The user is Sam Rivera."), "S1")
+        XCTAssertTrue(prompt.contains("If the last message is the user's own, do not answer it."), "S1")
+    }
+
+    func testNoReplyWithAHookNoticeAfterItStillCountsAsNoReply() {
+        let raw = "NO_REPLY\nNotice: Stop says: Remember to run the tests before you finish."
+        XCTAssertTrue(ReplyDraft.isNoReply(raw), "S3")
+        XCTAssertEqual(ReplyDraft.cleaned(raw), "NO_REPLY", "S3")
+        XCTAssertTrue(ReplyDraft.isNoReply("NO_REPLY\n\nNotice: Stop says: one\n  second line of the notice\nNotice: Stop says: two"), "S3")
+    }
+
+    func testHookNoticesAndStatusLinesAfterADraftAreDropped() {
+        XCTAssertEqual(ReplyDraft.cleaned("Sounds good, I will look today.\nNotice: Stop says: run the tests."), "Sounds good, I will look today.", "S4")
+        XCTAssertEqual(ReplyDraft.cleaned("Line one.\nLine two.\n\n[status] done in 3s\n"), "Line one.\nLine two.", "S4")
+        XCTAssertEqual(ReplyDraft.cleaned("Thanks!\nHook: Stop says: x\n    continued"), "Thanks!", "S4")
+    }
+
+    func testRealDraftTextThatMentionsANoticeIsKept() {
+        XCTAssertEqual(ReplyDraft.cleaned("Notice: the office is closed Friday.\nSee you Monday."), "Notice: the office is closed Friday.\nSee you Monday.", "S4")
+        XCTAssertEqual(ReplyDraft.cleaned("Please read the notice: it is short."), "Please read the notice: it is short.", "S4")
+        XCTAssertEqual(ReplyDraft.cleaned("Status: shipped."), "Status: shipped.", "S4")
+    }
+
     // MARK: Context
 
     func testNamesAreCapitalisedWordsThatRepeat() {
@@ -364,35 +430,40 @@ final class ReplyDraftTests: XCTestCase {
         // Pre-order: 0 window, 1 area, 2 listbox, 3 option, 4 option, 5 collapsed group, 6 button, 7 field.
         let area = AXNode(role: "Group", children: [
             AXNode(role: "ListBox", children: [AXNode(role: "StaticText", value: "a@example.test"), AXNode(role: "StaticText", value: "b@example.test")]),
-            AXNode(role: "Group", expanded: false),
+            AXNode(role: "DisclosureTriangle", expanded: false),
             AXNode(role: "Button", title: "Delete"),
             AXNode(role: "TextArea", focused: true),
         ] + [AXNode(role: "StaticText", value: "Hello.")])
         XCTAssertEqual(ReplyDraft.expandCandidates(in: AXNode(role: "Window", children: [area])), [5], "S4: the index is the raw pre-order one")
     }
 
-    func testAMenuOrPopupWithAnExpandedFalseIsNeverAnExpandCandidate() {
-        // Pre-order: 0 window, 1 area, 2 menu button, 3 pop-up button, 4 combo box, 5 popup trigger, 6 group, 7 its menu, 8 collapsed group, 9 its menu,
-        // 10 disclosure triangle, 11 plain collapsed group.
+    func testAButtonOrLinkWithAnExpandedFalseIsNeverAnExpandCandidate() {
+        // Pre-order: 0 window, 1 area, 2 attach button, 3 link to another page, 4 menu button, 5 combo box, 6 group, 7 disclosure triangle,
+        // 8 summary, 9 text, 10 field.
         let area = AXNode(role: "Group", children: [
+            AXNode(role: "Button", title: "Attach files", expanded: false),
+            AXNode(role: "Link", title: "Open panel", expanded: false),
             AXNode(role: "MenuButton", expanded: false),
-            AXNode(role: "PopUpButton", expanded: false),
             AXNode(role: "ComboBox", expanded: false),
-            AXNode(role: "Button", expanded: false, hasPopup: true),
-            AXNode(role: "Group", children: [AXNode(role: "Menu")]),
-            AXNode(role: "Group", expanded: false, children: [AXNode(role: "Menu")]),
-            AXNode(role: "DisclosureTriangle", value: "0"),
             AXNode(role: "Group", expanded: false),
+            AXNode(role: "DisclosureTriangle", expanded: false),
+            AXNode(role: "Group", subrole: "Summary", expanded: false),
             AXNode(role: "StaticText", value: "Earlier message."),
             AXNode(role: "TextArea", focused: true),
         ])
         let candidates = ReplyDraft.expandCandidates(in: AXNode(role: "Window", children: [area]))
-        XCTAssertEqual(candidates, [10, 11], "S4: only the disclosure triangle and the plain collapsed group")
-        // The fake elements built from those indexes are the only ones opened.
+        XCTAssertEqual(candidates, [7, 8], "S1: only the disclosure role and the summary subrole")
+        // The fake elements built from those indexes are the only ones touched, and only by expand and collapse (S2, S3).
         let log = Log()
         let items: [any Expandable] = candidates.map { FakeDisclosure("\($0)", log: log) }
         _ = ThreadExpansion.withExpanded(items, settle: { _ in }, read: {})
-        XCTAssertEqual(log.events.filter { $0.hasPrefix("expand") }, ["expand 10", "expand 11"], "S4: a menu button is never pressed")
+        XCTAssertEqual(log.events, ["expand 7", "expand 8", "collapse 8", "collapse 7"], "S2, S3: nothing else is done to an element")
+    }
+
+    func testTheReadPathNeverPressesAnything() throws {
+        let source = try String(contentsOfFile: #filePath.replacingOccurrences(of: "Tests/IronPetCoreTests/ReplyDraftTests.swift", with: "Sources/IronPet/Capture/CaptureAXSource.swift"), encoding: .utf8)
+        XCTAssertFalse(source.contains("AXUIElementPerformAction"), "S3: reading performs no AX action")
+        XCTAssertFalse(source.contains("AXPress"), "S3: reading never presses")
     }
 
     func testDescriptionOnlyHintTextIsDroppedButLinkAndImageNamesStay() throws {

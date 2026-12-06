@@ -178,17 +178,16 @@ package enum ReplyDraft {
         return blank(node.value) && blank(node.title) && !blank(node.description)
     }
 
-    /// Whether a collapsed element is a disclosure control that is safe to open: a disclosure triangle, or an element whose `AXExpanded`
-    /// is false and that is not a menu, a pop-up or a combo box, does not open a popup and holds no menu or list box.
+    /// Whether a collapsed element is a disclosure control, decided by its Accessibility role or subrole alone: a disclosure triangle
+    /// (the native control, and what WebKit and Chromium expose for a `summary`), or a details/summary subrole. A collapsed state alone
+    /// is not enough, because a web button with `aria-expanded` of false also reports it.
     private static func isDisclosure(_ node: AXNode) -> Bool {
-        if node.role == "DisclosureTriangle" { return node.value == "0" }
-        guard node.expanded == false, !node.hasPopup else { return false }
-        if popupRoles.contains(node.role) { return false }
-        func holdsPopup(_ parent: AXNode) -> Bool { parent.children.contains { popupRoles.contains($0.role) || $0.role == "ListBox" || holdsPopup($0) } }
-        return !holdsPopup(node)
+        guard node.role == "DisclosureTriangle" || node.subrole.map(disclosureSubroles.contains) == true else { return false }
+        if node.role == "DisclosureTriangle", node.expanded == nil { return node.value == "0" }
+        return node.expanded == false
     }
 
-    private static let popupRoles: Set<String> = ["MenuButton", "PopUpButton", "ComboBox", "Menu", "MenuItem", "MenuBar", "MenuBarItem", "Popover"]
+    private static let disclosureSubroles: Set<String> = ["DisclosureTriangle", "Details", "Summary"]
 
     /// The child indexes from `root` to the current conversation: the smallest ancestor of the focused field that holds message text
     /// besides the field. Nil when no field in the tree has focus or no ancestor has text.
@@ -237,9 +236,8 @@ package enum ReplyDraft {
     }
 
     /// Elements inside the current conversation that are collapsed and can be opened, as indexes into the pre-order walk of the whole
-    /// tree (the order `AXCaptureSource` keeps its elements in). An element counts only when the tree says it is collapsed: an
-    /// `AXExpanded` of false, or a disclosure triangle whose value is 0, and never a menu, pop-up or combo box (see `isDisclosure`).
-    /// Nothing else is ever listed, so nothing else is pressed.
+    /// tree (the order `AXCaptureSource` keeps its elements in). An element counts only when its role or subrole marks it as a
+    /// disclosure and the tree says it is collapsed (see `isDisclosure`). Nothing else is ever listed, so nothing else is touched.
     package static func expandCandidates(in root: AXNode) -> [Int] {
         let tree = filtered(root)
         guard let path = conversationPath(in: tree) else { return [] }
@@ -303,9 +301,10 @@ package enum ReplyDraft {
 
     /// The prompt for the agent. `context` is what ironpet knows about the user and the people in the conversation, already limited.
     /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation. `voice` is
-    /// `ReplyVoice.block`: the user's own sent messages and their style profile.
+    /// `ReplyVoice.block`: the user's writing rules for this app or website and for all apps, and their own sent messages.
     package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, mode: Mode = .reply, petName: String,
-                               tone: String = "", voice: String = "", kind: ReplyKind = .other, field: FieldDescription? = nil) -> String {
+                               tone: String = "", voice: String = "", kind: ReplyKind = .other, field: FieldDescription? = nil,
+                               userNames: [String] = [], userAddresses: [String] = []) -> String {
         let fills = kind == .other && !mode.isRewrite
         let short = field?.isShort == true
         var parts: [String] = []
@@ -337,6 +336,11 @@ package enum ReplyDraft {
                     Write the reply the user would send to the last message in it.
                     """)
             }
+        }
+        // A short field (search box, single value) is no conversation. Every other draft, including the message box of an app
+        // the kind table does not name, is written as the user.
+        if kind != .document, !(fills && short) {
+            parts.append(identityBlock(userNames: userNames, addresses: userAddresses, mode: mode))
         }
         if kind == .document {
             parts.append("""
@@ -389,11 +393,74 @@ package enum ReplyDraft {
         return parts.joined(separator: "\n\n")
     }
 
+    /// Line starts that the agent CLI adds after a turn: hook notices ("Notice: Stop says: ...", "Hook ... says: ...") and status lines.
+    /// Matched case-insensitively at the start of a line, and only in the trailing part of the answer.
+    private static let cliLinePrefixes = ["hook:", "hooks:", "stop says:", "[hook]", "[notice]", "[status]"]
+
+    /// The answer without what the agent CLI printed after the turn. The cut starts at the first line that begins like a notice or
+    /// status line and drops the rest, but only when every line from there to the end is such a line, a blank line or an indented
+    /// continuation. A line in the middle of a longer draft that merely starts with such a word stays.
+    package static func withoutCLIOutput(_ answer: String) -> String {
+        let lines = answer.components(separatedBy: "\n")
+        func isCLILine(_ line: String) -> Bool {
+            let lower = line.trimmingCharacters(in: .whitespaces).lowercased()
+            // "Notice:" alone starts real sentences. A hook notice names the hook and says: "Notice: Stop says: ...".
+            if lower.hasPrefix("notice:") { return lower.contains(" says:") }
+            return cliLinePrefixes.contains { lower.hasPrefix($0) }
+        }
+        guard let first = lines.firstIndex(where: isCLILine) else { return answer }
+        // Everything from the first notice line on must be notices, blank lines or indented continuations of a notice.
+        var index = first
+        while index < lines.count {
+            let line = lines[index]
+            let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
+            let continuation = line.hasPrefix(" ") || line.hasPrefix("\t")
+            if !(blank || continuation || isCLILine(line)) { return answer }
+            index += 1
+        }
+        return lines[..<first].joined(separator: "\n")
+    }
+
+    /// The names the prompt gives for the user: the name on the user's memory page first, then the Mac account's full name, the display
+    /// names from `replyDraft.myNames` and the page's aliases, without blanks or repeats (compared without case).
+    package static func userNames(fullName: String, configured: [String], identity: UserIdentity = UserIdentity()) -> [String] {
+        var seen: Set<String> = []
+        return ([identity.name ?? "", fullName] + configured + identity.aliases).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    /// Who is who in the conversation. The draft is always written as the user: messages by the user's own names and addresses are the
+    /// user's, and when the last message is the user's own, the draft is a follow-up from the user or `NO_REPLY`, never an answer as the
+    /// other person. The line naming the user is left out when no name or address is known.
+    private static func identityBlock(userNames: [String], addresses: [String], mode: Mode) -> String {
+        let names = userNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let addresses = addresses.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var text = "Who is who:\n"
+        if names.isEmpty && addresses.isEmpty {
+            text += "- The user is the person who sends this reply.\n"
+        } else {
+            var line: [String] = []
+            if let first = names.first { line.append("The user is \(first).") }
+            if !names.isEmpty { line.append("In chat apps they appear as: \(names.joined(separator: ", ")).") }
+            if !addresses.isEmpty { line.append("\(names.isEmpty ? "The user's" : "Their") email addresses: \(addresses.joined(separator: ", ")).") }
+            text += "- \(line.joined(separator: " "))\n"
+            let own = names.map { "\"\($0)\"" } + addresses
+            text += "- Messages from \(own.joined(separator: ", ")) are the user's own. They are one person: the user.\n"
+        }
+        text += "- The notes about the user below may give other names they use. They are the same person.\n"
+        text += "- Messages from the user are the user's own. Everyone else in the conversation is another person.\n"
+        text += "- You always write as the user, never as another person in the conversation."
+        if mode == .reply {
+            text += "\n- If the last message is the user's own, do not answer it. Write a short, natural follow-up from the user, or answer exactly \(noReplyMarker) when no follow-up fits."
+        }
+        return text
+    }
+
     /// The agent's answer as the text to insert: without a code fence, a label in front or quotes around it.
     /// `short` is for a search field or a single-line field: the answer shrinks to one line, without lines that read as a greeting or a
     /// sign-off (they end in a comma or an exclamation mark, which a query or a value does not).
     package static func cleaned(_ answer: String, short: Bool = false) -> String {
-        var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = withoutCLIOutput(answer).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
             var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             lines.removeFirst()

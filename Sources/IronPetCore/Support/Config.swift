@@ -873,12 +873,16 @@ package struct Config: Codable, Equatable {
         }
     }
 
-    /// Who writes the reply drafts of the reply shortcut, and the weekly reply voice job, which resolve the same way.
+    /// Who writes the reply drafts of the reply shortcut, and the daily writing rule learning job, which resolve the same way.
     package struct ReplyDraft: Codable, Equatable {
-        package init(agent: String? = nil, model: String? = nil) {
+        package init(agent: String? = nil, model: String? = nil, myNames: [String] = []) {
             self.agent = agent
             self.model = model
+            self.myNames = myNames
         }
+
+        /// Names the user goes by in chat apps, such as a Slack display name. They add to the Mac account's full name, which is always used.
+        package var myNames: [String] = []
 
         /// nil: the agent of the active chat. An ACP agent id: that agent writes the drafts.
         package var agent: String?
@@ -1105,6 +1109,7 @@ package struct Config: Codable, Equatable {
         if c.replyDraft.agent?.isEmpty == true { c.replyDraft.agent = nil }
         c.replyDraft.model = c.replyDraft.model?.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.replyDraft.model?.isEmpty == true { c.replyDraft.model = nil }
+        c.replyDraft.myNames = c.replyDraft.myNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if !Remote.portRange.contains(c.remote.port) || Remote.reservedPorts.contains(c.remote.port) { c.remote.port = Remote.defaultPort }
         c.remote.baseUrl = c.remote.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.remote.address.trimmingCharacters(in: .whitespaces).isEmpty { c.remote.address = c.remote.baseUrl }

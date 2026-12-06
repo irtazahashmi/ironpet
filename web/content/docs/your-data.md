@@ -17,6 +17,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 | `threads/` | Saved chats, and the transcript of each background job. With paired devices, also the chats synced from them, each marked with the device that runs it (see [Chats from your other devices](/docs/chat/#chats-from-your-other-devices)). Screenshots of those chats stay on their device |
 | `screenshots/` | Screen captures you attached to chats; `attachments/` for files you attached (and large pastes as `pasted-text.txt`) |
 | `meetings/` | One folder per meeting: WAV chunks, `transcript.md`, `summary.md`, plus `title.txt` and `suggestions.json` when used |
+| `writing-style.json` | Your writing rules for reply drafts: each rule's text, its app or website (or all apps), where it came from, and whether it is on. Also the scope and text of rules you deleted, so ironpet does not learn them again. Stays on this Mac |
 | `word-list.json` | Your voice word list (Settings → Voice → Word list): terms and misheard forms you added. Stays on this Mac and is never synced |
 | `memory-export/` | Markdown copies of the memory pages, written by Settings → Memory → Export to Markdown; nothing reads them back |
 | `memory/` | Notes from earlier versions, read once into the database and not read again |

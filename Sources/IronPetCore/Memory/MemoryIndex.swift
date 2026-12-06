@@ -128,6 +128,13 @@ package final class MemoryIndex: @unchecked Sendable { // `database` serializes 
         .init(603, "memory: the reason of a change", sql: """
             ALTER TABLE memory_changes ADD COLUMN reason TEXT;
             """),
+        // Whether a note on the user's page is about current work; old notes are not. And the facts the user unpinned or edited while
+        // pinned, by normalized text, so the scan does not pin them again.
+        .init(630, "memory: work tag on claims, and facts the user unpinned", sql: """
+            ALTER TABLE memory_claims ADD COLUMN work INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE memory_unpinned(entity TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+                                         PRIMARY KEY(entity, key));
+            """),
     ]
 
     package enum Kind: String, CaseIterable, Codable {

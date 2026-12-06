@@ -30,7 +30,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
             try LocalMemory.migratePages(db)
         },
     ] + SyncPeerStore.migrations + [
-        .init(622, "phone: the device that owns each chat, the title of a synced one, and image placeholders") { db in
+        .init(633, "phone: the device that owns each chat, the title of a synced one, and image placeholders") { db in
             try db.script("""
                 ALTER TABLE standalone_conversations ADD COLUMN owner TEXT;
                 ALTER TABLE standalone_conversations ADD COLUMN title TEXT;

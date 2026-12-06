@@ -50,7 +50,8 @@ final class CaptureService: @unchecked Sendable {
     let clock: ActiveClock
     @MainActor let model = CaptureStatusModel()
 
-    private let live: () -> Config.ScreenCapture
+    /// The current capture settings, read on each call so a change in Settings applies at once.
+    let live: () -> Config.ScreenCapture
     /// The user's project rules, read when `time_report` runs so an edit in Settings applies at once.
     var projectRules: () -> [Config.Review.ProjectRule] = { [] }
     private let deps: Dependencies

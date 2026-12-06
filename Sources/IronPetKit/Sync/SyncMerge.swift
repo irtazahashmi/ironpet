@@ -220,7 +220,7 @@ extension SyncLog {
 
     /// The entry records, by `<type>.<field>` of the list they are appended to.
     package static let entryRecords: [String: EntryRecord] = [
-        "\(memoryEntity).claims": EntryRecord(type: memoryClaim, fields: ["entity", "date", "sources", "pinned"]),
+        "\(memoryEntity).claims": EntryRecord(type: memoryClaim, fields: ["entity", "date", "sources", "pinned", "work"]),
     ]
 
     /// Merges a batch of changes from other nodes into this node's log, inside the caller's `Database.write`: records the new changes in

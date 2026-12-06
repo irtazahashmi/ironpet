@@ -89,6 +89,12 @@ package final class CaptureStore: @unchecked Sendable {
             INSERT INTO sqlite_sequence(name, seq) SELECT 'capture', seq FROM capture_old_sequence;
             DROP TABLE capture_old_sequence;
             """),
+        .init(632, "capture: drafts the reply hotkey wrote, paired with the message the user sent", sql: """
+            CREATE TABLE capture_reply_draft(id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, app_name TEXT NOT NULL, title TEXT NOT NULL,
+                                             url TEXT, window_key TEXT NOT NULL, scope TEXT NOT NULL, text TEXT NOT NULL, written REAL NOT NULL,
+                                             sent_text TEXT, sent REAL);
+            CREATE INDEX capture_reply_draft_by_app ON capture_reply_draft(app, written);
+            """),
     ]
 
     /// What a read of the stored text may return per call. A tool result this large is already more than an agent should read at once.
@@ -307,6 +313,9 @@ package final class CaptureStore: @unchecked Sendable {
             try db.execute("DELETE FROM capture_draft WHERE updated < ?", [cutoff])
             try db.execute("DELETE FROM capture_window WHERE last_seen < ? AND id NOT IN (SELECT window_id FROM capture)", [cutoff])
             try db.execute("DELETE FROM capture_draft WHERE window_id NOT IN (SELECT id FROM capture_window)")
+            try db.execute("DELETE FROM capture_reply_draft WHERE COALESCE(sent, written) < ?", [cutoff])
+            // A draft that no send paired within the pair window never will.
+            try db.execute("DELETE FROM capture_reply_draft WHERE sent IS NULL AND written < ?", [now.timeIntervalSince1970 - Self.replyDraftPairWindow])
             if removed > 0 {
                 try sweepNodes(db)
                 // The retention covers the text the change log copied too.
@@ -328,6 +337,7 @@ package final class CaptureStore: @unchecked Sendable {
             try db.execute("DELETE FROM capture_node")
             try db.execute("DELETE FROM capture_block_seen")
             try db.execute("DELETE FROM capture_draft")
+            try db.execute("DELETE FROM capture_reply_draft")
             try db.execute("INSERT INTO capture_fts(capture_fts) VALUES('rebuild')")
             try SyncLog.forgetScreenText(db)
         }

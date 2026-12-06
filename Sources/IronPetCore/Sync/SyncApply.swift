@@ -334,6 +334,7 @@ private struct SyncTables {
         let ref = try Self.text(values["ref"] ?? nil).flatMap { ref in
             try db.rows("SELECT 1 FROM memory_entities WHERE ref = ? AND id <> ?", [ref, id]).isEmpty ? ref : nil
         }
+        try unpinned(id)
         if deleted {
             try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE entity = ? AND invalid_at IS NULL", [at, id])
             try db.execute("DELETE FROM memory_links WHERE from_entity = ? OR to_entity = ?", [id, id])
@@ -366,6 +367,27 @@ private struct SyncTables {
             }
         }
         try writeEntity(id, values, ref: ref)
+    }
+
+    /// The facts the user unpinned on a page, from its `unpinned` entries, so this node's scan does not pin them again. A page that
+    /// is deleted keeps none, and a page made again (Forget Everything makes `me` again) keeps only those added after the delete.
+    private func unpinned(_ id: String) throws {
+        for change in appends(SyncLog.memoryEntity, id, "unpinned") {
+            let object = SyncLog.object(change.value)
+            guard let text = object["text"] as? String, case let key = MemoryNote.normalized(text), !key.isEmpty else { continue }
+            try db.execute("INSERT OR IGNORE INTO memory_unpinned(entity, key, text, at) VALUES(?, ?, ?, ?)",
+                           [id, key, text, object["at"] as? Double ?? at])
+        }
+        guard let tombstone = try merged(SyncLog.memoryEntity, id).tombstone else { return }
+        for row in try db.rows("SELECT key FROM memory_unpinned WHERE entity = ?", [id]) {
+            guard let key = row[0] as? String else { continue }
+            let version = (try db.rows("SELECT version FROM sync_versions WHERE record_type = ? AND record_id = ? AND field = 'entry'",
+                                       ["\(SyncLog.memoryEntity).unpinned", SyncLog.unpinnedEntry(id, key)]).first?.first as? String)
+                .flatMap(FieldVersion.init)
+            if version.map({ $0 < tombstone }) ?? true {
+                try db.execute("DELETE FROM memory_unpinned WHERE entity = ? AND key = ?", [id, key])
+            }
+        }
     }
 
     /// Writes a page row from its merged fields: updates the columns that have a value, or inserts the row.
@@ -402,7 +424,7 @@ private struct SyncTables {
         var values = merged.filter { $0.value != nil }
         if let text = appended["text"] as? String { values["text"] = text }
         if let old = try db.rows("SELECT entity FROM memory_claims WHERE ref = ?", [ref]).first?.first as? String {
-            try update("memory_claims", key: "ref", ref, ["entity", "text", "date", "sources", "pinned"], values)
+            try update("memory_claims", key: "ref", ref, ["entity", "text", "date", "sources", "pinned", "work"], values)
             // A claim with no tombstone is valid on the node that wrote it. A page delete here may have invalidated it before the move
             // off that page arrived, so it is made valid again. A claim on a deleted page is invalid, as the page delete leaves it, also
             // when it moved there on another node that had not seen the delete yet.
@@ -420,10 +442,10 @@ private struct SyncTables {
         } else if let entity = Self.text(values["entity"] ?? nil), let text = Self.text(values["text"] ?? nil) {
             let first = outcome.applied.first { $0.op == .append && $0.entry == ref }
             let args: [Database.Value] = [entity, text, Self.text(values["date"] ?? nil) ?? "", Self.text(values["sources"] ?? nil) ?? "",
-                      values["pinned"] as? Int64 ?? 0, ref, first?.nodeID, first?.agentID.map { SyncLog.localAgentID($0, node: node) },
+                      values["pinned"] as? Int64 ?? 0, values["work"] as? Int64 ?? 0, ref, first?.nodeID, first?.agentID.map { SyncLog.localAgentID($0, node: node) },
                       try hides(page: entity, latest(SyncLog.memoryClaim, ref)) ? at : nil]
             try db.execute("""
-                INSERT INTO memory_claims(entity, text, date, sources, pinned, ref, node_id, agent_id, invalid_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO memory_claims(entity, text, date, sources, pinned, work, ref, node_id, agent_id, invalid_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, args)
         }
         // A claim that lands on a deleted page whose row went here brings the row back for its history, also when this batch does not

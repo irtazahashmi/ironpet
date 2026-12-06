@@ -54,7 +54,8 @@ package enum MemoryMCP {
                              "properties": ["name": ["type": "string", "minLength": 1, "description": "The name, an alias or a repo, such as \"Ana\" or \"ironpet\""]],
                              "required": ["name"]]],
             ["name": "memory_links",
-             "description": "List how an entity is linked to others, such as works_on, part_of, owns or uses, in either direction, with how often it came up.\n\n" + guide,
+             "description": "List how an entity is linked to others, such as works_on, part_of, owns or uses, in either direction, with how often it came up. "
+                + "A family link from me carries \"relationToUser\": what the \"to\" end is to the user, so son means that person is the user's son.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["name": ["type": "string", "minLength": 1, "description": "The entity's name or alias"],
                                             "type": text("Only links of this type, such as works_on")],
@@ -298,8 +299,14 @@ package enum MemoryMCP {
          "merged": merge.merged.map { ["name": $0.name, "facts": $0.facts, "links": $0.links] as [String: Any] }]
     }
 
-    private static func linkJSON(_ link: MemoryLink) -> [String: Any] {
-        ["type": link.type, "from": link.from, "to": link.to, "count": link.count, "sources": link.sources]
+    static func linkJSON(_ link: MemoryLink) -> [String: Any] {
+        var json: [String: Any] = ["type": link.type, "from": link.from, "to": link.to, "count": link.count, "sources": link.sources]
+        // A family link from the user's page is typed with what the other end is to the user, so `me parent Ana` means Ana is the
+        // user's parent. Say so, since every other link reads subject, verb, object.
+        if link.from == "me", link.to.hasPrefix("person:"), let relation = FamilyRelation(rawValue: link.type) {
+            json["relationToUser"] = relation.rawValue
+        }
+        return json
     }
 
     private static func format(_ date: Date, _ calendar: Calendar) -> String {

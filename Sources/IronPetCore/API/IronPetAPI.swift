@@ -35,7 +35,8 @@ package final class IronPetAPI {
             nodeID: String? = nil,
             agents: AgentRegistry? = nil,
             dashboards: DashboardStore? = nil,
-            spawner: ProcessSpawner = UnsupportedProcessSpawner()
+            spawner: ProcessSpawner = UnsupportedProcessSpawner(),
+            writingStyle: WritingStyleStore? = nil
         ) {
             self.tasks = tasks
             self.automations = automations
@@ -56,6 +57,7 @@ package final class IronPetAPI {
             self.agents = agents
             self.dashboards = dashboards
             self.spawner = spawner
+            self.writingStyle = writingStyle
         }
 
         package var tasks: TaskStore
@@ -85,6 +87,8 @@ package final class IronPetAPI {
         package var dashboards: DashboardStore?
         /// Runs the commands a dashboard's `run` capability allows.
         package var spawner: ProcessSpawner = UnsupportedProcessSpawner()
+        /// The writing rules. Nil keeps them in a temp file, so a test that builds an API leaves `~/.ironpet` alone.
+        package var writingStyle: WritingStyleStore?
     }
 
     package let events: APIEventBus
@@ -112,6 +116,8 @@ package final class IronPetAPI {
     /// The prompts ironpet sends on its own, for Settings → Prompts. Mac app only for now: not in `session.hello`.
     package let prompts: PromptsAPI
     package let voice: VoiceAPI
+    /// The writing rules reply drafts follow, for Settings → Writing style and learning. Mac app only for now: not in `session.hello`.
+    package let writingStyle: WritingStyleAPI
     package let today: TodayAPI
     /// The weekly review and the Time view.
     package let review = ReviewAPI()
@@ -173,6 +179,8 @@ package final class IronPetAPI {
         stores.config.events = events
         settings = SettingsAPI(store: stores.config)
         prompts = PromptsAPI()
+        writingStyle = WritingStyleAPI(store: stores.writingStyle ?? WritingStyleStore(
+            file: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-writing-style-\(UUID().uuidString).json")))
         pet = PetAPI(settings: settings, assets: stores.petAssets)
         voice = VoiceAPI(speech: stores.speech, settings: settings)
         pet.events = events
@@ -234,7 +242,10 @@ package final class IronPetAPI {
     /// The chat of an agent: agent 1 for nil or empty. An id no agent has is `notFound`, and an agent that is not running is `unavailable`.
     package func chat(for agentId: String?) throws -> ChatAPI { try chats.api(for: agentId) }
 
-    package func attach(capture control: CaptureControl) { screen = ScreenAPI(control: control) }
+    package func attach(capture control: CaptureControl) {
+        screen = ScreenAPI(control: control)
+        writingStyle.sentScopes = { [weak control] in control?.sentScopes() ?? [] }
+    }
 
     package func attach(journal api: JournalAPI) { journal = api }
 

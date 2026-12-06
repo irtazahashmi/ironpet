@@ -134,7 +134,7 @@ package final class RemoteStore: @unchecked Sendable {
             ALTER TABLE remote_devices ADD COLUMN node_id TEXT;
             ALTER TABLE remote_devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone';
             """),
-        .init(623, "remote: where the Mac holding a token this Mac gave it confirmed it reaches this Mac", sql: """
+        .init(634, "remote: where the Mac holding a token this Mac gave it confirmed it reaches this Mac", sql: """
             ALTER TABLE remote_devices ADD COLUMN confirmed_endpoint TEXT;
             """),
     ]

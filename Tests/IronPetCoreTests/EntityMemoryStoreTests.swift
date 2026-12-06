@@ -418,12 +418,12 @@ final class EntityMemoryStoreTests: XCTestCase {
         XCTAssertFalse(store.index.search("Amir Ilovic").isEmpty)
     }
 
-    func testRenamePageRejectsMeCollisionsAndInvalidNames() async throws {
+    func testRenamePageRejectsCollisionsAndInvalidNames() async throws {
         _ = try store.remember("Owns auth.", scope: .people, person: "Ana", source: "chat:a").get()
         _ = try store.remember("Owns billing.", scope: .people, person: "Ben", source: "chat:a").get()
         let ana = try XCTUnwrap(store.entities().first { $0.name == "Ana" })
 
-        XCTAssertFalse(store.renamePage("me", to: "Someone").isSuccess)
+        XCTAssertEqual(try store.renamePage("me", to: "Someone").get().name, "Someone", "renaming me sets the user's name")
         XCTAssertFalse(store.renamePage(ana.id, to: "Ben").isSuccess)
         XCTAssertFalse(store.renamePage(ana.id, to: "   ").isSuccess)
         XCTAssertFalse(store.renamePage(ana.id, to: "AWS key AKIAIOSFODNN7EXAMPLE").isSuccess)

@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var replyDraft: ReplyDraftController = {
         var dependencies = ReplyDraftController.Dependencies()
         dependencies.context = { [weak self] in self?.replyDraftContext(for: $0) ?? "" }
+        dependencies.identity = { [weak self] in self?.api?.memory?.userIdentity() ?? UserIdentity() }
         dependencies.voice = { [weak self] kind, app, title, url, conversation in self?.replyDraftVoice(kind, app, title, url, conversation) ?? "" }
         dependencies.tone = { [weak self] kind in (try? self?.api?.prompts.get(kind.promptId))?.text ?? "" }
         dependencies.draft = { [weak self] prompt in
@@ -58,12 +59,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.deliver = { text, target in
             await DictationDelivery(focus: AXFocusReader(), board: .general, sendPaste: PasteKeystroke.send).deliver(text, replacing: target)
         }
+        dependencies.recordDraft = { [weak self] draft in
+            guard let self, self.config.config.screenCapture.enabled, let store = self.capture?.store else { return }
+            // The agent took a while: capture may have been paused, the screen locked or the app excluded since the checks ran.
+            let privacy = self.replyDraftPrivacy()
+            guard privacy.checkApp(draft.app) == nil, !privacy.isPrivateWindow(app: draft.app, title: draft.title) else { return }
+            // A database write waits for capture's writes, so it stays off the main thread.
+            Task.detached(priority: .utility) { store.recordReplyDraft(draft) }
+        }
         let controller = ReplyDraftController(privacy: { [weak self] in self?.replyDraftPrivacy() ?? CapturePrivacy() }, dependencies: dependencies)
         replyDraftOverlay = ReplyDraftOverlay(controller: controller)
         return controller
     }()
     private var replyDraftOverlay: ReplyDraftOverlay?
-    private var replyVoiceJobRunning = false
+    private var writingStyleLearningRunning = false
     private let replyDraftFallbackPrivacy = CapturePrivacy()
     private lazy var dictationKeys = RecordingKeys(voice: dictation.voice)
     /// Fn hold-to-talk for dictation. Installs its event tap only while the dictation shortcut is "fn".
@@ -453,7 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let agentRegistry = AgentRegistry(database: database)
         agentRegistry.adoptLegacySettings(pet: config.config.pet)
         chat.attach(registry: agentRegistry)
-        api = IronPetAPI(stores: .init(tasks: tasks, automations: service, signals: signals, bubbles: announcer.bubbles, notifications: notificationStore, sessions: self.store, chat: chat, meeting: platform.meetings, meetingLibrary: meetings, config: config, speech: platform.speech, petAssets: platform.pets, files: platform.files, usage: UsageStore.shared, permissions: backgroundPermissions, nodeID: NodeIdentity.nodeID(in: database), agents: agentRegistry, dashboards: DashboardStore(), spawner: platform.processes), events: events, clients: clients)
+        api = IronPetAPI(stores: .init(tasks: tasks, automations: service, signals: signals, bubbles: announcer.bubbles, notifications: notificationStore, sessions: self.store, chat: chat, meeting: platform.meetings, meetingLibrary: meetings, config: config, speech: platform.speech, petAssets: platform.pets, files: platform.files, usage: UsageStore.shared, permissions: backgroundPermissions, nodeID: NodeIdentity.nodeID(in: database), agents: agentRegistry, dashboards: DashboardStore(), spawner: platform.processes, writingStyle: .shared), events: events, clients: clients)
         // After `api`: it reads `settingsModel`, whose Telegram bridge needs `api.chat`.
         startUpdates(database: database)
         pet.tasks = api.tasks
@@ -577,6 +586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.automations = api.automations
         settingsModel.agentRecords = api.agentRecords
         settingsModel.prompts = api.prompts
+        settingsModel.writingStyle = api.writingStyle
         settingsModel.showLogs = { [weak self] id in
             // The log is a normal window, so it would open behind the floating ironpet window.
             self?.pet.closeWindow()
@@ -800,7 +810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Every minute the digest checks whether `memory.digestMinutes` have passed. A minute after launch it runs once, so the agents are
         // not started while the app is still coming up. An automated run reads only what it sends.
         timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak reflector, weak self] _ in
-            MainActor.assumeIsolated { reflector?.tick(); self?.runReplyVoiceJobIfDue() }
+            MainActor.assumeIsolated { reflector?.tick(); self?.runWritingStyleLearningIfDue() }
         })
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak reflector] in reflector?.tick() }
@@ -1246,29 +1256,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if config.config.screenCapture.enabled, let store = capture?.store {
             for name in names { screen += store.search(name, limit: 2).map(\.snippet) }
         }
-        return ReplyDraft.contextBlock(me: memory.recall(.me, project: nil, bytes: 1_500, naming: conversation),
+        return ReplyDraft.contextBlock(me: memory.draftRecall(naming: conversation, bytes: 1_500,
+                                                                    ownNames: ReplyDraft.userNames(fullName: NSFullUserName(), configured: config.config.replyDraft.myNames)),
                                        people: memory.recall(.people, project: nil, bytes: 2_000, naming: conversation),
                                        tasks: Array(tasks), screen: Array(screen.prefix(4)))
     }
 
-    /// The user's sent messages from this app (only with screen capture on) and their style profile for the conversation's language.
+    /// The user's sent messages from this app (only with screen capture on) and the enabled writing rules for the app or website
+    /// plus the all-apps rules.
     private func replyDraftVoice(_ kind: ReplyKind, _ app: CaptureApp, _ title: String?, _ url: String?, _ conversation: String) -> String {
         ReplyVoice.block(store: capture?.store, captureEnabled: config.config.screenCapture.enabled, privacy: replyDraftPrivacy(), app: app,
-                         windowTitle: title, url: url, conversation: conversation, kind: kind)
+                         windowTitle: title, url: url, conversation: conversation, kind: kind, rules: api.writingStyle.list())
     }
 
-    /// Once a week the active agent describes how the user writes, per language and kind, from the messages capture stored.
-    private func runReplyVoiceJobIfDue() {
-        guard !TestControl.isEnabled, !replyVoiceJobRunning, config.config.screenCapture.enabled, ReplyVoice.isDue(),
-              let store = capture?.store else { return }
-        let privacy = replyDraftPrivacy()
-        replyVoiceJobRunning = true
+    /// Once a day the active agent turns the messages capture stored into writing rules per app or website.
+    private func runWritingStyleLearningIfDue() {
+        let rules = WritingStyleStore.shared
+        guard !TestControl.isEnabled, !writingStyleLearningRunning, config.config.screenCapture.enabled,
+              WritingStyleLearning.isDue(lastRun: rules.lastLearningRun()), let store = capture?.store else { return }
+        let context = WritingStyleLearning.Context(capture: store, rules: rules, privacy: replyDraftPrivacy()) { [weak self] prompt in
+            await self?.draftReply(prompt, scratch: "writing-style", timeout: WritingStyleLearning.timeout)
+                ?? .failure(ReflectionError("ironpet is closing"))
+        }
+        writingStyleLearningRunning = true
         Task { [weak self] in
-            await ReplyVoice.runJob(store: store, privacy: privacy) { prompt in
-                await self?.draftReply(prompt, scratch: "reply-voice", timeout: ReplyVoice.jobTimeout)
-                    ?? .failure(ReflectionError("ironpet is closing"))
-            }
-            self?.replyVoiceJobRunning = false
+            await WritingStyleLearning.run(context)
+            self?.writingStyleLearningRunning = false
         }
     }
 

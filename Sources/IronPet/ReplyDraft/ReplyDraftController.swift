@@ -30,14 +30,24 @@ final class ReplyDraftController: ObservableObject {
         /// What ironpet knows about the user and the people named in the conversation.
         var context: (String) -> String = { _ in "" }
         var petName: () -> String = { ConfigStore.shared.config.pet.name }
+        /// The user's name, aliases and email addresses from their memory page, through `IronPetAPI`.
+        var identity: () -> UserIdentity = { UserIdentity() }
+        /// The names the user goes by: the memory page's name, the Mac account's full name, the display names from `replyDraft.myNames`
+        /// and the memory page's aliases.
+        var userNames: (UserIdentity) -> [String] = {
+            ReplyDraft.userNames(fullName: NSFullUserName(), configured: ConfigStore.shared.config.replyDraft.myNames, identity: $0)
+        }
         /// The text of a kind's tone prompt, from Settings → Prompts, through `IronPetAPI`.
         var tone: (ReplyKind) -> String = { _ in "" }
-        /// The user's own sent messages and style profile for this app and kind (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
+        /// The user's writing rules and own sent messages for this app or website (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
         var voice: (ReplyKind, CaptureApp, String?, String?, String) -> String = { _, _, _, _, _ in "" }
         /// The active agent's answer to the prompt.
         var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to fill fields")) }
         /// Writes the result into the focused field of the app that was in front when the hotkey was pressed.
         var deliver: (String, DictationDelivery.Target) async -> DictationOutcome = { _, _ in .copied(.noAccess) }
+        /// Keeps a draft that landed in the field, so capture can pair it with what the user sends and learning can see the edits.
+        /// AppDelegate records only with screen capture on.
+        var recordDraft: (WrittenReplyDraft) -> Void = { _ in }
         /// The frame of the focused field in screen coordinates, for the overlay.
         var anchor: (DictationFocus) -> CGRect? = { focus in
             if case .field(let field) = focus { return field.frame }
@@ -150,9 +160,11 @@ final class ReplyDraftController: ObservableObject {
         let kind = ReplyKind.detect(bundleId: app.bundleId, title: window.title, url: window.url, selection: selected)
         var description = field.fieldDescription
         description?.nearby = ReplyDraft.nearbyText(in: window.root)
+        let identity = deps.identity()
         let prompt = ReplyDraft.prompt(conversation: conversation, appName: app.name, windowTitle: window.title,
                                        context: deps.context(conversation), mode: mode, petName: deps.petName(), tone: deps.tone(kind),
-                                       voice: deps.voice(kind, app, window.title, window.url, conversation), kind: kind, field: description)
+                                       voice: deps.voice(kind, app, window.title, window.url, conversation), kind: kind, field: description,
+                                       userNames: deps.userNames(identity), userAddresses: identity.identifiers)
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
         switch answer {
@@ -163,12 +175,12 @@ final class ReplyDraftController: ObservableObject {
             // The agent's own "nothing to fill in" never lands in the field.
             if mode == .reply, ReplyDraft.isNoReply(reply) { return show(.message(ReplyDraftSkip.noReplyNeeded.message)) }
             guard !cleaned.isEmpty else { return show(.message("The agent returned an empty draft.")) }
-            await write(cleaned, mode: mode, app: app, text: startText, selection: startSelection)
+            await write(cleaned, mode: mode, app: app, text: startText, selection: startSelection, window: window)
         }
     }
 
     /// Writes the result when the user is still in the same field with the same text. Anything else leaves the field alone.
-    private func write(_ text: String, mode: ReplyDraft.Mode, app: CaptureApp, text before: String?, selection: String?) async {
+    private func write(_ text: String, mode: ReplyDraft.Mode, app: CaptureApp, text before: String?, selection: String?, window: WindowRead) async {
         guard deps.frontmost()?.pid == app.pid else { return show(.message("The window changed while ironpet was writing, so nothing was written.")) }
         guard case .field(let now) = deps.focus.current() else { return show(.message("The field is no longer in focus, so nothing was written.")) }
         guard now.text == before, now.selectedText == selection else {
@@ -176,7 +188,10 @@ final class ReplyDraftController: ObservableObject {
         }
         guard !Task.isCancelled else { return }
         switch await deps.deliver(text, mode.replacesSelection ? .selection : .wholeField) {
-        case .inserted, .pasted: close()
+        case .inserted, .pasted:
+            // A rewrite changes part of the field, so the field's sent text is not this draft.
+            if !mode.replacesSelection { deps.recordDraft(WrittenReplyDraft(app: app, title: window.title, url: window.url, text: text)) }
+            close()
         case .copied: show(.message("Copied. Paste it with Cmd+V; ironpet could not type it here."))
         }
     }

@@ -121,7 +121,7 @@ final class MemoryMergePagesTests: XCTestCase {
         for refusal in [store.mergePages(["project:maya"], into: "Maya Chen"),
                         store.mergePages([], into: "Maya Chen"),
                         store.mergePages(["me"], into: "Maya Chen"),
-                        store.mergePages(["Maya Chen"], into: "me"),
+                        store.mergePages(["project:maya"], into: "me"),
                         store.mergePages(["Nobody"], into: "Maya Chen"),
                         store.mergePages(["Maya Chen"], into: "Nobody")] {
             if case .success = refusal { XCTFail("must refuse") }

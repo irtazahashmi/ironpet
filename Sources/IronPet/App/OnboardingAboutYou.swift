@@ -175,7 +175,7 @@ private struct ChipButton: View {
 }
 
 /// Lays chips in rows and starts a new row when one does not fit.
-private struct FlowLayout: Layout {
+struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
