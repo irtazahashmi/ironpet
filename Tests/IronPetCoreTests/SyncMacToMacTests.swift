@@ -201,6 +201,44 @@ final class SyncMacToMacTests: XCTestCase {
         XCTAssertTrue(clients.pendingForgets().isEmpty)
     }
 
+    /// A forget list in the Keychain that no longer decodes is replaced, so Remove still drops the token and keeps the request.
+    func testAForgetListThatDoesNotDecodeDoesNotBlockRemove() async throws {
+        clients.stop()
+        clients = makeClients { _, _ in throw URLError(.cannotConnectToHost) }
+        try secrets.set(Data("not a list".utf8), service: SyncClients.forgetService, account: SyncClients.forgetAccount)
+        try clients.add(try pairing())
+        clients.remove(nodeID: try node(a))
+        await clients.forgetsSettled()
+        XCTAssertNil(try secrets.get(service: SyncClients.tokenService, account: "dev-b"))
+        XCTAssertEqual(clients.pendingForgets().map(\.deviceID), ["dev-b"])
+    }
+
+    /// A send to a Mac that does not answer runs outside the queue, so a Remove meanwhile drops its token and keeps its request at once.
+    func testRemoveDoesNotWaitForASendThatHangs() async throws {
+        let calls = ForgetCalls()
+        let release = ForgetCalls()
+        clients.stop()
+        clients = makeClients { endpoint, token in
+            calls.add(endpoint, token)
+            while release.all.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            throw URLError(.timedOut)
+        }
+        let nodeA = try node(a)
+        try clients.add(try pairing(token: "ipt_one", deviceID: "dev-one"))
+        clients.remove(nodeID: nodeA)
+        try await poll { !calls.all.isEmpty }
+
+        try clients.add(try pairing(token: "ipt_two", deviceID: "dev-two"))
+        clients.remove(nodeID: nodeA)
+        try await poll(1) { self.clients.pendingForgets().count == 2 }
+        XCTAssertEqual(Set(clients.pendingForgets().map(\.deviceID)), ["dev-one", "dev-two"])
+        XCTAssertNil(try secrets.get(service: SyncClients.tokenService, account: "dev-two"))
+        XCTAssertEqual(calls.all.count, 1, "the first send still hangs")
+
+        release.add(calls.all[0].endpoint, "")
+        await clients.forgetsSettled()
+    }
+
     /// Decision of #667: at launch B reads the tokens without a Keychain dialog. When the Keychain needs the user (after an update
     /// changed the app's signature), the loop and a waiting forget request wait, `keychainAccessNeeded` is set, and Allow Keychain
     /// access reads them with the dialog and starts them.
@@ -239,7 +277,9 @@ final class SyncMacToMacTests: XCTestCase {
         XCTAssertEqual(clients.running, [nodeA])
         XCTAssertGreaterThan(locked.promptedReads, 0)
         XCTAssertEqual(calls.all.last?.token, "ipt_gone", "the forget request went out after Allow")
-        XCTAssertTrue(clients.pendingForgets().isEmpty)
+        XCTAssertNil(try secrets.get(service: SyncClients.forgetService, account: SyncClients.forgetAccount),
+                     "the answered request left the Keychain, although each read still needs the user")
+        XCTAssertFalse(clients.keychainAccessNeeded)
     }
 
     /// A change B makes after the first sync reaches A shortly after, through the debounce, not the timer.

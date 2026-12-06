@@ -63,7 +63,7 @@ if security find-generic-password -s ironpet.sync-peer >/dev/null 2>&1; then
 fi
 
 if security find-generic-password -s ironpet.sync-peer.forget >/dev/null 2>&1; then
-  security delete-generic-password -s ironpet.sync-peer.forget >/dev/null 2>&1
+  while security delete-generic-password -s ironpet.sync-peer.forget >/dev/null 2>&1; do :; done
   ok "Deleted the removed Macs not yet told to forget this one from the Keychain"
 fi
 

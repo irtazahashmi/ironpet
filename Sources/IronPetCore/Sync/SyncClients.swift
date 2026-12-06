@@ -16,10 +16,10 @@ import IronPetKit
 /// every `interval`. Data the two already synced stays on both.
 @MainActor
 package final class SyncClients {
-    package static let tokenService = "ironpet.sync-peer"
+    package nonisolated static let tokenService = "ironpet.sync-peer"
     /// The Keychain item of the requests to forget this Mac that the other Macs have not answered yet: one JSON list.
-    package static let forgetService = "ironpet.sync-peer.forget"
-    package static let forgetAccount = "pending"
+    package nonisolated static let forgetService = "ironpet.sync-peer.forget"
+    package nonisolated static let forgetAccount = "pending"
 
     /// Why a pairing finished on the other Mac but is not kept here.
     package struct Refused: Error, LocalizedError, Equatable {
@@ -59,6 +59,8 @@ package final class SyncClients {
     /// The last step of the queue of forget requests. Each step reads and writes the Keychain item off the main actor, after the one
     /// before it, so two steps never write over each other.
     private var forgetTail: Task<Void, Never>?
+    /// The last send of the forget requests. Sends run one after another, outside the queue.
+    private var sendTail: Task<Void, Never>?
     private var forgetTimer: Task<Void, Never>?
 
     package init(database: Database, secrets: any SecretStore, interval: Duration = .seconds(60), debounce: Duration = .seconds(2),
@@ -133,6 +135,8 @@ package final class SyncClients {
                         locked = true
                     } catch {
                         NSLog("ironpet: could not read the token of sync peer %@: %@", record.name, error.localizedDescription)
+                        // After a press of Allow Keychain access, a denied dialog keeps the button so the user can try again.
+                        if allowingPrompt { locked = true }
                     }
                 }
                 return (found, locked)
@@ -212,15 +216,26 @@ package final class SyncClients {
         let token = tokens.removeValue(forKey: nodeID)
         peers.remove(nodeID: nodeID)
         if let device = record.deviceID {
-            let secrets = secrets, name = record.name, endpoint = record.endpoint, pin = record.pin
-            enqueueForget { list in
+            let secrets = secrets, name = record.name, endpoint = record.endpoint, pin = record.pin, forget = forget
+            // Remove is a press of the user, so the Keychain dialog is allowed.
+            enqueueForget(allowingPrompt: true) { list in
                 // A peer whose loop never started (no token at launch) may still have one in the Keychain.
                 let token = token ?? (try? secrets.text(service: Self.tokenService, account: device, allowingPrompt: true))
+                // The token leaves `ironpet.sync-peer` even when the list cannot be read, so no row-less token stays behind.
                 try? secrets.delete(service: Self.tokenService, account: device)
+                guard var list else {
+                    // The request cannot wait in the Keychain, so it gets one try now.
+                    NSLog("ironpet: could not keep the request for %@ to forget this Mac; trying it once", name)
+                    if let token, let endpoint {
+                        Task.detached { try? await forget(ServerEndpoint(baseURL: endpoint, pin: pin), token) }
+                    }
+                    return nil
+                }
                 list.removeAll { $0.deviceID == device }
                 if let token, let endpoint {
                     list.append(PendingForget(deviceID: device, name: name, endpoint: endpoint, pin: pin, token: token))
                 }
+                return list
             }
         }
         sendForgets()
@@ -232,45 +247,67 @@ package final class SyncClients {
         (try? Self.readForgets(secrets, allowingPrompt: false)) ?? []
     }
 
-    /// Returns when the forget requests queued so far are done. Tests wait on it.
+    /// Returns when the forget requests queued and sent so far are done. Tests wait on it.
     package func forgetsSettled() async {
-        while let tail = forgetTail {
-            await tail.value
-            if forgetTail == tail { return }
+        while true {
+            let send = sendTail, tail = forgetTail
+            await send?.value
+            await tail?.value
+            if sendTail == send, forgetTail == tail { return }
         }
     }
 
     /// Sends every waiting forget request. One the other Mac answers, or answers that it no longer knows the token, is done; one it
-    /// cannot answer stays for the next try. While any stays, a timer tries again every `interval`.
+    /// cannot answer stays for the next try. While any stays, a timer tries again every `interval`. The requests go out between two
+    /// steps of the queue, not inside one, so a Remove never waits on the network. Sends run one after another.
     private func sendForgets(allowingPrompt: Bool = false) {
+        let previous = sendTail
         let forget = forget
-        enqueueForget(allowingPrompt: allowingPrompt, send: { list in
-            var left: [PendingForget] = []
-            for entry in list {
-                do {
-                    try await forget(ServerEndpoint(baseURL: entry.endpoint, pin: entry.pin), entry.token)
-                } catch ClientError.unauthorized {
-                    // The other Mac already revoked the token, so it forgot this one.
-                } catch {
-                    left.append(entry)
-                }
-            }
-            return left
-        }) { [weak self] outcome in
+        let read = enqueueForget(allowingPrompt: allowingPrompt) { $0 }
+        sendTail = Task { [weak self] in
+            await previous?.value
+            let (outcome, list) = await read.value
             guard let self else { return }
             switch outcome {
-            case .left(let count): scheduleForgets(count > 0)
             case .locked:
                 // Tried again after Allow Keychain access, not by the timer.
                 keychainAccessNeeded = true
                 scheduleForgets(false)
-            case .unreadable: scheduleForgets(true)
+                return
+            case .unreadable:
+                scheduleForgets(true)
+                return
+            case .done:
+                break
             }
+            guard !list.isEmpty else { return scheduleForgets(false) }
+            let answered = await Self.send(list, forget)
+            // The same answer as the read: after Allow Keychain access the item may still need the user for each read.
+            let (after, left) = await enqueueForget(allowingPrompt: allowingPrompt) { current in
+                current.map { $0.filter { !answered.contains($0) } }
+            }.value
+            scheduleForgets(after != .done || !left.isEmpty)
         }
     }
 
+    /// The requests the other Macs answered, or answered that they no longer know the token.
+    private nonisolated static func send(_ list: [PendingForget], _ forget: Forget) async -> [PendingForget] {
+        var answered: [PendingForget] = []
+        for entry in list {
+            do {
+                try await forget(ServerEndpoint(baseURL: entry.endpoint, pin: entry.pin), entry.token)
+                answered.append(entry)
+            } catch ClientError.unauthorized {
+                // The other Mac already revoked the token, so it forgot this one.
+                answered.append(entry)
+            } catch {}
+        }
+        return answered
+    }
+
     private func scheduleForgets(_ needed: Bool) {
-        guard needed else {
+        // A send that ends after `stop` starts no timer; `start` sends again.
+        guard needed, started else {
             forgetTimer?.cancel()
             forgetTimer = nil
             return
@@ -285,54 +322,50 @@ package final class SyncClients {
         }
     }
 
-    /// Changes the list in the Keychain, after the steps queued before. Only Remove calls it, a press of the user, so the Keychain
-    /// dialog is allowed.
-    private func enqueueForget(_ change: @escaping @Sendable (inout [PendingForget]) -> Void) {
-        enqueueForget(allowingPrompt: true, send: { list in
-            var list = list
-            change(&list)
-            return list
-        }) { _ in }
-    }
-
     private enum ForgetOutcome: Sendable {
-        /// The step ran; this many requests are left.
-        case left(Int)
+        /// The list was read and `change` ran on it.
+        case done
         /// Reading the list needs the user.
         case locked
-        /// The Keychain failed or the item is not a list.
+        /// The Keychain failed.
         case unreadable
     }
 
-    /// One step of the queue: reads the list, runs `step` on it and writes what it returns when that differs, all off the main actor.
-    /// When the list cannot be read the step does nothing, so a list it could not see is never written over.
-    private func enqueueForget(allowingPrompt: Bool, send step: @escaping @Sendable ([PendingForget]) async -> [PendingForget],
-                               done: @escaping @MainActor (ForgetOutcome) -> Void) {
+    /// One step of the queue, after the steps queued before: reads the list off the main actor, runs `change` on it (nil when it
+    /// could not be read) and writes what `change` returns when that is a list that differs. A list that could not be read is never
+    /// written over. The task returns the outcome and the list after the step.
+    @discardableResult
+    private func enqueueForget(allowingPrompt: Bool, change: @escaping @Sendable ([PendingForget]?) -> [PendingForget]?)
+        -> Task<(ForgetOutcome, [PendingForget]), Never> {
         let previous = forgetTail
         let secrets = secrets
-        let task = Task { @MainActor in
+        let task = Task { @MainActor () -> (ForgetOutcome, [PendingForget]) in
             await previous?.value
-            let outcome = await Task.detached { () -> ForgetOutcome in
+            return await Task.detached { () -> (ForgetOutcome, [PendingForget]) in
                 let list: [PendingForget]
-                do { list = try Self.readForgets(secrets, allowingPrompt: allowingPrompt) } catch SecretStoreError.interactionNeeded {
-                    return .locked
-                } catch {
-                    NSLog("ironpet: could not read the Macs still to tell about a removal: %@", error.localizedDescription)
-                    return .unreadable
+                do { list = try Self.readForgets(secrets, allowingPrompt: allowingPrompt) } catch {
+                    let locked = (error as? SecretStoreError) == .interactionNeeded
+                    if !locked { NSLog("ironpet: could not read the Macs still to tell about a removal: %@", error.localizedDescription) }
+                    _ = change(nil)
+                    return (locked ? .locked : .unreadable, [])
                 }
-                let next = await step(list)
+                guard let next = change(list) else { return (.done, list) }
                 if next != list { Self.writeForgets(next, secrets) }
-                return .left(next.count)
+                return (.done, next)
             }.value
-            done(outcome)
         }
-        forgetTail = task
+        forgetTail = Task { _ = await task.value }
+        return task
     }
 
-    /// The list in the Keychain, empty when there is none.
+    /// The list in the Keychain, empty when there is none. A list that no longer decodes is dropped with a log line, so it cannot
+    /// block every later Remove; the next write replaces it.
     private nonisolated static func readForgets(_ secrets: any SecretStore, allowingPrompt: Bool) throws -> [PendingForget] {
         guard let data = try secrets.get(service: forgetService, account: forgetAccount, allowingPrompt: allowingPrompt) else { return [] }
-        return try JSONDecoder().decode([PendingForget].self, from: data)
+        do { return try JSONDecoder().decode([PendingForget].self, from: data) } catch {
+            NSLog("ironpet: the list of Macs still to tell about a removal does not decode; starting a new one: %@", error.localizedDescription)
+            return []
+        }
     }
 
     private nonisolated static func writeForgets(_ list: [PendingForget], _ secrets: any SecretStore) {

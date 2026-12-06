@@ -229,7 +229,7 @@ final class RemoteController: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.statusRefresh)
                 guard !Task.isCancelled, let self else { return }
-                self.refreshDevices()
+                self.refreshStatus()
             }
         }
     }
@@ -298,17 +298,22 @@ final class RemoteController: ObservableObject {
     // MARK: Devices
 
     func refreshDevices() {
-        devices = service.devices
-        rowsRead = service.currentTime
-        rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), now: rowsRead)
-        keychainAccessNeeded = syncClients?.keychainAccessNeeded ?? false
+        refreshStatus()
         // A device that was revoked takes the agent it registered with it.
         agentRecords?.registry.prune(devices: Set(devices.map(\.id)))
     }
 
+    /// Reads the rows and their status again without pruning agents, so the page's timer never deletes an agent when a read fails.
+    private func refreshStatus() {
+        devices = service.devices
+        rowsRead = service.currentTime
+        rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), now: rowsRead)
+        keychainAccessNeeded = syncClients?.keychainAccessNeeded ?? false
+    }
+
     /// `SyncClients` may be made after this controller (tests attach it later), so the page hooks in again when it opens.
     private func watchSyncClients() {
-        syncClients?.onChange = { [weak self] in self?.refreshDevices() }
+        syncClients?.onChange = { [weak self] in self?.refreshStatus() }
     }
 
     /// Allow Keychain access on the Devices page: reads the tokens with the Keychain dialog allowed and starts the loops that waited.

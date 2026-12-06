@@ -27,8 +27,8 @@ public final class SyncLoop {
         public var nodeID: String?
         /// The row for the peer under a node id.
         public var record: @Sendable (String) -> SyncPeerRecord
-        /// When true, a run records its outcome only while the peer still has a row, checked in the same write, so a run that ends
-        /// after the user removed the peer does not add it back. The Mac sets it for the Macs it paired to.
+        /// When true, a run records its outcome only while the peer still has a row of the same direction, checked in the same
+        /// write, so a run that ends after the user removed the peer does not add it back. The Mac sets it for the Macs it paired to.
         public var existingOnly: Bool
 
         public init(store: SyncPeerStore, nodeID: String?, existingOnly: Bool = false, record: @escaping @Sendable (String) -> SyncPeerRecord) {
@@ -53,8 +53,9 @@ public final class SyncLoop {
         private func known(_ node: String) -> (Database.Connection) throws -> Bool {
             guard existingOnly else { return { _ in true } }
             let ids = [node, nodeID].compactMap { $0 }
+            let direction = record(node).direction.rawValue
             return { db in
-                try ids.contains { !(try db.rows("SELECT 1 FROM sync_peers WHERE node_id = ?", [$0])).isEmpty }
+                try ids.contains { !(try db.rows("SELECT 1 FROM sync_peers WHERE node_id = ? AND direction = ?", [$0, direction])).isEmpty }
             }
         }
 
