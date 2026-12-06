@@ -331,7 +331,8 @@ package final class MemoryReflector {
             // Who the user is comes first, so a note or a mention of the user's name or address lands on `me`, and a person page
             // that turns out to be the user merges into it. An automation's answer is about what it fetched, never about the user.
             if !job.isAutomation, let user = Self.parseUser(answer) {
-                let update = store.recordUser(user, source: input.source)
+                // Outside text only adds names and addresses; a person page that is the user merges on the next chat pass.
+                let update = store.recordUser(user, source: input.source, merge: !input.outside)
                 if !update.added.isEmpty { outcome.saved.append("the user is " + update.added.joined(separator: ", ")) }
                 for name in update.merged { outcome.saved.append("merged the page \(name) into the user's page") }
             }
@@ -727,13 +728,13 @@ package final class MemoryReflector {
     }
 
     /// Who the answer says the user is: `"user": {"name", "aliases", "identifiers"}`. Nil when it names nobody.
-    package static func parseUser(_ answer: String) -> EntityMemoryStore.UserIdentity? {
+    package static func parseUser(_ answer: String) -> UserIdentity? {
         guard let entry = jsonObject(in: answer)?["user"] as? [String: Any] else { return nil }
         func strings(_ key: String) -> [String] {
             (entry[key] as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         }
         let name = (entry["name"] as? String).map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
-        let user = EntityMemoryStore.UserIdentity(name: name, aliases: strings("aliases"), identifiers: strings("identifiers"))
+        let user = UserIdentity(name: name, aliases: strings("aliases"), identifiers: strings("identifiers"))
         return user.isEmpty ? nil : user
     }
 

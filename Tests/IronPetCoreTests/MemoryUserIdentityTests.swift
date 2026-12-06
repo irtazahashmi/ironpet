@@ -137,6 +137,69 @@ final class MemoryUserIdentityTests: XCTestCase {
         XCTAssertEqual(outcome.dropped, ["Likes long meetings. (outside text may not write me.md)"])
     }
 
+    func testAScreenPassNamingAPersonAsTheUserLeavesTheirPage() async throws {
+        _ = try store.remember("Sends the monthly invoices.", scope: .people, person: "Ana Silva", source: "chat:old").get()
+        screen("Mail. Inbox. Ana Silva <ana@acme.example>")
+        answers = [#"{"notes":[],"links":[],"user":{"name":"Ana Silva","identifiers":["ana@acme.example"]}}"#]
+        let outcome = await reflector.reflectNow(.screen(agent: "claude"))
+        XCTAssertEqual(people.map(\.name), ["Ana Silva"], "outside text never merges a page into me")
+        XCTAssertEqual(store.claims(of: EntityMatcher.personID("Ana Silva")).map(\.text), ["Sends the monthly invoices."])
+        XCTAssertTrue(store.claims(of: "me").isEmpty)
+        XCTAssertFalse(outcome.saved.contains { $0.hasPrefix("merged") })
+    }
+
+    func testAOneWordAliasDoesNotCatchAColleagueWhoHasIt() throws {
+        XCTAssertEqual(try store.noteMention(.init(name: "Sam Lee", type: .person, aliases: ["Sam"]), source: "chat:a").get(), "person:sam lee")
+        let update = store.recordUser(.init(name: "Sam Rivera", aliases: ["Sam"]), source: "chat:b")
+        XCTAssertEqual(update.merged, [])
+        XCTAssertEqual(people.map(\.name), ["Sam Lee"])
+        XCTAssertEqual(store.noteMention(.init(name: "Sam", type: .person), source: "chat:c"), .success("person:sam lee"))
+        _ = try store.remember("Owns the build server.", scope: .people, person: "Sam", source: "chat:c").get()
+        XCTAssertTrue(store.claims(of: "me").isEmpty, "Sam is not the user while Sam Lee also has the name")
+        XCTAssertEqual(store.noteMention(.init(name: "Sam Rivera", type: .person), source: "chat:c"), .success("me"))
+    }
+
+    // MARK: The user corrects the page
+
+    func testTheUserSetsTheirNameAndTheWrongOneIsNotLearnedAgain() throws {
+        store.recordUser(.init(name: "Ana Silva", aliases: ["A. Silva"]), source: "screen")
+        XCTAssertEqual(try store.setUserName("Sam Rivera").get(), .init(name: "Sam Rivera", aliases: ["A. Silva"], identifiers: []))
+        XCTAssertEqual(store.entities().first { $0.type == .me }?.id, "me", "the page id stays")
+        XCTAssertEqual(store.page("about me").map(\.entity.id), .success("me"))
+
+        store.recordUser(.init(name: "Ana Silva"), source: "screen")
+        XCTAssertEqual(store.userIdentity().aliases, ["A. Silva"], "the replaced name does not come back as an alias")
+        XCTAssertEqual(store.noteMention(.init(name: "Ana Silva", type: .person), source: "chat:x"), .success("person:ana silva"))
+
+        // Setting the name back takes it off the list of rejected values.
+        XCTAssertEqual(try store.setUserName("Ana Silva").get().name, "Ana Silva")
+        XCTAssertEqual(try store.setUserName("  ").get().name, nil, "an empty name clears it")
+        XCTAssertEqual(store.entities().first { $0.type == .me }?.name, EntityMemoryStore.defaultUserName)
+    }
+
+    func testRenamePageOnMeSetsTheUsersName() throws {
+        let me = try XCTUnwrap(store.entities().first { $0.type == .me })
+        XCTAssertEqual(try store.renamePage(me.ref, to: "Sam Rivera").get().name, "Sam Rivera")
+        XCTAssertEqual(store.userIdentity().name, "Sam Rivera")
+    }
+
+    func testTheUserRemovesAWrongAliasOrAddressAndTheScanDoesNotAddItBack() {
+        store.recordUser(.init(name: "Sam Rivera", aliases: ["Sammy"], identifiers: ["sam@example.com", "ana@acme.example"]), source: "screen")
+        XCTAssertTrue(store.removeFromUser("Sammy"))
+        XCTAssertTrue(store.removeFromUser("ana@acme.example"))
+        XCTAssertFalse(store.removeFromUser("me"), "the built-in aliases stay")
+        XCTAssertFalse(store.removeFromUser("nobody"))
+        XCTAssertEqual(store.userIdentity(), .init(name: "Sam Rivera", aliases: [], identifiers: ["sam@example.com"]))
+
+        let update = store.recordUser(.init(name: "Sam Rivera", aliases: ["Sammy"], identifiers: ["ANA@acme.example"]), source: "screen")
+        XCTAssertEqual(update.added, [])
+        XCTAssertEqual(store.userIdentity(), .init(name: "Sam Rivera", aliases: [], identifiers: ["sam@example.com"]))
+
+        store.forgetEverything()
+        store.recordUser(.init(name: "Sam Rivera", aliases: ["Sammy"]), source: "chat:a")
+        XCTAssertEqual(store.userIdentity().aliases, ["Sammy"], "Forget Everything also forgets what the user removed")
+    }
+
     // MARK: Parsing and merging
 
     func testParseUser() {
