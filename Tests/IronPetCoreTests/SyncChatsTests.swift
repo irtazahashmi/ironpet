@@ -182,7 +182,8 @@ final class SyncChatsTests: XCTestCase {
         session.submit("From the remote app", from: ChatOrigin(client: "test", ref: "1"))
         XCTAssertEqual(events, [.failed("This chat runs on another device.")])
         session.retryAfterFix()
-        session.postSystemNotice(kind: "calendar", text: "Meeting in 5 minutes", title: "Calendar", triggersTurn: true)
+        session.postSystemNotice(kind: "calendar", text: "Meeting in 5 minutes", title: "Calendar", triggersTurn: false)
+        XCTAssertNil(session.sessionID, "a fork automation gets no session of another device")
         XCTAssertFalse(session.isRunning)
         XCTAssertEqual(session.items.map(\.kind), saved.items.map(\.kind), "nothing of this Mac's goes into the phone's chat")
 
@@ -196,6 +197,7 @@ final class SyncChatsTests: XCTestCase {
         on(a)
         session.newChat()
         XCTAssertTrue(session.isLocalThread)
+        XCTAssertEqual(session.items.map(\.kind), [.notice("Calendar\n\nMeeting in 5 minutes")], "the held notice comes back in this Mac's chat")
 
         // A delete on the phone removes the file on A.
         chats.delete(id: "phone-chat")

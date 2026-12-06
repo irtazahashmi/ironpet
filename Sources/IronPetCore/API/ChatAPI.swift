@@ -740,6 +740,11 @@ package final class ChatAPI {
                                                                             selection: request.selection, spoken: request.spoken == true,
                                                                             voiceInput: request.voiceInput == true)))
         }
+        // A thread of another device runs no turn here: `submit` tells the sender it failed, and nothing was sent.
+        guard session.isLocalThread else {
+            session.submit(text, from: origin, files: files)
+            return ChatSendResult(outcome: .ignored)
+        }
         let before = session.queue.count
         session.submit(text, from: origin, files: files, reply: request.reply, readAloud: request.spoken == true, voiceInput: request.voiceInput == true)
         return ChatSendResult(outcome: session.queue.count > before ? .queued : .sent)

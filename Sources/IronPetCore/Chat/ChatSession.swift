@@ -508,6 +508,8 @@ package final class ChatSession {
     /// Whether this Mac runs the open thread. A thread of another device is read here and never gets a turn on this Mac: a message,
     /// an automation's prompt or a notice that would start one is refused.
     package var isLocalThread: Bool { threadOwner.map { $0 == ThreadStore.localNode } ?? true }
+    /// Notices that came while a thread of another device was open. They go into the next thread of this Mac the chat shows.
+    private var heldNotices: [(kind: String, text: String, title: String?, triggersTurn: Bool)] = []
     /// The agent session the thread runs on. Differs from `threadID` after a rollover; nil before the first turn and
     /// between a rollover and the first turn of the new session.
     package private(set) var agentSessionID: String?
@@ -910,6 +912,7 @@ package final class ChatSession {
         subagentCalls = [:]
         state = .idle
         lastRunDuration = nil
+        postHeldNotices()
     }
 
     package func open(_ thread: ChatThread) {
@@ -934,7 +937,8 @@ package final class ChatSession {
         var kind = thread
         kind.items = []
         earlierCache = (thread.id, kind)
-        agentSessionID = thread.activeSession
+        // Another device's thread names that device's agent session, which no agent here has: a fork automation gets none.
+        agentSessionID = local ? thread.activeSession : nil
         previousSessions = thread.previousSessions ?? []
         pendingHandoff = thread.handoff
         jobMessages = []
@@ -944,6 +948,7 @@ package final class ChatSession {
         workspace = url
         needsWorkspace = false
         if url != Self.scratchWorkspace { recents = [url] + recents.filter { $0 != url }.prefix(7) }
+        postHeldNotices()
     }
 
     /// Writes the thread in the background. The snapshot is cheap to take: it shares the items array, and the encode and
@@ -1397,8 +1402,11 @@ package final class ChatSession {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
         // A thread of another device is never saved or run here, so a notice put in it would show in that device's chat and be lost.
+        // It waits for the next thread of this Mac instead, replacing an earlier one of its kind as it would in the chat.
         guard isLocalThread else {
-            ChatLog.note("\(kind) notice refused: thread \(threadID ?? "none") runs on another device")
+            heldNotices.removeAll { $0.kind == kind }
+            heldNotices.append((kind, text, title, triggersTurn))
+            ChatLog.note("\(kind) notice held: thread \(threadID ?? "none") runs on another device")
             return
         }
         items.removeAll { $0.metaSent != true && $0.meta?.contains { $0.source == kind } == true }
@@ -1410,6 +1418,13 @@ package final class ChatSession {
         } else {
             start(prompt: "", shots: [], silent: true)
         }
+    }
+
+    private func postHeldNotices() {
+        guard isLocalThread, !heldNotices.isEmpty else { return }
+        let held = heldNotices
+        heldNotices = []
+        for notice in held { postSystemNotice(kind: notice.kind, text: notice.text, title: notice.title, triggersTurn: notice.triggersTurn) }
     }
 
     /// True while a message from this automation is queued or its turn is running.
