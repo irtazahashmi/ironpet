@@ -122,7 +122,8 @@ struct DevicesPreview: View {
     var body: some View {
         let now = Date()
         let calendar = Calendar.current
-        let morning = calendar.date(bySettingHour: 9, minute: 12, second: 0, of: now) ?? now
+        // 09:12 today, as in the mockup, or ten minutes ago before then: a last success in the future would read as reachable.
+        let morning = min(calendar.date(bySettingHour: 9, minute: 12, second: 0, of: now) ?? now, now.addingTimeInterval(-600))
         let records = [
             SyncPeerRecord(nodeID: "node_00000000000000aa", name: "MacBook Pro", kind: .mac, direction: .outbound, deviceID: "a", lastSuccess: now),
             SyncPeerRecord(nodeID: "node_00000000000000bb", name: "Studio test", kind: .mac, direction: .outbound, deviceID: "b", lastSuccess: morning,
