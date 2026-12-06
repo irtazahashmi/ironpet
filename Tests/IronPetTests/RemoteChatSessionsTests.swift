@@ -152,6 +152,26 @@ final class RemoteChatSessionsTests: XCTestCase {
         XCTAssertEqual(mine.outcome, "sent", "a session the Mac owns by its node id takes it")
     }
 
+    /// Sync step 4d, decision 7: remote mode lists the threads synced to this Mac with the device that runs them, so the phone reads
+    /// them only. This Mac's own threads carry no owner.
+    func testTheThreadListNamesTheDeviceThatRunsASyncedThread() async throws {
+        let files = SyncFiles(database: h.database)
+        SyncFiles.shared = files
+        save("t-theirs", [ChatItem(kind: .user("q"))], owner: "node_otherdevice")
+        save("t-mine", [ChatItem(kind: .user("q"))], owner: files.nodeID)
+        chat.refreshHistory()
+
+        let threads = try await phone.chatThreads()
+        let theirs = try XCTUnwrap(threads.first { $0.id == "t-theirs" })
+        XCTAssertEqual(theirs.owner?.node, "node_otherdevice")
+        XCTAssertEqual(theirs.owner?.name, SessionDevices.unknownName)
+        XCTAssertEqual(theirs.owner?.symbol, SharedSymbols.otherDevice)
+        XCTAssertFalse(theirs.isMacOwn)
+        let mine = try XCTUnwrap(threads.first { $0.id == "t-mine" })
+        XCTAssertNil(mine.owner)
+        XCTAssertTrue(mine.isMacOwn)
+    }
+
     /// Scenario 5: the image of a message in a session comes by thread and item, from the file when the session is not open and from
     /// the open chat when it is. A message that is not an image, an unknown item and another device's session give nothing.
     func testAnImageComesByThreadAndItem() async throws {

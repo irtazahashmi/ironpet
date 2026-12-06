@@ -103,6 +103,12 @@ public final class LocalChatStore: @unchecked Sendable {
         read("read the current chats", []) { try SyncLog.currentSessions($0) }
     }
 
+    /// The agent that runs a synced session on its device, as that device logged it (`agent_id`). Nil when the log has none. The phone
+    /// reads that agent's chat on the Mac while it chats in the session (sync step 4d).
+    public func agentID(of id: String) -> String? {
+        read("read a chat's agent", nil) { db in try SyncLog.chat(db, id)?.text("agent_id") }
+    }
+
     /// The conversation that is open: the phone's last one, or nil when there is none yet.
     public func current() -> StoredConversation? { conversations().last }
 

@@ -82,6 +82,13 @@ final class StandaloneSync {
         revision += 1
     }
 
+    /// The devices that run the sessions the phone shows, with whether each is reachable now (sync step 4d). It changes after each run.
+    func sessionDevices(thisDevice: String, now: Date = Date()) -> PhoneSessionDevices {
+        _ = revision
+        return PhoneSessionDevices(thisNode: database.nodeID, thisName: thisDevice, pairings: model?.pairings ?? PairedDevices(),
+                                   records: database.peers.all(), now: now)
+    }
+
     /// The rows of the Devices section: this phone, then each paired Mac with its status.
     func rows(thisDevice: String, now: Date = Date()) -> [DeviceRow] {
         _ = revision

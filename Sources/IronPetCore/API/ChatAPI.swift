@@ -343,6 +343,9 @@ package struct ChatThreadInfo: Codable, Equatable, Identifiable {
     package var owner: String? = nil
     /// The device's name and symbol when the thread is the chat open on that device, for the label in Previous chats. Nil otherwise.
     package var device: ChatDeviceLabel? = nil
+    /// The name and symbol of the device that runs a synced thread, for remote mode's read-only notice (sync step 4d). Nil for this
+    /// Mac's own threads.
+    package var ownerDevice: ChatDeviceLabel? = nil
 
     package var isAutomationRun: Bool { automation != nil }
     /// This Mac runs the thread, so it can delete it. Only the device that owns a session deletes it (decision 8 of sync step 4).
@@ -790,6 +793,10 @@ package final class ChatAPI {
         return history.map { thread in
             var info = Self.info(thread, ref: refs[thread.id])
             info.owner = thread.isOwned(by: node) ? nil : thread.owner
+            if let owner = info.owner {
+                let device = devices?.device(owner) ?? SessionDevice(node: owner, name: SessionDevices.unknownName, kind: .unknown)
+                info.ownerDevice = ChatDeviceLabel(name: device.name, symbol: device.symbol)
+            }
             if let devices, let runs = info.owner ?? node, open.contains(where: { $0.node == runs && $0.session == thread.id }) {
                 let device = devices.device(info.owner)
                 info.device = ChatDeviceLabel(name: device.name, symbol: device.symbol)
