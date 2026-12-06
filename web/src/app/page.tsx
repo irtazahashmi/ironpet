@@ -268,10 +268,31 @@ export default async function Home() {
 
           <div className="iphone-visual" aria-hidden="true">
             <div className="iphone-frame">
+              <span className="iphone-button is-action" />
+              <span className="iphone-button is-volume-up" />
+              <span className="iphone-button is-volume-down" />
+              <span className="iphone-button is-side" />
+              <span className="iphone-button is-camera" />
               <div className="iphone-screen">
+                <div className="iphone-status">
+                  <span>9:41</span>
+                  <span className="iphone-status-icons">
+                    <svg viewBox="0 0 18 12" width="17" height="11">
+                      <rect x="0" y="8" width="3" height="4" rx="1" />
+                      <rect x="5" y="5.5" width="3" height="6.5" rx="1" />
+                      <rect x="10" y="3" width="3" height="9" rx="1" />
+                      <rect x="15" y="0" width="3" height="12" rx="1" />
+                    </svg>
+                    <svg viewBox="0 0 26 12" width="24" height="11">
+                      <rect x="0.5" y="0.5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity="0.4" />
+                      <rect x="2" y="2" width="17" height="8" rx="2" />
+                      <rect x="24" y="4" width="1.5" height="4" rx="0.75" opacity="0.4" />
+                    </svg>
+                  </span>
+                </div>
                 <div className="iphone-island" />
                 <div className="iphone-app-head">
-                  <img src="/icon.png" alt="" width={34} height={34} />
+                  <img src="/icon.png" alt="" width={30} height={30} />
                   <div>
                     <strong>Ghost</strong>
                     <span>1 agent needs you</span>
@@ -285,27 +306,84 @@ export default async function Home() {
                     <span className="is-allow">Allow</span>
                   </div>
                 </div>
-                <div className="iphone-row">
-                  <span className="iphone-dot" />
-                  <div>
-                    <strong>Reply to Maya</strong>
-                    <span>From your Q3 launch meeting</span>
+                <span className="iphone-group-title">Today</span>
+                <div className="iphone-list">
+                  <div className="iphone-row">
+                    <span className="iphone-dot" />
+                    <div>
+                      <strong>Reply to Maya</strong>
+                      <span>From your Q3 launch meeting</span>
+                    </div>
+                  </div>
+                  <div className="iphone-row">
+                    <span className="iphone-dot is-green" />
+                    <div>
+                      <strong>CI passed on main</strong>
+                      <span>Watcher · 2 min ago</span>
+                    </div>
+                  </div>
+                  <div className="iphone-row">
+                    <span className="iphone-dot is-orange" />
+                    <div>
+                      <strong>Design review at 14:00</strong>
+                      <span>Brief ready</span>
+                    </div>
                   </div>
                 </div>
-                <div className="iphone-row">
-                  <span className="iphone-dot is-green" />
-                  <div>
-                    <strong>CI passed on main</strong>
-                    <span>Watcher · 2 min ago</span>
+                <span className="iphone-group-title">Agents</span>
+                <div className="iphone-list">
+                  <div className="iphone-row">
+                    <span className="iphone-dot is-orange" />
+                    <div>
+                      <strong>Claude Code · ironpet</strong>
+                      <span>Waiting for you</span>
+                    </div>
+                  </div>
+                  <div className="iphone-row">
+                    <span className="iphone-dot is-green" />
+                    <div>
+                      <strong>Codex · web</strong>
+                      <span>Editing page.tsx</span>
+                    </div>
                   </div>
                 </div>
                 <div className="iphone-tabs">
-                  <span className="is-active">Pet</span>
-                  <span>Chat</span>
-                  <span>Inbox</span>
-                  <span>Agents</span>
-                  <span>More</span>
+                  <span className="is-active">
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="12" cy="13" r="7" />
+                      <path d="M6.5 8 5 3.5l4.5 2.5M17.5 8 19 3.5l-4.5 2.5" />
+                    </svg>
+                    Pet
+                  </span>
+                  <span>
+                    <svg viewBox="0 0 24 24">
+                      <path d="M4 5.5h16v10H10l-4.5 3.5v-3.5H4z" />
+                    </svg>
+                    Chat
+                  </span>
+                  <span>
+                    <svg viewBox="0 0 24 24">
+                      <path d="M3.5 13.5 6 5h12l2.5 8.5V19h-17zM3.5 13.5h5l1 2.5h5l1-2.5h5" />
+                    </svg>
+                    Inbox
+                  </span>
+                  <span>
+                    <svg viewBox="0 0 24 24">
+                      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+                      <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+                    </svg>
+                    Agents
+                  </span>
+                  <span>
+                    <svg viewBox="0 0 24 24">
+                      <circle cx="5.5" cy="12" r="1.2" />
+                      <circle cx="12" cy="12" r="1.2" />
+                      <circle cx="18.5" cy="12" r="1.2" />
+                    </svg>
+                    More
+                  </span>
                 </div>
+                <div className="iphone-home-indicator" />
               </div>
             </div>
           </div>
