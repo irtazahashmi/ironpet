@@ -60,8 +60,9 @@ struct StandaloneContent: View {
     let switchToRemote: () -> Void
 
     var body: some View {
-        if let session = agent.syncedSession, case .online(let pairing) = sync.sessionDevices(thisDevice: UIDevice.current.name).access(owner: session.owner) {
-            MacSessionChatView(agent: agent, sync: sync, session: session, pairing: pairing)
+        let devices = sync.sessionDevices(thisDevice: UIDevice.current.name)
+        if let session = agent.syncedSession, case .online(let pairing) = devices.access(owner: session.owner) {
+            MacSessionChatView(agent: agent, sync: sync, session: session, pairing: pairing, device: devices.device(session.owner).label)
                 .id("\(session.id)-\(pairing.deviceID)-\(pairing.token.hashValue)")
         } else {
             NavigationStack {
@@ -215,23 +216,19 @@ struct MacSessionChatView: View {
     @State private var model: ChatModel
     @State private var showsChats = false
 
-    init(agent: StandaloneAgentModel, sync: StandaloneSync, session: StoredConversation, pairing: PairedDevice) {
+    init(agent: StandaloneAgentModel, sync: StandaloneSync, session: StoredConversation, pairing: PairedDevice, device: RemoteDeviceLabel) {
         self.agent = agent
         self.sync = sync
         let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
         let events = SharedEventSource(EventConnection(client: client))
         let model = ChatModel(client: client, events: events, agentId: agent.chats.agentID(of: session.id), session: session.id, onUnauthorized: {})
-        model.sessionDevice = RemoteDeviceLabel(name: pairing.displayName, symbol: SharedSymbols.sourceMac)
+        model.sessionDevice = device
         _model = State(initialValue: model)
     }
 
     var body: some View {
         ChatView(model: model, petName: agent.settings.petName, showChats: { showsChats = true })
             .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync) }
-            .onAppear {
-                let name = sync.sessionDevices(thisDevice: UIDevice.current.name).device(agent.syncedSession?.owner).name
-                model.sessionDevice = RemoteDeviceLabel(name: name, symbol: SharedSymbols.sourceMac)
-            }
             .onDisappear { model.stop() }
             .accessibilityIdentifier("mac-session-chat")
     }
