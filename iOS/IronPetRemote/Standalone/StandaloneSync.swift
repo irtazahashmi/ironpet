@@ -1,0 +1,116 @@
+import Foundation
+import IronPetKit
+import Observation
+
+/// The standalone phone's sync with each Mac it is paired with: one `SyncLoop` per pairing in the Keychain (sync step 3c), and what the
+/// Devices section shows about each. Remote mode never makes one.
+@MainActor @Observable
+final class StandaloneSync {
+    @ObservationIgnored let loops: SyncLoops
+    @ObservationIgnored let database: StandaloneDatabase
+    @ObservationIgnored private weak var model: AppModel?
+    /// Bumped after each run and each change of the list, so the Devices section reads `sync_peers` again.
+    private(set) var revision = 0
+
+    /// `applied` is called after a run that changed something here, so the inbox count follows.
+    init(model: AppModel, database: StandaloneDatabase, applied: @escaping () -> Void = {}) {
+        self.model = model
+        self.database = database
+        var bump: () -> Void = {}
+        loops = SyncLoops { [weak model] device in
+            let peer = IronPetClient(endpoint: device.endpoint, token: device.token, node: database.nodeID)
+            let loop = SyncLoop(local: database, peer: peer, registration: SyncLoop.Registration(store: database.peers, device: device))
+            loop.onSynced = { report in
+                bump()
+                if report.applied > 0 { applied() }
+            }
+            loop.onPeerNode = { node in model?.learnedNode(node, deviceID: device.deviceID) }
+            return loop
+        }
+        bump = { [weak self] in self?.revision += 1 }
+        follow(model.syncDevices)
+    }
+
+    /// Makes the loops match the paired Macs. A Mac whose node id is known is in `sync_peers` from the start, so it lists before its
+    /// first sync; one paired before node ids were exchanged is added when its first sync names it.
+    func follow(_ devices: [PairedDevice]) {
+        for record in devices.compactMap(\.peerRecord) { try? database.peers.upsert(record) }
+        loops.update(devices)
+        revision += 1
+    }
+
+    /// A Mac paired from Settings. The list changes, and `follow` starts its loop.
+    func add(_ device: PairedDevice) throws {
+        try model?.addPairing(device)
+        follow(model?.syncDevices ?? [])
+    }
+
+    func start() { loops.start() }
+    func stop() { loops.stop() }
+
+    /// The user removed a Mac (decision 6): its loop stops, the pairing and its row in `sync_peers` go, and the Mac is asked to forget
+    /// this phone. Inbox items, memory and the rest synced from it stay.
+    func remove(deviceID: String) async {
+        guard let model, let device = model.pairings.devices.first(where: { $0.deviceID == deviceID }) else { return }
+        // The pairing goes before the first suspension, so a `follow` while the loop's last run ends cannot make a new loop for the
+        // Mac. Then the loop, so no run that ends later records the Mac again once its row is gone.
+        model.forget(deviceID: deviceID)
+        await loops.removeAndWait(deviceID: deviceID)
+        for record in database.peers.all() where record.deviceID == deviceID || record.nodeID == device.nodeID {
+            database.peers.remove(nodeID: record.nodeID)
+        }
+        revision += 1
+    }
+
+    /// The rows of the Devices section: this phone, then each paired Mac with its status.
+    func rows(thisDevice: String, now: Date = Date()) -> [DeviceRow] {
+        _ = revision
+        guard let model else { return [] }
+        return DeviceRow.rows(thisDevice: thisDevice, pairings: model.pairings, records: database.peers.all(), now: now)
+    }
+}
+
+/// One line of a Devices section (mockup 04a): an icon, a name, a status line under it and an optional label at the end.
+struct DeviceRow: Identifiable, Equatable {
+    static let thisDeviceID = "this-device"
+
+    var id: String
+    var name: String
+    var kind: SyncPeerKind
+    var status: String?
+    /// "This device", or "In use" for the Mac the remote uses.
+    var trailing: String?
+
+    var isThisDevice: Bool { id == Self.thisDeviceID }
+    var symbol: String { kind == .phone ? "iphone" : "laptopcomputer" }
+
+    /// The standalone phone's list: this phone, then each Mac in the Keychain, with its state from `sync_peers` (decision 5: reachable
+    /// when the last success is under 2 minutes old). A Mac with no row yet has not synced.
+    static func rows(thisDevice: String, pairings: PairedDevices, records: [SyncPeerRecord], now: Date) -> [DeviceRow] {
+        var rows = [DeviceRow(id: thisDeviceID, name: thisDevice, kind: .phone, status: SyncPeerState.reachable.label(), trailing: "This device")]
+        for device in pairings.devices {
+            let record = records.first { device.nodeID != nil && $0.nodeID == device.nodeID } ?? records.first { $0.deviceID == device.deviceID }
+            let state = record?.state(now: now) ?? .unreachable(since: nil)
+            rows.append(DeviceRow(id: device.deviceID, name: record?.name ?? device.displayName, kind: .mac, status: state.label(now: now)))
+        }
+        return rows
+    }
+
+    /// The remote's list: this phone, then each Mac in the Keychain. The remote talks to one Mac at a time and keeps no sync state, so
+    /// only that Mac has a status, from the last answer it gave.
+    static func remoteRows(thisDevice: String, pairings: PairedDevices, currentReachable: Bool?) -> [DeviceRow] {
+        var rows = [DeviceRow(id: thisDeviceID, name: thisDevice, kind: .phone, status: SyncPeerState.reachable.label(), trailing: "This device")]
+        let current = pairings.current?.deviceID
+        for device in pairings.devices {
+            let inUse = device.deviceID == current
+            let status = inUse ? currentReachable.map { $0 ? "Reachable" : "Unreachable" } : "Tap to use this Mac"
+            rows.append(DeviceRow(id: device.deviceID, name: device.displayName, kind: .mac, status: status, trailing: inUse ? "In use" : nil))
+        }
+        return rows
+    }
+}
+
+extension PairedDevice {
+    /// The Mac's name from pairing, or its host for a pairing made before names were sent.
+    var displayName: String { name ?? endpoint.baseURL.host ?? "Mac" }
+}

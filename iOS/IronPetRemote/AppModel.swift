@@ -27,12 +27,16 @@ final class AppModel {
     @ObservationIgnored private let resumeDefaults: UserDefaults
 
     @ObservationIgnored let modeStore: UsageModeStore
+    /// The Macs in the Keychain, read again after each change, so the Devices sections and the standalone sync loops follow them.
+    private(set) var pairings: PairedDevices
 
     init(store: CredentialStore, resumeDefaults: UserDefaults = .standard, modeStore: UsageModeStore = UsageModeStore()) {
         self.store = store
         self.resumeDefaults = resumeDefaults
         self.modeStore = modeStore
-        let device = store.load()
+        let all = store.loadAll()
+        pairings = all
+        let device = all.current
         switch modeStore.startingMode(hasPairedDevice: device != nil) {
         case .none: phase = .choosing
         case .standalone: phase = .standalone
@@ -60,11 +64,62 @@ final class AppModel {
         }
     }
 
-    /// The Mac the standalone phone syncs its data with: the current one of its pairings, if any. Nil in remote mode, which keeps no
-    /// data and runs no sync. A loop per Mac comes with sync step 3c.
-    var syncDevice: PairedDevice? {
-        guard phase == .standalone else { return nil }
-        return store.load()
+    /// The Macs the standalone phone syncs its data with, one loop each. Empty in remote mode, which keeps no data and runs no sync.
+    var syncDevices: [PairedDevice] {
+        guard phase == .standalone else { return [] }
+        return pairings.devices
+    }
+
+    /// A Mac paired from standalone Settings ("Pair a new device"). It joins the list; the Mac remote mode uses changes only when the
+    /// list was empty, or when this Mac was that one and paired again.
+    func addPairing(_ device: PairedDevice) throws {
+        var devices = store.loadAll()
+        devices.add(device, makeCurrent: devices.isEmpty)
+        try store.saveAll(devices)
+        pairings = devices
+    }
+
+    /// Forgets one Mac on this phone: its token leaves the Keychain. Returns the pairing, so the caller can stop its loop and tell the
+    /// Mac. Removing the Mac remote mode uses makes the next one current; with none left the remote shows pairing.
+    @discardableResult
+    func removePairing(deviceID: String) -> PairedDevice? {
+        var devices = store.loadAll()
+        guard let device = devices.devices.first(where: { $0.deviceID == deviceID }) else { return nil }
+        let wasCurrent = devices.current?.deviceID == deviceID
+        devices.remove(deviceID: deviceID)
+        if devices.isEmpty { store.deleteAll() } else { try? store.saveAll(devices) }
+        pairings = store.loadAll()
+        if wasCurrent, case .paired = phase { usePairing(pairings.current) }
+        return device
+    }
+
+    /// Removes the pairing on this phone and then asks the Mac to forget the phone (`DELETE /v1/devices/me`), which only works while the
+    /// Mac is reachable; an unreachable Mac keeps a token nothing uses until it is revoked there. Data already synced stays.
+    func forget(deviceID: String) {
+        guard let device = removePairing(deviceID: deviceID) else { return }
+        Task.detached { try? await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf() }
+    }
+
+    /// Remote mode uses `deviceID` from now on (decision 7 of sync step 3: remote mode keeps one Mac, the one the user picks).
+    func use(deviceID: String) {
+        var devices = store.loadAll()
+        guard devices.devices.contains(where: { $0.deviceID == deviceID }), devices.current?.deviceID != deviceID else { return }
+        devices.currentID = deviceID
+        do { try store.saveAll(devices) } catch {
+            notice = error.localizedDescription
+            return
+        }
+        pairings = devices
+        if case .paired = phase { usePairing(devices.current) }
+    }
+
+    /// Shows the tabs for another Mac, or pairing when there is none. The resume point, the chat cache and the pet's widget and Live
+    /// Activity belong to the Mac before.
+    private func usePairing(_ device: PairedDevice?) {
+        DefaultsResumeStore.clearAll(defaults: resumeDefaults)
+        FileChatCache.clearAll()
+        forgetPresence()
+        phase = device.map(Phase.paired) ?? .unpaired
     }
 
     /// A sync named the node id of the Mac paired as `deviceID`, which a pairing made before node ids were exchanged lacks. It is kept
@@ -73,6 +128,7 @@ final class AppModel {
         guard var device = store.loadAll().devices.first(where: { $0.deviceID == deviceID }), device.nodeID != nodeID else { return }
         device.nodeID = nodeID
         store.update(device)
+        pairings = store.loadAll()
     }
 
     var device: PairedDevice? {
@@ -82,11 +138,11 @@ final class AppModel {
 
     func completePairing(_ device: PairedDevice) {
         do {
-            // A resume point from the Mac paired before is no use to this one.
-            DefaultsResumeStore.clearAll(defaults: resumeDefaults)
             try store.save(device)
+            pairings = store.loadAll()
             notice = nil
-            phase = .paired(device)
+            // A resume point, chat cache or pet from the Mac used before (paired from the Device sheet) is no use with this one.
+            usePairing(device)
         } catch {
             notice = error.localizedDescription
         }
@@ -95,6 +151,7 @@ final class AppModel {
     func handleUnauthorized() {
         guard device != nil else { return }
         store.delete()
+        pairings = store.loadAll()
         DefaultsResumeStore.clearAll(defaults: resumeDefaults)
         FileChatCache.clearAll()
         forgetPresence()
@@ -103,17 +160,16 @@ final class AppModel {
         phase = .unpaired
     }
 
-    /// Tells the Mac to forget this device, then forgets the token whatever the Mac answered.
+    /// Tells the Mac to forget this device, then forgets the token whatever the Mac answered. The remote moves on to the next paired Mac,
+    /// or shows pairing when there is none.
     func unpair() async {
         if let device {
             try? await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf()
         }
         store.delete()
-        DefaultsResumeStore.clearAll(defaults: resumeDefaults)
-        FileChatCache.clearAll()
-        forgetPresence()
+        pairings = store.loadAll()
         notice = nil
-        phase = .unpaired
+        usePairing(pairings.current)
     }
 
     /// Opens the tabs with sample data, for someone without a Mac (and App Review). It reads and writes no credential, outbox, chat cache

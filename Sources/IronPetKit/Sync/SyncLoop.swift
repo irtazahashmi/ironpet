@@ -142,6 +142,14 @@ public final class SyncLoop {
         generation += 1
     }
 
+    /// As `stop`, and returns once a run on its way has finished, so the loop records nothing for its peer afterwards. Removing a peer
+    /// waits for it before it drops the peer's row.
+    public func stopAndWait() async {
+        let run = running
+        stop()
+        await run?.value
+    }
+
     /// Runs a sync now, or once more after the one going on. Does nothing while stopped.
     public func syncNow() {
         guard started else { return }

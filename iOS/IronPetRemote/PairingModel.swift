@@ -19,7 +19,8 @@ final class PairingModel {
     @ObservationIgnored let deviceName: String
     /// The phone's node id, sent so the Mac lists it as a sync peer. Read when pairing starts.
     @ObservationIgnored let nodeID: () -> String?
-    @ObservationIgnored let onPaired: (PairedDevice) -> Void
+    /// Called with the new pairing. A sheet that owns the model sets it once it is on screen.
+    @ObservationIgnored var onPaired: (PairedDevice) -> Void
     @ObservationIgnored private var task: Task<Void, Never>?
 
     init(deviceName: String, nodeID: @escaping () -> String? = { nil }, onPaired: @escaping (PairedDevice) -> Void) {
