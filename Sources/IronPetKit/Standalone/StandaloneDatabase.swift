@@ -29,7 +29,18 @@ public final class StandaloneDatabase: @unchecked Sendable {
             try db.script(syncedTables)
             try LocalMemory.migratePages(db)
         },
-    ] + SyncPeerStore.migrations
+    ] + SyncPeerStore.migrations + [
+        .init(622, "phone: the device that owns each chat, the title of a synced one, and image placeholders") { db in
+            try db.script("""
+                ALTER TABLE standalone_conversations ADD COLUMN owner TEXT;
+                ALTER TABLE standalone_conversations ADD COLUMN title TEXT;
+                ALTER TABLE standalone_messages ADD COLUMN image TEXT;
+                UPDATE standalone_conversations SET owner = (SELECT node_id FROM node_identity WHERE id = 1);
+                """)
+            // Other devices learn which chat is open here without waiting for the next save.
+            try LocalChatStore.logCurrent(db)
+        },
+    ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
     /// automations other devices sync here. A synced automation keeps the device that runs it in `host`.
@@ -158,6 +169,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
                 where try !Self.exists(db, "standalone_conversations", conversation.id) {
                 try LocalChatStore.write(conversation, db)
             }
+            try LocalChatStore.logCurrent(db)
         case Self.meetingsFile:
             for meeting in try decoder.decode([LocalMeeting].self, from: data) where try !Self.exists(db, "standalone_meetings", meeting.id) {
                 try LocalMeetingStore.write(meeting, db)

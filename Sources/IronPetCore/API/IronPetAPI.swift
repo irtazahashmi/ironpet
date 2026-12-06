@@ -105,6 +105,8 @@ package final class IronPetAPI {
     package let chat: ChatAPI
     /// The chat of every running agent, by agent id.
     package let chats: AgentChats
+    /// The chat sessions of every device and the one each device has open (sync step 4).
+    package let chatSessions = ChatSessionsAPI()
     package let meetings: MeetingsAPI
     package let settings: SettingsAPI
     /// The prompts ironpet sends on its own, for Settings → Prompts. Mac app only for now: not in `session.hello`.
@@ -270,9 +272,22 @@ package final class IronPetAPI {
         applySyncedFiles()
     }
 
+    /// Chat threads of other devices are written on the log's queue, and the open chats read their history again afterwards. A chat
+    /// that shows one of those threads takes its new messages.
     private func applySyncedFiles() {
         automations.applySynced()
         dashboards.store.applySynced()
+        ThreadStore.scheduleSynced { [weak self] changed in
+            guard let self else { return }
+            for agent in chats.runningAgents {
+                guard let session = chats.session(for: agent) else { continue }
+                if !session.isLocalThread, let id = session.threadID, changed.contains(id), let thread = ThreadStore.load(id) {
+                    session.threadSaved(thread)
+                } else {
+                    session.refreshHistory()
+                }
+            }
+        }
     }
 
     /// `services` is asked each time a `memory_*` tool runs, since it names the chat that is open then.

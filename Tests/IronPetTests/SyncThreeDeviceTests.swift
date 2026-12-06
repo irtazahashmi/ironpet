@@ -524,4 +524,30 @@ final class SyncThreeDeviceTests: XCTestCase {
         XCTAssertEqual(try vector(macA.database), vectorBefore, "the remote phone added no change")
         XCTAssertEqual(macA.service.devices.count, 2, "B and the remote phone each hold a token of A")
     }
+
+    // MARK: Sync step 4a: chats over the routes
+
+    /// The phone pairs with Mac A in standalone mode: A's thread reaches the phone, owned by A, over the `chats` stream of the real
+    /// routes, and the phone's session reaches A as a thread file owned by the phone, written by the app's apply after the push.
+    func testChatSessionsTravelBothWaysOverTheRoutes() async throws {
+        let before = ThreadStore.directory
+        ThreadStore.directory = directory.appendingPathComponent("threads-a", isDirectory: true)
+        SyncFiles.shared = SyncFiles(database: macA.database)
+        defer {
+            SyncFiles.shared = nil
+            ThreadStore.directory = before
+        }
+        ThreadStore.save(ChatThread(id: "a-chat", title: "On A", workspace: "", updatedAt: Date(), items: [.init(kind: .user("Hello from A"))],
+                                    agent: "claude"))
+        LocalChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [.init(role: .user, text: "Hello from the phone")]))
+
+        try await pairPhone(with: macA)
+        try await poll { LocalChatStore(database: self.phone).conversation(id: "a-chat") != nil }
+        let synced = try XCTUnwrap(LocalChatStore(database: phone).sessions().first { $0.id == "a-chat" })
+        XCTAssertEqual(synced.owner, try node(macA))
+        XCTAssertFalse(synced.isLocal)
+        try await poll { ThreadStore.load("phone-chat") != nil }
+        XCTAssertEqual(ThreadStore.load("phone-chat")?.owner, try phoneNode())
+        XCTAssertTrue(macA.api.chatSessions.list().contains { $0.id == "phone-chat" && !$0.isLocal })
+    }
 }

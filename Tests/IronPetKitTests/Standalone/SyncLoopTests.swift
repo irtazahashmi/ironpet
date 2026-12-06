@@ -281,9 +281,9 @@ final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched 
         if fails { throw URLError(.networkConnectionLost) }
     }
 
-    func syncChanges(since vector: SyncVector, limit: Int?) async throws -> SyncPage {
+    func syncChanges(since vector: SyncVector, limit: Int?, stream: SyncStream) async throws -> SyncPage {
         try call()
-        var page = try database.syncPage(since: vector, limit: limit ?? SyncExchange.defaultLimit, maxBytes: SyncExchange.maxPageBytes)
+        var page = try database.syncPage(since: vector, stream: stream, limit: limit ?? SyncExchange.defaultLimit, maxBytes: SyncExchange.maxPageBytes)
         if namesNode { page.node = database.nodeID }
         lock.withLock { state.served += page.changes.count }
         return page
@@ -295,10 +295,10 @@ final class DatabasePeer: SyncPeer, @unchecked Sendable { // `state` is touched 
         lock.withLock { state.pushSizes.append(size) }
         guard size <= PeerSync.maxBodyBytes else { throw URLError(.dataLengthExceedsMaximum) }
         try SyncExchange.check(push, own: try XCTUnwrap(database.nodeID))
-        let have = try database.syncVector()
+        let have = try database.syncVector(push.stream ?? .records)
         if let node = SyncExchange.gap(push, have: have) { throw SyncExchange.Invalid("gap at \(node)") }
         let before = try database.changes().count
         try database.apply(push.changes)
-        return SyncPushResult(accepted: try database.changes().count - before, have: try database.syncVector())
+        return SyncPushResult(accepted: try database.changes().count - before, have: try database.syncVector(push.stream ?? .records))
     }
 }
