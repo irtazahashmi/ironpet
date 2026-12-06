@@ -754,6 +754,12 @@ private struct MemoryDetailView: View {
                 }
                 .padding(.vertical, 4)
             }
+            if let relation = detail.relationLabel {
+                Label(relation, systemImage: "heart")
+                    .scaledFont(13)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("\(detail.title) is \(relation.lowercased())")
+            }
             if isMe {
                 userIdentity
             } else if !detail.entity.aliases.isEmpty {
@@ -1031,7 +1037,7 @@ private struct MemoryDetailView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: item.type.memorySymbol).frame(width: 18)
                                 Text(item.name).scaledFont(13.5)
-                                MemoryBadge(text: item.type.label)
+                                MemoryBadge(text: item.relation ?? item.type.label)
                                 Spacer(minLength: 8)
                                 Text("\(item.count) mention\(item.count == 1 ? "" : "s") · last seen \(MemoryDay.label(item.lastSeen).lowercased())")
                                     .scaledFont(.caption).foregroundStyle(.secondary)
@@ -1042,7 +1048,7 @@ private struct MemoryDetailView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(item.name), \(item.type.label), \(group.title)")
+                        .accessibilityLabel("\(item.name), \(item.relation ?? item.type.label), \(group.title)")
                     }
                 }
                 Spacer().frame(height: 8)

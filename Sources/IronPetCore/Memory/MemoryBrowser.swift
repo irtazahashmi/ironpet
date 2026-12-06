@@ -174,6 +174,8 @@ package struct MemoryLinkItem: Equatable, Identifiable {
     package let type: EntityType
     package let count: Int
     package let lastSeen: Date
+    /// On the user's page, what a family member is to the user: "Son".
+    package var relation: String?
 }
 
 /// The links of one kind, such as "Worked on by".
@@ -195,6 +197,16 @@ package struct MemoryDetail: Equatable {
     package let linkGroups: [MemoryLinkGroup]
     /// Other people pages that may be the same person, as `(id, name, fact count)`.
     package let possibleDuplicates: [MemoryDuplicate]
+    /// On a person page, what the person is to the user, from a family link on the user's page.
+    package var relationToUser: FamilyRelation?
+
+    /// On the user's page, the family members, newest link first.
+    package var family: [MemoryLinkItem] {
+        entity.type == .me ? linkGroups.first { $0.title == MemoryLink.familyHeading }?.items ?? [] : []
+    }
+
+    /// "Your son", for the person page's header.
+    package var relationLabel: String? { relationToUser.map { "Your \($0.rawValue)" } }
 
     package var pinnedCount: Int { facts.filter(\.pinned).count }
     package var updated: Date? { MemoryBrowser.day(facts.map(\.date).max() ?? "") }
@@ -206,12 +218,17 @@ package struct MemoryDetail: Equatable {
         var lines = ["# \(title)", "", "Type: \(entity.type.label)"]
         if !entity.aliases.isEmpty { lines.append("Also known as: " + entity.aliases.joined(separator: ", ")) }
         if !entity.identifiers.isEmpty { lines.append("Identifiers: " + entity.identifiers.joined(separator: ", ")) }
+        if let relationToUser { lines.append("Relation to you: " + relationToUser.rawValue) }
         if !entity.sources.isEmpty { lines.append("Mentioned in: " + entity.sources.joined(separator: ", ")) }
         lines += ["", "## Facts", ""]
         lines += facts.map { "- " + $0.text + ($0.date.isEmpty ? "" : " (\($0.date))") + ($0.pinned ? " [pinned]" : "") }
         if !earlier.isEmpty {
             lines += ["", "## Earlier", ""]
             lines += earlier.map { "- ~~" + $0.text + "~~" }
+        }
+        if !family.isEmpty {
+            lines += ["", "## Family", ""]
+            lines += family.map { "- \($0.name)" + ($0.relation.map { " (\($0.lowercased()))" } ?? "") }
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -225,6 +242,9 @@ package struct MemoryDuplicate: Equatable, Identifiable {
 }
 
 extension MemoryLink {
+    /// The heading of the family links, on the user's page and on each family member's page.
+    package static let familyHeading = "Family"
+
     /// The heading of a link seen from `page`: "Works on" when the page is the source, "Worked on by" when it is the target.
     static func heading(_ type: String, outgoing: Bool) -> String {
         let table: [String: (String, String)] = [
@@ -238,6 +258,7 @@ extension MemoryLink {
             "works_at": ("Works at", "Employs"),
         ]
         if let pair = table[type] { return outgoing ? pair.0 : pair.1 }
+        if FamilyRelation(rawValue: type) != nil { return familyHeading }
         let words = type.replacingOccurrences(of: "_", with: " ")
         let text = words.prefix(1).uppercased() + words.dropFirst()
         return outgoing ? text : "\(text) (from)"
@@ -261,16 +282,28 @@ extension EntityMemoryStore {
         let facts = valid.filter(\.pinned) + valid.filter { !$0.pinned }
         var groups: [String: [MemoryLinkItem]] = [:]
         var order: [String] = []
+        var relationToUser: FamilyRelation?
         for link in pageLinks(of: entity.id) {
             let outgoing = link.from == entity.id
             let otherID = outgoing ? link.to : link.from
             guard let other = all.first(where: { $0.id == otherID }) else { continue }
             let heading = MemoryLink.heading(link.type, outgoing: outgoing)
+            // A family link is kept from the user's page to the person's, typed with what the person is to the user.
+            let relation = link.from == "me" ? FamilyRelation(rawValue: link.type) : nil
+            if relation != nil, !outgoing {
+                // The newest link wins when the person has two relations, such as child and son.
+                if relationToUser == nil { relationToUser = relation }
+            }
+            // One row per family member, even when two links name the same person.
+            if relation != nil, groups[heading]?.contains(where: { $0.page == other.id }) == true { continue }
             if groups[heading] == nil { order.append(heading) }
             groups[heading, default: []].append(MemoryLinkItem(group: heading, page: other.id, ref: other.ref,
                                                                 name: other.type == .me ? "About me" : other.name, type: other.type,
-                                                                count: link.count, lastSeen: link.lastSeen))
+                                                                count: link.count, lastSeen: link.lastSeen,
+                                                                relation: outgoing ? relation?.label : nil))
         }
+        // The family comes first on both pages.
+        if let family = order.firstIndex(of: MemoryLink.familyHeading) { order.insert(order.remove(at: family), at: 0) }
         var duplicates: [MemoryDuplicate] = []
         // People that share a first name, and pages of any type whose names are variants of each other.
         let first = entity.type == .person ? Self.firstWord(entity.name) : nil
@@ -281,7 +314,8 @@ extension EntityMemoryStore {
             if count > 0 { duplicates.append(MemoryDuplicate(page: other.id, name: other.name, facts: count)) }
         }
         return MemoryDetail(entity: entity, title: entity.type == .me ? "About me" : entity.name, facts: facts, earlier: history(of: entity.id),
-                            linkGroups: order.map { MemoryLinkGroup(title: $0, items: groups[$0] ?? []) }, possibleDuplicates: duplicates)
+                            linkGroups: order.map { MemoryLinkGroup(title: $0, items: groups[$0] ?? []) }, possibleDuplicates: duplicates,
+                            relationToUser: relationToUser)
     }
 
     private static func firstWord(_ name: String) -> String? {
