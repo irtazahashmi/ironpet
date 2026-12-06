@@ -93,9 +93,11 @@ final class MemoryFamilyLinksTests: XCTestCase {
 
     func testAFamilyLinkToAPageThatIsNotAPersonIsDropped() async {
         await scan("Acme is my baby", #"""
-            {"notes":[],"entities":[{"name":"Acme","type":"org"}],"links":[{"from":"me","type":"child","to":"Acme"}]}
+            {"notes":[{"scope":"me","text":"Founded Acme in 2019.","work":true}],
+             "entities":[{"name":"Acme","type":"org"}],"links":[{"from":"me","type":"child","to":"Acme"}]}
             """#)
         XCTAssertEqual(familyLinks(), [])
+        XCTAssertEqual(store.pinnedClaims(of: "me"), [], "a note naming a company is not pinned as a family fact")
     }
 
     func testAFamilyLinkBetweenTwoOtherPeopleIsNotTheUsersFamily() async throws {
@@ -186,6 +188,30 @@ final class MemoryFamilyLinksTests: XCTestCase {
              "links":[{"from":"Alex Moreno","type":"husband","to":"me"}]}
             """#)
         XCTAssertEqual(store.pinnedClaims(of: "me").map(\.text), ["Is married to Alex Moreno."])
+    }
+
+    func testANoteThatOnlyMentionsAFamilyMemberIsNotPinned() async throws {
+        await scan("My son Will is starting school", #"""
+            {"notes":[{"scope":"me","text":"Will move to Berlin next year.","work":false},
+                      {"scope":"me","text":"Took Will to the dentist on Monday.","work":false}],
+             "entities":[{"name":"Will","type":"person"}],
+             "links":[{"from":"me","type":"son","to":"Will"}]}
+            """#)
+        XCTAssertEqual(store.pinnedClaims(of: "me"), [])
+        XCTAssertTrue(MemoryReflector.isFamilyFact("Has two kids, Will and May.", naming: ["Will"]))
+        XCTAssertTrue(MemoryReflector.isFamilyFact("Is married to Alex Moreno.", naming: ["Alex Moreno"]))
+        XCTAssertTrue(MemoryReflector.isFamilyFact("Is engaged to Alex.", naming: ["Alex"]))
+        XCTAssertTrue(MemoryReflector.isFamilyFact("Has a stepson, Leo.", naming: ["Leo"]))
+        XCTAssertFalse(MemoryReflector.isFamilyFact("Asked Wilson about the reason for the delay.", naming: ["Wilson"]))
+    }
+
+    func testAgentsReadAFamilyLinkAsWhatThePersonIsToTheUser() throws {
+        let link = MemoryLink(type: "parent", from: "me", to: "person:ana", count: 1, firstSeen: clock, lastSeen: clock, sources: [])
+        XCTAssertEqual(MemoryMCP.linkJSON(link)["relationToUser"] as? String, "parent")
+        let company = MemoryLink(type: "partner", from: "me", to: "org:acme", count: 1, firstSeen: clock, lastSeen: clock, sources: [])
+        XCTAssertNil(MemoryMCP.linkJSON(company)["relationToUser"], "a partner company is not family")
+        let work = MemoryLink(type: "works_at", from: "person:ana", to: "org:acme", count: 1, firstSeen: clock, lastSeen: clock, sources: [])
+        XCTAssertNil(MemoryMCP.linkJSON(work)["relationToUser"])
     }
 
     func testAFamilyFactTheUserUnpinnedIsNotPinnedAgainThroughTheLink() async throws {
