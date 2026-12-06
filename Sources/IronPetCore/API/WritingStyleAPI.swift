@@ -16,16 +16,24 @@ package struct AddWritingRuleRequest: Codable, Equatable {
 }
 
 /// The writing rules reply drafts and rewrites follow, per app or website or for all apps (`~/.ironpet/writing-style.json`).
-/// Settings → Writing style and learning read and change them only here (learning adds with source `sent` or `edits` and checks
-/// `isDeleted` first), so every change fires `changes` and neither touches the store or the file.
+/// Settings → Writing style reads and changes them only here. Learning may also write through the store; either way `changes` fires.
 @MainActor
 package final class WritingStyleAPI {
-    /// Fires before a rule changes.
+    /// Fires after a write to the rules saved, whether it came through this API or straight through the store, as from learning.
     package let changes = ChangeSignal()
     private let store: WritingStyleStore
 
     package init(store: WritingStyleStore) {
         self.store = store
+        // The store notifies on the thread that wrote. A write on the main thread (this API's own calls) sends at once, so a caller
+        // sees `changes` before its call returns; a background write (learning) hops to the main actor.
+        store.observe { [weak self] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.changes.send() }
+            } else {
+                Task { @MainActor [weak self] in self?.changes.send() }
+            }
+        }
     }
 
     /// Every rule, in the order they were added.
@@ -69,8 +77,8 @@ package final class WritingStyleAPI {
         try run { try store.delete(id) }
     }
 
+    /// Runs a store write. The store announces a saved change through `observe`, so a refused write fires nothing.
     private func run<T>(_ body: () throws -> T) throws -> T {
-        changes.send()
         do {
             return try body()
         } catch let error as WritingStyleError {

@@ -353,7 +353,7 @@ The prompts ironpet sends to agents on its own: the chat context and rules, the 
 
 ### `writingstyle`
 
-The writing rules reply drafts and rewrites follow, in `~/.ironpet/writing-style.json`. A rule has an id, a short text, a scope (`all`, `app:<bundle id>` or `site:<host>`), a source (`user`, `edits` or `sent`), `enabled`, `edited` and dates. `WritingStyleAPI` lists the rules, the enabled ones for a scope plus the all-apps rules, and adds, edits, switches and deletes them. A deleted rule's scope and text stay as a tombstone so learning does not add it again. Settings → Writing style and the learning jobs are its only clients, and neither calls the store directly. No RPC method or REST route exists yet.
+The writing rules reply drafts and rewrites follow, in `~/.ironpet/writing-style.json`. A rule has an id, a short text, a scope (`all`, `app:<bundle id>` or `site:<host>`), a source (`user`, `edits` or `sent`), `enabled`, `edited` and dates. `WritingStyleAPI` lists the rules, the enabled ones for a scope plus the all-apps rules, and adds, edits, switches and deletes them. A deleted rule's scope and text stay as a tombstone so learning does not add it again. Settings → Writing style is its only client today, so no RPC method or REST route exists yet. Learning writes through the store, and `changes` fires for those writes too.
 
 ### `settings`
 

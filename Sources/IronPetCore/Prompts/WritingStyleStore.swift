@@ -10,9 +10,9 @@ package enum WritingStyleError: Error, Equatable {
     case deleted
 }
 
-/// The writing rules in `~/.ironpet/writing-style.json`, with tombstones for deleted rules. Only `WritingStyleAPI` and the one-time
-/// migration call it. The UI and learning go through the API, so every change reaches `WritingStyleAPI.changes`. Every call reads the
-/// file, so two stores over the same file see each other's writes.
+/// The writing rules in `~/.ironpet/writing-style.json`, with tombstones for deleted rules. `WritingStyleAPI` and learning write
+/// through it; the UI reads only through the API. Every call reads the file, so two stores over the same file see each other's writes.
+/// After each write that saved, the store runs the handlers given to `observe`, on the writing thread and outside its lock.
 package final class WritingStyleStore: @unchecked Sendable {
     package init(file: URL) {
         self.file = file
@@ -27,6 +27,23 @@ package final class WritingStyleStore: @unchecked Sendable {
 
     package let file: URL
     private let lock = NSLock()
+    private let observerLock = NSLock()
+    private var observers: [@Sendable () -> Void] = []
+
+    /// Runs `handler` after every write that saved, on the thread that wrote. `WritingStyleAPI` forwards it to its `changes` on the
+    /// main actor. Handlers live as long as the store.
+    package func observe(_ handler: @escaping @Sendable () -> Void) {
+        observerLock.lock()
+        observers.append(handler)
+        observerLock.unlock()
+    }
+
+    private func notify() {
+        observerLock.lock()
+        let handlers = observers
+        observerLock.unlock()
+        for handler in handlers { handler() }
+    }
 
     private struct Stored: Codable {
         var version = 1
@@ -73,8 +90,7 @@ package final class WritingStyleStore: @unchecked Sendable {
         let cleaned = WritingStyle.cleaned(text)
         guard !cleaned.isEmpty else { throw WritingStyleError.empty }
         let key = WritingStyle.normalised(cleaned)
-        return try locked {
-            var stored = load()
+        return try write { stored in
             if let existing = stored.rules.first(where: { $0.scope == scope && WritingStyle.normalised($0.text) == key }) {
                 throw WritingStyleError.duplicate(existing)
             }
@@ -84,7 +100,6 @@ package final class WritingStyleStore: @unchecked Sendable {
             }
             let rule = WritingRule(text: cleaned, scope: scope, scopeName: scope.isApp ? scopeName : nil, source: source, enabled: enabled, created: now)
             stored.rules.append(rule)
-            try save(stored)
             return rule
         }
     }
@@ -118,14 +133,12 @@ package final class WritingStyleStore: @unchecked Sendable {
 
     /// Deletes a rule and keeps its scope and normalised text as a tombstone, so learning does not add it again.
     package func delete(_ id: String, now: Date = Date()) throws {
-        try locked {
-            var stored = load()
+        try write { stored in
             guard let index = stored.rules.firstIndex(where: { $0.id == id }) else { throw WritingStyleError.notFound(id) }
             let rule = stored.rules.remove(at: index)
             let key = WritingStyle.normalised(rule.text)
             stored.deleted.removeAll { $0.scope == rule.scope && $0.text == key }
             stored.deleted.append(WritingRuleTombstone(id: rule.id, scope: rule.scope, text: key, deleted: now))
-            try save(stored)
         }
     }
 
@@ -134,9 +147,9 @@ package final class WritingStyleStore: @unchecked Sendable {
     /// Turns each edited weekly profile in `reply-voice.json` into one rule for all apps, added by the user, once. Unedited profiles
     /// are dropped: learning writes per-app rules instead. Later runs do nothing, even when the old file changes.
     package func migrateVoiceProfiles(from legacy: URL, now: Date = Date()) {
-        locked {
+        let saved: Bool = locked {
             var stored = load()
-            guard stored.migratedProfiles != true else { return }
+            guard stored.migratedProfiles != true else { return false }
             for profile in Self.editedProfiles(at: legacy) {
                 let text = WritingStyle.cleaned(profile.text)
                 let key = WritingStyle.normalised(text)
@@ -144,8 +157,9 @@ package final class WritingStyleStore: @unchecked Sendable {
                 stored.rules.append(WritingRule(text: text, scope: .all, source: .user, created: profile.updated, updated: now))
             }
             stored.migratedProfiles = true
-            try? save(stored)
+            return (try? save(stored)) != nil
         }
+        if saved { notify() }
     }
 
     private static func editedProfiles(at url: URL) -> [VoiceProfile] {
@@ -160,14 +174,32 @@ package final class WritingStyleStore: @unchecked Sendable {
     // MARK: File
 
     private func change(_ id: String, _ body: (inout Stored, Int) throws -> Void) throws -> WritingRule {
-        try locked {
+        var changed = false
+        let rule: WritingRule = try locked {
             var stored = load()
             guard let index = stored.rules.firstIndex(where: { $0.id == id }) else { throw WritingStyleError.notFound(id) }
             let before = stored.rules[index]
             try body(&stored, index)
-            if stored.rules[index] != before { try save(stored) }
+            if stored.rules[index] != before {
+                try save(stored)
+                changed = true
+            }
             return stored.rules[index]
         }
+        if changed { notify() }
+        return rule
+    }
+
+    /// Loads, runs `body` and saves under the lock, then notifies observers. Nothing is saved or announced when `body` throws.
+    private func write<T>(_ body: (inout Stored) throws -> T) throws -> T {
+        let result: T = try locked {
+            var stored = load()
+            let result = try body(&stored)
+            try save(stored)
+            return result
+        }
+        notify()
+        return result
     }
 
     private func locked<T>(_ body: () throws -> T) rethrows -> T {

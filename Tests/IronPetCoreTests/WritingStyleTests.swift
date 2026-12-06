@@ -238,6 +238,25 @@ final class WritingStyleTests: XCTestCase {
         }
         XCTAssertThrowsError(try api.get(rule.id)) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
         XCTAssertEqual(api.scope(bundleId: safari.bundleId, url: "https://mail.example.com/"), .website("mail.example.com"))
-        XCTAssertGreaterThan(changes, 3)
+        XCTAssertEqual(changes, 4, "add, edit, switch and delete each fire once; the refused calls fire nothing")
+    }
+
+    @MainActor
+    func testAWriteStraightThroughTheStoreFiresTheAPIsChanges() async throws {
+        let api = WritingStyleAPI(store: store)
+        var changes = 0
+        let token = api.changes.observe { changes += 1 }
+        defer { token.cancel() }
+        let rule = try store.add("No greeting", scope: slackScope, source: .sent)
+        XCTAssertEqual(changes, 1, "a main-thread write announces at once")
+        try store.setEnabled(rule.id, true)
+        XCTAssertEqual(changes, 1, "a write that changes nothing announces nothing")
+        let file = store.file
+        try await Task.detached { try WritingStyleStore(file: file).add("x", scope: .all, source: .sent) }.value
+        XCTAssertEqual(changes, 1, "another store over the same file has its own observers")
+        let shared = try XCTUnwrap(store)
+        try await Task.detached { try shared.add("Write in English", scope: .all, source: .sent) }.value
+        for _ in 0..<50 where changes < 2 { await Task.yield() }
+        XCTAssertEqual(changes, 2, "a background write reaches the API on the main actor")
     }
 }
