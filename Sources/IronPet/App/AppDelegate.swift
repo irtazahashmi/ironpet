@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var replyDraft: ReplyDraftController = {
         var dependencies = ReplyDraftController.Dependencies()
         dependencies.context = { [weak self] in self?.replyDraftContext(for: $0) ?? "" }
+        dependencies.identity = { [weak self] in self?.api?.memory?.userIdentity() ?? UserIdentity() }
         dependencies.voice = { [weak self] kind, app, title, url, conversation in self?.replyDraftVoice(kind, app, title, url, conversation) ?? "" }
         dependencies.tone = { [weak self] kind in (try? self?.api?.prompts.get(kind.promptId))?.text ?? "" }
         dependencies.draft = { [weak self] prompt in
@@ -1244,7 +1245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if config.config.screenCapture.enabled, let store = capture?.store {
             for name in names { screen += store.search(name, limit: 2).map(\.snippet) }
         }
-        return ReplyDraft.contextBlock(me: memory.recall(.me, project: nil, bytes: 1_500, naming: conversation),
+        return ReplyDraft.contextBlock(me: memory.draftRecall(naming: conversation, bytes: 1_500,
+                                                                    ownNames: ReplyDraft.userNames(fullName: NSFullUserName(), configured: config.config.replyDraft.myNames)),
                                        people: memory.recall(.people, project: nil, bytes: 2_000, naming: conversation),
                                        tasks: Array(tasks), screen: Array(screen.prefix(4)))
     }

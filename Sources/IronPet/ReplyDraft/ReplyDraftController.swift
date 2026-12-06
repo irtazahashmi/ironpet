@@ -30,8 +30,13 @@ final class ReplyDraftController: ObservableObject {
         /// What ironpet knows about the user and the people named in the conversation.
         var context: (String) -> String = { _ in "" }
         var petName: () -> String = { ConfigStore.shared.config.pet.name }
-        /// The names the user goes by: the Mac account's full name and the display names from `replyDraft.myNames`.
-        var userNames: () -> [String] = { ReplyDraft.userNames(fullName: NSFullUserName(), configured: ConfigStore.shared.config.replyDraft.myNames) }
+        /// The user's name, aliases and email addresses from their memory page, through `IronPetAPI`.
+        var identity: () -> UserIdentity = { UserIdentity() }
+        /// The names the user goes by: the memory page's name, the Mac account's full name, the display names from `replyDraft.myNames`
+        /// and the memory page's aliases.
+        var userNames: (UserIdentity) -> [String] = {
+            ReplyDraft.userNames(fullName: NSFullUserName(), configured: ConfigStore.shared.config.replyDraft.myNames, identity: $0)
+        }
         /// The text of a kind's tone prompt, from Settings → Prompts, through `IronPetAPI`.
         var tone: (ReplyKind) -> String = { _ in "" }
         /// The user's writing rules and own sent messages for this app or website (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
@@ -152,10 +157,11 @@ final class ReplyDraftController: ObservableObject {
         let kind = ReplyKind.detect(bundleId: app.bundleId, title: window.title, url: window.url, selection: selected)
         var description = field.fieldDescription
         description?.nearby = ReplyDraft.nearbyText(in: window.root)
+        let identity = deps.identity()
         let prompt = ReplyDraft.prompt(conversation: conversation, appName: app.name, windowTitle: window.title,
                                        context: deps.context(conversation), mode: mode, petName: deps.petName(), tone: deps.tone(kind),
                                        voice: deps.voice(kind, app, window.title, window.url, conversation), kind: kind, field: description,
-                                       userNames: deps.userNames())
+                                       userNames: deps.userNames(identity), userAddresses: identity.identifiers)
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
         switch answer {

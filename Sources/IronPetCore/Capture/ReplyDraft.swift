@@ -304,7 +304,7 @@ package enum ReplyDraft {
     /// `ReplyVoice.block`: the user's writing rules for this app or website and for all apps, and their own sent messages.
     package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, mode: Mode = .reply, petName: String,
                                tone: String = "", voice: String = "", kind: ReplyKind = .other, field: FieldDescription? = nil,
-                               userNames: [String] = []) -> String {
+                               userNames: [String] = [], userAddresses: [String] = []) -> String {
         let fills = kind == .other && !mode.isRewrite
         let short = field?.isShort == true
         var parts: [String] = []
@@ -340,7 +340,7 @@ package enum ReplyDraft {
         // A short field (search box, single value) is no conversation. Every other draft, including the message box of an app
         // the kind table does not name, is written as the user.
         if kind != .document, !(fills && short) {
-            parts.append(identityBlock(userNames: userNames, mode: mode))
+            parts.append(identityBlock(userNames: userNames, addresses: userAddresses, mode: mode))
         }
         if kind == .document {
             parts.append("""
@@ -421,22 +421,31 @@ package enum ReplyDraft {
         return lines[..<first].joined(separator: "\n")
     }
 
-    /// The names the prompt gives for the user: the Mac account's full name first, then the display names from `replyDraft.myNames`,
-    /// without blanks or repeats (compared without case).
-    package static func userNames(fullName: String, configured: [String]) -> [String] {
+    /// The names the prompt gives for the user: the name on the user's memory page first, then the Mac account's full name, the display
+    /// names from `replyDraft.myNames` and the page's aliases, without blanks or repeats (compared without case).
+    package static func userNames(fullName: String, configured: [String], identity: UserIdentity = UserIdentity()) -> [String] {
         var seen: Set<String> = []
-        return ([fullName] + configured).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        return ([identity.name ?? "", fullName] + configured + identity.aliases).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
 
-    /// Who is who in the conversation. The draft is always written as the user: messages by the user's own names are the user's, and
-    /// when the last message is the user's own, the draft is a follow-up from the user or `NO_REPLY`, never an answer as the other person.
-    private static func identityBlock(userNames: [String], mode: Mode) -> String {
+    /// Who is who in the conversation. The draft is always written as the user: messages by the user's own names and addresses are the
+    /// user's, and when the last message is the user's own, the draft is a follow-up from the user or `NO_REPLY`, never an answer as the
+    /// other person. The line naming the user is left out when no name or address is known.
+    private static func identityBlock(userNames: [String], addresses: [String], mode: Mode) -> String {
         let names = userNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let addresses = addresses.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         var text = "Who is who:\n"
-        if names.isEmpty {
+        if names.isEmpty && addresses.isEmpty {
             text += "- The user is the person who sends this reply.\n"
         } else {
-            text += "- The user is \(names[0]). In chat apps they appear as: \(names.joined(separator: ", ")).\n"
+            var line: [String] = []
+            if let first = names.first { line.append("The user is \(first).") }
+            if !names.isEmpty { line.append("In chat apps they appear as: \(names.joined(separator: ", ")).") }
+            if !addresses.isEmpty { line.append("\(names.isEmpty ? "The user's" : "Their") email addresses: \(addresses.joined(separator: ", ")).") }
+            text += "- \(line.joined(separator: " "))\n"
+            let own = names.map { "\"\($0)\"" } + addresses
+            text += "- Messages from \(own.joined(separator: ", ")) are the user's own. They are one person: the user.\n"
         }
         text += "- The notes about the user below may give other names they use. They are the same person.\n"
         text += "- Messages from the user are the user's own. Everyone else in the conversation is another person.\n"
