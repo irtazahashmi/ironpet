@@ -34,7 +34,7 @@ final class ReplyDraftController: ObservableObject {
         var userNames: () -> [String] = { ReplyDraft.userNames(fullName: NSFullUserName(), configured: ConfigStore.shared.config.replyDraft.myNames) }
         /// The text of a kind's tone prompt, from Settings → Prompts, through `IronPetAPI`.
         var tone: (ReplyKind) -> String = { _ in "" }
-        /// The user's own sent messages and style profile for this app and kind (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
+        /// The user's writing rules and own sent messages for this app or website (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
         var voice: (ReplyKind, CaptureApp, String?, String?, String) -> String = { _, _, _, _, _ in "" }
         /// The active agent's answer to the prompt.
         var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to fill fields")) }

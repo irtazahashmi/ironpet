@@ -103,12 +103,12 @@ final class ReplyVoiceTests: XCTestCase {
         XCTAssertTrue(ReplyVoice.isDue(now: t0.addingTimeInterval(1_000 + ReplyVoice.jobInterval)))
     }
 
-    func testAnEditedProfileIsWhatThePromptUsesAndTheJobKeepsIt() async throws {
+    func testAnEditedProfileStaysOutOfThePromptAndTheJobKeepsIt() async throws {
         for step in 0..<6 { try addSent("Thanks a lot for sending this over, I will have a look tomorrow morning \(step)", at: Double(step)) }
         ReplyVoice.edit(language: "en", kind: "chat", text: "Greeting: always hey\nEmoji: never")
         let prompt = ReplyDraft.prompt(conversation: "Ana: are you free?", appName: "Slack", windowTitle: nil, context: "", petName: "Ghost",
                                        voice: block(conversation: "Ana: are you free tomorrow? I would like to talk about the new design for the app"))
-        XCTAssertTrue(prompt.contains("Greeting: always hey"))
+        XCTAssertFalse(prompt.contains("Greeting: always hey"), "writing rules replaced the profile in the prompt")
         let written = await ReplyVoice.runJob(store: store, privacy: CapturePrivacy(), runner: { _ in .success("generated") })
         XCTAssertTrue(written.isEmpty)
         XCTAssertEqual(ReplyVoice.profiles().first?.text, "Greeting: always hey\nEmoji: never")

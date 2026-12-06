@@ -44,9 +44,11 @@ package struct VoiceProfile: Codable, Equatable, Sendable {
     package var id: String { language + "/" + kind }
 }
 
-/// What makes a reply draft sound like the user: the last messages they sent in the same app, and a profile per language and kind.
-/// `block` is the one function that builds the prompt part for both. Nothing is stored here that screen capture did not store, and
-/// text from a denied app, a private window or a denied host is left out of both parts.
+/// What makes a reply draft sound like the user: the last messages they sent in the same app, and their writing rules for the app or
+/// website and for all apps. `block` is the one function that builds the prompt part for both. Nothing is stored here that screen
+/// capture did not store, and text from a denied app, a private window or a denied host is left out of the examples.
+///
+/// The weekly profile job below still writes `reply-voice.json`, but no prompt reads it: the rules in `WritingStyleStore` replaced it.
 package enum ReplyVoice {
     package static let maxExamples = 10
     package static let maxExampleCharacters = 400
@@ -62,26 +64,25 @@ package enum ReplyVoice {
 
     // MARK: Prompt part
 
-    /// The text for the reply prompt. Examples come only when `captureEnabled` and the store holds sent messages from `app`. The profile
-    /// comes from the stored (possibly edited) profile for the conversation's language and `kind`. Empty when there is neither.
+    /// The text for the reply prompt. Examples come only when `captureEnabled` and the store holds sent messages from `app`. The rules
+    /// are the enabled ones in `rules` for the draft's scope (the page's host in a browser, else the app) plus the enabled all-apps
+    /// rules. Empty when there are neither examples nor rules.
     package static func block(store: CaptureStore?, captureEnabled: Bool, privacy: CapturePrivacy, app: CaptureApp, windowTitle: String?,
-                              url: String?, conversation: String, kind: ReplyKind, profiles: [VoiceProfile]? = nil, now: Date = Date()) -> String {
-        let language = self.language(of: conversation)
-        let profile = (profiles ?? Self.profiles()).first { $0.language == language && $0.kind == kind.rawValue }?.text
+                              url: String?, conversation: String, kind: ReplyKind, rules: [WritingRule] = [], now: Date = Date()) -> String {
+        let scope = WritingRuleScope.resolve(bundleId: app.bundleId, url: url)
         var examples: [String] = []
         if captureEnabled, let store {
             examples = self.examples(store.sentMessages(app: app.bundleId), privacy: privacy, app: app, windowTitle: windowTitle, url: url,
                                      conversation: conversation, now: now)
         }
-        return text(examples: examples, profile: profile)
+        return text(examples: examples, rules: WritingStyle.block(WritingStyle.enabled(rules, for: scope), scope: scope))
     }
 
-    /// The prompt part from its two inputs, with the sizes capped.
-    package static func text(examples: [String], profile: String?) -> String {
+    /// The prompt part from its two inputs, with the examples capped. `rules` is `WritingStyle.block`.
+    package static func text(examples: [String], rules: String) -> String {
         var parts: [String] = []
-        if let profile = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
-            parts.append("How the user writes (a profile of their messages in this language and kind of conversation):\n\(String(profile.prefix(maxProfileCharacters)))")
-        }
+        let rules = rules.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rules.isEmpty { parts.append(rules) }
         var lines: [String] = []
         var size = 0
         for example in examples.prefix(maxExamples) {
