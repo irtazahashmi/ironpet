@@ -255,8 +255,11 @@ final class WritingStyleTests: XCTestCase {
         try await Task.detached { try WritingStyleStore(file: file).add("x", scope: .all, source: .sent) }.value
         XCTAssertEqual(changes, 1, "another store over the same file has its own observers")
         let shared = try XCTUnwrap(store)
+        let hop = expectation(description: "a background write reaches the API on the main actor")
+        let waiter = api.changes.observe { hop.fulfill() }
+        defer { waiter.cancel() }
         try await Task.detached { try shared.add("Write in English", scope: .all, source: .sent) }.value
-        for _ in 0..<50 where changes < 2 { await Task.yield() }
-        XCTAssertEqual(changes, 2, "a background write reaches the API on the main actor")
+        await fulfillment(of: [hop], timeout: 5)
+        XCTAssertEqual(changes, 2)
     }
 }
