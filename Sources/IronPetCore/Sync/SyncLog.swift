@@ -42,7 +42,23 @@ extension SyncLog {
             try db.script(SyncFiles.pendingSchema)
             try SyncFiles.markOthers(db)
         },
+        // After memory's 630: a fact the user unpinned marks its page, which logs it as an `unpinned` entry.
+        .init(631, "sync: log the facts the user unpinned") { db in
+            guard try !TaskStore.columns(db, "memory_unpinned").isEmpty else { return }
+            try db.script("""
+                CREATE TRIGGER sync_memory_unpinned_insert AFTER INSERT ON memory_unpinned
+                BEGIN INSERT OR IGNORE INTO sync_dirty(record_type, record_id) VALUES('\(memoryEntity)', NEW.entity); END;
+                CREATE TRIGGER sync_memory_unpinned_update AFTER UPDATE ON memory_unpinned
+                BEGIN INSERT OR IGNORE INTO sync_dirty(record_type, record_id) VALUES('\(memoryEntity)', NEW.entity); END;
+                INSERT OR IGNORE INTO sync_dirty SELECT DISTINCT '\(memoryEntity)', entity FROM memory_unpinned;
+                """)
+            guard var log = try SyncLogWriter(db, now: Date()) else { return }
+            try log.flush(agent: nil)
+        },
     ]
+
+    /// The entry id of an unpinned fact: unique across pages, since entry ids are.
+    static func unpinnedEntry(_ page: String, _ key: String) -> String { page + "|" + key }
 
     // MARK: Marks
 
@@ -185,7 +201,8 @@ extension SyncLog {
         // `memoryPage` rows are the phone's, merged into the log here by a push.
         let types = [memoryEntity, memoryClaim, memoryLink, memoryPage]
         try db.execute("UPDATE sync_changes SET value = 'null' WHERE record_type IN (?, ?, ?, ?)", types)
-        try db.execute("UPDATE sync_versions SET value = 'null' WHERE record_type IN (?, ?, ?, ?, ?)", types + ["\(memoryEntity).claims"])
+        try db.execute("UPDATE sync_versions SET value = 'null' WHERE record_type IN (?, ?, ?, ?, ?, ?)",
+                       types + ["\(memoryEntity).claims", "\(memoryEntity).unpinned"])
     }
 
     /// Blanks the logged text of captures that are no longer stored, for a prune and Delete all captures: their entries stay in the
@@ -315,25 +332,36 @@ extension SyncLogWriter {
             return try delete(SyncLog.memoryEntity, id)
         }
         try set(SyncLog.memoryEntity, id, Array(zip(columns, row)), rowAgent: nil)
+        // A fact the user unpinned, or edited while pinned, so no node's scan pins it again. Replaceable, because Forget Everything leaves
+        // the entry's version behind: unpinning the fact again later must log it again, newer than the page's delete. Migration 609's
+        // backfill runs before memory's 630 made the table.
+        guard try !TaskStore.columns(db, "memory_unpinned").isEmpty else { return }
+        for unpinned in try db.rows("SELECT key, text, at FROM memory_unpinned WHERE entity = ? ORDER BY at, key", [id]) {
+            guard let key = unpinned[0] as? String else { continue }
+            try append(SyncLog.memoryEntity, id, field: "unpinned", entry: SyncLog.unpinnedEntry(id, key),
+                       value: SyncLog.json(["text": unpinned[1], "at": unpinned[2]]), replaceable: true, rowAgent: nil)
+        }
     }
 
     /// A claim is appended to its page once, under its ref. Later changes to its page, date, sources or pin are `set`s on the claim
     /// itself, and invalidating it (forget, an edit that replaces it) deletes it. An undo that makes it valid again sets every field.
     private mutating func memoryClaim(_ ref: String) throws {
-        let columns = ["entity", "date", "sources", "pinned"]
-        let row = try db.rows("SELECT entity, date, sources, pinned, text, invalid_at, agent_id FROM memory_claims WHERE ref = ?", [ref]).first
-        let valid = row.map { $0[5] == nil || $0[5] is NSNull } ?? false
+        let columns = ["entity", "date", "sources", "pinned", "work"]
+        // Migration 609's backfill runs before memory's 630 added `work`, whose default is 0.
+        let work = try TaskStore.columns(db, "memory_claims").contains("work") ? "work" : "0"
+        let row = try db.rows("SELECT entity, date, sources, pinned, \(work), text, invalid_at, agent_id FROM memory_claims WHERE ref = ?", [ref]).first
+        let valid = row.map { $0[6] == nil || $0[6] is NSNull } ?? false
         let known = try !db.rows("SELECT 1 FROM sync_versions WHERE record_type = ? AND record_id = ? LIMIT 1", [SyncLog.memoryClaim, ref]).isEmpty
         guard let row, valid else {
             if known { try delete(SyncLog.memoryClaim, ref) }
             return
         }
         let fields = Array(zip(columns, row.prefix(columns.count)))
-        let rowAgent = row[6] as? String
+        let rowAgent = row[7] as? String
         guard known else {
             guard let entity = row[0] as? String else { return }
             var object = Dictionary(uniqueKeysWithValues: fields.map { ($0.0, $0.1) })
-            object["text"] = row[4]
+            object["text"] = row[5]
             let version = try log(.append, SyncLog.memoryEntity, entity, field: "claims", entry: ref, value: SyncLog.json(object), rowAgent: rowAgent)
             // The claim's fields take their value from this append, so a later change to one of them is a `set` with a higher version.
             for (field, value) in fields { try store(SyncLog.memoryClaim, ref, field, version, SyncLog.json(value)) }

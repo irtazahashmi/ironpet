@@ -39,7 +39,7 @@ final class SyncLogTests: XCTestCase {
     func testFreshDatabase() async throws {
         let database = try fresh()
         XCTAssertEqual(database.schemaVersion, AppMigrations.latestVersion)
-        XCTAssertEqual(AppMigrations.latestVersion, 621)
+        XCTAssertEqual(AppMigrations.latestVersion, 631)
         let tables = try database.read { try $0.rows("SELECT name FROM sqlite_master WHERE type = 'table'") }.compactMap { $0[0] as? String }
         for table in ["sync_changes", "sync_versions", "sync_clock"] { XCTAssertTrue(tables.contains(table), table) }
         let clock = try database.read { try $0.rows("SELECT node_id, sequence FROM sync_clock") }
@@ -64,9 +64,13 @@ final class SyncLogTests: XCTestCase {
             try tasks.addNote(itemID, text: "She asked twice", by: "cli")
             notificationID = try XCTUnwrap(NotificationStore(database: old).add(NotificationDraft(title: "Build failed",
                                                                                                    links: [NotificationLink(.thread, "chat_1")]))).id
-            let memory = EntityMemoryStore(database: old)
-            _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
-            claimRef = try XCTUnwrap(memory.claims(of: "person:maya").first).ref
+            // The rows as a build of that version wrote them; today's store reads columns added later.
+            claimRef = "claim_0a0b0c"
+            try old.write { db in
+                try db.execute("INSERT INTO memory_entities(id, type, name, mentions, ref, sources) VALUES('person:maya', 'person', 'Maya', 1, 'page_0a0b0c', 'chat:a')")
+                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, pinned, ref) VALUES('person:maya', 'Leads payments', '2026-11-01', 'chat:a', 0, ?)",
+                               [claimRef])
+            }
         }
 
         let database = try Database(path: file, migrations: AppMigrations.all)
