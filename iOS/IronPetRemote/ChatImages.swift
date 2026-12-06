@@ -41,6 +41,13 @@ final class ChatImages {
         thumbnails.countLimit = 200
     }
 
+    /// The images of a session by id (sync step 4b's route), whether or not the Mac has the session open.
+    init(client: IronPetClient, session: String) {
+        fetch = { id in try await client.downloadChatImage(threadID: session, itemID: id) }
+        bytes.totalCostLimit = 64 << 20
+        thumbnails.countLimit = 200
+    }
+
     /// For tests: any source of bytes.
     init(fetch: @escaping @Sendable (String) async throws -> Data) {
         self.fetch = fetch

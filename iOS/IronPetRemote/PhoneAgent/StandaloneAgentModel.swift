@@ -57,6 +57,9 @@ final class StandaloneAgentModel {
     private(set) var isRunning = false
     private(set) var routing: ModelRouting
     private(set) var inboxCount = 0
+    /// A session of another device opened from the Chats list (sync step 4d). The phone runs no turn in it: it shows the session read-only,
+    /// or as a chat with the Mac that runs it while that Mac is reachable. The phone's own open conversation stays as it was underneath.
+    private(set) var syncedSession: StoredConversation?
     /// What the phone does with speech. Changing it saves it, and the next recording or reply uses it.
     var voiceSettings: PhoneVoiceSettings { didSet { settings.voice = voiceSettings } }
 
@@ -197,6 +200,7 @@ final class StandaloneAgentModel {
 
     /// Starts a new conversation. The one that was open stays in the history.
     func newConversation() {
+        syncedSession = nil
         approvals.answer(false)
         task?.cancel()
         saveConversation()
@@ -205,13 +209,34 @@ final class StandaloneAgentModel {
         conversationID = UUID().uuidString
     }
 
-    /// Opens a conversation from the history.
+    /// Opens a conversation from the history. A session of another device opens as `syncedSession`, and a running turn of the phone's
+    /// own goes on.
     func open(_ conversation: StoredConversation) {
+        if let owner = conversation.owner, owner != database.nodeID {
+            syncedSession = conversation
+            return
+        }
+        syncedSession = nil
         approvals.answer(false)
         task?.cancel()
         conversationID = conversation.id
         messages = conversation.messages.map { .init(id: UUID(uuidString: $0.id) ?? UUID(), role: Self.role($0.role), text: $0.text) }
         history = conversation.turns
+    }
+
+    /// Opens the session with this id from the store, the phone's own or a synced one, as the Chats list does.
+    func open(sessionID: String) {
+        guard let conversation = chats.conversation(id: sessionID) else { return }
+        open(conversation)
+    }
+
+    /// Leaves a synced session for the phone's own open conversation.
+    func closeSyncedSession() { syncedSession = nil }
+
+    /// Reads the open synced session again after a sync, so it shows what its device added. A session deleted on its device closes.
+    func refreshSyncedSession() {
+        guard let open = syncedSession else { return }
+        syncedSession = chats.conversation(id: open.id)
     }
 
     private func openLastConversation() {

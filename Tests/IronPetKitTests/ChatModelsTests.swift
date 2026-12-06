@@ -104,6 +104,19 @@ final class ChatModelsTests: XCTestCase {
         }
     }
 
+    /// Sync step 4d: a thread carries the label of the device whose open chat it is, and the device that runs it when it is synced to
+    /// the Mac. A Mac before step 4 sends neither, and a thread without an owner is the Mac's own.
+    func testAThreadCarriesItsDeviceAndOwner() throws {
+        let json = #"{"threads":[{"id":"t1","title":"Fix","folder_label":"ironpet","updated":"2026-12-06T14:32:00Z","agent":"claude","device":{"name":"MacBook Pro","symbol":"laptopcomputer"}},{"id":"t2","title":"Coupons","updated":"2026-12-06T13:05:00Z","owner":{"node":"node_phone","name":"iPhone","symbol":"iphone"}},{"id":"t3","title":"Old","updated":"2026-12-01T16:20:00Z"}]}"#
+        let threads = try WireJSON.makeDecoder().decode(ChatThreadListResponse.self, from: Data(json.utf8)).threads
+        XCTAssertEqual(threads[0].device, RemoteDeviceLabel(name: "MacBook Pro", symbol: "laptopcomputer"))
+        XCTAssertTrue(threads[0].isMacOwn)
+        XCTAssertEqual(threads[1].owner, RemoteThreadOwner(node: "node_phone", name: "iPhone", symbol: "iphone"))
+        XCTAssertFalse(threads[1].isMacOwn)
+        XCTAssertNil(threads[2].device)
+        XCTAssertTrue(threads[2].isMacOwn)
+    }
+
     func testThreadsListAndRead() async throws {
         let threads = try await paired().chatThreads()
         XCTAssertEqual(threads.map(\.id), ["th-1", "th-2"])

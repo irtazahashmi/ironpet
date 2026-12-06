@@ -15,7 +15,10 @@ struct StandaloneRoot: View {
         self.model = model
         let agent = StandaloneAgentModel()
         _agent = State(initialValue: agent)
-        _sync = State(initialValue: StandaloneSync(model: model, database: agent.database, applied: { [weak agent] in agent?.refreshInboxCount() }))
+        _sync = State(initialValue: StandaloneSync(model: model, database: agent.database, applied: { [weak agent] in
+            agent?.refreshInboxCount()
+            agent?.refreshSyncedSession()
+        }))
         // The same voice code the paired phone runs, with a socket that runs the speech models on this phone.
         _voice = State(initialValue: VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
@@ -27,9 +30,7 @@ struct StandaloneRoot: View {
         // old branch's onDisappear could stop the loop after the new branch's onAppear started it.
         ZStack {
             if progress?.finished == true {
-                NavigationStack {
-                    StandaloneChatView(agent: agent, voice: voice, sync: sync, switchToRemote: { model.choose(.remote) })
-                }
+                StandaloneContent(agent: agent, voice: voice, sync: sync, switchToRemote: { model.choose(.remote) })
             } else {
                 StandaloneOnboardingView(agent: agent, model: model, finished: { progress = $0 })
             }
@@ -50,6 +51,26 @@ struct StandaloneRoot: View {
     }
 }
 
+/// The standalone phone once it is set up. A session of a reachable Mac is a chat with that Mac (mockup 02), which brings its own
+/// navigation. Any other synced session shows read-only in the phone's chat (mockup 03).
+struct StandaloneContent: View {
+    let agent: StandaloneAgentModel
+    let voice: VoiceModel
+    let sync: StandaloneSync
+    let switchToRemote: () -> Void
+
+    var body: some View {
+        if let session = agent.syncedSession, case .online(let pairing) = sync.sessionDevices(thisDevice: UIDevice.current.name).access(owner: session.owner) {
+            MacSessionChatView(agent: agent, sync: sync, session: session, pairing: pairing)
+                .id("\(session.id)-\(pairing.deviceID)-\(pairing.token.hashValue)")
+        } else {
+            NavigationStack {
+                StandaloneChatView(agent: agent, voice: voice, sync: sync, switchToRemote: switchToRemote)
+            }
+        }
+    }
+}
+
 /// The chat with the agent on this phone, with no computer involved.
 struct StandaloneChatView: View {
     let agent: StandaloneAgentModel
@@ -60,9 +81,30 @@ struct StandaloneChatView: View {
     @State private var showsSettings = false
     @State private var showsHistory = false
 
+    /// The open session of another device, with the notice that says why it is read-only here. Nil for the phone's own conversation.
+    private var readOnly: (session: StoredConversation, device: PhoneSessionDevice, notice: String)? {
+        guard let session = agent.syncedSession else { return nil }
+        let devices = sync.sessionDevices(thisDevice: UIDevice.current.name)
+        let device = devices.device(session.owner)
+        switch devices.access(owner: session.owner) {
+        case .readOnly(let notice): return (session, device, notice)
+        // A reachable Mac's session is a chat with that Mac, which the root shows instead. Until it does, nothing is sent from here.
+        case .online, .local: return (session, device, "\(device.name) runs this chat.")
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if agent.messages.isEmpty {
+            if let readOnly {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(readOnly.session.messages.enumerated()), id: \.offset) { _, message in
+                            SyncedSessionRow(message: message, device: readOnly.device)
+                        }
+                    }.padding(16)
+                }.defaultScrollAnchor(.bottom)
+                SessionNotice(text: readOnly.notice, symbol: readOnly.device.symbol, newChat: { agent.newConversation() })
+            } else if agent.messages.isEmpty {
                 ContentUnavailableView("Ask the agent on this phone", systemImage: SharedSymbols.chat,
                                        description: Text("It adds inbox items, keeps memory, reads the calendar and answers without a computer."))
             } else {
@@ -73,7 +115,11 @@ struct StandaloneChatView: View {
                 }.defaultScrollAnchor(.bottom)
             }
             VoiceNotice(voice: voice)
-            if voice.state == .recording {
+            if readOnly != nil {
+                // The input stays where it is, dimmed, as in mockup 03.
+                TextField("Message", text: .constant(""), axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder)
+                    .disabled(true).padding(12).accessibilityIdentifier("standalone-input")
+            } else if voice.state == .recording {
                 VoiceRecordingBar(voice: voice)
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
@@ -93,8 +139,15 @@ struct StandaloneChatView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
+                    // The session that is open, with the device that runs it when it is another device's.
+                    if let readOnly {
+                        Section {
+                            Text(readOnly.session.title).accessibilityIdentifier("chat-session-title")
+                            Label(readOnly.device.name, systemImage: readOnly.device.symbol).accessibilityIdentifier("chat-session-device")
+                        }
+                    }
                     Button("New conversation", systemImage: SharedSymbols.newChat) { agent.newConversation() }
-                    Button("History", systemImage: "clock.arrow.circlepath") { showsHistory = true }.accessibilityIdentifier("standalone-history-button")
+                    Button("Chats", systemImage: SharedSymbols.history) { showsHistory = true }.accessibilityIdentifier("standalone-history-button")
                     NavigationLink(value: StandaloneDestination.meetings) { Label("Meetings", systemImage: "person.2.wave.2") }
                         .accessibilityIdentifier("standalone-meetings-button")
                     Button("Settings", systemImage: SharedSymbols.settings) { showsSettings = true }.accessibilityIdentifier("standalone-settings-button")
@@ -103,7 +156,7 @@ struct StandaloneChatView: View {
             }
         }
         .sheet(isPresented: $showsSettings) { StandaloneSettingsView(agent: agent, sync: sync, switchToRemote: switchToRemote) }
-        .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent) }
+        .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent, sync: sync) }
         .navigationDestination(for: StandaloneDestination.self) { _ in StandaloneMeetingsView(agent: agent) }
         .onAppear {
             // Dictation lands in the box, where the user can fix it before sending.
@@ -112,6 +165,8 @@ struct StandaloneChatView: View {
         }
         .onDisappear { voice.stop() }
         .themedScreen()
+        // A container, so the notice and the rows keep their own identifiers under this one.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("standalone-chat")
         .alert(agent.approvals.pending?.title ?? "", isPresented: Binding(get: { agent.approvals.pending != nil }, set: { if !$0, agent.approvals.pending != nil { agent.approvals.answer(false) } })) {
             Button("Allow") { agent.approvals.answer(true) }
@@ -127,6 +182,60 @@ struct StandaloneChatView: View {
 }
 
 enum StandaloneDestination: Hashable { case meetings }
+
+/// One line of a session synced from another device. An image stays on that device, so its line says where it is (sync step 4d). A
+/// reachable Mac's session is a chat with that Mac, which fetches its images; this view only shows sessions no device can send them for.
+struct SyncedSessionRow: View {
+    let message: StoredChatMessage
+    let device: PhoneSessionDevice
+
+    var body: some View {
+        if message.image != nil {
+            Label("The image is on \(device.name).", systemImage: SharedSymbols.imageElsewhere)
+                .font(.callout).foregroundStyle(.secondary).padding(10)
+                .background(SharedTheme.card, in: RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("synced-image-placeholder")
+        } else {
+            PhoneAgentRow(message: PhoneAgentModel.Message(role: Self.role(message.role), text: message.text))
+        }
+    }
+
+    private static func role(_ stored: StoredChatMessage.Role) -> PhoneAgentModel.Message.Role {
+        switch stored { case .user: .user; case .assistant: .assistant; case .tool: .tool; case .error: .error }
+    }
+}
+
+/// A session of a reachable Mac, as a chat with that Mac (mockup 02): the remote chat screen, sending into the session by id. The Mac
+/// runs every turn and streams its reply over the event socket. Nothing is stored here; the session comes back through sync. The menu's
+/// Chats opens the phone's own Chats list.
+struct MacSessionChatView: View {
+    let agent: StandaloneAgentModel
+    let sync: StandaloneSync
+    @State private var model: ChatModel
+    @State private var showsChats = false
+
+    init(agent: StandaloneAgentModel, sync: StandaloneSync, session: StoredConversation, pairing: PairedDevice) {
+        self.agent = agent
+        self.sync = sync
+        let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
+        let events = SharedEventSource(EventConnection(client: client))
+        let model = ChatModel(client: client, events: events, agentId: agent.chats.agentID(of: session.id), session: session.id, onUnauthorized: {})
+        model.sessionDevice = RemoteDeviceLabel(name: pairing.displayName, symbol: SharedSymbols.sourceMac)
+        _model = State(initialValue: model)
+    }
+
+    var body: some View {
+        ChatView(model: model, petName: agent.settings.petName, showChats: { showsChats = true })
+            .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync) }
+            .onAppear {
+                let name = sync.sessionDevices(thisDevice: UIDevice.current.name).device(agent.syncedSession?.owner).name
+                model.sessionDevice = RemoteDeviceLabel(name: name, symbol: SharedSymbols.sourceMac)
+            }
+            .onDisappear { model.stop() }
+            .accessibilityIdentifier("mac-session-chat")
+    }
+}
 
 /// The phone's setup. It walks `OnboardingStep.phone` with the same `OnboardingFlow` the Mac uses, and the progress survives a quit.
 struct StandaloneOnboardingView: View {

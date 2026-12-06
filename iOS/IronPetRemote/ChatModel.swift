@@ -145,9 +145,22 @@ struct PendingAttachment: Identifiable, Equatable {
 final class ChatModel: SocketModel {
     /// The agent whose chat this is. Nil is agent 1, the chat of a Mac that has no agent list, and its calls carry no `agentId`.
     @ObservationIgnored let agentId: String?
+    /// The session this chat sends into by id (sync step 4d), for a standalone phone that chats in a session of a reachable Mac. Nil is
+    /// the chat the Mac has open, as in remote mode. With a session, the chat shows the Mac's open chat while it is this session, and the
+    /// saved session otherwise; a message goes to `POST /v1/chat/threads/:id/messages`, which opens the session on the Mac.
+    @ObservationIgnored let sessionID: String?
+    /// The device that runs the session, for the chat menu's header (mockup 02). Nil in remote mode.
+    var sessionDevice: RemoteDeviceLabel?
+    /// True while the Mac's open chat is this session, so its events and its running turn belong to this chat.
+    private(set) var sessionOpen = false
+    /// How long a message into a busy session waits before it goes again (decision 1 of sync step 4).
+    @ObservationIgnored var sessionRetryInterval: Duration = .seconds(2)
+    @ObservationIgnored private var busyRetry: Task<Void, Never>?
 
-    init(client: IronPetClient, events: any EventSignalSource, network: NetworkHealth? = nil, agentId: String? = nil, onUnauthorized: @escaping () -> Void) {
+    init(client: IronPetClient, events: any EventSignalSource, network: NetworkHealth? = nil, agentId: String? = nil, session: String? = nil,
+         onUnauthorized: @escaping () -> Void) {
         self.agentId = agentId.flatMap { $0.isEmpty || $0 == defaultAgentID ? nil : $0 }
+        sessionID = session
         super.init(client: client, events: events, network: network, onUnauthorized: onUnauthorized)
     }
 
@@ -215,7 +228,7 @@ final class ChatModel: SocketModel {
     /// Why the last upload failed, while the composer holds the attachments again. The composer shows it with a Retry.
     private(set) var uploadFailure: String?
     /// Screenshots and attached images the Mac holds, fetched by the id of their message.
-    @ObservationIgnored lazy var images = ChatImages(client: client, agentId: agentId)
+    @ObservationIgnored lazy var images = sessionID.map { ChatImages(client: client, session: $0) } ?? ChatImages(client: client, agentId: agentId)
 
     var approvals: [RemoteApproval] { snapshot?.approvals ?? [] }
     /// The Mac's questions with the answers this phone chose and the Mac has not confirmed yet laid over them.
@@ -336,6 +349,7 @@ final class ChatModel: SocketModel {
     /// client retries and reports, so a failure here only leaves the transcript as it was.
     @discardableResult
     private func fetch() async -> Bool {
+        if let sessionID { return await fetchSession(sessionID) }
         guard let result = await read(retriesTimeouts: false, { try await self.client.chatIfChanged(etag: self.etag, limit: Self.pageSize, after: self.cursor?.seq, epoch: self.cursor?.epoch, agentId: self.agentId) }) else { return false }
         // A 304 means the Mac's chat is still the page saved with this ETag: what is shown already is current.
         switch result {
@@ -345,6 +359,55 @@ final class ChatModel: SocketModel {
         lastRead = ContinuousClock.now
         errorMessage = nil
         // A sent message of attachments only has no text to match. The full read holds the Mac's copy.
+        outbox.removeAll { $0.isAttachmentOnly && $0.state == .sent }
+        reconcile()
+        return true
+    }
+
+    /// The chat of a session by id. While the Mac's open chat is the session, its newest page is read as in remote mode, so a reply
+    /// streams in. Otherwise the saved session shows, read from the Mac, with no running turn, approvals or questions of another chat.
+    private func fetchSession(_ id: String) async -> Bool {
+        guard let result = await read(retriesTimeouts: false, { try await self.client.chatIfChanged(etag: self.etag, limit: Self.pageSize, agentId: self.agentId) })
+        else { return false }
+        if case .snapshot(let fresh, let newETag) = result {
+            if fresh.threadID == id {
+                if !sessionOpen { items = [] }
+                sessionOpen = true
+                cursor = nil
+                var page = fresh
+                page.delta = nil
+                adopt(page, etag: newETag)
+                cursor = nil
+            } else {
+                sessionOpen = false
+                guard let saved = await read({ try await self.client.chatThread(id: id, agentId: self.agentId) }) else { return false }
+                var page = fresh
+                page.threadID = id
+                page.title = saved.thread.title
+                page.folderLabel = saved.thread.folderLabel
+                page.state = "idle"
+                page.running = false
+                page.activity = nil
+                page.runStarted = nil
+                page.notice = nil
+                page.approvals = []
+                page.forms = []
+                page.queue = []
+                page.background = []
+                page.items = saved.items
+                page.hasMore = false
+                page.epoch = nil
+                page.seq = nil
+                page.delta = nil
+                snapshot = page
+                items = saved.items
+                hasOlderHistory = false
+                fullReads += 1
+                etag = newETag
+            }
+        }
+        lastRead = ContinuousClock.now
+        errorMessage = nil
         outbox.removeAll { $0.isAttachmentOnly && $0.state == .sent }
         reconcile()
         return true
@@ -412,6 +475,8 @@ final class ChatModel: SocketModel {
         if event.kind == RemoteEvent.chatItem || event.kind == RemoteEvent.chatState, eventAgent != agentId { return }
         switch event.kind {
         case RemoteEvent.chatItem:
+            // A message of another chat the Mac has open, or the first of this session once the Mac opened it: a read tells which.
+            if sessionID != nil, !sessionOpen { return scheduleReload() }
             guard let id = event.id else { return await reload() }
             // With older pages loaded, a message the phone does not hold may sit above the end, and the newest page places it. A message
             // the event carries that is not older than the last one shown is new and goes at the end, so a streaming reply grows on each
@@ -702,7 +767,14 @@ final class ChatModel: SocketModel {
         // The id is the message's own, so a Retry sends the same id and the Mac creates the message once.
         let clientID = id.uuidString.lowercased()
         do {
-            try await Self.withTimeout(timeout) { [socket, agentId] in
+            try await Self.withTimeout(timeout) { [socket, agentId, sessionID] in
+                // A session by id goes over HTTPS, which opens it on the Mac first (sync step 4b's route).
+                if let sessionID {
+                    PhoneHopLog.mark("phone.post")
+                    _ = try await client.sendMessage(threadID: sessionID, text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken)
+                    PhoneHopLog.mark("phone.ack")
+                    return
+                }
                 // The open event socket carries messages without attachments. Without it, or when the Mac did not announce `chat.send`,
                 // the send goes over HTTPS as before.
                 // The socket frame has no agent field, so only agent 1 sends over it.
@@ -722,6 +794,12 @@ final class ChatModel: SocketModel {
                 PhoneHopLog.mark("phone.ack")
             }
             errorMessage = nil
+        } catch ClientError.api(409, _, _) where sessionID != nil {
+            // A turn runs or a question waits on the Mac (decision 1 of sync step 4). The message waits and goes again on its own.
+            if let index = outbox.firstIndex(where: { $0.id == id }) { outbox[index].uploadIDs = [] }
+            enqueue(id)
+            retryWhenIdle()
+            return outbox.contains { $0.id == id && $0.isWaiting } ? .offline : .failed
         } catch SocketSendError.refused(_, let message) {
             mark(.failed(message))
             return .refused
@@ -844,6 +922,23 @@ final class ChatModel: SocketModel {
         guard message.isWaiting || message.isFailed || (message.state == .sending && message.queuedAt != nil) else { return }
         outbox.remove(at: index)
         persistOutbox()
+    }
+
+    /// Sends the waiting messages again after `sessionRetryInterval`, for a session whose Mac was busy. One timer at a time.
+    private func retryWhenIdle() {
+        guard busyRetry == nil else { return }
+        busyRetry = Task { [weak self] in
+            try? await Task.sleep(for: self?.sessionRetryInterval ?? .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            self.busyRetry = nil
+            await self.flushOutbox()
+        }
+    }
+
+    override func stop() {
+        busyRetry?.cancel()
+        busyRetry = nil
+        super.stop()
     }
 
     private func kickFlush() {
