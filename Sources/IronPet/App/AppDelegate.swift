@@ -59,6 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.deliver = { text, target in
             await DictationDelivery(focus: AXFocusReader(), board: .general, sendPaste: PasteKeystroke.send).deliver(text, replacing: target)
         }
+        dependencies.recordDraft = { [weak self] draft in
+            guard let self, self.config.config.screenCapture.enabled, let store = self.capture?.store else { return }
+            // A database write waits for capture's writes, so it stays off the main thread.
+            Task.detached(priority: .utility) { store.recordReplyDraft(draft) }
+        }
         let controller = ReplyDraftController(privacy: { [weak self] in self?.replyDraftPrivacy() ?? CapturePrivacy() }, dependencies: dependencies)
         replyDraftOverlay = ReplyDraftOverlay(controller: controller)
         return controller

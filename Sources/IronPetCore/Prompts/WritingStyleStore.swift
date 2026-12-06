@@ -55,6 +55,8 @@ package final class WritingStyleStore: @unchecked Sendable {
         var lastLearned: Date?
         /// Per scope (`WritingRuleScope.description`), when learning from sent messages last got an answer for it.
         var learnedSent: [String: Date]?
+        /// Per scope, when learning from draft edits last got an answer for it.
+        var learnedEdits: [String: Date]?
     }
 
     // MARK: Reading
@@ -154,8 +156,10 @@ package final class WritingStyleStore: @unchecked Sendable {
 
     /// Replaces the learned rules of one scope with `texts`, in one write. Only rules from `source` that are enabled and not edited are
     /// replaced: rules the user added, edited or switched off stay as they are. A replaceable rule whose text comes back keeps its id
-    /// and dates. A text that is empty, matches a tombstone in the scope or is already a rule there is dropped. Saves and announces
-    /// only when the rules changed. Returns the scope's rules from `source` after the write.
+    /// and dates. A text that is empty, matches a tombstone in the scope or is already a rule there is dropped, with one exception: a
+    /// text from edits that is an enabled, unedited observed rule takes that rule over, which keeps its id and becomes "learned from
+    /// edits". The user's own changes say more than what the messages showed. Saves and announces only when the rules changed.
+    /// Returns the scope's rules from `source` after the write.
     @discardableResult
     package func replaceLearned(_ texts: [String], scope: WritingRuleScope, scopeName: String? = nil, source: WritingRuleSource,
                                 now: Date = Date()) throws -> [WritingRule] {
@@ -174,6 +178,13 @@ package final class WritingStyleStore: @unchecked Sendable {
             }
             let keys = Set(wanted.map(\.key))
             stored.rules.removeAll { replaceable($0) && !keys.contains(WritingStyle.normalised($0.text)) }
+            if source == .edits {
+                for index in stored.rules.indices where stored.rules[index].scope == scope && stored.rules[index].source == .sent
+                    && stored.rules[index].enabled && !stored.rules[index].edited && keys.contains(WritingStyle.normalised(stored.rules[index].text)) {
+                    stored.rules[index].source = .edits
+                    stored.rules[index].updated = now
+                }
+            }
             for item in wanted where !stored.rules.contains(where: { $0.scope == scope && WritingStyle.normalised($0.text) == item.key }) {
                 stored.rules.append(WritingRule(text: item.text, scope: scope, scopeName: scope.isApp ? scopeName : nil, source: source, created: now))
             }
@@ -205,20 +216,38 @@ package final class WritingStyleStore: @unchecked Sendable {
 
     /// Per scope, when learning from sent messages last got an answer for it. A scope missing here was never answered.
     package func sentCursors() -> [WritingRuleScope: Date] {
+        cursors(\.learnedSent)
+    }
+
+    /// Records that learning from sent messages got an answer for `scope`. No rule changes, so nothing is announced.
+    package func setSentCursor(_ scope: WritingRuleScope, _ date: Date) throws {
+        try setCursor(\.learnedSent, scope, date)
+    }
+
+    /// Per scope, when learning from draft edits last got an answer for it. A scope missing here was never answered.
+    package func editCursors() -> [WritingRuleScope: Date] {
+        cursors(\.learnedEdits)
+    }
+
+    /// Records that learning from draft edits got an answer for `scope`. No rule changes, so nothing is announced.
+    package func setEditCursor(_ scope: WritingRuleScope, _ date: Date) throws {
+        try setCursor(\.learnedEdits, scope, date)
+    }
+
+    private func cursors(_ field: KeyPath<Stored, [String: Date]?>) -> [WritingRuleScope: Date] {
         locked {
             var out: [WritingRuleScope: Date] = [:]
-            for (key, date) in load().learnedSent ?? [:] {
+            for (key, date) in load()[keyPath: field] ?? [:] {
                 if let scope = WritingRuleScope(stored: key) { out[scope] = date }
             }
             return out
         }
     }
 
-    /// Records that learning from sent messages got an answer for `scope`. No rule changes, so nothing is announced.
-    package func setSentCursor(_ scope: WritingRuleScope, _ date: Date) throws {
+    private func setCursor(_ field: WritableKeyPath<Stored, [String: Date]?>, _ scope: WritingRuleScope, _ date: Date) throws {
         try locked {
             var stored = load()
-            stored.learnedSent = (stored.learnedSent ?? [:]).merging([scope.description: date]) { _, new in new }
+            stored[keyPath: field] = (stored[keyPath: field] ?? [:]).merging([scope.description: date]) { _, new in new }
             try save(stored)
         }
     }
@@ -301,10 +330,12 @@ package final class WritingStyleStore: @unchecked Sendable {
             var migratedProfiles: Bool?
             var lastLearned: Date?
             var learnedSent: [String: Date]?
+            var learnedEdits: [String: Date]?
         }
         guard let loose = try? decoder.decode(Loose.self, from: data) else { return Stored() }
         return Stored(rules: (loose.rules ?? []).compactMap(\.value), deleted: (loose.deleted ?? []).compactMap(\.value),
-                      migratedProfiles: loose.migratedProfiles, lastLearned: loose.lastLearned, learnedSent: loose.learnedSent)
+                      migratedProfiles: loose.migratedProfiles, lastLearned: loose.lastLearned, learnedSent: loose.learnedSent,
+                      learnedEdits: loose.learnedEdits)
     }
 
     private func save(_ stored: Stored) throws {
