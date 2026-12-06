@@ -161,13 +161,21 @@ public struct RemoteEvent: Codable, Equatable, Sendable {
 public struct PairRequest: Codable, Equatable, Sendable {
     public var code: String
     public var deviceName: String
+    /// The asking device's node id, when it has a change log. A Mac before sync step 3 ignores it.
+    public var nodeID: String?
+    /// `phone` or `mac`. A Mac reads a missing kind as `phone`.
+    public var deviceKind: String?
 
     enum CodingKeys: String, CodingKey {
         case code
         case deviceName = "device_name"
+        case nodeID = "node_id"
+        case deviceKind = "device_kind"
     }
 
-    public init(code: String, deviceName: String) { self.code = code; self.deviceName = deviceName }
+    public init(code: String, deviceName: String, nodeID: String? = nil, deviceKind: String? = nil) {
+        self.code = code; self.deviceName = deviceName; self.nodeID = nodeID; self.deviceKind = deviceKind
+    }
 }
 
 public struct PairAccepted: Codable, Equatable, Sendable {
@@ -191,14 +199,18 @@ public struct PairPoll: Codable, Equatable, Sendable {
     public var status: Status
     public var token: String?
     public var deviceID: String?
+    /// With `allowed`: the Mac's node id and name. A Mac before sync step 3 sends neither.
+    public var nodeID: String?
+    public var name: String?
 
     enum CodingKeys: String, CodingKey {
-        case status, token
+        case status, token, name
         case deviceID = "device_id"
+        case nodeID = "node_id"
     }
 
-    public init(status: Status, token: String? = nil, deviceID: String? = nil) {
-        self.status = status; self.token = token; self.deviceID = deviceID
+    public init(status: Status, token: String? = nil, deviceID: String? = nil, nodeID: String? = nil, name: String? = nil) {
+        self.status = status; self.token = token; self.deviceID = deviceID; self.nodeID = nodeID; self.name = name
     }
 }
 

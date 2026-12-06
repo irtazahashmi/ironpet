@@ -7,13 +7,19 @@ extension IronPetClient {
     public func syncChanges(since vector: SyncVector, limit: Int? = nil) async throws -> SyncPage {
         var body: [String: Any] = ["vector": vector]
         if let limit { body["limit"] = limit }
-        return try await post(SyncPage.self, APIPath.syncChanges, json: body)
+        let data = try JSONSerialization.data(withJSONObject: body)
+        return try decode(SyncPage.self, from: try await perform(request("POST", APIPath.syncChanges, body: data, headers: nodeHeaders)))
     }
 
     /// Sends changes the Mac lacks. `push.since` is the `have` vector the Mac last sent. The Mac answers 409 when the batch would leave
     /// a gap in its log, and then the phone asks for its vector again.
     public func pushChanges(_ push: SyncPush) async throws -> SyncPushResult {
         let data = try WireJSON.makeEncoder().encode(push)
-        return try decode(SyncPushResult.self, from: try await perform(request("POST", APIPath.syncPush, body: data)))
+        return try decode(SyncPushResult.self, from: try await perform(request("POST", APIPath.syncPush, body: data, headers: nodeHeaders)))
     }
+
+    /// The header that names the calling node. The Mac records the node of a device paired before node ids were exchanged from it.
+    public static let nodeHeader = "X-IronPet-Node"
+
+    private var nodeHeaders: [String: String] { node.map { [Self.nodeHeader: $0] } ?? [:] }
 }

@@ -29,7 +29,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
             try db.script(syncedTables)
             try LocalMemory.migratePages(db)
         },
-    ]
+    ] + SyncPeerStore.migrations
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
     /// automations other devices sync here. A synced automation keeps the device that runs it in `host`.
@@ -59,6 +59,8 @@ public final class StandaloneDatabase: @unchecked Sendable {
         """
 
     package let database: Database
+    /// The Macs this phone syncs with (`sync_peers`).
+    public let peers: SyncPeerStore
 
     /// Opens the database in `directory` and imports the JSON files found there. When the file cannot be opened, the phone runs on an
     /// in-memory database for this launch and imports nothing, so the JSON files stay for the next launch.
@@ -67,6 +69,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
 
     package init(directory: URL, importStep: ((String) throws -> Void)?) {
         database = Database.open(path: directory.appendingPathComponent(Self.fileName), migrations: Self.migrations).database
+        peers = SyncPeerStore(database: database)
         guard database.unavailableReason == nil else { return }
         // SQLite deletes the WAL files when the last connection closes and makes them again at the next open, so each open marks all three.
         for name in [Self.fileName, Self.fileName + "-wal", Self.fileName + "-shm"] {
@@ -80,6 +83,12 @@ public final class StandaloneDatabase: @unchecked Sendable {
 
     /// The phone's node id, made by the first open: `node_` and 16 hex digits, as the Mac's.
     public var nodeID: String? { NodeIdentity.nodeID(in: database) }
+
+    /// The node id of the standalone database in `directory`, read without opening it for writing. Nil when the phone never ran in
+    /// standalone mode. Pairing from remote mode sends it, so the Mac knows the phone's node before its first sync.
+    public static func existingNodeID(in directory: URL) -> String? {
+        Database.peek(path: directory.appendingPathComponent(fileName)) { NodeIdentity.nodeID($0) } ?? nil
+    }
 
     /// Removes the database, its write-ahead log and the imported JSON files, for "erase standalone data". Open stores keep the file open
     /// until they are released, so call it before a new `StandaloneDatabase` opens.

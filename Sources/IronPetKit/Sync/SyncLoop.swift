@@ -15,12 +15,75 @@ public final class SyncLoop {
     public private(set) var lastError: String?
     /// Called on the main actor after each run that worked, with what it did.
     public var onSynced: ((PeerSync.Report) -> Void)?
+    /// Called on the main actor when a run learns the peer's node id and it differs from the one the loop was made with, as for a Mac
+    /// paired before node ids were exchanged. The phone keeps it with the pairing.
+    public var onPeerNode: ((String) -> Void)?
+    /// Called on the main actor when the peer answered a run with 401: it revoked this device's token, as when the user removed this
+    /// device there (decision 6 of sync step 3). The owner forgets the peer too. The loop keeps running until the owner stops it.
+    public var onUnauthorized: (() -> Void)?
+
+    /// Where the loop records each run's outcome for its peer in `sync_peers`: a success sets the peer's last success, a failure marks
+    /// it unreachable since then. A run cancelled by `stop` records nothing.
+    public struct Registration: Sendable {
+        public var store: SyncPeerStore
+        /// The peer's node id when it is known before the first run. A failure with no known node records nothing.
+        public var nodeID: String?
+        /// The row for the peer under a node id.
+        public var record: @Sendable (String) -> SyncPeerRecord
+        /// When true, a run records its outcome only while the peer still has a row of the same direction, checked in the same
+        /// write, so a run that ends after the user removed the peer does not add it back. The Mac sets it for the Macs it paired to.
+        public var existingOnly: Bool
+
+        public init(store: SyncPeerStore, nodeID: String?, existingOnly: Bool = false, record: @escaping @Sendable (String) -> SyncPeerRecord) {
+            self.store = store
+            self.nodeID = nodeID
+            self.existingOnly = existingOnly
+            self.record = record
+        }
+
+        /// The Mac of a pairing, as an outbound peer.
+        public init(store: SyncPeerStore, device: PairedDevice) {
+            self.init(store: store, nodeID: device.nodeID) { node in
+                var device = device
+                device.nodeID = node
+                // `peerRecord` is nil only without a node id, and the line above sets one.
+                return device.peerRecord ?? SyncPeerRecord(nodeID: node, name: "Mac", kind: .mac, direction: .outbound)
+            }
+        }
+
+        /// The condition of a record: always true, or with `existingOnly` "the peer still has a row". A run that learned a new node
+        /// id for the peer checks the row under the id the loop was made with.
+        private func known(_ node: String) -> (Database.Connection) throws -> Bool {
+            guard existingOnly else { return { _ in true } }
+            let ids = [node, nodeID].compactMap { $0 }
+            let direction = record(node).direction.rawValue
+            return { db in
+                try ids.contains { !(try db.rows("SELECT 1 FROM sync_peers WHERE node_id = ? AND direction = ?", [$0, direction])).isEmpty }
+            }
+        }
+
+        func save(_ result: Result<PeerSync.Report, any Error>, at: Date) {
+            do {
+                switch result {
+                case .success(let report):
+                    guard let node = report.peerNode ?? nodeID else { return }
+                    try store.recordSuccess(record(node), at: at, if: known(node))
+                case .failure(let error):
+                    guard !(error is CancellationError), let nodeID else { return }
+                    try store.recordFailure(record(nodeID), at: at, if: known(nodeID))
+                }
+            } catch {
+                NSLog("ironpet: could not record the sync with peer %@: %@", nodeID ?? "?", error.localizedDescription)
+            }
+        }
+    }
 
     private let local: any SyncLocal
     private let peer: any SyncPeer
     private let interval: Duration
     private let debounce: Duration
     private let limit: Int?
+    private var registration: Registration?
     private var started = false
     private var timer: Task<Void, Never>?
     private var pending: Task<Void, Never>?
@@ -32,12 +95,15 @@ public final class SyncLoop {
     private var pushedThrough: Int64 = -1
 
     /// `interval` is the period of the timer, `debounce` the wait after a local change, so a burst of writes goes in one run.
-    public init(local: any SyncLocal, peer: any SyncPeer, interval: Duration = .seconds(60), debounce: Duration = .seconds(2), limit: Int? = nil) {
+    /// `registration`, when given, records each run for the peer in `sync_peers`.
+    public init(local: any SyncLocal, peer: any SyncPeer, interval: Duration = .seconds(60), debounce: Duration = .seconds(2), limit: Int? = nil,
+                registration: Registration? = nil) {
         self.local = local
         self.peer = peer
         self.interval = interval
         self.debounce = debounce
         self.limit = limit
+        self.registration = registration
         local.observeCommits { [weak self] in
             Task { @MainActor in self?.committed() }
         }
@@ -80,6 +146,14 @@ public final class SyncLoop {
         generation += 1
     }
 
+    /// As `stop`, and returns once a run on its way has finished, so the loop records nothing for its peer afterwards. Removing a peer
+    /// waits for it before it drops the peer's row.
+    public func stopAndWait() async {
+        let run = running
+        stop()
+        await run?.value
+    }
+
     /// Runs a sync now, or once more after the one going on. Does nothing while stopped.
     public func syncNow() {
         guard started else { return }
@@ -87,12 +161,18 @@ public final class SyncLoop {
             again = true
             return
         }
-        let local = local, peer = peer, limit = limit
+        let local = local, peer = peer, limit = limit, registration = registration
         generation += 1
         let run = generation
         running = Task { [weak self] in
-            let work = Task.detached { try await PeerSync.run(local: local, peer: peer, limit: limit) }
-            let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
+            // The outcome is recorded off the main actor, in the same task as the run.
+            let work = Task.detached { () -> Result<PeerSync.Report, any Error> in
+                let result: Result<PeerSync.Report, any Error>
+                do { result = .success(try await PeerSync.run(local: local, peer: peer, limit: limit)) } catch { result = .failure(error) }
+                if !Task.isCancelled { registration?.save(result, at: Date()) }
+                return result
+            }
+            let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             self?.finish(result, run: run)
         }
     }
@@ -106,11 +186,16 @@ public final class SyncLoop {
             lastSynced = Date()
             lastError = nil
             pushedThrough = report.pushedThrough
+            if let node = report.peerNode, node != registration?.nodeID {
+                registration?.nodeID = node
+                onPeerNode?(node)
+            }
             onSynced?(report)
         case .failure(let error):
             let message = error.localizedDescription
             if message != lastError { NSLog("ironpet: sync with the Mac failed, trying again later: %@", message) }
             lastError = message
+            if (error as? ClientError) == .unauthorized { onUnauthorized?() }
         }
         if again {
             again = false

@@ -5,6 +5,7 @@ import Hummingbird
 import HummingbirdCore
 import HummingbirdWebSocket
 import IronPetCore
+import class IronPetKit.IronPetClient
 import enum IronPetKit.VoiceWire
 import Logging
 import NIOCore
@@ -82,6 +83,8 @@ struct RemoteGate: RouterMiddleware {
             return RemoteServer.error(401, "unauthorized", "unauthorized")
         case .limited(let seconds):
             return RemoteServer.limited(seconds)
+        case .unavailable:
+            return RemoteServer.error(503, "unavailable", "the paired devices could not be read; try again")
         }
     }
 }
@@ -89,6 +92,7 @@ struct RemoteGate: RouterMiddleware {
 extension HTTPField.Name {
     static let xForwardedFor = HTTPField.Name("X-Forwarded-For")!
     static let pairingSecret = HTTPField.Name("X-Pairing-Secret")!
+    static let ironpetNode = HTTPField.Name(IronPetClient.nodeHeader)!
 }
 
 /// The remote API: Hummingbird with one port for REST and the event socket. It trusts nothing about the connection. Every route but
@@ -276,7 +280,10 @@ final class RemoteServer {
         router.post("/v1/pair") { request, context -> Response in
             let body = try await Self.object(request, context)
             let key = body["device_public_key"] as? String
-            switch service.pair(code: body["code"] as? String ?? "", deviceName: body["device_name"] as? String ?? "", publicKey: key) {
+            // A node id or kind that is neither a string nor null is passed on as an invalid one, so it gets 400 rather than being dropped.
+            let text = { (key: String) -> String? in body[key].flatMap { $0 is NSNull ? nil : $0 as? String ?? "" } }
+            let node = text("node_id"), kind = text("device_kind")
+            switch service.pair(code: body["code"] as? String ?? "", deviceName: body["device_name"] as? String ?? "", publicKey: key, nodeID: node, kind: kind) {
             case .accepted(let accepted):
                 return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn])
             case .invalid(let message): return Self.error(400, "invalid", message)
@@ -290,7 +297,10 @@ final class RemoteServer {
             case .pending: return Self.json(200, ["status": "pending"])
             case .denied: return Self.json(200, ["status": "denied"])
             case .expired: return Self.json(200, ["status": "expired"])
-            case .allowed(let token, let deviceID): return Self.json(200, ["status": "allowed", "token": token, "device_id": deviceID])
+            case .allowed(let token, let deviceID, let nodeID, let name):
+                var reply: [String: Any] = ["status": "allowed", "token": token, "device_id": deviceID, "name": name]
+                if let nodeID { reply["node_id"] = nodeID }
+                return Self.json(200, reply)
             case .gone: return Self.error(410, "gone", "the token was already handed out")
             case .unauthorized: return Self.error(401, "unauthorized", "unauthorized")
             case .limited(let seconds): return Self.limited(seconds)
@@ -349,16 +359,26 @@ final class RemoteServer {
         addSyncRoutes(to: router)
     }
 
-    /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object.
+    /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object. The caller names its node in
+    /// `X-IronPet-Node`; each answer that worked records the caller's last success in `sync_peers` (sync step 3).
     private func addSyncRoutes(to router: Router<RemoteContext>) {
         router.post("/v1/sync/changes") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { api, _ in try RemoteSync(api: api).changes(body) }
+            return await self.syncCall(request, context) { try RemoteSync(api: $0).changes(body) }
         }
         router.post("/v1/sync/push") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { api, _ in try RemoteSync(api: api).push(body) }
+            return await self.syncCall(request, context) { try RemoteSync(api: $0).push(body) }
         }
+    }
+
+    private func syncCall(_ request: Request, _ context: RemoteContext, _ body: @MainActor (IronPetAPI) throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        let node = request.headers[.ironpetNode]
+        if let node, !SyncPeerStore.isValidNodeID(node) { return Self.error(400, "invalid", "\(IronPetClient.nodeHeader) must be a node id") }
+        let response = await phoneFour(context) { api, _ in try body(api) }
+        if response.status == .ok { service.syncSucceeded(device: device, reportedNode: node) }
+        return response
     }
 
     /// Screen captures (phase 5). Every route needs the `screen` scope, which only the Mac grants, and counts against 200 requests an hour.

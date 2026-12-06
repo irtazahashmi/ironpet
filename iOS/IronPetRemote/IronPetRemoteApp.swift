@@ -10,7 +10,7 @@ struct IronPetRemoteApp: App {
         #if DEBUG
         // UI tests start from an unpaired app.
         if ProcessInfo.processInfo.arguments.contains("--reset-credentials") {
-            store.delete()
+            store.deleteAll()
             FileOutboxStore.removeAll()
             // The voice button keeps its mode between launches, so a test that switched it must not leak into the next one.
             UserDefaults.standard.removeObject(forKey: VoiceButtonMode.defaultsKey)
@@ -39,7 +39,17 @@ struct IronPetRemoteApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { RootView(model: model).preferredColorScheme(Self.forcedScheme) }
+        WindowGroup {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--preview-devices") {
+                DevicesPreview().preferredColorScheme(Self.forcedScheme)
+            } else {
+                RootView(model: model).preferredColorScheme(Self.forcedScheme)
+            }
+            #else
+            RootView(model: model).preferredColorScheme(Self.forcedScheme)
+            #endif
+        }
     }
 }
 

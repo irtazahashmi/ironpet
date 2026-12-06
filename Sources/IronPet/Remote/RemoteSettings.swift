@@ -27,6 +27,7 @@ private struct RemoteSettingsBody: View {
     @State private var customMode = false
     @State private var confirmRotate = false
     @State private var copied = false
+    @State private var pairingMac = false
 
     private var config: Config.Remote { store.config.remote }
 
@@ -46,7 +47,7 @@ private struct RemoteSettingsBody: View {
             remote.pageAppeared()
         }
         // The code is only good while this page shows it.
-        .onDisappear { remote.stopPairing(); copied = false }
+        .onDisappear { remote.pageDisappeared(); copied = false }
         .onChange(of: remote.pairing) { _ in remote.ensurePairing() }
     }
 
@@ -148,28 +149,30 @@ private struct RemoteSettingsBody: View {
 
     private var devicesSection: some View {
         Section("Devices paired with \(remote.machineName)") {
-            if remote.devices.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
-            ForEach(remote.devices) { device in
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(device.name)
-                        Text(Self.detail(device)).font(.caption).foregroundStyle(.secondary)
-                        if device.has(RemoteScope.screen) {
-                            let reads = remote.screenReadsToday(device.id)
-                            Text("Screen read \(reads) time\(reads == 1 ? "" : "s") today").font(.caption).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("screen-reads-\(device.id)")
-                        }
-                    }
-                    Spacer()
-                    Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
-                        .toggleStyle(.switch).controlSize(.small)
-                        .help("Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.")
-                    Button("Revoke", role: .destructive) { remote.revoke(device.id) }
+            if remote.keychainAccessNeeded {
+                KeychainAccessRow(detail: "macOS asks again after an update. ironpet waits to read the tokens of the Macs this Mac paired to until you press the button, so it starts without the prompt. Until then it does not sync with them.") {
+                    remote.grantKeychainAccess()
+                }
+            }
+            if remote.rows.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
+            ForEach(remote.rows) { row in
+                switch row.link {
+                case .inbound(let device): inboundRow(device, state: row.state)
+                case .outbound(let peer): outboundRow(peer, state: row.state)
                 }
             }
             if remote.devices.contains(where: { $0.has(RemoteScope.screen) }) {
                 Text("A device with Screen text on can read what screen capture stored, with secrets redacted as pets see it, and can pause capture. It makes at most 200 requests an hour.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if remote.canPairWithMac {
+                LabeledContent {
+                    Button("Pair…") { pairingMac = true }
+                } label: {
+                    Text("Pair with another Mac")
+                    Text("Paste the pairing link from the other Mac's Devices page. The two Macs then keep each other up to date.")
+                }
+                .sheet(isPresented: $pairingMac) { PairMacSheet(remote: remote) }
             }
             if !remote.devices.isEmpty {
                 Button("Revoke all and rotate", role: .destructive) { confirmRotate = true }
@@ -178,6 +181,45 @@ private struct RemoteSettingsBody: View {
                     } message: { Text("Every device must pair again, and QR codes made earlier stop working.") }
             }
         }
+    }
+
+    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(device.name)
+                Text(Self.detail(device)).font(.caption).foregroundStyle(.secondary)
+                statusLine(state, id: device.id)
+                if device.has(RemoteScope.screen) {
+                    let reads = remote.screenReadsToday(device.id)
+                    Text("Screen read \(reads) time\(reads == 1 ? "" : "s") today").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("screen-reads-\(device.id)")
+                }
+            }
+            Spacer()
+            Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
+                .toggleStyle(.switch).controlSize(.small)
+                .help("Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.")
+            Button("Revoke", role: .destructive) { remote.revoke(device.id) }
+        }
+    }
+
+    /// A Mac this Mac paired to. It holds no token of this Mac, so it has no Screen text switch, and Remove stops the sync from here.
+    private func outboundRow(_ peer: SyncPeerRecord, state: SyncPeerState) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(peer.name)
+                Text("Paired from this Mac").font(.caption).foregroundStyle(.secondary)
+                statusLine(state, id: peer.nodeID)
+            }
+            Spacer()
+            Button("Remove", role: .destructive) { remote.remove(peer: peer.nodeID) }
+                .help("Stops syncing with this Mac and tells it to forget this one when it can be reached. Data already synced stays on both.")
+        }
+    }
+
+    private func statusLine(_ state: SyncPeerState, id: String) -> some View {
+        Text(PairedDevices.statusText(state, now: remote.rowsRead)).font(.caption).foregroundStyle(.secondary)
+            .accessibilityIdentifier("device-status-\(id)")
     }
 
     static func detail(_ device: RemoteDevice) -> String {
@@ -197,5 +239,89 @@ private struct RemoteSettingsBody: View {
         let image = NSImage(size: rep.size)
         image.addRepresentation(rep)
         return image
+    }
+}
+
+/// The sheet of Pair with another Mac: a field for the other Mac's pairing link, then the wait for Allow on that Mac.
+struct PairMacSheet: View {
+    enum Phase: Equatable {
+        case editing
+        case connecting
+        case waiting
+        case paired(String)
+        case failed(String)
+    }
+
+    @ObservedObject var remote: RemoteController
+    @Environment(\.dismiss) private var dismiss
+    @State private var link: String
+    @State private var phase: Phase
+    @State private var task: Task<Void, Never>?
+
+    /// `link` and `phase` start the sheet in a given state, for the screenshot renderer.
+    init(remote: RemoteController, link: String = "", phase: Phase = .editing) {
+        self.remote = remote
+        _link = State(initialValue: link)
+        _phase = State(initialValue: phase)
+    }
+
+    private var busy: Bool { phase == .connecting || phase == .waiting }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pair with another Mac").font(.headline)
+            Text("On the other Mac, open Settings › Devices, turn on the Remote API and press Copy pairing link. Paste the link here.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("Pairing link", text: $link, prompt: Text("ironpet://pair?…"))
+                .textFieldStyle(.roundedBorder)
+                .disabled(busy)
+                .onSubmit(pair)
+                .accessibilityIdentifier("pair-mac-link")
+            status
+            HStack {
+                Spacer()
+                if case .paired = phase {
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel") { task?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Pair", action: pair).keyboardShortcut(.defaultAction)
+                        .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onDisappear { task?.cancel() }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch phase {
+        case .editing: EmptyView()
+        case .connecting:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Connecting…") }.font(.caption)
+        case .waiting:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Press Allow on the other Mac.") }.font(.caption)
+        case .paired(let name):
+            Label("Paired with \(name). The two Macs now sync.", systemImage: SharedSymbols.done).font(.caption).foregroundStyle(.green)
+        case .failed(let message):
+            Label(message, systemImage: SharedSymbols.warning).font(.caption).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func pair() {
+        guard !busy, !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        phase = .connecting
+        let text = link
+        task = Task {
+            do {
+                let name = try await remote.pairWithMac(link: text) { Task { @MainActor in if phase == .connecting { phase = .waiting } } }
+                phase = .paired(name)
+            } catch is CancellationError {
+                phase = .editing
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+        }
     }
 }

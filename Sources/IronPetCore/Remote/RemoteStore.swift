@@ -14,7 +14,9 @@ package struct RemoteDevice: Equatable, Identifiable {
         lastSeen: Date? = nil,
         origin: String? = nil,
         publicKey: String? = nil,
-        scopes: Set<String> = []
+        scopes: Set<String> = [],
+        nodeID: String? = nil,
+        kind: SyncPeerKind = .phone
     ) {
         self.id = id
         self.name = name
@@ -23,6 +25,8 @@ package struct RemoteDevice: Equatable, Identifiable {
         self.origin = origin
         self.publicKey = publicKey
         self.scopes = scopes
+        self.nodeID = nodeID
+        self.kind = kind
     }
 
     package let id: String
@@ -35,6 +39,10 @@ package struct RemoteDevice: Equatable, Identifiable {
     package var publicKey: String?
     /// What the user allowed this device beyond the basics, set on the Mac only. See `RemoteScope`.
     package var scopes: Set<String> = []
+    /// The device's node id, from pairing or, for a device paired before sync step 3, from its first sync.
+    package var nodeID: String?
+    /// A phone, or (from sync step 3) another Mac.
+    package var kind: SyncPeerKind = .phone
 
     package func has(_ scope: String) -> Bool { scopes.contains(scope) }
 }
@@ -122,34 +130,58 @@ package final class RemoteStore: @unchecked Sendable {
         .init(543, "remote: device scopes", sql: """
             ALTER TABLE remote_devices ADD COLUMN scopes TEXT NOT NULL DEFAULT '';
             """),
+        .init(621, "remote: device node ids and kinds", sql: """
+            ALTER TABLE remote_devices ADD COLUMN node_id TEXT;
+            ALTER TABLE remote_devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone';
+            """),
     ]
 
     private let database: Database
+    /// The devices this Mac syncs with (`sync_peers`), in the same database.
+    package let peers: SyncPeerStore
 
-    package init(database: Database) { self.database = database }
+    package init(database: Database) {
+        self.database = database
+        peers = SyncPeerStore(database: database)
+    }
+
+    /// This Mac's node id. Nil when the database has no `node_identity` table, as in a test that opens only these migrations.
+    package var nodeID: String? { NodeIdentity.nodeID(in: database) }
 
     // MARK: Devices
 
     package func devices() -> [RemoteDevice] {
-        let rows = (try? database.read { try $0.rows("SELECT id, name, created, last_seen, origin, public_key, scopes FROM remote_devices ORDER BY created, id") }) ?? []
+        let rows = (try? database.read { try $0.rows("SELECT \(Self.deviceColumns) FROM remote_devices ORDER BY created, id") }) ?? []
         return rows.compactMap(Self.device)
     }
 
     /// The device whose token hashes to `hash`. Every row is compared, so the time does not tell how much of a hash matched.
-    package func device(tokenHash hash: String) -> RemoteDevice? {
-        let rows = (try? database.read { try $0.rows("SELECT id, name, created, last_seen, origin, public_key, scopes, token_hash FROM remote_devices") }) ?? []
+    /// The device that holds the token with `hash`, nil when none does. Throws when the table cannot be read, so the caller does not
+    /// take a failed read for a revoked token: a device that syncs forgets this Mac on a 401.
+    package func device(tokenHash hash: String) throws -> RemoteDevice? {
+        let rows = try database.read { try $0.rows("SELECT \(Self.deviceColumns), token_hash FROM remote_devices") }
         var found: RemoteDevice?
         for row in rows {
-            if let stored = row[7] as? String, RemoteHash.equal(stored, hash) { found = Self.device(row) }
+            if let stored = row[9] as? String, RemoteHash.equal(stored, hash) { found = Self.device(row) }
         }
         return found
     }
 
     package func add(_ device: RemoteDevice, tokenHash: String) throws {
         try database.write {
-            try $0.execute("INSERT INTO remote_devices(id, name, token_hash, created, last_seen, origin, public_key) VALUES(?, ?, ?, ?, NULL, ?, ?)",
-                           [device.id, device.name, tokenHash, device.created.timeIntervalSince1970, device.origin, device.publicKey])
+            try $0.execute("INSERT INTO remote_devices(id, name, token_hash, created, last_seen, origin, public_key, node_id, kind) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                           [device.id, device.name, tokenHash, device.created.timeIntervalSince1970, device.origin, device.publicKey, device.nodeID,
+                            device.kind.rawValue])
         }
+    }
+
+    /// Records the node id a device reported. Returns false when the device is gone.
+    @discardableResult
+    package func setNodeID(_ nodeID: String, device id: String) -> Bool {
+        (try? database.write { db -> Bool in
+            try db.execute("UPDATE remote_devices SET node_id = ? WHERE id = ?", [nodeID, id])
+            return !(try db.rows("SELECT 1 FROM remote_devices WHERE id = ?", [id])).isEmpty
+        }) ?? false
     }
 
     package func touch(_ id: String, at: Date, origin: String?) {
@@ -165,11 +197,14 @@ package final class RemoteStore: @unchecked Sendable {
 
     package func removeAll() { try? database.write { try $0.execute("DELETE FROM remote_devices") } }
 
+    private static let deviceColumns = "id, name, created, last_seen, origin, public_key, scopes, node_id, kind"
+
     private static func device(_ row: [Database.Value]) -> RemoteDevice? {
         guard let id = row[0] as? String, let name = row[1] as? String, let created = row[2] as? Double else { return nil }
         return RemoteDevice(id: id, name: name, created: Date(timeIntervalSince1970: created),
                             lastSeen: (row[3] as? Double).map { Date(timeIntervalSince1970: $0) }, origin: row[4] as? String, publicKey: row[5] as? String,
-                            scopes: Set((row[6] as? String ?? "").split(separator: ",").map(String.init)))
+                            scopes: Set((row[6] as? String ?? "").split(separator: ",").map(String.init)), nodeID: row[7] as? String,
+                            kind: (row[8] as? String).flatMap(SyncPeerKind.init) ?? .phone)
     }
 
     /// Grants or takes back one scope of a device. Returns false when the device is gone.

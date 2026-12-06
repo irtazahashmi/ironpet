@@ -35,6 +35,39 @@ final class KeychainTests: XCTestCase {
         store.delete()
         XCTAssertNil(store.load())
     }
+
+    /// #664: a phone paired before the list existed keeps its Mac. The first load moves the old item into the list and removes it.
+    func testAnUpdatedPhoneKeepsItsMacInTheList() throws {
+        let store = KeychainCredentialStore(service: "dev.ironpet.remote.tests.\(UUID().uuidString)")
+        defer { store.deleteAll() }
+        let old = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.2:47380")!, pin: String(repeating: "a", count: 64)),
+                               token: "ipt_old", deviceID: "d1")
+        try store.saveLegacy(old)
+
+        XCTAssertEqual(store.loadAll(), PairedDevices([old], currentID: "d1"))
+        XCTAssertEqual(store.load(), old, "remote mode uses it with no new pairing")
+        let fresh = KeychainCredentialStore(service: store.service)
+        XCTAssertEqual(fresh.loadAll().devices, [old], "the list is what a relaunch reads")
+        try fresh.saveLegacy(PairedDevice(endpoint: old.endpoint, token: "ipt_stale", deviceID: "d0"))
+        XCTAssertEqual(fresh.loadAll().devices, [old], "once the list exists an old item is not read again")
+    }
+
+    /// #664: pairing a second Mac adds it and makes it the current one; forgetting the current Mac keeps the other.
+    func testTheListKeepsSeveralMacs() throws {
+        let store = KeychainCredentialStore(service: "dev.ironpet.remote.tests.\(UUID().uuidString)")
+        defer { store.deleteAll() }
+        let a = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.2:47380")!), token: "ipt_a", deviceID: "a",
+                             nodeID: "node_000000000000000a", name: "Studio")
+        let b = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.3:47380")!), token: "ipt_b", deviceID: "b",
+                             nodeID: "node_000000000000000b", name: "Laptop")
+        try store.save(a)
+        try store.save(b)
+        XCTAssertEqual(store.loadAll().devices, [a, b])
+        XCTAssertEqual(store.load(), b)
+        store.delete()
+        XCTAssertEqual(store.loadAll().devices, [a])
+        XCTAssertEqual(store.load(), a)
+    }
 }
 
 @MainActor

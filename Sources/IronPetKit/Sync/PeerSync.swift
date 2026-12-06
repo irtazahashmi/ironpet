@@ -57,6 +57,8 @@ public enum PeerSync {
         public var skipped: [String] = []
         /// The highest sequence of this node's own log that the run pushed or found the peer already had.
         public var pushedThrough: Int64 = 0
+        /// The peer's node id, as its first page named it. Nil from a peer before sync step 3.
+        public var peerNode: String?
     }
 
     /// Runs one sync. `limit` is the page size to ask for (nil lets the peer choose). `warn` gets a line for each change skipped.
@@ -70,6 +72,7 @@ public enum PeerSync {
         var have: SyncVector
         while true {
             let page = try await peer.syncChanges(since: since, limit: limit)
+            if report.peerNode == nil, let node = page.node, SyncPeerStore.isValidNodeID(node) { report.peerNode = node }
             if !page.changes.isEmpty {
                 report.applied += try local.apply(page.changes, now: now())
                 report.pulled += page.changes.count

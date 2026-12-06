@@ -118,4 +118,58 @@ final class RemoteSyncTests: XCTestCase {
         let again = try await PeerSync.run(local: standalone, peer: client)
         XCTAssertEqual([again.pulled, again.pushed], [0, 0])
     }
+
+    // MARK: The peer registry (#664)
+
+    /// A phone pairing with its node id: the Mac's device row and `sync_peers` carry the phone's node and kind, and the poll hands out the
+    /// Mac's node id and name.
+    func testPairingExchangesNodeIDs() async throws {
+        let phoneNode = try XCTUnwrap(NodeIdentity.nodeID(in: phone))
+        let paired = try await h.pairDevice(name: "Ana's phone", extra: ["node_id": phoneNode, "device_kind": "phone"])
+        let device = try XCTUnwrap(h.service.devices.first { $0.id == paired.deviceID })
+        XCTAssertEqual(device.nodeID, phoneNode)
+        XCTAssertEqual(device.kind, .phone)
+        let peer = try XCTUnwrap(h.service.store.peers.peer(nodeID: phoneNode))
+        XCTAssertEqual(peer.direction, .inbound)
+        XCTAssertEqual(peer.deviceID, paired.deviceID)
+        XCTAssertEqual(peer.kind, .phone)
+        XCTAssertEqual(paired.poll.json["node_id"] as? String, NodeIdentity.nodeID(in: h.database))
+        XCTAssertFalse((paired.poll.json["name"] as? String ?? "").isEmpty)
+
+        let refused = try await h.request("POST", "/v1/pair", body: ["code": h.service.newPairingCode().code, "device_name": "x", "node_id": 7])
+        XCTAssertEqual(refused.status, 400, "a node id that is not a string is refused, not dropped")
+    }
+
+    /// A phone paired before node ids were exchanged (the `setUp` pairing sends none): its next sync names its node in a header, the
+    /// Mac fills it in and records the success, and the page names the Mac's node so the phone learns it too.
+    func testASyncFromAPhonePairedBeforeNodeIDsFillsInItsNode() async throws {
+        let phoneNode = try XCTUnwrap(NodeIdentity.nodeID(in: phone))
+        XCTAssertNil(h.service.devices.first?.nodeID)
+        let page = try await client.syncChanges(since: [:])
+        XCTAssertEqual(page.node, NodeIdentity.nodeID(in: h.database))
+        XCTAssertTrue(h.service.store.peers.all().isEmpty, "an old build sends no header, so there is no node to record")
+
+        let named = IronPetClient(endpoint: client.endpoint, token: token, node: phoneNode)
+        _ = try await named.syncChanges(since: [:])
+        XCTAssertEqual(h.service.devices.first?.nodeID, phoneNode)
+        let peer = try XCTUnwrap(h.service.store.peers.peer(nodeID: phoneNode))
+        XCTAssertEqual(peer.lastSuccess, h.clock.now)
+        XCTAssertEqual(peer.state(now: h.clock.now), .reachable)
+
+        h.clock.advance(60)
+        _ = try await named.pushChanges(SyncPush(since: page.have, changes: []))
+        XCTAssertEqual(h.service.store.peers.peer(nodeID: phoneNode)?.lastSuccess, h.clock.now, "a push records a success too")
+        h.clock.advance(121)
+        XCTAssertEqual(h.service.store.peers.peer(nodeID: phoneNode)?.state(now: h.clock.now), .unreachable(since: h.clock.now.addingTimeInterval(-121)))
+    }
+
+    func testABadNodeHeaderIsRefusedAndAFailedSyncRecordsNothing() async throws {
+        let bad = try await h.request("POST", "/v1/sync/changes", token: token, body: [:], headers: [IronPetClient.nodeHeader: "phone 1"])
+        XCTAssertEqual(bad.status, 400)
+        let phoneNode = try XCTUnwrap(NodeIdentity.nodeID(in: phone))
+        let refused = try await h.request("POST", "/v1/sync/push", token: token, body: [:], headers: [IronPetClient.nodeHeader: phoneNode])
+        XCTAssertEqual(refused.status, 400)
+        XCTAssertNil(h.service.devices.first?.nodeID, "a sync that failed teaches nothing")
+        XCTAssertTrue(h.service.store.peers.all().isEmpty)
+    }
 }

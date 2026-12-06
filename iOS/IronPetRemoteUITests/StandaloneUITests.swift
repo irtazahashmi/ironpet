@@ -135,7 +135,10 @@ extension StandaloneUITests {
         XCTAssertTrue(element(app, "standalone-settings").appears(timeout: 10))
         XCTAssertTrue(element(app, "settings-chat-provider").exists)
         XCTAssertTrue(element(app, "settings-chat-model").exists)
-        XCTAssertTrue(element(app, "composio-sign-in").exists, "app connections are in Settings")
+        // The Paired devices section sits above the app connections, so on a small screen they are below the fold, and the form builds
+        // its rows only as it scrolls.
+        for _ in 0..<4 where !element(app, "composio-sign-in").exists { app.swipeUp() }
+        XCTAssertTrue(element(app, "composio-sign-in").appears(timeout: 5), "app connections are in Settings")
         // The voice settings are further down the form, which the list builds as it scrolls.
         for _ in 0..<4 where !element(app, "voice-language").exists { app.swipeUp() }
         XCTAssertTrue(element(app, "voice-language").appears(timeout: 5), "the dictation language is in Settings")

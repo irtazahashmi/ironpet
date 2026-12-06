@@ -25,8 +25,10 @@ package final class SyncAPI {
     /// A page of the changes past `since`. `limit` nil is `SyncExchange.defaultLimit`; it is held to 1 to 1000.
     package func changes(since: SyncVector, limit: Int? = nil) throws -> SyncPage {
         try call { db in
-            _ = try Self.node(db)
-            return try SyncExchange.page(db, since: since, limit: limit ?? SyncExchange.defaultLimit)
+            let node = try Self.node(db)
+            var page = try SyncExchange.page(db, since: since, limit: limit ?? SyncExchange.defaultLimit)
+            page.node = node
+            return page
         }
     }
 

@@ -141,13 +141,13 @@ Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. E
 
 ## Remote API
 
-`remote.enabled` (off by default) turns on the listener for a paired iPhone.
+`remote.enabled` (off by default) turns on the listener for a paired iPhone or another Mac. A Mac that pairs to another Mac needs it on only on the Mac it pairs to.
 
 - `port` defaults to 47380, from 1024 to 65535. Ports 47321 to 47340 aren't allowed; a port outside the range or in that block goes back to 47380.
 - `address`: empty uses the first line of the Network list in Settings → Devices, Tailscale first. Otherwise an address from that list, an IPv4 address of this Mac, or the URL of your own HTTPS front such as `https://mac.tailnet.ts.net`. An older `remote.baseUrl` moves to `address` when the config loads.
 - `machineName`: empty uses the name from System Settings.
 
-Pair and revoke devices in Settings → Devices. See [iPhone](/docs/iphone/), [SPEC.md › Remote API](https://github.com/irtazahashmi/ironpet/blob/main/SPEC.md#remote-api) and [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md).
+Pair, revoke and remove devices in Settings → Devices, including another Mac (Pair with another Mac). The page lists each paired device with its status. See [iPhone › Several devices](/docs/iphone/#several-devices), [iPhone](/docs/iphone/), [SPEC.md › Remote API](https://github.com/irtazahashmi/ironpet/blob/main/SPEC.md#remote-api) and [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md).
 
 ## Voice, screen and meetings
 
