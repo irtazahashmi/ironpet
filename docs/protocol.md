@@ -730,10 +730,11 @@ shows the same sender.
 
 `PUT /v1/sync/peer-token` takes `{"token", "device_id", "endpoint", "pin"?}` from a Mac that paired to this one: a token for that Mac, the
 id of its row there, where it listens and its certificate's SHA-256. This Mac keeps it in the Keychain and calls that Mac's chat with it.
-Only a device of kind `mac` with a node id may send it (`403` otherwise); `endpoint` is `https`, or `http` on loopback only. A Mac sends it
-after a sync when the other Mac holds no token of its own, as for a pair made before step 4. A Mac that pairs sends the same object as
-`peer` in `POST /v1/pair`, and the other Mac keeps it when the user allows the pairing. That token works for the chat only: the sync
-routes answer it `403`, since the sync runs from the Mac that pasted the link. Removing the pair on either Mac revokes both tokens.
+Only a device of kind `mac` with a node id that syncs to this Mac may send it (`403` otherwise); `endpoint` is `https`, or `http` on
+loopback only. A Mac whose address is a plain `http` front gives no token. A Mac sends it after a sync when the other Mac holds no token of
+its own, as for a pair made before step 4. A Mac that pairs sends the same object as `peer` in `POST /v1/pair`, and the other Mac keeps it
+when the user allows the pairing. That token has the access of any device token except the sync routes and `PUT /v1/sync/peer-token`,
+which answer it `403`, since the sync runs from the Mac that pasted the link. Removing the pair on either Mac revokes both tokens.
 
 ### Reading the chat over REST
 

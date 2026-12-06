@@ -44,10 +44,12 @@ package struct PeerTokenIssuer: Sendable {
         self.endpoint = endpoint
     }
 
-    /// A new token for the other Mac. Nothing is stored: `register` stores it once the pairing went through.
+    /// A new token for the other Mac. Nothing is stored: `register` stores it once the pairing went through. Nil when this Mac's address
+    /// is one the other Mac refuses (`PeerTokenOffer.isValid`), such as a plain `http` front, so the pairing itself still goes through.
     package func offer() -> PeerTokenOffer? {
         guard let endpoint = endpoint() else { return nil }
-        return PeerTokenOffer(token: "ipt_" + RemoteHash.random(32), deviceID: UUID().uuidString.lowercased(), endpoint: endpoint.baseURL, pin: endpoint.pin)
+        let offer = PeerTokenOffer(token: "ipt_" + RemoteHash.random(32), deviceID: UUID().uuidString.lowercased(), endpoint: endpoint.baseURL, pin: endpoint.pin)
+        return offer.isValid ? offer : nil
     }
 
     /// Makes the token work on this Mac, for the Mac `nodeID` named `name`.

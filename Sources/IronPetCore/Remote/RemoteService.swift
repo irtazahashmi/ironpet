@@ -415,8 +415,11 @@ package final class RemoteService: @unchecked Sendable {
     /// A Mac that paired to this one was revoked: the token it gave this Mac goes from the Keychain, and that Mac is asked to revoke it
     /// too, once, in the background. A Mac that cannot be reached keeps a token nobody holds any more.
     private func dropPeerToken(of device: RemoteDevice) {
-        guard device.kind == .mac, let node = device.nodeID, let tokens = peerTokens, let offer = tokens.token(nodeID: node) else { return }
+        guard device.kind == .mac, let node = device.nodeID, let tokens = peerTokens else { return }
+        // Deleted even when it cannot be read without the Keychain dialog, so no token of a revoked Mac stays behind.
+        let offer = tokens.token(nodeID: node)
         tokens.delete(nodeID: node)
+        guard let offer else { return }
         let forget = forgetPeer
         Task.detached { try? await forget(offer.serverEndpoint, offer.token) }
     }
@@ -424,7 +427,8 @@ package final class RemoteService: @unchecked Sendable {
     /// `PUT /v1/sync/peer-token`: the Mac `device` paired to this one before sync step 4, or its token changed, and it gives this Mac a
     /// token for itself. Throws `RemoteFailure` for a phone, a device whose node is unknown, or a malformed offer.
     package func acceptPeerToken(_ offer: PeerTokenOffer, from device: RemoteDevice) throws {
-        guard device.kind == .mac, let node = device.nodeID else {
+        // The token this Mac gave a Mac it paired to is not one of a Mac that syncs to this one, so it cannot give a token back.
+        guard device.kind == .mac, let node = device.nodeID, !isPeerDevice(device) else {
             throw RemoteFailure(status: 403, code: "forbidden", message: "only a Mac that syncs with this one can give it a token")
         }
         guard offer.isValid else { throw RemoteFailure.invalid("the token, its id or its endpoint is not valid") }

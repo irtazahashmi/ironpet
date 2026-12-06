@@ -143,6 +143,22 @@ final class MacToMacChatTests: XCTestCase {
             XCTAssertEqual(status, 403)
         }
         XCTAssertEqual(macB.service.store.peers.all().map(\.direction), [.outbound], "B never lists A as a device that syncs to it")
+        let offer = PeerTokenOffer(token: "ipt_" + String(repeating: "a", count: 43), deviceID: "d1", endpoint: URL(string: "http://127.0.0.1:1")!, pin: nil)
+        do {
+            try await toB.offerPeerToken(offer)
+            XCTFail("A gave B a token with the token B gave it")
+        } catch {
+            guard case ClientError.api(let status, _, _) = error else { return XCTFail("\(error)") }
+            XCTAssertEqual(status, 403)
+        }
+    }
+
+    /// A Mac whose address is a plain `http` front still pairs; it gives no token, since the other Mac would refuse the whole request.
+    func testAMacOnAPlainHTTPAddressPairsWithoutGivingAToken() async throws {
+        endpointB.value = ServerEndpoint(baseURL: URL(string: "http://mac-b.example:8080")!)
+        let (nodeA, nodeB) = try await pairBToA()
+        XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB))
+        XCTAssertNil(macB.service.peerDevice(nodeID: nodeA))
     }
 
     /// Scenario 4: a pair made in step 3, where B gave no token, exchanges it after its next sync.
