@@ -17,6 +17,8 @@ package final class RemoteSessionChat {
     private let reconnect: (@MainActor () -> (any RemoteSessionClient)?)?
     private var reconnected: Date?
     /// Numbers each `poll`, so a read that started before a newer one was applied does not put back what it saw.
+    /// Set by `cancel`. A read still running then (one `stop` started) changes nothing.
+    private var cancelled = false
     private var pollsStarted = 0
     private var pollApplied = 0
     /// Counts the clients taken by `renewClient`, so a send that failed on an old client knows a poll took a new one meanwhile.
@@ -71,6 +73,7 @@ package final class RemoteSessionChat {
     /// Stops reading and sending. Messages the other Mac has not taken are dropped. With `reason`, as when the other Mac can no
     /// longer be reached while the session stays open, each of them gets an error that says so, so none looks delivered.
     package func cancel(reason: String? = nil) {
+        cancelled = true
         poller?.cancel()
         poller = nil
         sending?.cancel()
@@ -106,10 +109,10 @@ package final class RemoteSessionChat {
         let number = pollsStarted
         let read: ChatRead
         do { read = try await client.openChat(etag: etag, agentId: agentID) } catch {
-            _ = renewClient(after: error)
+            if !cancelled { _ = renewClient(after: error) }
             return
         }
-        guard number > pollApplied else { return }
+        guard !cancelled, number > pollApplied else { return }
         pollApplied = number
         guard case .snapshot(let snapshot, let tag) = read else {
             if let shown { session?.mirror(shown + waiting.map(\.item), running: running, thread: threadID) }

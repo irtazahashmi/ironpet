@@ -246,6 +246,10 @@ final class MacToMacChatTests: XCTestCase {
         XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "A kept no token")
 
         macA.service.peerTokens = PeerTokens(secrets: secretsA)
+        clients.loop(for: nodeA)?.syncNow()
+        try await wait(2)
+        XCTAssertNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB), "the same address waits")
+
         endpointB.value = ServerEndpoint(baseURL: URL(string: "http://localhost:\(macB.port)")!)
         clients.loop(for: nodeA)?.syncNow()
         try await poll { PeerTokens(secrets: self.secretsA).token(nodeID: nodeB)?.endpoint.host == "localhost" }

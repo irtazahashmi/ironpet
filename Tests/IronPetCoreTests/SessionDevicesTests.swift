@@ -194,19 +194,24 @@ final class SessionDevicesTests: XCTestCase {
         XCTAssertTrue(session.remoteRunning)
     }
 
-    /// The poll and the send both hit the swapped token. Whichever renews the client first, the message goes with the new one.
+    /// A poll renews the client while a send on the old one is in flight. The send's 401 then finds the new client and goes again
+    /// with it, though the 30-second limit keeps it from renewing on its own.
     func testASendThatRacesAPollsRenewalStillGoes() async {
         let old = FakeSessionClient()
         old.failure = ClientError.unauthorized
         old.readFailure = ClientError.unauthorized
+        old.holdSends = true
         let fresh = FakeSessionClient()
         var reconnects = 0
         let (_, chat) = openRemote(old) {
             reconnects += 1
             return fresh
         }
-        chat.start()
         chat.send("Hi")
+        await poll { old.sendGate != nil }
+        await chat.poll()
+        XCTAssertEqual(reconnects, 1, "the poll took the new client")
+        old.sendGate?.resume()
         await poll { fresh.sent.count == 1 }
         XCTAssertEqual(fresh.sent.map(\.text), ["Hi"])
         XCTAssertEqual(reconnects, 1, "one renewal for the poll and the send")
@@ -362,9 +367,13 @@ private func snapshot(thread: String, running: Bool, items: [RemoteChatItem]) ->
                        agent: RemoteChatAgent(id: "claude", name: "Claude Code"), items: items)
 }
 
-/// The other Mac's chat routes, scripted. Unchecked: the tests and `RemoteSessionChat` touch it only on the main actor.
-private final class FakeSessionClient: RemoteSessionClient, @unchecked Sendable {
+/// The other Mac's chat routes, scripted. On the main actor, so the poller and the sender of one chat never touch it at once.
+@MainActor
+private final class FakeSessionClient: RemoteSessionClient {
     var busy = 0
+    /// Holds each send until the test resumes `sendGate`.
+    var holdSends = false
+    var sendGate: CheckedContinuation<Void, Never>?
     var failure: Error?
     var readFailure: Error?
     var sent: [(thread: String, text: String, clientID: String)] = []
@@ -375,6 +384,7 @@ private final class FakeSessionClient: RemoteSessionClient, @unchecked Sendable 
 
     func send(threadID: String, text: String, clientID: String) async throws -> RemoteSendResult {
         sent.append((threadID, text, clientID))
+        if holdSends { await withCheckedContinuation { sendGate = $0 } }
         if busy > 0 {
             busy -= 1
             throw ClientError.api(status: 409, code: "conflict", message: "a turn is running")
