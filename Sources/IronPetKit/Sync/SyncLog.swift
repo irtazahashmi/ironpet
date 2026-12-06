@@ -19,6 +19,9 @@ package enum SyncLog {
     /// The chats open on a device, under the device's node id: one field per agent, whose value is the id of the open thread, or
     /// `null` when the agent's chat is empty. Only that device logs its record.
     package static let chatCurrent = "chat_current"
+    /// A device that runs chat sessions, under its node id: its `name` and `kind` (`mac` or `phone`), so every device labels its
+    /// sessions with its name, also a device that is not paired with it. Only that device logs its record.
+    package static let device = "device"
     /// A meeting, by its `meeting_` ref on the Mac and by its recording id on the phone. Its text files are fields; the audio is never logged.
     package static let meeting = "meeting"
     /// This node's screen. Each capture's text is an entry of `captures`, under the capture's `screen_` ref.

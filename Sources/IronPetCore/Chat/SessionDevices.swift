@@ -6,7 +6,7 @@ import IronPetKit
 package struct SessionDevice: Equatable, Sendable {
     package enum Kind: String, Equatable, Sendable {
         case mac, phone
-        /// A device that is not paired with this Mac. Sync brings its sessions through another Mac, but not its name or kind.
+        /// A device that is not paired with this Mac and has not synced its `device` record here yet, so its kind is not known.
         case unknown
     }
 
@@ -14,16 +14,20 @@ package struct SessionDevice: Equatable, Sendable {
     package var name: String
     package var kind: Kind
     package var isThisMac: Bool
+    /// The device is paired with this Mac in either direction. A device that is not is known only from its `device` record, or not at all.
+    package var isPaired: Bool
     /// From this Mac's view, as the Devices page shows it. Nil for this Mac and for a device that is not paired with it.
     package var state: SyncPeerState?
     /// This Mac holds a token for the device's server. Only a Mac has one.
     package var hasToken: Bool
 
-    package init(node: String, name: String, kind: Kind, isThisMac: Bool = false, state: SyncPeerState? = nil, hasToken: Bool = false) {
+    package init(node: String, name: String, kind: Kind, isThisMac: Bool = false, isPaired: Bool = false, state: SyncPeerState? = nil,
+                 hasToken: Bool = false) {
         self.node = node
         self.name = name
         self.kind = kind
         self.isThisMac = isThisMac
+        self.isPaired = isPaired
         self.state = state
         self.hasToken = hasToken
     }
@@ -47,8 +51,8 @@ package enum SessionAccess: Equatable, Sendable {
     case readOnly(String)
 }
 
-/// The devices whose sessions this Mac shows: itself, the devices paired with it in either direction, and an unnamed device for any
-/// other node. Built from the same rows as the Devices page, so a session's device is reachable exactly when its row says so
+/// The devices whose sessions this Mac shows: itself, the devices paired with it in either direction, the devices that synced their name
+/// (`SyncLog.device`) without being paired with it, and an unnamed device for any other node. Built from the same rows as the Devices page, so a session's device is reachable exactly when its row says so
 /// (decision 3: a reachable direct peer, within `SyncPeerRecord.reachableWindow`).
 package struct SessionDevices: Equatable, Sendable {
     package static let unknownName = "Another device"
@@ -58,12 +62,17 @@ package struct SessionDevices: Equatable, Sendable {
     package var devices: [String: SessionDevice]
     package var now: Date
 
-    /// `devices` are the rows of `remote_devices`, `peers` those of `sync_peers`, and `tokens` the nodes this Mac holds a token for.
-    package init(thisNode: String?, thisName: String, devices: [RemoteDevice], peers: [SyncPeerRecord], tokens: Set<String>, now: Date) {
+    /// `devices` are the rows of `remote_devices`, `peers` those of `sync_peers`, `tokens` the nodes this Mac holds a token for, and
+    /// `named` the devices' own `device` records. A paired device keeps the name its row shows on the Devices page.
+    package init(thisNode: String?, thisName: String, devices: [RemoteDevice], peers: [SyncPeerRecord], tokens: Set<String>,
+                 named: [SyncedDevice] = [], now: Date) {
         self.thisNode = thisNode
         self.thisName = thisName
         self.now = now
         var found: [String: SessionDevice] = [:]
+        for device in named where device.node != thisNode {
+            found[device.node] = SessionDevice(node: device.node, name: device.name, kind: device.kind == .mac ? .mac : .phone)
+        }
         for row in PairedDevices.rows(devices: devices, peers: peers, now: now) {
             let node: String?, kind: SyncPeerKind
             switch row.link {
@@ -72,14 +81,17 @@ package struct SessionDevices: Equatable, Sendable {
             }
             guard let node, node != thisNode else { continue }
             let mapped: SessionDevice.Kind = kind == .mac ? .mac : .phone
-            found[node] = SessionDevice(node: node, name: row.name, kind: mapped, state: row.state, hasToken: mapped == .mac && tokens.contains(node))
+            found[node] = SessionDevice(node: node, name: row.name, kind: mapped, isPaired: true, state: row.state,
+                                        hasToken: mapped == .mac && tokens.contains(node))
         }
         self.devices = found
     }
 
     /// The device that runs a session of `owner`. Nil is this Mac, as for a thread saved before sync step 4.
     package func device(_ owner: String?) -> SessionDevice {
-        guard let owner, owner != thisNode else { return SessionDevice(node: thisNode ?? "", name: thisName, kind: .mac, isThisMac: true) }
+        guard let owner, owner != thisNode else {
+            return SessionDevice(node: thisNode ?? "", name: thisName, kind: .mac, isThisMac: true, isPaired: true)
+        }
         return devices[owner] ?? SessionDevice(node: owner, name: Self.unknownName, kind: .unknown)
     }
 
@@ -89,11 +101,13 @@ package struct SessionDevices: Equatable, Sendable {
         if device.isThisMac { return .local }
         switch device.kind {
         case .phone:
-            // The phone has no server, so nothing can send into its sessions (decision 2).
+            // The phone has no server, so nothing can send into its sessions (decision 2), paired with this Mac or not.
             return .readOnly("This chat runs on \(device.name). Continue it there.")
         case .unknown:
             return .readOnly("\(device.name) is not paired with this Mac. This chat is read-only.")
         case .mac:
+            // No relaying through another Mac (decision 3).
+            guard device.isPaired else { return .readOnly("\(device.name) is not paired with this Mac. This chat is read-only.") }
             switch device.state {
             case .reachable?:
                 guard device.hasToken else {
@@ -121,6 +135,8 @@ package final class ChatDevices {
     private let now: () -> Date
     /// Tests pass their own client.
     private let connect: (@MainActor (String) -> (any RemoteSessionClient)?)?
+    /// The name this Mac last logged as its `device` record, so a read logs it again only after the user renamed the Mac.
+    private var loggedName: String?
 
     package init(database: Database, clients: SyncClients?, thisName: @escaping @MainActor () -> String, now: @escaping () -> Date = Date.init,
                  connect: (@MainActor (String) -> (any RemoteSessionClient)?)? = nil) {
@@ -129,17 +145,33 @@ package final class ChatDevices {
         self.thisName = thisName
         self.now = now
         self.connect = connect
+        logThisMac()
+    }
+
+    /// Logs this Mac's name and kind (`SyncLog.device`) when they changed since the last time, so every device names its sessions.
+    package func logThisMac() {
+        let name = thisName()
+        guard name != loggedName else { return }
+        do {
+            try database.write { try SyncLog.logDevice($0, name: name, kind: .mac) }
+            loggedName = name
+        } catch {
+            NSLog("ironpet: cannot log this Mac's name: \(error.localizedDescription)")
+        }
     }
 
     /// The devices as the tables have them now, with whether this Mac holds a token for `node`, the one Mac the caller asks about.
     /// This runs on the main actor, so the Keychain is read for that Mac alone, and not at all when `held` answers it (a chat with that
     /// Mac already runs). Without `node` no Mac counts as one this Mac can chat with: the labels of Previous chats need only names.
     package func current(tokenFor node: String? = nil, held: Bool? = nil) -> SessionDevices {
+        // A rename in Settings reaches the other devices with the next sync after a chat window reads its devices.
+        logThisMac()
         let peers = SyncPeerStore(database: database).all()
         var tokens: Set<String> = []
         if let node, peers.contains(where: { $0.nodeID == node && $0.kind == .mac }), held ?? (client(for: node) != nil) { tokens.insert(node) }
+        let named = (try? database.read { try SyncLog.devices($0) }) ?? []
         return SessionDevices(thisNode: NodeIdentity.nodeID(in: database), thisName: thisName(), devices: RemoteStore(database: database).devices(),
-                              peers: peers, tokens: tokens, now: now())
+                              peers: peers, tokens: tokens, named: named, now: now())
     }
 
     /// A client for the Mac `node` with a token this Mac holds for it. Nil without one.

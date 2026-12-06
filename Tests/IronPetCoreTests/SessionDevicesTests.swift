@@ -64,6 +64,25 @@ final class SessionDevicesTests: XCTestCase {
         XCTAssertEqual(devices.device("node-elsewhere").kind, .unknown)
     }
 
+    /// Sync step 4e: a device that is not paired with this Mac is named from its synced `device` record. A Mac stays read-only, as
+    /// nothing relays through another Mac (decision 3); a phone's session says where it runs (decision 2). A paired device keeps the
+    /// name of its Devices row.
+    func testADeviceThatIsNotPairedIsNamedFromItsRecord() {
+        let phone = RemoteDevice(id: "dev-phone", name: "Ana's iPhone", created: now, lastSeen: now, nodeID: "node-phone", kind: .phone)
+        let named = [SyncedDevice(node: "node-c", name: "Mac mini", kind: .mac), SyncedDevice(node: "node-phone-2", name: "Work iPhone", kind: .phone),
+                     SyncedDevice(node: "node-phone", name: "Renamed iPhone", kind: .phone), SyncedDevice(node: "node-a", name: "Old name", kind: .mac)]
+        let devices = SessionDevices(thisNode: "node-a", thisName: "MacBook Pro", devices: [phone], peers: [], tokens: [], named: named, now: now)
+        XCTAssertEqual(devices.device("node-c").name, "Mac mini")
+        XCTAssertEqual(devices.device("node-c").symbol, SharedSymbols.sourceMac)
+        XCTAssertFalse(devices.device("node-c").isPaired)
+        XCTAssertEqual(devices.access(owner: "node-c"), .readOnly("Mac mini is not paired with this Mac. This chat is read-only."))
+        XCTAssertEqual(devices.access(owner: "node-phone-2"), .readOnly("This chat runs on Work iPhone. Continue it there."))
+        XCTAssertEqual(devices.device("node-phone-2").symbol, SharedSymbols.sourceIPhone)
+        XCTAssertEqual(devices.device("node-phone").name, "Ana's iPhone")
+        XCTAssertTrue(devices.device("node-phone").isPaired)
+        XCTAssertEqual(devices.device(nil).name, "MacBook Pro")
+    }
+
     // MARK: Chatting in another Mac's session
 
     private func remoteThread(owner: String = "node-b") -> ChatThread {

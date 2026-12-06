@@ -103,6 +103,16 @@ public final class LocalChatStore: @unchecked Sendable {
         read("read the current chats", []) { try SyncLog.currentSessions($0) }
     }
 
+    /// Each device's name and kind, as the devices logged them (`SyncLog.device`), this phone included.
+    public func devices() -> [SyncedDevice] {
+        read("read the devices", []) { try SyncLog.devices($0) }
+    }
+
+    /// Logs this phone's name, so the other devices name its sessions, also those not paired with it. Nothing when it is logged already.
+    public func logDevice(name: String) {
+        perform("log this device's name") { try SyncLog.logDevice($0, name: name, kind: .phone) }
+    }
+
     /// The agent that runs a synced session on its device, as that device logged it (`agent_id`). Nil when the log has none. The phone
     /// reads that agent's chat on the Mac while it chats in the session (sync step 4d).
     public func agentID(of id: String) -> String? {
