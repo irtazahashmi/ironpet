@@ -1298,11 +1298,22 @@ package final class EntityMemoryStore: MemoryStore {
         }
     }
 
-    /// The pinned claims, oldest first, then the newest others that fit in what is left of `bytes`. Pinned claims are always listed, so
-    /// newer notes never push them out.
+    /// The pinned claims, oldest first, then the newest others that fit in what is left of `bytes`. Newer notes never push a pinned
+    /// claim out. Pinned claims alone may take up to twice `bytes`, so a scan that pins too much cannot grow the prompt without limit;
+    /// past that, one line says how many were left out.
     package static func pinnedFirst(_ claims: [MemoryClaim], bytes: Int) -> String {
-        let pinned = claims.filter(\.pinned).sorted { $0.id < $1.id }.map(\.note.line)
-        let used = pinned.reduce(0) { $0 + $1.utf8.count + 1 }
+        var pinned: [String] = [], used = 0
+        let all = claims.filter(\.pinned).sorted { $0.id < $1.id }.map(\.note.line)
+        for line in all {
+            let size = line.utf8.count + 1
+            if used + size > bytes * 2 { break }
+            pinned.append(line)
+            used += size
+        }
+        if pinned.count < all.count {
+            let left = all.count - pinned.count
+            pinned.append("(\(left) more pinned note\(left == 1 ? "" : "s") not shown; use memory_page to read them.)")
+        }
         let rest = budget(claims.filter { !$0.pinned }.reversed().map { ($0.note, nil) }, bytes: max(0, bytes - used), grouped: false)
         return (pinned + (rest.isEmpty ? [] : [rest])).joined(separator: "\n")
     }

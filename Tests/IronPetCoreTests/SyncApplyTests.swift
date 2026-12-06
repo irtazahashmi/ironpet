@@ -32,7 +32,7 @@ final class SyncApplyTests: XCTestCase {
             "SELECT id, created, source, type, title, summary, description, read FROM notification_items ORDER BY id",
             "SELECT notification, position, kind, ref, label FROM notification_links ORDER BY notification, position",
             "SELECT type, name, aliases, identifiers, mentions, ref, sources FROM memory_entities ORDER BY id",
-            "SELECT entity, text, date, sources, pinned, ref, invalid_at IS NULL FROM memory_claims ORDER BY ref",
+            "SELECT entity, text, date, sources, pinned, work, ref, invalid_at IS NULL FROM memory_claims ORDER BY ref",
         ] + (log ? ["SELECT id FROM sync_changes ORDER BY id", "SELECT record_type, record_id, field, version, value FROM sync_versions ORDER BY 1, 2, 3",
                     "SELECT version, sequence FROM sync_clock"] : [])
         return try database.read { db in

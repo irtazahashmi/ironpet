@@ -73,9 +73,22 @@ final class MemoryPinnedFactsTests: XCTestCase {
         let pinned = try XCTUnwrap(claim(note.text))
         XCTAssertTrue(store.setPinned(pinned.id, true))
         _ = try store.remember("Likes green tea.", scope: .me, source: "chat:b").get()
-        let recalled = store.recall(.me, project: nil, bytes: 10, naming: "")
+        // The pinned line is longer than the budget but within twice it.
+        let bytes = pinned.note.line.utf8.count / 2 + 2
+        let recalled = store.recall(.me, project: nil, bytes: bytes, naming: "")
         XCTAssertTrue(recalled.hasPrefix(pinned.note.line), recalled)
         XCTAssertFalse(recalled.contains("green tea"))
+    }
+
+    func testTooManyPinnedClaimsStopAtTwiceTheBudget() throws {
+        for n in 1...30 {
+            let note = try store.remember("Pinned fact number \(n) about the user.", scope: .me, source: "chat:p\(n)").get()
+            XCTAssertTrue(store.setPinned(try XCTUnwrap(claim(note.text)).id, true))
+        }
+        let recalled = store.recall(.me, project: nil, bytes: 400, naming: "")
+        XCTAssertLessThanOrEqual(recalled.utf8.count, 800 + 80, recalled)
+        XCTAssertTrue(recalled.components(separatedBy: "\n")[0].contains("Pinned fact number 1 about"), "the oldest pinned come first")
+        XCTAssertTrue(recalled.contains("more pinned notes not shown"), recalled)
     }
 
     func testAPinThatTheScanGivesAgainPinsTheNoteAlreadyThere() async {
@@ -168,5 +181,79 @@ final class MemoryPinnedFactsTests: XCTestCase {
         let old = EntityMemoryStore(database: try Database(path: file, migrations: AppMigrations.all))
         XCTAssertEqual(old.claims(of: "me").map(\.text), ["Uses vim."])
         XCTAssertEqual(old.claims(of: "me").map(\.work), [false])
+    }
+
+    // MARK: Two Macs
+
+    /// Each database applies every change the other one holds.
+    private func sync(_ a: Database, _ b: Database, now: Date) throws {
+        let fromA = try a.read { try SyncLog.changes($0) }, fromB = try b.read { try SyncLog.changes($0) }
+        try a.write { try SyncLog.apply($0, fromB, now: now) }
+        try b.write { try SyncLog.apply($0, fromA, now: now) }
+    }
+
+    /// Two paired Macs, with clocks after the baseline a fresh database logs, so the edits keep the order of their times.
+    private func twoMacs() throws -> (EntityMemoryStore, EntityMemoryStore, Date) {
+        let later = Date(timeIntervalSinceNow: 3_600)
+        let a = EntityMemoryStore(database: try Database(path: nil, migrations: AppMigrations.all))
+        let b = EntityMemoryStore(database: try Database(path: nil, migrations: AppMigrations.all))
+        a.now = { later }
+        b.now = { later.addingTimeInterval(60) }
+        return (a, b, later)
+    }
+
+    private func unpinnedKeys(_ store: EntityMemoryStore) throws -> [String] {
+        try store.database.read { try $0.rows("SELECT key FROM memory_unpinned WHERE entity = 'me' ORDER BY key") }.compactMap { $0[0] as? String }
+    }
+
+    func testTheWorkTagReachesTheOtherMac() throws {
+        let (a, b, now) = try twoMacs()
+        _ = try a.replace([], with: "Sam reviews the Acme invoices on Fridays.", scope: .me, source: "chat:a", pin: false, work: true).get()
+        _ = try a.replace([], with: "Sam prefers short emails.", scope: .me, source: "chat:a", pin: false, work: false).get()
+        try sync(a.database, b.database, now: now)
+        XCTAssertEqual(b.claims(of: "me").first { $0.text == "Sam reviews the Acme invoices on Fridays." }?.work, true)
+        XCTAssertEqual(b.claims(of: "me").first { $0.text == "Sam prefers short emails." }?.work, false)
+
+        // A later change of the tag is a set on the claim.
+        _ = try a.replace([], with: "Sam prefers short emails.", scope: .me, source: "chat:b", pin: false, work: true).get()
+        try sync(a.database, b.database, now: now.addingTimeInterval(120))
+        XCTAssertEqual(b.claims(of: "me").first { $0.text == "Sam prefers short emails." }?.work, true)
+    }
+
+    func testAFactUnpinnedOnOneMacIsNotPinnedAgainByTheOtherMacsScan() throws {
+        let (a, b, now) = try twoMacs()
+        _ = try a.replace([], with: "Was born on 12 March 1988.", scope: .me, source: "chat:a", pin: true, work: false).get()
+        try sync(a.database, b.database, now: now)
+        let onA = try XCTUnwrap(a.claims(of: "me").first)
+        XCTAssertEqual(b.claims(of: "me").first?.pinned, true)
+
+        XCTAssertTrue(a.setPinned(onA.id, false))
+        try sync(a.database, b.database, now: now.addingTimeInterval(120))
+        XCTAssertEqual(b.claims(of: "me").first?.pinned, false)
+        XCTAssertEqual(try unpinnedKeys(b), [MemoryNote.normalized("Was born on 12 March 1988.")])
+
+        // B's scan sees the fact again and asks for a pin.
+        _ = try b.replace([], with: "Was born on 12 March 1988.", scope: .me, source: "chat:b", pin: true, work: false).get()
+        try sync(a.database, b.database, now: now.addingTimeInterval(240))
+        XCTAssertEqual(b.claims(of: "me").first?.pinned, false)
+        XCTAssertEqual(a.claims(of: "me").first?.pinned, false)
+    }
+
+    func testForgetEverythingClearsTheUnpinnedFactsOnBothMacs() throws {
+        let (a, b, now) = try twoMacs()
+        _ = try a.replace([], with: "Was born in Porto.", scope: .me, source: "chat:a", pin: true, work: false).get()
+        XCTAssertTrue(a.setPinned(try XCTUnwrap(a.claims(of: "me").first).id, false))
+        try sync(a.database, b.database, now: now)
+        XCTAssertEqual(try unpinnedKeys(b).count, 1)
+
+        a.now = { now.addingTimeInterval(300) }
+        a.forgetEverything()
+        try sync(a.database, b.database, now: now.addingTimeInterval(300))
+        XCTAssertEqual(try unpinnedKeys(a), [])
+        XCTAssertEqual(try unpinnedKeys(b), [])
+        let logged = try a.database.read {
+            try $0.rows("SELECT value FROM sync_versions WHERE record_type = ?", ["\(SyncLog.memoryEntity).unpinned"]).compactMap { $0[0] as? String }
+        }
+        XCTAssertEqual(logged, ["null"], "Forget Everything drops the text the log carried")
     }
 }
