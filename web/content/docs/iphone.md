@@ -15,7 +15,7 @@ There's no public cloud involved. The phone talks only to your Mac, over your Wi
 2. On the Mac, open **Settings → Devices**, turn on the remote API, and leave the page open. It shows a pairing code as a QR code and a copyable `ironpet://` link. The code works once, for five minutes.
 3. On the phone, scan the code or paste the link. Allow the device when your pet asks on the Mac.
 
-Revoke any device from the same Settings page.
+Revoke any device from the same Settings page. To pair more Macs or phones, see [Several devices](#several-devices).
 
 ## Try the demo
 
@@ -62,7 +62,7 @@ The Voice step lists the speech models with their sizes and downloads the ones y
 
 The chats, meetings, inbox and memory are in one database in the app's storage, left out of backups. It also keeps a log of every change to them, with an id for this phone, for sync between your devices; the log never holds recordings or voices. Memory is kept the way the Mac keeps it: pages of short facts, one per line the agent writes, so a page made on either device is the same page on both. An automation synced from your Mac runs only on the Mac. A phone updated from an earlier version moves its data into the database at the first launch.
 
-If the phone was paired with your Mac before you switched it to run on its own, it syncs with that Mac whenever it can reach it: when you open the app, every minute while it is open, and a couple of seconds after you or the phone's agent change something. An inbox item added on the phone shows in the Mac's Inbox, memory written on either device shows on both, and the Mac's automations and dashboards come to the phone. When both devices changed the same item while apart, a change to a different field is kept from each, and for the same field the later change wins. A delete wins over changes made before it, on both devices. Chats and meetings stay on the device that has them for now. A phone that never paired with a Mac keeps everything to itself, and a phone used as a remote keeps nothing.
+If the phone was paired with your Mac before you switched it to run on its own, it syncs with that Mac whenever it can reach it: when you open the app, every minute while it is open, and a couple of seconds after you or the phone's agent change something. It can sync with more than one Mac; see [Several devices](#several-devices). An inbox item added on the phone shows in the Mac's Inbox, memory written on either device shows on both, and the Mac's automations and dashboards come to the phone. When both devices changed the same item while apart, a change to a different field is kept from each, and for the same field the later change wins. A delete wins over changes made before it, on both devices. Chats and meetings stay on the device that has them for now. A phone that never paired with a Mac keeps everything to itself, and a phone used as a remote keeps nothing.
 
 - **Agent.** Add an API key for Anthropic, OpenAI or any server that speaks the Chat Completions format at a base URL you type, and pick a model. Meeting summaries can use a different provider and model from the chat. Keys stay in the phone's Keychain and go only to their provider.
 - **Apps.** Sign in to Composio, or paste a Composio API key, then connect Gmail, Calendar, Slack and more. Ask "what did Anna email me today?" and the agent reads your mail. Sending, posting, deleting or paying asks first.
@@ -70,6 +70,26 @@ If the phone was paired with your Mac before you switched it to run on its own, 
 - **Settings.** Open the chat menu, then **Settings**, to change providers, models and app connections, or to switch to a computer. A remote phone switches the other way in **More → Settings → Mode**. Your memory, inbox and connections stay on the phone when you switch. The conversation itself is not saved when you close the app.
 
 Coding agents, repositories, the Mac's screen and desktop apps need a computer. Voice without a Mac, and meeting recording with a transcript, speaker labels and a summary on the phone, are not available yet.
+
+## Several devices
+
+You can pair any number of Macs and phones. Each device keeps its own copy of the inbox, tasks, notifications, memory, agents, automations and dashboards, and syncs it with the devices it is paired with. Chats and meetings stay on the device that has them for now.
+
+- **Mac with Mac.** On the first Mac, open **Settings → Devices**, turn on the remote API and press **Copy pairing link**. On the second Mac, open **Settings → Devices**, press **Pair…** next to **Pair with another Mac**, paste the link and press **Pair**. Press **Allow** when the first Mac's pet asks. The second Mac then syncs with the first right away, every minute, and a couple of seconds after it changes something. The first Mac only answers; it does not connect back, and it cannot also pair to the second one.
+- **Phone with several Macs.** A phone that runs on its own pairs with each Mac from its Settings: open the chat menu, then **Settings**, and under **Paired devices** tap **Pair a new device**, then scan or paste that Mac's code. It syncs with every Mac in the list. A phone used as a remote also keeps several Macs, but shows one at a time: open the Device sheet with the gear button on the Pet tab and tap a Mac under **Paired devices** to use it. It keeps no data and syncs nothing.
+- **Changes travel through the devices in between.** A device syncs only with the devices it paired with. A change still reaches the others: when your phone is paired with Mac A, and Mac A with Mac B, an inbox item added on the phone reaches A at the phone's next sync and B at A's next sync with B, marked as made on the phone. A Mac that only answers the other one gets that Mac's changes at its next sync, within a minute.
+- **A new device gets the whole history.** The first sync of a newly paired device brings everything the other device has, including what that device got from others, in pages.
+
+Each device lists itself and the devices it paired with, not the whole set. On a Mac, **Devices paired with <name>** in **Settings → Devices** lists the phones and Macs that paired to it, then the Macs it paired to (**Paired from this Mac**). On a phone that runs on its own, the list is under **Paired devices** in Settings. Each device shows **Reachable** when its last sync with that one worked in the last 2 minutes, and **Unreachable since** the time of that sync otherwise, for example "Unreachable since today 09:12". A device that never synced shows **Not reached yet** on the Mac and **Not synced yet** on the phone.
+
+To stop syncing with a device, remove it:
+
+- On a Mac, **Revoke** a device that paired to it, or **Remove** a Mac it paired to.
+- On the phone, swipe a Mac in the list and tap **Remove**.
+
+The two devices no longer sync, and data they already synced stays on both. The other device forgets this one the next time the two can reach each other: a Mac you removed from another Mac or from a phone is told at once when it answers. A Mac that cannot be reached is told later, from a Mac at launch and every minute after, and from a phone only at the moment you remove it. A device that a Mac revoked or removed learns it at its next sync and drops that Mac from its own list.
+
+A phone paired with one Mac before this version keeps that Mac in both modes, with no new pairing.
 
 ## Network and security
 

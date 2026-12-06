@@ -97,6 +97,25 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(items.map(\.title), ["Call Anna"], "data stays")
     }
 
+    /// #668: a Mac that revoked this phone (the user removed it there) is forgotten as by Remove, and the data stays.
+    func testAMacThatRevokedThePhoneIsForgotten() async throws {
+        let store = MemoryCredentialStore()
+        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
+        model.choose(.standalone)
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
+        let sync = StandaloneSync(model: model, database: agent.database)
+        try sync.add(mac("a"))
+        try sync.add(mac("b"))
+
+        await sync.revoked(deviceID: "a")
+        XCTAssertEqual(sync.loops.deviceIDs, ["b"])
+        XCTAssertEqual(store.loadAll().devices, [mac("b")])
+        XCTAssertEqual(agent.database.peers.all().map(\.nodeID), ["node_00000000000000bb"])
+        let items = try await agent.inbox.items()
+        XCTAssertEqual(items.map(\.title), ["Call Anna"], "data stays")
+    }
+
     /// #666: a Mac is reachable while its last success is under 2 minutes old, then unreachable since that success.
     func testDeviceRowsShowReachableOrUnreachableSince() {
         let now = Date()
