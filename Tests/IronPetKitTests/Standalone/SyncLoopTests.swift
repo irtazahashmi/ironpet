@@ -187,14 +187,16 @@ final class SyncLoopTests: XCTestCase {
         XCTAssertEqual(record.deviceID, "d1")
         XCTAssertEqual(record.name, "Studio")
         XCTAssertEqual(record.state(), .reachable)
-        let success = try XCTUnwrap(record.lastSuccess)
+        let first = try XCTUnwrap(record.lastSuccess)
 
+        // The loop runs every 100 ms, so another run may succeed before the peer goes away: compare with the last success it kept.
         peer.unreachable = true
         await poll { phone.peers.all().first?.unreachableSince != nil }
         loop.stop()
         let failed = try XCTUnwrap(phone.peers.all().first)
+        let success = try XCTUnwrap(failed.lastSuccess)
+        XCTAssertGreaterThanOrEqual(success, first)
         XCTAssertEqual(failed.unreachableSince, success, "unreachable since the last success")
-        XCTAssertEqual(failed.lastSuccess, success)
         XCTAssertEqual(failed.state(now: success.addingTimeInterval(121)), .unreachable(since: success))
     }
 

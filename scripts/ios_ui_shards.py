@@ -16,7 +16,7 @@ import sys
 
 SHARDS = [
     # Shard 1 (about 12 minutes of test time on CI)
-    ["ChatFileLinksUITests", "ChatFindUITests", "ChatSendStatesUITests", "ChatStreamingUITests", "IronPetRemoteUITests", "PhaseFiveUITests"],
+    ["ChatFileLinksUITests", "ChatFindUITests", "ChatSendStatesUITests", "ChatStreamingUITests", "DeviceSessionsUITests", "IronPetRemoteUITests", "PhaseFiveUITests"],
     # Shard 2 (about 12 minutes of test time on CI)
     ["BackgroundUITests", "BackgroundWorkUITests", "CameraUITests", "ChatMenuKeyboardUITests", "PasteUITests", "PhaseThreeUITests", "StandaloneUITests", "VoiceRecordingUITests"],
     # Shard 3 (about 12 minutes of test time on CI)
