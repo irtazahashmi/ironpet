@@ -36,6 +36,25 @@ public struct CurrentChatSession: Codable, Equatable, Sendable {
     }
 }
 
+/// A device that runs chat sessions, from its `device` record: the name and kind it gave itself. Other devices label its sessions with
+/// them, also when it is not paired with them (a phone of another Mac, or a Mac paired only to another Mac).
+public struct SyncedDevice: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case mac, phone
+    }
+
+    /// The device's node id.
+    public var node: String
+    public var name: String
+    public var kind: Kind
+
+    public init(node: String, name: String, kind: Kind) {
+        self.node = node
+        self.name = name
+        self.kind = kind
+    }
+}
+
 /// An image of a chat that stays on the device that made it, as other devices hold it: a reference to the device, the session and
 /// the item, written `ironpet-image://<node>/<session>/<item>`. Sync never carries the file or a path another device could open; a
 /// device fetches the image from its owner when it shows it (sync step 4b).
@@ -132,6 +151,36 @@ extension SyncLog {
         guard let node = NodeIdentity.nodeID(db) else { return }
         if session == nil, try version(db, chatCurrent, node, agent) == nil { return }
         try log(db, Snapshot(type: chatCurrent, id: node, fields: [(agent, session)]), agent: nil, now: now)
+    }
+
+    /// Logs this device's name and kind (`device`), so other devices name its sessions. Logs nothing when the record already says so.
+    package static func logDevice(_ db: Database.Connection, name: String, kind: SyncedDevice.Kind, now: Date = Date()) throws {
+        guard let node = NodeIdentity.nodeID(db) else { return }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        try log(db, Snapshot(type: device, id: node, fields: [("name", String(name.prefix(60))), ("kind", kind.rawValue)]), agent: nil, now: now)
+    }
+
+    /// Each device's name and kind, as the devices logged them. As for `currentSessions`, only a field a device logged under its own
+    /// node counts, and a record without a name or with a kind this version does not know is left out.
+    package static func devices(_ db: Database.Connection) throws -> [SyncedDevice] {
+        let rows = try db.rows("""
+            SELECT v.record_id, v.field, v.value FROM sync_versions v
+            WHERE v.record_type = ? AND v.field IN ('name', 'kind') AND EXISTS (
+                SELECT 1 FROM sync_changes c WHERE c.record_type = v.record_type AND c.record_id = v.record_id AND c.field = v.field
+                AND c.version = v.version AND c.node_id = v.record_id)
+            ORDER BY v.record_id
+            """, [device])
+        var fields: [String: [String: String]] = [:]
+        for row in rows {
+            guard let node = row[0] as? String, let field = row[1] as? String, let text = (row[2] as? String).map(value) as? String
+            else { continue }
+            fields[node, default: [:]][field] = text
+        }
+        return fields.sorted { $0.key < $1.key }.compactMap { node, fields in
+            guard let name = fields["name"], !name.isEmpty, let kind = fields["kind"].flatMap(SyncedDevice.Kind.init(rawValue:)) else { return nil }
+            return SyncedDevice(node: node, name: name, kind: kind)
+        }
     }
 
     /// The chat open on each device for each agent, as the devices logged it. A device whose record names another device's node is

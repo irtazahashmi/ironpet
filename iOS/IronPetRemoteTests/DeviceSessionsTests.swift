@@ -87,6 +87,24 @@ final class DeviceSessionsTests: XCTestCase {
         XCTAssertEqual(never.access(owner: mac), .readOnly("MacBook Pro has not synced with this iPhone yet. This chat is read-only."))
     }
 
+    /// Sync step 4e: a device that is not paired with the phone, but synced its `device` record through a Mac, is labelled with its
+    /// name and icon. Mac B stays read-only because it is not paired; another phone's session says where it runs (decision 2).
+    func testADeviceThatIsNotPairedIsLabelledWithItsSyncedName() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let named = [SyncedDevice(node: "node_mac_b", name: "Studio Mac", kind: .mac), SyncedDevice(node: "node_ipad", name: "Ana's iPad", kind: .phone),
+                     SyncedDevice(node: mac, name: "Renamed Mac", kind: .mac), SyncedDevice(node: "node_phone", name: "Old name", kind: .phone)]
+        let devices = PhoneSessionDevices(thisNode: "node_phone", thisName: "iPhone", pairings: PairedDevices([pairing()]),
+                                          records: [record(lastSuccess: now)], named: named, now: now)
+        XCTAssertEqual(devices.device("node_mac_b").label, RemoteDeviceLabel(name: "Studio Mac", symbol: SharedSymbols.sourceMac))
+        XCTAssertEqual(devices.access(owner: "node_mac_b"), .readOnly("Studio Mac is not paired with this iPhone. This chat is read-only."))
+        XCTAssertEqual(devices.device("node_ipad").label, RemoteDeviceLabel(name: "Ana's iPad", symbol: SharedSymbols.sourceIPhone))
+        XCTAssertEqual(devices.access(owner: "node_ipad"), .readOnly("This chat runs on Ana's iPad. Continue it there."))
+        XCTAssertEqual(devices.device(mac).name, "MacBook Pro", "a paired Mac keeps the name of its Devices row")
+        XCTAssertEqual(devices.access(owner: mac), .online(pairing()))
+        XCTAssertEqual(devices.device("node_phone").name, "iPhone", "this phone is itself")
+        XCTAssertEqual(devices.device("node_elsewhere").kind, .unknown)
+    }
+
     // MARK: Chats list
 
     /// Mockup 01a: the list holds the phone's sessions and Mac A's, newest first, and each device's open chat names its device.

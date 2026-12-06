@@ -5,8 +5,8 @@ import Foundation
 public typealias SyncVector = [String: Int64]
 
 /// A part of the change log that two nodes exchange with a vector of its own. `records` is everything but chats; `chats` is the chat
-/// sessions and each device's current session (sync step 4). Chats got their own vector because the `records` vector had already
-/// counted past the chat rows logged before step 4, so in one vector that history would never be sent.
+/// sessions, each device's current session and each device's name (sync step 4). Chats got their own vector because the `records`
+/// vector had already counted past the chat rows logged before step 4, so in one vector that history would never be sent.
 public enum SyncStream: String, Codable, Sendable, CaseIterable {
     case records
     case chats
@@ -75,7 +75,7 @@ package enum SyncExchange {
     /// The record types whose changes are not exchanged yet.
     package static let unsentTypes: Set<String> = [SyncLog.meeting, SyncLog.screen]
     /// The record types of the `chats` stream. Every other type that is sent is in `records`.
-    package static let chatTypes: Set<String> = [SyncLog.chatThread, SyncLog.chatCurrent]
+    package static let chatTypes: Set<String> = [SyncLog.chatThread, SyncLog.chatCurrent, SyncLog.device]
 
     /// The stream a record type is sent in. Nil for a type that is not exchanged.
     package static func stream(of type: String) -> SyncStream? {

@@ -59,6 +59,24 @@ While a turn is running, a message you type goes into that turn when the agent s
 
 Chats are saved in `~/.ironpet/threads` and can be reopened from **Previous chats**. Reopening one loads the agent's own session again (ACP `session/load`). The agent process stays alive between messages. The chat that was open when the app quit reopens at launch.
 
+## Chats from your other devices
+
+When this Mac is paired with other Macs or phones (see [Several devices](/docs/iphone/#several-devices)), every chat on any of them syncs to every device. Each chat belongs to the device that runs it, and only that device's agent answers in it.
+
+- **Where they show.** **Previous chats** in agent 1's chat window lists this Mac's chats and the chats synced from the other devices, newest first. The windows of other agents list only their own.
+- **The device label.** The chat that is open on each device right now shows that device's icon and name on the right of its row. The header of an open chat from another device names that device. A device that is not paired with this Mac, such as a phone paired only with your other Mac, is labelled with the name it gave itself, once its chats have come through.
+- **Chatting in another Mac's chat.** While the Mac that runs the chat is paired with this one and reachable (it synced in the last 2 minutes), you type as usual. The message goes to that Mac, which opens the chat and has its agent answer there, and the reply streams into your window. On both Macs the message is marked with this Mac's name. If that Mac is in the middle of a turn, your message waits and goes as soon as the turn ends. **Stop** stops the turn on that Mac. You can't attach files there.
+- **Read-only chats.** A note above the input says why you can't send, and **New chat** starts a chat on this Mac:
+  - A chat that runs on a phone: "This chat runs on <iPhone>. Continue it there." A phone has no server, so nothing can send into its chats.
+  - A Mac that has not synced for over 2 minutes: "<Mac> is unreachable since <time>. This chat is read-only."
+  - A device that is not paired with this Mac: "<device> is not paired with this Mac. This chat is read-only." Messages are never relayed through another Mac.
+  - A paired Mac that this Mac has not reached yet: "<Mac> has not been reached yet. This chat is read-only."
+  - A Mac reached in the last 2 minutes that has not given this Mac a token yet: "<Mac> has not given this Mac access to its chats yet. This chat is read-only until the two sync." This happens right after you pair two Macs, until their next sync. While **Settings → Devices** shows **Keychain access needed**, this Mac cannot read the token of a Mac it paired to. That Mac's chats show this note, then the unreachable note once 2 minutes have passed since the last sync. Press **Allow Keychain access** to chat in them again.
+  - A Mac that stopped being available at the moment this Mac started to chat with it: "<Mac> cannot be reached from this Mac now. This chat is read-only." The chat checks again within 10 seconds, then shows one of the notes above or lets you send.
+- **Images.** A screenshot stays on the device that took it. Another device loads it from there when you open the chat and that device is reachable. Otherwise a placeholder says "The image is on <device>."
+- **Deleting.** Only the device that runs a chat can delete it, and the delete reaches every device. **Delete a chat** lists only this Mac's chats.
+- **What syncs.** The title, the messages, and the final text of each reply, once. A reply that is still streaming reaches the other devices when it is finished; only a Mac or phone chatting in that chat sees it stream. Each device also syncs its name and which chat it has open.
+
 ## Attachments and context
 
 - Opening chat with text selected in another app attaches that selection as a removable chip, when Accessibility is already allowed.
