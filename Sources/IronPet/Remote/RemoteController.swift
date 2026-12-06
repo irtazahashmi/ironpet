@@ -320,6 +320,7 @@ final class RemoteController: ObservableObject {
         // Both Macs in a pair hold a token for each other (sync step 4): this Mac keeps the ones it gets, and gives the Macs it pairs to
         // one for itself while its server listens.
         service.peerTokens = syncClients.peerTokens
+        service.onPeerTokenLocked = { [weak syncClients] in Task { @MainActor in syncClients?.peerTokenLocked() } }
         guard syncClients.issuer == nil else { return }
         syncClients.issuer = PeerTokenIssuer(service: service) { [weak self] in
             // `SyncClients` asks on the main actor, when it pairs or after a sync.

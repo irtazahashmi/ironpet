@@ -113,12 +113,21 @@ package final class SyncClients {
             guard let url = record.endpoint, let token = tokens[nodeID] else { return nil }
             return IronPetClient(endpoint: ServerEndpoint(baseURL: url, pin: record.pin), token: token, node: self.nodeID)
         case .inbound:
-            guard let offer = peerTokens.token(nodeID: nodeID) else { return nil }
-            return IronPetClient(endpoint: offer.serverEndpoint, token: offer.token, node: self.nodeID)
+            do {
+                guard let offer = try peerTokens.read(nodeID: nodeID) else { return nil }
+                return IronPetClient(endpoint: offer.serverEndpoint, token: offer.token, node: self.nodeID)
+            } catch SecretStoreError.interactionNeeded {
+                // After an update changed the app's signature: the Devices page offers Allow Keychain access.
+                keychainAccessNeeded = true
+                return nil
+            } catch {
+                return nil
+            }
         }
     }
 
-    /// True when a token of a Mac this Mac paired to, or a waiting forget request, is in the Keychain but reading it needs the user,
+    /// True when a token of a Mac this Mac paired to, a token a Mac that paired here gave this one, or a waiting forget request is in
+    /// the Keychain but reading it needs the user,
     /// as after an update changed the app's signature. Those loops wait until the user presses Allow Keychain access on the Devices
     /// page (`grantKeychainAccess`).
     package private(set) var keychainAccessNeeded = false {
@@ -136,6 +145,13 @@ package final class SyncClients {
         started = true
         sendForgets()
         startLoops(allowingPrompt: false)
+        checkPeerTokens(allowingPrompt: false)
+    }
+
+    /// A token another Mac gave this one cannot be read without the Keychain dialog (`RemoteService.onPeerTokenLocked`, on a sync
+    /// request of that Mac): the Devices page offers Allow Keychain access.
+    package func peerTokenLocked() {
+        keychainAccessNeeded = true
     }
 
     /// Allow Keychain access on the Devices page: reads the tokens and the waiting forget requests with the Keychain dialog allowed,
@@ -144,6 +160,7 @@ package final class SyncClients {
         started = true
         keychainAccessNeeded = false
         await startLoops(allowingPrompt: true).value
+        await checkPeerTokens(allowingPrompt: true).value
         sendForgets(allowingPrompt: true)
         await forgetsSettled()
     }
@@ -181,6 +198,33 @@ package final class SyncClients {
             for (record, token) in found where self.loops[record.nodeID] == nil && self.peers.peer(nodeID: record.nodeID)?.direction == .outbound {
                 self.run(record, token: token)
             }
+        }
+    }
+
+    /// Reads the tokens that Macs which paired to this one gave it (`PeerTokens`, accounts `peer.<node>`), off the main actor. Nothing
+    /// is kept: a read with the dialog allowed lets later reads pass without it, and one that needs the user shows Allow Keychain
+    /// access. A missing token is no error here: that Mac learns it at its next sync (`SyncPage.peerTokenMissing`) and gives a new one.
+    @discardableResult
+    private func checkPeerTokens(allowingPrompt: Bool) -> Task<Void, Never> {
+        let nodes = peers.all().filter { $0.direction == .inbound && $0.kind == .mac }.map(\.nodeID)
+        guard !nodes.isEmpty else { return Task {} }
+        let tokens = peerTokens
+        return Task { [weak self] in
+            let locked = await Task.detached { () -> Bool in
+                var locked = false
+                for node in nodes {
+                    do { _ = try tokens.read(nodeID: node, allowingPrompt: allowingPrompt) } catch SecretStoreError.interactionNeeded {
+                        locked = true
+                    } catch {
+                        NSLog("ironpet: could not read the token of a Mac that paired to this one: %@", error.localizedDescription)
+                        // After a press of Allow Keychain access, a denied dialog keeps the button so the user can try again.
+                        if allowingPrompt { locked = true }
+                    }
+                }
+                return locked
+            }.value
+            guard let self, self.started, locked else { return }
+            self.keychainAccessNeeded = true
         }
     }
 
@@ -472,9 +516,12 @@ package final class SyncClients {
             guard let self, let loop, self.loops[node] === loop else { return }
             self.revoked(nodeID: node)
         }
-        loop.onSynced = { [weak self, weak loop] _ in
+        loop.onSynced = { [weak self, weak loop] report in
+            let missing = report.peerTokenMissing
             Task { @MainActor in
                 guard let self, let loop, self.loops[node] === loop else { return }
+                // The other Mac cannot read the token this Mac gave it, so it no longer counts as confirmed and a new one goes.
+                if missing { self.issuer?.unconfirm(nodeID: node) }
                 self.offerToken(to: node, peer: peer)
             }
         }

@@ -374,7 +374,10 @@ final class RemoteServer {
     private func addSyncRoutes(to router: Router<RemoteContext>) {
         router.post("/v1/sync/changes") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.syncCall(request, context) { try RemoteSync(api: $0).changes(body) }
+            let service = self.service, device = context.device
+            return await self.syncCall(request, context) { api in
+                try RemoteSync(api: api).changes(body) { device.map(service.peerTokenMissing(for:)) ?? false }
+            }
         }
         router.post("/v1/sync/push") { [self] request, context in
             let body = try await Self.object(request, context)
