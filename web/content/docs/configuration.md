@@ -43,7 +43,7 @@ List only the keys you want to change. Anything missing uses the default.
   "review": { "enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": [] },
   "desktopControl": { "enabled": false },
   "memory": { "reflect": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "noteMaxLength": 240 },
-  "replyDraft": { "agent": null, "model": null },
+  "replyDraft": { "agent": null, "model": null, "myNames": [] },
   "remote": { "enabled": false, "port": 47380, "address": "", "machineName": "" },
   "updates": { "checkAutomatically": true, "installAutomatically": true },
   "chat": { "background": "default", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60, "sessionRolloverMB": 50, "sessionRetentionDays": 14 },

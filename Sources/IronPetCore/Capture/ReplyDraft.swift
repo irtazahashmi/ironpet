@@ -305,7 +305,8 @@ package enum ReplyDraft {
     /// `tone` is the text of the kind's tone prompt (Settings → Prompts), written for this kind of conversation. `voice` is
     /// `ReplyVoice.block`: the user's own sent messages and their style profile.
     package static func prompt(conversation: String, appName: String, windowTitle: String?, context: String, mode: Mode = .reply, petName: String,
-                               tone: String = "", voice: String = "", kind: ReplyKind = .other, field: FieldDescription? = nil) -> String {
+                               tone: String = "", voice: String = "", kind: ReplyKind = .other, field: FieldDescription? = nil,
+                               userNames: [String] = []) -> String {
         let fills = kind == .other && !mode.isRewrite
         let short = field?.isShort == true
         var parts: [String] = []
@@ -337,6 +338,9 @@ package enum ReplyDraft {
                     Write the reply the user would send to the last message in it.
                     """)
             }
+        }
+        if kind != .document, !fills {
+            parts.append(identityBlock(userNames: userNames, mode: mode))
         }
         if kind == .document {
             parts.append("""
@@ -389,11 +393,65 @@ package enum ReplyDraft {
         return parts.joined(separator: "\n\n")
     }
 
+    /// Line starts that the agent CLI adds after a turn: hook notices ("Notice: Stop says: ...", "Hook ... says: ...") and status lines.
+    /// Matched case-insensitively at the start of a line, and only in the trailing part of the answer.
+    private static let cliLinePrefixes = ["hook:", "hooks:", "stop says:", "[hook]", "[notice]", "[status]"]
+
+    /// The answer without what the agent CLI printed after the turn. The cut starts at the first line that begins like a notice or
+    /// status line and drops the rest, but only when every line from there to the end is such a line, a blank line or an indented
+    /// continuation. A line in the middle of a longer draft that merely starts with such a word stays.
+    package static func withoutCLIOutput(_ answer: String) -> String {
+        let lines = answer.components(separatedBy: "\n")
+        func isCLILine(_ line: String) -> Bool {
+            let lower = line.trimmingCharacters(in: .whitespaces).lowercased()
+            // "Notice:" alone starts real sentences. A hook notice names the hook and says: "Notice: Stop says: ...".
+            if lower.hasPrefix("notice:") { return lower.contains(" says:") }
+            return cliLinePrefixes.contains { lower.hasPrefix($0) }
+        }
+        guard let first = lines.firstIndex(where: isCLILine) else { return answer }
+        // Everything from the first notice line on must be notices, blank lines or indented continuations of a notice.
+        var index = first
+        while index < lines.count {
+            let line = lines[index]
+            let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
+            let continuation = line.hasPrefix(" ") || line.hasPrefix("\t")
+            if !(blank || continuation || isCLILine(line)) { return answer }
+            index += 1
+        }
+        return lines[..<first].joined(separator: "\n")
+    }
+
+    /// The names the prompt gives for the user: the Mac account's full name first, then the display names from `replyDraft.myNames`,
+    /// without blanks or repeats (compared without case).
+    package static func userNames(fullName: String, configured: [String]) -> [String] {
+        var seen: Set<String> = []
+        return ([fullName] + configured).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    /// Who is who in the conversation. The draft is always written as the user: messages by the user's own names are the user's, and
+    /// when the last message is the user's own, the draft is a follow-up from the user or `NO_REPLY`, never an answer as the other person.
+    private static func identityBlock(userNames: [String], mode: Mode) -> String {
+        let names = userNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var text = "Who is who:\n"
+        if names.isEmpty {
+            text += "- The user is the person who sends this reply.\n"
+        } else {
+            text += "- The user is \(names[0]). In chat apps they appear as: \(names.joined(separator: ", ")).\n"
+        }
+        text += "- The notes about the user below may give other names they use. They are the same person.\n"
+        text += "- Messages from the user are the user's own. Everyone else in the conversation is another person.\n"
+        text += "- You always write as the user, never as another person in the conversation."
+        if mode == .reply {
+            text += "\n- If the last message is the user's own, do not answer it. Write a short, natural follow-up from the user, or answer exactly \(noReplyMarker) when no follow-up fits."
+        }
+        return text
+    }
+
     /// The agent's answer as the text to insert: without a code fence, a label in front or quotes around it.
     /// `short` is for a search field or a single-line field: the answer shrinks to one line, without lines that read as a greeting or a
     /// sign-off (they end in a comma or an exclamation mark, which a query or a value does not).
     package static func cleaned(_ answer: String, short: Bool = false) -> String {
-        var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = withoutCLIOutput(answer).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
             var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             lines.removeFirst()

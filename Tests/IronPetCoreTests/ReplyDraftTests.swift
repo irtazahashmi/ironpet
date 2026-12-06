@@ -274,6 +274,65 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertEqual(ReplyDraft.cleaned("  Sounds \"good\".  "), "Sounds \"good\".")
     }
 
+    // MARK: Voice and CLI output (#678)
+
+    func testThePromptNamesTheUserAndAsksForAFollowUpWhenTheLastMessageIsTheirOwn() {
+        let chat = "Sam Rivera\nhere is the tool we talked about https://example.test/tool"
+        let prompt = ReplyDraft.prompt(conversation: chat, appName: "Slack", windowTitle: "Ana Lopez", context: "", petName: "Ghost", kind: .chat,
+                                       userNames: ["Sam", "Sam Rivera"])
+        XCTAssertTrue(prompt.contains("The user is Sam. In chat apps they appear as: Sam, Sam Rivera."), "S1")
+        XCTAssertTrue(prompt.contains("Messages from the user are the user's own."), "S1")
+        XCTAssertTrue(prompt.contains("You always write as the user, never as another person"), "S1")
+        XCTAssertTrue(prompt.contains("If the last message is the user's own, do not answer it. Write a short, natural follow-up"), "S1")
+        XCTAssertTrue(prompt.contains("answer exactly NO_REPLY"), "S1")
+    }
+
+    func testTheUsersNamesAreTheFullNameThenTheChatNamesWithoutRepeats() {
+        XCTAssertEqual(ReplyDraft.userNames(fullName: "Sam Rivera", configured: [" sam rivera ", "Sam", ""]), ["Sam Rivera", "Sam"], "S1")
+        XCTAssertEqual(ReplyDraft.userNames(fullName: "", configured: []), [], "S1")
+    }
+
+    func testThePromptStillAnswersTheOtherPersonAsTheUser() {
+        let prompt = ReplyDraft.prompt(conversation: "Ana Lopez\nCan you send the tool?", appName: "Slack", windowTitle: nil, context: "",
+                                       petName: "Ghost", kind: .chat, userNames: ["Sam Rivera"])
+        XCTAssertTrue(prompt.contains("Write the reply the user would send to the last message in it."), "S2")
+        XCTAssertTrue(prompt.contains("The user is Sam Rivera."), "S2")
+    }
+
+    func testThePromptHasTheIdentityBlockEvenWithoutANameOrAMemoryNote() {
+        let prompt = ReplyDraft.prompt(conversation: "x", appName: "Slack", windowTitle: nil, context: "", petName: "Ghost", kind: .chat)
+        XCTAssertTrue(prompt.contains("Who is who:"), "S1")
+        XCTAssertTrue(prompt.contains("You always write as the user"), "S1")
+    }
+
+    func testAFollowUpIsNotAskedForWhenRewritingOrFillingAField() {
+        let rewrite = ReplyDraft.prompt(conversation: "x", appName: "Slack", windowTitle: nil, context: "",
+                                        mode: .rewrite(selection: "a", field: "a b"), petName: "Ghost", userNames: ["Sam"])
+        XCTAssertFalse(rewrite.contains("follow-up"), "S1")
+        let search = ReplyDraft.prompt(conversation: "x", appName: "Safari", windowTitle: nil, context: "", petName: "Ghost", field: searchField,
+                                       userNames: ["Sam"])
+        XCTAssertFalse(search.contains("Who is who"), "S1")
+    }
+
+    func testNoReplyWithAHookNoticeAfterItStillCountsAsNoReply() {
+        let raw = "NO_REPLY\nNotice: Stop says: Remember to run the tests before you finish."
+        XCTAssertTrue(ReplyDraft.isNoReply(raw), "S3")
+        XCTAssertEqual(ReplyDraft.cleaned(raw), "NO_REPLY", "S3")
+        XCTAssertTrue(ReplyDraft.isNoReply("NO_REPLY\n\nNotice: Stop says: one\n  second line of the notice\nNotice: Stop says: two"), "S3")
+    }
+
+    func testHookNoticesAndStatusLinesAfterADraftAreDropped() {
+        XCTAssertEqual(ReplyDraft.cleaned("Sounds good, I will look today.\nNotice: Stop says: run the tests."), "Sounds good, I will look today.", "S4")
+        XCTAssertEqual(ReplyDraft.cleaned("Line one.\nLine two.\n\n[status] done in 3s\n"), "Line one.\nLine two.", "S4")
+        XCTAssertEqual(ReplyDraft.cleaned("Thanks!\nHook: Stop says: x\n    continued"), "Thanks!", "S4")
+    }
+
+    func testRealDraftTextThatMentionsANoticeIsKept() {
+        XCTAssertEqual(ReplyDraft.cleaned("Notice: the office is closed Friday.\nSee you Monday."), "Notice: the office is closed Friday.\nSee you Monday.", "S4")
+        XCTAssertEqual(ReplyDraft.cleaned("Please read the notice: it is short."), "Please read the notice: it is short.", "S4")
+        XCTAssertEqual(ReplyDraft.cleaned("Status: shipped."), "Status: shipped.", "S4")
+    }
+
     // MARK: Context
 
     func testNamesAreCapitalisedWordsThatRepeat() {
