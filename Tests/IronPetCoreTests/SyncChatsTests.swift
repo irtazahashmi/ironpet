@@ -363,6 +363,72 @@ final class SyncChatsTests: XCTestCase {
         XCTAssertNotNil(ThreadStore.load("run-a"), "pruning leaves another device's runs alone")
     }
 
+    /// Decision 8: only the device that owns a session deletes it. A delete of B's session that another node logged (an older phone, or
+    /// a Mac that removed its copy) reaches A and B and changes nothing: both keep the session, and B's later messages still arrive.
+    /// B's own delete removes it on A and on the phone.
+    func testOnlyTheOwnerDeletesASession() async throws {
+        on(b)
+        let first = ChatSession.Item(kind: .user("On B"))
+        ThreadStore.save(thread("b-own", [first]))
+        b.files.wait()
+        try await syncB()
+        applyOnA()
+        try await syncPhone()
+        XCTAssertNotNil(ThreadStore.load("b-own"))
+        XCTAssertEqual(LocalChatStore(database: phone).sessions().first { $0.id == "b-own" }?.owner, b.node)
+
+        // The phone's store refuses to delete another device's session, so an older build's delete is logged here by hand.
+        LocalChatStore(database: phone).delete(id: "b-own")
+        XCTAssertNotNil(LocalChatStore(database: phone).conversation(id: "b-own"), "the phone deletes only its own sessions")
+        try phone.database.write { try SyncLog.logDelete($0, SyncLog.chatThread, "b-own", agent: .default) }
+        try await syncPhone()
+        applyOnA()
+        try await syncB()
+        applyOnA()
+        XCTAssertNotNil(ThreadStore.load("b-own"), "A keeps B's session")
+        on(b)
+        XCTAssertNotNil(ThreadStore.load("b-own"), "B keeps its session")
+        XCTAssertEqual(try a.database.read { try SyncLog.chat($0, "b-own") }?.deleted, false)
+
+        // B goes on in the session, and A gets the new message: the dropped delete left no tombstone to swallow it.
+        on(b)
+        ThreadStore.save(thread("b-own", [first, .init(kind: .assistant("Still here"))]))
+        b.files.wait()
+        try await syncB()
+        applyOnA()
+        XCTAssertEqual(ThreadStore.load("b-own")?.items.map(\.kind), [.user("On B"), .assistant("Still here")])
+
+        // B deletes it: gone on A and on the phone.
+        on(b)
+        try FileManager.default.removeItem(at: ThreadStore.file("b-own"))
+        b.files.removed(ThreadStore.file("b-own"))
+        b.files.wait()
+        try await syncB()
+        applyOnA()
+        XCTAssertNil(ThreadStore.load("b-own"))
+        try await syncPhone()
+        XCTAssertNil(LocalChatStore(database: phone).conversation(id: "b-own"))
+    }
+
+    /// The merge settles a session's owner from the whole batch: a page is ordered by node, so a delete from a node that sorts before
+    /// the owner comes ahead of the change that made the session.
+    func testTheMergeTakesTheOwnerFromTheEarliestChangeOfTheBatch() throws {
+        let database = try Database(path: nil, migrations: AppMigrations.all)
+        let made = Change(id: "zz-owner:1", recordType: SyncLog.chatThread, recordID: "s1", field: "title", op: .set, value: "\"Hi\"",
+                          version: FieldVersion(wallMs: 1_000, counter: 0, node: "zz-owner"), nodeID: "zz-owner", agentID: nil)
+        let deleted = Change(id: "aa-other:1", recordType: SyncLog.chatThread, recordID: "s1", field: "", op: .delete, value: "null",
+                             version: FieldVersion(wallMs: 2_000, counter: 0, node: "aa-other"), nodeID: "aa-other", agentID: nil)
+        try database.write { _ = try SyncLog.merge($0, [deleted, made]) }
+        let chat = try XCTUnwrap(try database.read { try SyncLog.chat($0, "s1") })
+        XCTAssertFalse(chat.deleted)
+        XCTAssertEqual(chat.owner, "zz-owner")
+
+        let byOwner = Change(id: "zz-owner:2", recordType: SyncLog.chatThread, recordID: "s1", field: "", op: .delete, value: "null",
+                             version: FieldVersion(wallMs: 3_000, counter: 0, node: "zz-owner"), nodeID: "zz-owner", agentID: nil)
+        try database.write { _ = try SyncLog.merge($0, [byOwner]) }
+        XCTAssertEqual(try database.read { try SyncLog.chat($0, "s1") }?.deleted, true)
+    }
+
     /// Scenario 6: phone, Mac A and Mac B, with B paired to A only. A message the phone adds to its session reaches B after both syncs.
     func testAPhoneMessageReachesAMacPairedOnlyToTheOtherMac() async throws {
         let chats = LocalChatStore(database: phone)

@@ -12,6 +12,8 @@ import Foundation
 ///   (`SyncLog.revivable`) keeps every `set` and `append`, so its log is the same whichever order changes arrive in, and comes back
 ///   once every one of its fields is above its tombstone: a full re-create or an Undo of Forget. A single later edit leaves it deleted
 ///   (`SyncLog.deleted`).
+/// - A chat session is deleted only by the device that owns it (decision 8 of sync step 4). A delete of a `chat_thread` from another
+///   node is recorded and dropped, so the session stays on every device and its owner's later messages still arrive.
 /// - A change id already in the log is skipped, so applying a batch twice changes nothing.
 ///
 /// Every new change is recorded in the log, the ones that lost too, so the node's vector moves past them and no peer sends them again.
@@ -60,17 +62,44 @@ package enum SyncMerge {
     }
 
     /// What the log holds before a batch: the ids of the batch's changes it already has, the stored rows of every key the batch reads
-    /// (`keys(_:)`), and the clock.
+    /// (`keys(_:)`), what it knows of the owner of each chat session the batch deletes, and the clock.
     package struct State: Sendable {
         package var known: Set<String>
         package var versions: [Key: Stored]
+        /// The owner of each chat session a delete in the batch names, as the log knew it (`SyncLog.chatOwnerHint`).
+        package var chatOwners: [String: ChatOwnerHint]
         package var clock: HybridClock
 
-        package init(known: Set<String> = [], versions: [Key: Stored] = [:], clock: HybridClock) {
+        package init(known: Set<String> = [], versions: [Key: Stored] = [:], chatOwners: [String: ChatOwnerHint] = [:], clock: HybridClock) {
             self.known = known
             self.versions = versions
+            self.chatOwners = chatOwners
             self.clock = clock
         }
+    }
+
+    /// What tells the node that runs a chat session: its `owner` field, logged since sync step 4, or else the node of its earliest
+    /// change, which made it.
+    package struct ChatOwnerHint: Equatable, Sendable {
+        package var owner: String?
+        package var first: (version: FieldVersion, node: String)?
+
+        package init(owner: String? = nil, first: (version: FieldVersion, node: String)? = nil) {
+            self.owner = owner
+            self.first = first
+        }
+
+        package static func == (lhs: ChatOwnerHint, rhs: ChatOwnerHint) -> Bool {
+            lhs.owner == rhs.owner && lhs.first?.version == rhs.first?.version && lhs.first?.node == rhs.first?.node
+        }
+
+        /// Adds what `change` tells.
+        mutating func see(_ change: Change) {
+            if owner == nil, change.op == .set, change.field == "owner", let named = SyncLog.value(change.value) as? String { owner = named }
+            if first.map({ change.version < $0.version }) ?? true { first = (change.version, change.nodeID) }
+        }
+
+        package var node: String? { owner ?? first?.node }
     }
 
     package struct Outcome: Sendable {
@@ -116,6 +145,12 @@ package enum SyncMerge {
         var outcome = Outcome(clock: state.clock)
         var records = Set<Record>()
         var highest: FieldVersion?
+        // The batch is ordered by node, not by time, so each deleted session's owner is settled from all of it before any change.
+        var chatOwners = state.chatOwners
+        let deleted = Set(batch.filter { $0.recordType == SyncLog.chatThread && $0.op == .delete }.map(\.recordID))
+        for change in batch where change.recordType == SyncLog.chatThread && deleted.contains(change.recordID) {
+            chatOwners[change.recordID, default: ChatOwnerHint()].see(change)
+        }
 
         func newer(_ key: Key, _ version: FieldVersion) -> Bool { versions[key].map { $0.version < version } ?? true }
         /// A record whose delete is final drops every change once it has a tombstone. A revivable one keeps them all.
@@ -136,6 +171,7 @@ package enum SyncMerge {
             switch change.op {
             case .delete:
                 let key = Key.tombstone(type, id)
+                if type == SyncLog.chatThread, chatOwners[id]?.node != change.nodeID { continue }
                 guard newer(key, change.version) else { continue }
                 write(key, change.version, "null")
             case .set:
@@ -211,6 +247,10 @@ extension SyncLog {
             state.versions[key] = SyncMerge.Stored(version, value)
         }
 
+        for id in Set(batch.filter { $0.recordType == chatThread && $0.op == .delete && !state.known.contains($0.id) }.map(\.recordID)) {
+            state.chatOwners[id] = try chatOwnerHint(db, id)
+        }
+
         let outcome = SyncMerge.merge(batch, into: state, wallMs: Int64((now.timeIntervalSince1970 * 1000).rounded(.down)))
         var ownSequence: Int64 = 0
         for change in outcome.recorded {
@@ -234,6 +274,19 @@ extension SyncLog {
         try db.execute("UPDATE sync_clock SET version = ?, sequence = MAX(sequence, ?) WHERE id = 1",
                        [outcome.clock.last?.description, ownSequence])
         return outcome
+    }
+
+    /// What the log knows of the owner of the chat session `id`: its `owner` field and its earliest change.
+    package static func chatOwnerHint(_ db: Database.Connection, _ id: String) throws -> SyncMerge.ChatOwnerHint {
+        var hint = SyncMerge.ChatOwnerHint()
+        let owner = try db.rows("SELECT value FROM sync_versions WHERE record_type = ? AND record_id = ? AND field = 'owner'", [chatThread, id])
+        hint.owner = (owner.first?[0] as? String).map(value) as? String
+        // Versions are zero-padded text, so the smallest string is the earliest version.
+        let first = try db.rows("SELECT version, node_id FROM sync_changes WHERE record_type = ? AND record_id = ? ORDER BY version LIMIT 1", [chatThread, id])
+        if let row = first.first, let version = (row[0] as? String).flatMap(FieldVersion.init), let node = row[1] as? String {
+            hint.first = (version, node)
+        }
+        return hint
     }
 
     // MARK: Values

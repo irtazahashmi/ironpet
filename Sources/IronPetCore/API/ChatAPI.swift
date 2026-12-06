@@ -1,4 +1,5 @@
 import Foundation
+import struct IronPetKit.SyncedImage
 
 /// Who sent a chat message when it was not typed on the Mac. The chat tells the sender how its turn goes (`ChatAPI.onTurn`),
 /// so a client only hears about its own messages.
@@ -338,8 +339,42 @@ package struct ChatThreadInfo: Codable, Equatable, Identifiable {
     package var ref: String?
     /// The agent that owns the thread. Nil for a thread saved before agents owned threads, which is agent 1's.
     package var agentId: String?
+    /// The node of the device that runs the thread, for a thread synced from another device (sync step 4). Nil for this Mac's own.
+    package var owner: String? = nil
+    /// The device's name and symbol when the thread is the chat open on that device, for the label in Previous chats. Nil otherwise.
+    package var device: ChatDeviceLabel? = nil
 
     package var isAutomationRun: Bool { automation != nil }
+    /// This Mac runs the thread, so it can delete it. Only the device that owns a session deletes it (decision 8 of sync step 4).
+    package var isLocal: Bool { owner == nil }
+}
+
+/// A device as a chat label shows it: its name and an SF Symbol for its kind.
+package struct ChatDeviceLabel: Codable, Equatable, Hashable {
+    package var name: String
+    package var symbol: String
+
+    package init(name: String, symbol: String) {
+        self.name = name
+        self.symbol = symbol
+    }
+}
+
+/// The device that runs the open thread, when it is not this Mac, and what this Mac can do in it (sync step 4c).
+package struct ChatSessionDevice: Equatable {
+    package var label: ChatDeviceLabel
+    package var access: SessionAccess
+
+    package init(label: ChatDeviceLabel, access: SessionAccess) {
+        self.label = label
+        self.access = access
+    }
+
+    /// The notice above the input when nothing can be sent. Nil while this Mac can chat in the session.
+    package var notice: String? {
+        if case .readOnly(let text) = access { return text }
+        return nil
+    }
 }
 
 package struct ChatStatus: Codable, Equatable {
@@ -680,7 +715,7 @@ package final class ChatAPI {
     package func status() async -> ChatStatus { currentStatus }
 
     private var currentStatus: ChatStatus {
-        ChatStatus(state: Self.name(session.state), running: session.isRunning, title: title, threadID: session.threadID,
+        ChatStatus(state: Self.name(session.state), running: session.isRunning || session.remoteRunning, title: title, threadID: session.threadID,
                    queued: session.userQueueCount, pendingApprovals: session.approvals.count, pendingForms: session.forms.count,
                    activity: session.activity, runStartedAt: session.runStartedAt, lastRunDuration: session.lastRunDuration)
     }
@@ -748,7 +783,19 @@ package final class ChatAPI {
     private var currentThreads: [ChatThreadInfo] {
         let history = session.history
         let refs = records?.refs(.chat, history.map(\.id)) ?? [:]
-        return history.map { Self.info($0, ref: refs[$0.id]) }
+        let node = ThreadStore.localNode
+        // Each device's open chat carries the device's label (mockup 01b). Without the devices, as in most tests, no row has one.
+        let devices = ChatDevices.shared?.current(tokens: false)
+        let open = devices == nil ? [] : ChatSessionsAPI().current()
+        return history.map { thread in
+            var info = Self.info(thread, ref: refs[thread.id])
+            info.owner = thread.isOwned(by: node) ? nil : thread.owner
+            if let devices, let runs = info.owner ?? node, open.contains(where: { $0.node == runs && $0.session == thread.id }) {
+                let device = devices.device(info.owner)
+                info.device = ChatDeviceLabel(name: device.name, symbol: device.symbol)
+            }
+            return info
+        }
     }
 
     private static func info(_ thread: ChatThread, ref: String? = nil) -> ChatThreadInfo {
@@ -785,6 +832,12 @@ package final class ChatAPI {
             if request.origin == nil { return ChatSendResult(outcome: .ignored) }
             throw APIError.invalid("the message is empty")
         }
+        // The Mac's own window in a session of another Mac: that Mac runs the turn (sync step 4c). Files stay here for now.
+        if request.origin == nil, !session.isLocalThread {
+            guard let remote, remote.threadID == session.threadID, !text.isEmpty, files.isEmpty else { return ChatSendResult(outcome: .ignored) }
+            remote.send(text)
+            return ChatSendResult(outcome: .sent)
+        }
         guard let origin = request.origin else {
             return ChatSendResult(outcome: Self.outcome(session.submitLocal(text, files: files, reply: request.reply,
                                                                             selection: request.selection, spoken: request.spoken == true,
@@ -803,6 +856,10 @@ package final class ChatAPI {
     /// Stops the running turn and answers what it cancelled. Queued messages that were typed on the Mac come back as a draft.
     /// With `keepDraft`, the draft stays for the Mac's own input to take, so a client that is not the Mac cannot swallow it.
     package func stop(keepDraft: Bool = false) async -> ChatStopResult {
+        if !session.isLocalThread, let remote, remote.threadID == session.threadID {
+            await remote.stop()
+            return ChatStopResult(restored: nil)
+        }
         session.stop()
         return ChatStopResult(restored: keepDraft ? nil : await takeRestoredDraft())
     }
@@ -861,13 +918,87 @@ package final class ChatAPI {
     package func openThread(_ id: String) async throws {
         // The thread's latest state may still be waiting for its background write.
         session.threadSaver.flush(id: id)
-        guard let thread = ThreadStore.load(id), thread.ownerAgentID == session.ownerAgentID else {
+        // Agent 1's chat lists the sessions of other devices too, whatever agent runs them there (sync step 4c).
+        guard let thread = ThreadStore.load(id),
+              thread.ownerAgentID == session.ownerAgentID || (!ThreadStore.isLocal(thread) && session.ownerAgentID == AgentOwner.defaultID) else {
             throw APIError.notFound("no thread with id \"\(id)\"")
         }
         session.open(thread)
+        _ = sessionDevice()
     }
 
-    package func newChat() async { session.newChat() }
+    package func newChat() async {
+        session.newChat()
+        _ = sessionDevice()
+    }
+
+    // MARK: Sessions of other devices
+
+    /// Chats in the open session of another Mac while that Mac is reachable. Nil for any other thread.
+    private var remote: RemoteSessionChat?
+
+    /// The device that runs the open thread and what this Mac can do in it. Nil for a thread of this Mac. Reading it also starts
+    /// chatting with a reachable Mac that runs the thread, and stops when the thread or the Mac's state changed, so the window reads
+    /// it when the thread changes and every few seconds while such a thread is open.
+    package func sessionDevice() -> ChatSessionDevice? {
+        guard !session.isLocalThread, let id = session.threadID, let owner = session.threadOwner else {
+            endRemote()
+            return nil
+        }
+        let devices = ChatDevices.shared?.current()
+        let device = devices?.device(owner) ?? SessionDevice(node: owner, name: SessionDevices.unknownName, kind: .unknown)
+        var access = devices?.access(owner: owner) ?? .readOnly("\(device.name) is not paired with this Mac. This chat is read-only.")
+        if access == .online {
+            if remote?.threadID != id {
+                endRemote()
+                if let client = ChatDevices.shared?.client(for: owner) {
+                    let me = ChatSender(device: devices?.thisNode ?? "", kind: ChatSender.mac, name: devices?.thisName ?? "Mac")
+                    // The session's own agent on that Mac, as sync wrote it into the thread file. Nil is that Mac's agent 1.
+                    let chat = RemoteSessionChat(threadID: id, agentID: ThreadStore.load(id)?.agentId, owner: owner, deviceName: device.name,
+                                                 sender: me, client: client, session: session)
+                    remote = chat
+                    chat.start()
+                }
+            }
+            if remote == nil { access = .readOnly("\(device.name) cannot be reached from this Mac now. This chat is read-only.") }
+        } else {
+            endRemote()
+        }
+        return ChatSessionDevice(label: ChatDeviceLabel(name: device.name, symbol: device.symbol), access: access)
+    }
+
+    private func endRemote() {
+        remote?.cancel()
+        remote = nil
+        session.mirror(running: false, thread: session.threadID ?? "")
+    }
+
+    /// An image of a session synced from another device, `ironpet-image://…`, fetched from the device that made it. Throws with a
+    /// line that names the device when it cannot be fetched: not reachable, not a Mac, or the file is gone there.
+    package func syncedImage(_ reference: String) async throws -> Data {
+        guard let image = SyncedImage(reference: reference) else { throw APIError.invalid("not an image of another device") }
+        let devices = ChatDevices.shared?.current()
+        let name = devices?.device(image.node).name ?? SessionDevices.unknownName
+        guard devices?.access(owner: image.node) == .online, let client = ChatDevices.shared?.client(for: image.node) else {
+            throw APIError.unavailable("The image is on \(name).")
+        }
+        do { return try await client.image(image) } catch {
+            throw APIError.unavailable("The image is on \(name), which could not send it: \(error.localizedDescription)")
+        }
+    }
+
+    /// Deletes a thread of this Mac, on every device: the file goes and the change log records the delete. A thread of another
+    /// device is `readOnly`: only the device that owns a session deletes it (decision 8 of sync step 4). The open thread is closed first.
+    package func deleteThread(_ id: String) async throws {
+        session.threadSaver.flush(id: id)
+        guard let thread = ThreadStore.load(id) else { throw APIError.notFound("no thread with id \"\(id)\"") }
+        guard ThreadStore.isLocal(thread) else { throw APIError.unsupported("this chat runs on another device, which alone can delete it") }
+        if session.threadID == id { session.newChat(reason: "the open chat was deleted") }
+        let url = ThreadStore.file(id)
+        try? FileManager.default.removeItem(at: url)
+        SyncFiles.shared?.removed(url, agent: AgentID(thread.ownerAgentID))
+        session.refreshHistory()
+    }
 
     /// A saved thread to read, without opening it.
     package func thread(_ id: String) async throws -> (info: ChatThreadInfo, items: [ChatItem]) {

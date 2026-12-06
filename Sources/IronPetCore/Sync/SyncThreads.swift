@@ -8,7 +8,8 @@ import IronPetKit
 extension ThreadStore {
     /// Writes each thread another node changed into its file, from the log, and returns the ids it wrote or removed. A thread of this
     /// Mac is left as it is: its file is what this Mac logged, and no other device changes it in step 4. A deleted thread's file is
-    /// removed, wherever the delete was made. Runs on the caller's thread; the app calls `scheduleSynced`.
+    /// removed. Only the thread's owner deletes it: the merge drops a delete from any other node (`SyncMerge`). Runs on the caller's
+    /// thread; the app calls `scheduleSynced`.
     ///
     /// Each thread's mark is dropped before the thread is read from the log, so a merge that lands while the pass runs marks it again
     /// and the next pass writes it. Dropping the marks after the pass would also drop that merge's mark, and the file would keep the

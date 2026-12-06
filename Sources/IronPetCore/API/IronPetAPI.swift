@@ -257,10 +257,14 @@ package final class IronPetAPI {
     }
 
     /// Starts the loops to the Macs this Mac paired to. A pull that brought new changes reloads the stores as a push does.
-    package func attach(syncClients secrets: any SecretStore, database: Database) {
+    /// The chat windows read the devices that run their sessions, and chat with a reachable Mac through these clients (sync step 4c).
+    /// `deviceName` is this Mac's name as paired devices see it.
+    package func attach(syncClients secrets: any SecretStore, database: Database,
+                        deviceName: @escaping @MainActor () -> String = { ProcessInfo.processInfo.hostName }) {
         syncClients?.stop()
         let clients = SyncClients(database: database, secrets: secrets, reload: { [weak self] in self?.syncedChanges() })
         syncClients = clients
+        ChatDevices.shared = ChatDevices(database: database, clients: clients, thisName: deviceName)
         clients.start()
     }
 

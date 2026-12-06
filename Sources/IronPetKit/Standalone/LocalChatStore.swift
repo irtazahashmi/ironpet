@@ -121,8 +121,11 @@ public final class LocalChatStore: @unchecked Sendable {
         }
     }
 
+    /// Deletes one of the phone's own conversations, on every device. A session of another device is left alone: only the device
+    /// that owns a session deletes it (decision 8 of sync step 4), and the other devices would ignore the delete.
     public func delete(id: String) {
         perform("delete a chat") { db in
+            if let owner = try Self.owner(id, db), owner != NodeIdentity.nodeID(db) { return }
             try Self.remove(id, db)
             try Self.logCurrent(db)
         }

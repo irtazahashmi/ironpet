@@ -71,6 +71,13 @@ package final class SyncClients {
     package var issuer: PeerTokenIssuer?
     /// The peers whose token for this Mac is being given now, so two runs do not give two.
     private var offering: Set<String> = []
+    /// When each peer that did not take a token is asked again, and the wait before that. A Mac before step 4 (404) is asked again
+    /// after an hour, since it may have updated; any other refusal waits twice as long each time, from a minute up to an hour.
+    private var offerRetry: [String: (after: Date, wait: TimeInterval)] = [:]
+    /// The clock of `offerRetry`. Tests set it.
+    package var now: () -> Date = Date.init
+    package static let offerRetryFirst: TimeInterval = 60
+    package static let offerRetryMost: TimeInterval = 3600
 
     package init(database: Database, secrets: any SecretStore, interval: Duration = .seconds(60), debounce: Duration = .seconds(2),
                  reload: @escaping @MainActor () -> Void = {},
@@ -472,25 +479,32 @@ package final class SyncClients {
         loop.start()
     }
 
-    /// After a sync with `node`: when this Mac gave it no token that still works, it makes one and gives it with
-    /// `PUT /v1/sync/peer-token`. A Mac that does not take it (before step 4, or one that keeps none) gets it again after a later sync.
+    /// After a sync with `node`: until that Mac confirmed it holds a token of this Mac that names where this Mac listens now, this Mac
+    /// makes one and gives it with `PUT /v1/sync/peer-token`. That covers a pair from step 3, a token given with the pairing request
+    /// that the other Mac did not keep (before step 4, or a failed Keychain write), and a changed address or certificate pin. A Mac
+    /// that does not take it is asked again after `offerRetry`'s wait, not after every sync.
     private func offerToken(to node: String, peer: any SyncPeer) {
-        guard let issuer, !offering.contains(node), !issuer.hasToken(for: node), let record = peers.peer(nodeID: node),
-              record.direction == .outbound, let offer = issuer.offer(), let client = peer as? any PeerTokenReceiver else { return }
+        guard let issuer, !offering.contains(node), !issuer.isCurrent(for: node), offerRetry[node].map({ now() >= $0.after }) ?? true,
+              let record = peers.peer(nodeID: node), record.direction == .outbound, let offer = issuer.offer(),
+              let client = peer as? any PeerTokenReceiver else { return }
         offering.insert(node)
         Task { [weak self] in
-            var given = false
-            do {
-                try await client.offerPeerToken(offer)
-                given = true
-            } catch {
-                NSLog("ironpet: %@ did not take a token for this Mac: %@", record.name, error.localizedDescription)
-            }
+            var refusal: Error?
+            do { try await client.offerPeerToken(offer) } catch { refusal = error }
             guard let self else { return }
             offering.remove(node)
+            if let refusal {
+                NSLog("ironpet: %@ did not take a token for this Mac: %@", record.name, refusal.localizedDescription)
+                let tooOld: Bool
+                if case ClientError.api(404, _, _) = refusal { tooOld = true } else { tooOld = false }
+                let wait = tooOld ? Self.offerRetryMost : min(max((offerRetry[node]?.wait ?? 0) * 2, Self.offerRetryFirst), Self.offerRetryMost)
+                offerRetry[node] = (now().addingTimeInterval(wait), wait)
+                return
+            }
+            offerRetry[node] = nil
             // Removed while the request ran: the token is not made to work.
-            guard given, peers.peer(nodeID: node)?.direction == .outbound else { return }
-            do { try issuer.register(offer, nodeID: node, name: record.name) } catch {
+            guard peers.peer(nodeID: node)?.direction == .outbound else { return }
+            do { try issuer.confirm(offer, nodeID: node, name: record.name) } catch {
                 NSLog("ironpet: the token for %@ could not be kept: %@", record.name, error.localizedDescription)
             }
         }

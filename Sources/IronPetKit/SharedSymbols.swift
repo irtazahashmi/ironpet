@@ -56,4 +56,8 @@ public enum SharedSymbols {
     public static let sourceVoice = "mic.fill"
     public static let sourceIPhone = "iphone"
     public static let sourceMac = "laptopcomputer"
+    /// A device that is not paired with this one, so its kind is not known.
+    public static let otherDevice = "laptopcomputer.and.iphone"
+    /// A synced image that stays on the device that made it.
+    public static let imageElsewhere = "photo.badge.exclamationmark"
 }

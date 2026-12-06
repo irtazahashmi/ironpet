@@ -1,0 +1,163 @@
+import Foundation
+import IronPetKit
+
+/// Chatting in a session of another Mac from this Mac's window (sync step 4c). The other Mac runs every turn: a message goes there by
+/// session id (`POST /v1/chat/threads/:id/messages`), which opens the session there, and that Mac stamps it with this Mac. While the
+/// session is open here, this reads the other Mac's open chat for the session's agent and shows its messages as they stream, so the
+/// reply and Stop work as in remote mode on the phone. Nothing is saved here: the session comes back through sync with its final text.
+@MainActor
+package final class RemoteSessionChat {
+    package let threadID: String
+    /// The agent that runs the session on its Mac. Nil is that Mac's agent 1.
+    package let agentID: String?
+    package let owner: String
+    private let client: any RemoteSessionClient
+    private weak var session: ChatSession?
+    /// Who this Mac is, for the message shown until the other Mac's copy arrives.
+    private let sender: ChatSender
+    private let deviceName: String
+    private let busyInterval: Duration
+    private let idleInterval: Duration
+    private let retryInterval: Duration
+    private var etag: String?
+    private var running = false
+    /// The other Mac's messages as last read, shown again when nothing changed there: a synced copy of the thread file may have
+    /// replaced them meanwhile.
+    private var shown: [ChatItem]?
+    /// Messages not yet taken by the other Mac, by client id. A send keeps its client id, so a retry creates one message there.
+    private var waiting: [(clientID: String, item: ChatItem)] = []
+    private var poller: Task<Void, Never>?
+    private var sending: Task<Void, Never>?
+
+    package init(threadID: String, agentID: String?, owner: String, deviceName: String, sender: ChatSender, client: any RemoteSessionClient,
+                 session: ChatSession, busyInterval: Duration = .milliseconds(700), idleInterval: Duration = .seconds(4),
+                 retryInterval: Duration = .seconds(2)) {
+        self.threadID = threadID
+        self.agentID = agentID
+        self.owner = owner
+        self.deviceName = deviceName
+        self.sender = sender
+        self.client = client
+        self.session = session
+        self.busyInterval = busyInterval
+        self.idleInterval = idleInterval
+        self.retryInterval = retryInterval
+    }
+
+    /// Starts reading the other Mac's chat. A read runs at once.
+    package func start() {
+        guard poller == nil else { return }
+        poller = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.poll()
+                let interval = self.running || !self.waiting.isEmpty ? self.busyInterval : self.idleInterval
+                await self.sleep(interval)
+            }
+        }
+    }
+
+    /// Stops reading and sending. Messages the other Mac has not taken are dropped; the window shows the synced session again.
+    package func cancel() {
+        poller?.cancel()
+        poller = nil
+        sending?.cancel()
+        sending = nil
+        waiting = []
+    }
+
+    /// Sends `text` into the session. It shows at once, stamped with this Mac, and goes to the other Mac; while a turn runs there
+    /// (409), it waits and is sent again, as the phone's outbox does (decision 1).
+    package func send(_ text: String) {
+        let item = ChatItem(kind: .user(text), origin: ChatOrigin.macClient, sender: sender)
+        waiting.append((UUID().uuidString, item))
+        session?.mirror(appending: item, thread: threadID)
+        sendWaiting()
+    }
+
+    /// Stops the turn on the other Mac.
+    package func stop() async {
+        do { try await client.stop(agentId: agentID) } catch {
+            session?.mirror(appending: ChatItem(kind: .error("Could not stop the turn on \(deviceName): \(error.localizedDescription)")), thread: threadID)
+        }
+        await poll()
+    }
+
+    /// The other Mac's chat now. Its messages replace what shows when it has this session open; messages still waiting stay below them.
+    package func poll() async {
+        let read: ChatRead
+        do { read = try await client.openChat(etag: etag, agentId: agentID) } catch { return }
+        guard case .snapshot(let snapshot, let tag) = read else {
+            if let shown { session?.mirror(shown + waiting.map(\.item), running: running, thread: threadID) }
+            return
+        }
+        etag = tag
+        guard snapshot.threadID == threadID else {
+            running = false
+            shown = nil
+            session?.mirror(running: false, thread: threadID)
+            return
+        }
+        running = snapshot.running
+        let items = snapshot.items.map { Self.item($0, owner: owner, session: threadID) }
+        shown = items
+        session?.mirror(items + waiting.map(\.item), running: snapshot.running, thread: threadID)
+    }
+
+    private func sendWaiting() {
+        guard sending == nil else { return }
+        sending = Task { [weak self] in
+            while let self, !Task.isCancelled, let next = self.waiting.first {
+                do {
+                    let text: String
+                    if case .user(let typed) = next.item.kind { text = typed } else { text = "" }
+                    _ = try await self.client.send(threadID: self.threadID, text: text, clientID: next.clientID)
+                    self.waiting.removeAll { $0.clientID == next.clientID }
+                    self.running = true
+                    await self.poll()
+                } catch ClientError.api(409, _, _) {
+                    // A turn runs or a question waits on the other Mac. The message waits and goes again.
+                    await self.sleep(self.retryInterval)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.waiting.removeAll { $0.clientID == next.clientID }
+                    self.session?.mirror(appending: ChatItem(kind: .error("\(self.deviceName) did not take the message: \(error.localizedDescription)")),
+                                         thread: self.threadID)
+                }
+            }
+            self?.sending = nil
+        }
+    }
+
+    private func sleep(_ duration: Duration) async {
+        try? await Task.sleep(for: duration)
+    }
+
+    // MARK: Items
+
+    /// A message of the other Mac's chat as this Mac's transcript draws it. An image stays on that Mac: the item names it as a
+    /// `SyncedImage`, which the window fetches from there, as for a synced session.
+    package nonisolated static func item(_ remote: RemoteChatItem, owner: String, session: String) -> ChatItem {
+        let text = remote.text ?? ""
+        let kind: ChatItem.Kind
+        switch remote.kind {
+        case "user": kind = .user(text)
+        case "assistant": kind = .assistant(text)
+        case "tool": kind = .tool(text, ok: remote.ok)
+        case "error": kind = .error(text)
+        case "screenshot": kind = .screenshot(SyncedImage(node: owner, session: session, item: remote.id).reference)
+        case "form":
+            let lines = (remote.lines ?? []).map { ElicitationLine(question: $0.question, answer: $0.answer) }
+            kind = .form(ElicitationRecord(message: text, skipped: remote.skipped ?? false, lines: lines))
+        default: kind = .notice(text)
+        }
+        var item = ChatItem(id: UUID(uuidString: remote.id) ?? UUID(), kind: kind, date: remote.date, origin: remote.origin,
+                            sender: remote.sender.map { ChatSender(device: $0.deviceID, kind: $0.kind, name: $0.name) })
+        item.order = remote.order
+        if let reply = remote.reply, let id = UUID(uuidString: reply.itemID) {
+            item.reply = ChatReply(itemID: id, sender: reply.sender, text: reply.text, selection: reply.selection,
+                                   fromUser: reply.fromUser)
+        }
+        return item
+    }
+}
