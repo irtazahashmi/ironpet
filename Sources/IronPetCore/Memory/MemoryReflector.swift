@@ -34,6 +34,7 @@ package final class MemoryReflector {
         case resort(agent: String)
 
         fileprivate var isResort: Bool { if case .resort = self { return true } else { return false } }
+        fileprivate var isAutomation: Bool { if case .automation = self { return true } else { return false } }
     }
 
     package struct Outcome: Equatable {
@@ -327,6 +328,13 @@ package final class MemoryReflector {
                 outcome.error = "the agent did not answer with the notes JSON"
                 return outcome
             }
+            // Who the user is comes first, so a note or a mention of the user's name or address lands on `me`, and a person page
+            // that turns out to be the user merges into it. An automation's answer is about what it fetched, never about the user.
+            if !job.isAutomation, let user = Self.parseUser(answer) {
+                let update = store.recordUser(user, source: input.source)
+                if !update.added.isEmpty { outcome.saved.append("the user is " + update.added.joined(separator: ", ")) }
+                for name in update.merged { outcome.saved.append("merged the page \(name) into the user's page") }
+            }
             // The entities first decide which page a name in a note means: a second name or an email address of a known page files the
             // note there, and an alias the answer gives for a new name files it under the main name.
             let seen = Array(Self.parseEntities(answer).prefix(Self.maxEntities))
@@ -336,6 +344,12 @@ package final class MemoryReflector {
                 proposal.person = canonicalName(proposal.person, type: .person, seen: seen)
                 if let type = proposal.scope.namedType, proposal.scope != .project || proposal.entity != nil {
                     proposal.entity = canonicalName(proposal.entity, type: type, seen: seen)
+                }
+                // A people note about the user lands on `me`, which outside text may not write.
+                if input.outside, proposal.scope == .people, let person = proposal.person,
+                   EntityMatcher.isUser(name: person, in: store.entities().map(\.record)) {
+                    outcome.dropped.append("\(proposal.text) (outside text may not write me.md)")
+                    continue
                 }
                 if let reason = Self.refusal(proposal, outside: input.outside, hasProject: input.project != nil, input: input.text) {
                     outcome.dropped.append("\(proposal.text) (\(reason))")
@@ -392,9 +406,14 @@ package final class MemoryReflector {
         let wanted = EntityMatcher.normalize(name)
         let listed = seen.first { $0.type == type && ([$0.name] + $0.aliases).contains { EntityMatcher.normalize($0) == wanted } }
         let main = listed?.name ?? name
+        let records = store.entities().map(\.record)
+        // The user's own name or address is the user's page, which a people note reaches by any of the user's names.
+        if type == .person, EntityMatcher.isUser(name: main, identifiers: (listed?.identifiers ?? []) + (name.contains("@") ? [name] : []), in: records) {
+            return EntityMatcher.isUser(name: main, in: records) ? main : records.first { $0.type == .me }?.name ?? main
+        }
         switch EntityMatcher.match(name: main, identifiers: (listed?.identifiers ?? []) + (name.contains("@") ? [name] : []), type: type,
-                                   in: store.entities().map(\.record)) {
-        case .found(let id): return store.entities().first { $0.id == id }?.name ?? main
+                                   in: records) {
+        case .found(let id): return records.first { $0.id == id }?.name ?? main
         case .none, .ambiguous: return main
         }
     }
@@ -705,6 +724,17 @@ package final class MemoryReflector {
             return EntityMemoryStore.SeenEntity(name: name, type: type, aliases: (entry["aliases"] as? [Any] ?? []).compactMap { $0 as? String },
                                                 identifiers: (entry["identifiers"] as? [Any] ?? []).compactMap { $0 as? String })
         }
+    }
+
+    /// Who the answer says the user is: `"user": {"name", "aliases", "identifiers"}`. Nil when it names nobody.
+    package static func parseUser(_ answer: String) -> EntityMemoryStore.UserIdentity? {
+        guard let entry = jsonObject(in: answer)?["user"] as? [String: Any] else { return nil }
+        func strings(_ key: String) -> [String] {
+            (entry[key] as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        }
+        let name = (entry["name"] as? String).map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
+        let user = EntityMemoryStore.UserIdentity(name: name, aliases: strings("aliases"), identifiers: strings("identifiers"))
+        return user.isEmpty ? nil : user
     }
 
     /// The merges an answer proposes: the claim refs (`claim_<hex>`) and the sentence that replaces them. Nil when the answer is not the merges object.

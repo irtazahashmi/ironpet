@@ -152,6 +152,15 @@ package enum EntityMatcher {
         return Array(long[(i + 1)...]) == Array(short[i...])
     }
 
+    /// True when a name or an identifier is the user's own: the name, an alias or an identifier (an email address) of the `me` page.
+    package static func isUser(name: String?, identifiers: [String] = [], in entities: [EntityRecord]) -> Bool {
+        guard let me = entities.first(where: { $0.type == .me }) else { return false }
+        let keys = Set(identifiers.map(normalize).filter { !$0.isEmpty })
+        if !keys.isDisjoint(with: me.identifiers.map(normalize)) { return true }
+        let wanted = fold(name ?? "")
+        return !wanted.isEmpty && ([me.name] + me.aliases).contains { fold($0) == wanted }
+    }
+
     /// The form names are compared in: lowercase, one space between words, no edge punctuation.
     package static func normalize(_ text: String) -> String {
         MemoryNote.normalized(text)

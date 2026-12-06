@@ -33,8 +33,9 @@ The agent answers only with the claims it would save, the people, organizations,
 
 - **Replacing and refreshing.** Every pass sees the existing facts of the pages the text touches. A restated or near-duplicate fact refreshes the existing note's date and sources instead of adding a copy. A newer claim that makes an older one wrong replaces it; the old claim leaves the page and stays in its history.
 - **Merging facts.** A page that holds more than 30 claims (`memory.maxClaimsPerEntity`) is merged by the chat's agent: its oldest unpinned facts are combined into fewer. A pinned fact is never merged.
+- **Who you are.** Each pass also looks for your own name, display names and email addresses: the mail accounts you are signed in to, your name in a meeting, a chat app or a calendar, and what you tell ironpet about yourself. They become the name, aliases and addresses of **About me**, so a later mention of any of them lands there. A person page that turns out to be you, by name, alias or address, is merged into **About me** with its facts and links.
 - **Ambiguous names.** When a name fits two people, ironpet asks you in the alerts rather than guessing which one it means.
-- **Other people's words.** Meeting summaries, screen text and automation answers hold what other people said or wrote, or what was on screen, so they never see or change your own page (**About me**). They can replace an existing fact on another page only when they give both a reason and an exact quote from the text as evidence.
+- **Other people's words.** Meeting summaries, screen text and automation answers hold what other people said or wrote, or what was on screen, so they never see your own page (**About me**) or add facts to it. They can only add your own name and addresses. They can replace an existing fact on another page only when they give both a reason and an exact quote from the text as evidence.
 - **Repeats.** An automation answer that is its quiet reply, or the same as last time, is skipped.
 
 Turn learning off with **Learn from chats** in Settings → Memory (`memory.reflect`). What is said while it's off, or to an agent other than the one you picked, is never read later.
@@ -86,7 +87,7 @@ A page shows its facts (pinned first), the facts it replaced under **Earlier**, 
 
 When a page may be another page of the same thing, a banner on it names the other pages and their fact counts. For people that means the same first name; for other types a name, alias, acronym or spelling variant, such as "Rabbit Checkout" and "rabbit-checkout".
 
-Its merge button asks you to confirm, then moves their facts and links onto the page you are on, keeps their names as aliases of it so a later note about that name lands there, and removes them. Facts keep their date, sources, pin and where they came from. The merge runs in one transaction, so a failure leaves every page as it was, and it can't be undone. Pages of any type merge, but only with pages of the same type.
+Its merge button asks you to confirm, then moves their facts and links onto the page you are on, keeps their names as aliases of it so a later note about that name lands there, and removes them. Facts keep their date, sources, pin and where they came from. The merge runs in one transaction, so a failure leaves every page as it was, and it can't be undone. Pages of any type merge, but only with pages of the same type. The one exception is a person page that is you, which merges into **About me**.
 
 An agent does the same with `memory_merge`, and a terminal with:
 
