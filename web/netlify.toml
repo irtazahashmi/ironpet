@@ -1,0 +1,5 @@
+# The site is published by hand from .github/workflows/website.yml (Actions → Deploy website), which builds it on a
+# GitHub runner and uploads web/out. Netlify skips every build it would start for a push or a pull request, so those
+# use no Netlify credits.
+[build]
+  ignore = "exit 0"

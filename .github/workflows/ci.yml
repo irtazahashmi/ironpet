@@ -51,7 +51,7 @@ jobs:
           scripts=false
           unknown=false
 
-          # web/ is the website; Netlify builds it, so it needs no job here.
+          # web/ is the website; website.yml builds and deploys it by hand, so it needs no job here.
           is_docs() {
             case "$1" in
               *.md|LICENSE|docs|docs/*|.agents|.agents/*|.cursor|.cursor/*|web/*) return 0 ;;

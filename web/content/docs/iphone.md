@@ -11,7 +11,7 @@ There's no public cloud involved. The phone talks only to your Mac, over your Wi
 
 ## Pairing
 
-1. Install **IronPet** from TestFlight (bundle id `dev.ironpet.app`).
+1. Install **IronPet** from the [App Store](https://apps.apple.com/us/app/ironpet/id6837698861). It needs iOS 17 or later.
 2. On the Mac, open **Settings → Devices**, turn on the remote API, and leave the page open. It shows a pairing code as a QR code and a copyable `ironpet://` link. The code works once, for five minutes.
 3. On the phone, scan the code or paste the link. Allow the device when your pet asks on the Mac.
 

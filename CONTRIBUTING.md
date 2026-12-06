@@ -41,6 +41,12 @@ npm run build   # static site in web/out
 
 Both commands first copy `docs/screenshots/` and the app icon into `web/public/`, so the site uses the README's screenshots. Ghost's sprite sheet, `web/public/pet/ghost.webp`, is committed because the site builds on Linux; after changing `tools/make_pet.swift`, regenerate it with `web/scripts/make-pet.sh` (needs `cwebp`). The download links read the latest GitHub release at build time.
 
+Merging a change to `web/` does not publish it. To update ironpet.ai, open Actions → **Deploy website** → Run workflow on `main`. It builds the site on a GitHub runner and uploads `web/out` to Netlify with a pinned Netlify CLI; untick **production** to get a draft deploy with its own URL first, and the job summary links to the result. `web/netlify.toml` makes Netlify skip the builds it would otherwise start for every push and pull request, so the site costs Netlify credits only when someone runs the workflow. It runs only from `main`. Setup, once:
+
+- Create a **GitHub environment** named `website`, limited to the branch `main`, with no required reviewers, before the first run (a workflow that names a missing environment creates it with no restrictions).
+- Create a Netlify personal access token (Netlify → User settings → Applications → Personal access tokens) and add it with `gh secret set NETLIFY_AUTH_TOKEN --env website`.
+- Optionally, in Netlify's Project configuration → Build & deploy → Continuous deployment, choose **Stop builds**, so Netlify doesn't even start the builds it would skip.
+
 The homepage clips in `web/public/videos/` (an MP4 and a JPEG poster each) are committed too. `./scripts/videos.sh` renders them with `IronPet --render-videos` from the same sample data as the screenshots: the window clips open a real ironpet window on screen and record it as its sample stores change, so leave the Mac alone for the minute it takes. `./scripts/videos.sh chat agents` renders only those clips. Re-render a clip when the view it shows changes.
 
 ### iOS app
