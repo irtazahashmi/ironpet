@@ -24,10 +24,12 @@ package enum WritingRuleScope: Hashable, Sendable, Codable, CustomStringConverti
         return text.isEmpty ? nil : .website(text)
     }
 
-    /// The scope of a reply draft: the page's host for a browser page, otherwise the app. A browser window with no address is the app.
+    /// The scope of a reply draft: the page's host for a browser http(s) page, otherwise the app. A browser window with no address or
+    /// another scheme (`chrome://newtab`, `file:`) is the app.
     package static func resolve(bundleId: String, url: String?) -> WritingRuleScope {
-        if CaptureFloor.isBrowser(bundleId), let url, !url.isEmpty, let host = URLComponents(string: url)?.host, !host.isEmpty,
-           let site = website(host: host) {
+        if CaptureFloor.isBrowser(bundleId), let url, let components = URLComponents(string: url.trimmingCharacters(in: .whitespaces)),
+           let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+           let host = CaptureURL.host(url), let site = website(host: host) {
             return site
         }
         return app(bundleId: bundleId)

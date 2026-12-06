@@ -16,7 +16,8 @@ package struct AddWritingRuleRequest: Codable, Equatable {
 }
 
 /// The writing rules reply drafts and rewrites follow, per app or website or for all apps (`~/.ironpet/writing-style.json`).
-/// Settings → Writing style and learning read and change them here, so neither touches the file.
+/// Settings → Writing style and learning read and change them only here (learning adds with source `sent` or `edits` and checks
+/// `isDeleted` first), so every change fires `changes` and neither touches the store or the file.
 @MainActor
 package final class WritingStyleAPI {
     /// Fires before a rule changes.

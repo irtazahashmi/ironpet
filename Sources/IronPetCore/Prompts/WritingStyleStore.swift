@@ -10,8 +10,9 @@ package enum WritingStyleError: Error, Equatable {
     case deleted
 }
 
-/// The writing rules in `~/.ironpet/writing-style.json`, with tombstones for deleted rules. `WritingStyleAPI` and learning use only
-/// this. Every call reads the file, so two stores over the same file see each other's writes.
+/// The writing rules in `~/.ironpet/writing-style.json`, with tombstones for deleted rules. Only `WritingStyleAPI` and the one-time
+/// migration call it. The UI and learning go through the API, so every change reaches `WritingStyleAPI.changes`. Every call reads the
+/// file, so two stores over the same file see each other's writes.
 package final class WritingStyleStore: @unchecked Sendable {
     package init(file: URL) {
         self.file = file

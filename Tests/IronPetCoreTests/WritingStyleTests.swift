@@ -103,6 +103,8 @@ final class WritingStyleTests: XCTestCase {
         XCTAssertEqual(WritingRuleScope.resolve(bundleId: safari.bundleId, url: "https://www.Mail.example.com/inbox?x=1"), .website("mail.example.com"))
         XCTAssertEqual(WritingRuleScope.resolve(bundleId: safari.bundleId, url: nil), .app("com.apple.safari"))
         XCTAssertEqual(WritingRuleScope.resolve(bundleId: safari.bundleId, url: ""), .app("com.apple.safari"))
+        XCTAssertEqual(WritingRuleScope.resolve(bundleId: "com.google.Chrome", url: "chrome://newtab"), .app("com.google.chrome"),
+                       "only an http(s) page is a website")
         XCTAssertEqual(WritingRuleScope.resolve(bundleId: slack.bundleId, url: "https://example.slack.com/archives/1"), .app("com.tinyspeck.slackmacgap"),
                        "an address in a non-browser app does not make a website scope")
         XCTAssertEqual(WritingRuleScope.website(host: "https://www.example.com/path"), .website("example.com"))
