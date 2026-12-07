@@ -39,6 +39,15 @@ package final class WritingStyleAPI {
     /// The apps and websites the user sent messages in. Screen capture sets it once it exists; empty until then.
     package var sentScopes: () -> [WritingScopeOption] = { [] }
 
+    /// The latest reply hotkey runs, newest first. Screen capture sets it once it exists; empty until then.
+    package var replyRuns: () -> [StoredReplyRun] = { [] }
+
+    /// How many runs are kept.
+    package nonisolated static var recentDraftLimit: Int { CaptureStore.maxReplyRuns }
+
+    /// The latest reply hotkey runs with their prompt and the agent's answer, newest first.
+    package func recentDrafts() -> [StoredReplyRun] { replyRuns() }
+
     /// Every rule, in the order they were added.
     package func list() -> [WritingRule] { store.rules() }
 

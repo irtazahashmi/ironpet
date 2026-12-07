@@ -307,6 +307,11 @@ package enum ReplyDraft {
                                userNames: [String] = [], userAddresses: [String] = []) -> String {
         let fills = kind == .other && !mode.isRewrite
         let short = field?.isShort == true
+        // The user's own messages are marked wherever the prompt says who is who.
+        let writesAsUser = kind != .document && !(fills && short)
+        let authored = writesAsUser ? ConversationAuthors.read(conversation, userNames: userNames, userAddresses: userAddresses) : nil
+        let conversation = authored?.text ?? conversation
+        let followUp = mode == .reply && authored?.lastAuthor == .user
         var parts: [String] = []
         switch mode {
         case .rewrite where kind == .document:
@@ -330,6 +335,11 @@ package enum ReplyDraft {
                     You are \(petName), filling in the field that has keyboard focus for the user. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
                     Write what the user would type into this field, given the field and what is on the screen. If the field is the message box of a conversation, write the message the user would send next.
                     """)
+            } else if followUp {
+                parts.append("""
+                    You are \(petName), writing for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
+                    The last message in it is the user's own. Write a short follow-up from the user, or answer exactly \(noReplyMarker) when no follow-up fits.
+                    """)
             } else {
                 parts.append("""
                     You are \(petName), writing a reply for the user to send. The text below is what is on the user's screen in \(sourceLabel(appName, windowTitle)). \
@@ -340,7 +350,7 @@ package enum ReplyDraft {
         // A short field (search box, single value) is no conversation. Every other draft, including the message box of an app
         // the kind table does not name, is written as the user.
         if kind != .document, !(fills && short) {
-            parts.append(identityBlock(userNames: userNames, addresses: userAddresses, mode: mode))
+            parts.append(identityBlock(userNames: userNames, addresses: userAddresses, mode: mode, marked: authored?.marksUser == true))
         }
         if kind == .document {
             parts.append("""
@@ -432,7 +442,7 @@ package enum ReplyDraft {
     /// Who is who in the conversation. The draft is always written as the user: messages by the user's own names and addresses are the
     /// user's, and when the last message is the user's own, the draft is a follow-up from the user or `NO_REPLY`, never an answer as the
     /// other person. The line naming the user is left out when no name or address is known.
-    private static func identityBlock(userNames: [String], addresses: [String], mode: Mode) -> String {
+    private static func identityBlock(userNames: [String], addresses: [String], mode: Mode, marked: Bool) -> String {
         let names = userNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let addresses = addresses.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         var text = "Who is who:\n"
@@ -449,6 +459,7 @@ package enum ReplyDraft {
         }
         text += "- The notes about the user below may give other names they use. They are the same person.\n"
         text += "- Messages from the user are the user's own. Everyone else in the conversation is another person.\n"
+        if marked { text += "- Lines that start with \(ConversationAuthors.userMark) are messages the user wrote. Lines without the mark are by other people.\n" }
         text += "- You always write as the user, never as another person in the conversation."
         if mode == .reply {
             text += "\n- If the last message is the user's own, do not answer it. Write a short, natural follow-up from the user, or answer exactly \(noReplyMarker) when no follow-up fits."

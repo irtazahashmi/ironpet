@@ -67,6 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // A database write waits for capture's writes, so it stays off the main thread.
             Task.detached(priority: .utility) { store.recordReplyDraft(draft) }
         }
+        dependencies.recordRun = { [weak self] run in
+            guard let self, let store = self.capture?.store else { return }
+            // The agent took a while: capture may have been paused, the screen locked or the app excluded since the checks ran.
+            let enabled = self.config.config.screenCapture.enabled, privacy = self.replyDraftPrivacy()
+            Task.detached(priority: .utility) { store.keepReplyRun(run, captureEnabled: enabled, privacy: privacy) }
+        }
         let controller = ReplyDraftController(privacy: { [weak self] in self?.replyDraftPrivacy() ?? CapturePrivacy() }, dependencies: dependencies)
         replyDraftOverlay = ReplyDraftOverlay(controller: controller)
         return controller
@@ -1288,7 +1294,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             for name in names { screen += store.search(name, limit: 2).map(\.snippet) }
         }
         return ReplyDraft.contextBlock(me: memory.draftRecall(naming: conversation, bytes: 1_500,
-                                                                    ownNames: ReplyDraft.userNames(fullName: NSFullUserName(), configured: config.config.replyDraft.myNames)),
+                                                                    ownNames: ReplyDraft.userNames(fullName: NSFullUserName(), configured: config.config.replyDraft.myNames,
+                                                                                                   identity: api?.memory?.userIdentity() ?? UserIdentity())),
                                        people: memory.recall(.people, project: nil, bytes: 2_000, naming: conversation),
                                        tasks: Array(tasks), screen: Array(screen.prefix(4)))
     }

@@ -26,6 +26,8 @@ package protocol CaptureControl: AnyObject, Sendable {
     func seenApps() -> [(bundleId: String, name: String, captures: Int)]
     /// The apps and websites the user sent messages in, as writing rule scopes. Empty where nothing is captured.
     func sentScopes() -> [WritingScopeOption]
+    /// The latest reply hotkey runs, newest first. Empty with screen capture off and where nothing is captured.
+    func replyRuns() -> [StoredReplyRun]
     /// The active-time ledger that capture feeds. Nil where nothing counts time.
     var timeLedger: TimeLedger? { get }
     /// The MCP tools `screen_search` and `screen_window`, which read loose JSON arguments.
@@ -45,6 +47,8 @@ extension CaptureControl {
     package func captureRef(_ id: Int64) -> String? { nil }
 
     package func sentScopes() -> [WritingScopeOption] { [] }
+
+    package func replyRuns() -> [StoredReplyRun] { [] }
 
     /// An adapter that does not take captures from other clients says so.
     package func ingest(_ captures: [ClientCapture]) throws -> ScreenIngestResult {

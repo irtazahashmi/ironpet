@@ -245,6 +245,7 @@ package final class IronPetAPI {
     package func attach(capture control: CaptureControl) {
         screen = ScreenAPI(control: control)
         writingStyle.sentScopes = { [weak control] in control?.sentScopes() ?? [] }
+        writingStyle.replyRuns = { [weak control] in control?.replyRuns() ?? [] }
     }
 
     package func attach(journal api: JournalAPI) { journal = api }
