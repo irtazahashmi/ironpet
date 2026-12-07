@@ -29,7 +29,7 @@ List only the keys you want to change. Anything missing uses the default.
   "nudges": { "mode": "proactive", "workHours": { "enabled": false, "start": "09:00", "end": "18:00", "weekdays": ["mon", "tue", "wed", "thu", "fri"] } },
   "automations": { "logRetentionDays": 14, "autoFix": true, "autoApprove": false, "autoApproveBubbles": true, "ownRunLimit": 50, "keptThreads": 50, "runTimeoutSeconds": 900 },
   "skills": { "autoUpdate": true },
-  "tasks": { "meetingSuggestions": true, "meetingSuggestionBubbles": true, "inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true },
+  "tasks": { "meetingSuggestions": true, "meetingSuggestionBubbles": true, "inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true, "inboxReview": false, "inboxReviewMinutes": 60 },
   "jobs": { "maxRunning": 3, "permissionTimeoutMinutes": 10, "turnTimeoutMinutes": 60, "retentionDays": 30 },
   "welcomeBack": { "enabled": true },
   "window": { "autoHide": false, "keepOnTop": true, "appearance": "system", "textSize": "medium" },
@@ -116,6 +116,7 @@ Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. E
 - **Inbox** (`tasks`):
   - `meetingSuggestions` (on by default) offers a meeting's action items to the Inbox, and `meetingSuggestionBubbles` (on by default) shows the "From your meeting" bubble for them.
   - `inboxScan` (off by default) turns on the Inbox scan, `inboxScanMinutes` (5 to 1,440, default 30) is how often it runs, `inboxScanScreen` (off by default) also reads new screen captures, and `inboxScanBubbles` (on by default) shows the bubble for items it adds. See [Inbox](/docs/inbox/).
+  - `inboxReview` (off by default) turns on the Inbox review that checks open items at their source, and `inboxReviewMinutes` (15 to 1,440, default 60) is how often it runs. See [Inbox](/docs/inbox/).
 - **Background jobs** (`jobs`):
   - `maxRunning` (1 to 5, default 3) is how many run at once.
   - `permissionTimeoutMinutes` (1 to 1440, default 10) is how long a permission request from a job or an automation's own session waits before the agent gets its reject option.

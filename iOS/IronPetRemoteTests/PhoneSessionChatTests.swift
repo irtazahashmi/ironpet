@@ -1,4 +1,5 @@
 import IronPetKit
+import UIKit
 import XCTest
 @testable import IronPetRemote
 
@@ -115,15 +116,110 @@ final class PhoneSessionChatTests: XCTestCase {
         XCTAssertEqual(chat.items.last?.kind, "assistant")
     }
 
-    /// The agent reads no attachments yet, so the composer offers none, and a pasted or shared image attaches nothing.
-    func testAPhoneSessionTakesNoAttachments() async throws {
+    private nonisolated static func jpeg(side: Int = 64) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).jpegData(withCompressionQuality: 0.8) { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        }
+    }
+
+    /// S4: the composer offers photos, and nothing else. A pasted or picked image attaches, and a file that is not an image does not.
+    func testAPhoneSessionTakesPhotosAndNoOtherFiles() async throws {
         let chat = try makeAgent([]).phoneChat
-        XCTAssertFalse(chat.canAttach)
+        XCTAssertTrue(chat.canAttach, "the attach button shows")
+        XCTAssertFalse(chat.canAttachFiles, "its menu has no File item")
         XCTAssertFalse(chat.hasSettings, "the agent has no chat options, so the menu offers no Chat settings")
         chat.attach(data: Data([1, 2, 3]), fileName: "a.txt", contentType: "text/plain")
-        _ = await chat.attachPastedImage(Data([1, 2, 3]))
-        await chat.attachPhotos([{ Data([1]) }])
         XCTAssertTrue(chat.attachments.isEmpty)
+        XCTAssertNotNil(chat.errorMessage)
+        _ = await chat.attachPastedImage(Self.jpeg())
+        await chat.attachPhotos([{ Self.jpeg() }])
+        XCTAssertEqual(chat.attachments.count, 2)
+    }
+
+    /// S1: a photo attached in the composer is shown in the transcript before the message, reaches the model with the text, and
+    /// opens from the phone's own store.
+    func testAPhotoGoesToTheModelWithTheTextAndShowsInTheTranscript() async throws {
+        let transport = ScriptedAgentTransport([Self.textStream("A teal square.")])
+        let keys = MemoryAgentKeyStore()
+        try keys.setKey("sk-ant", for: .anthropic)
+        let agent = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory, transport: transport)
+        agent.setRouting(ModelRouting(chat: AgentConfig(provider: .anthropic, model: "claude-chat")))
+        let chat = agent.phoneChat
+        chat.start()
+        defer { chat.stop() }
+        _ = await chat.attachPastedImage(Self.jpeg())
+        chat.draft = "What colour is this?"
+        await chat.send()
+        try await wait("the reply") { chat.items.last?.text == "A teal square." && !chat.running }
+
+        XCTAssertEqual(chat.items.map(\.kind), ["screenshot", "user", "assistant"], "the photo comes first, as on the Mac")
+        XCTAssertEqual(chat.items[0].isImage, true)
+        let content = try XCTUnwrap((try XCTUnwrap(JSONSerialization.jsonObject(with: transport.requests[0].body) as? [String: Any])["messages"] as? [[String: Any]])?.first?["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["image", "text"], "the request carries the image block with the text")
+        XCTAssertEqual(content[1]["text"] as? String, "What colour is this?")
+        let image = try await chat.images.data(for: chat.items[0].id).get()
+        XCTAssertNotNil(UIImage(data: image), "the transcript can open the photo")
+    }
+
+    /// A photo sent with no words still sends, with the words the Mac uses for it.
+    func testAPhotoWithNoTextStillSends() async throws {
+        let agent = try makeAgent([Self.textStream("Done.")])
+        let chat = agent.phoneChat
+        chat.start()
+        defer { chat.stop() }
+        _ = await chat.attachPastedImage(Self.jpeg())
+        await chat.send()
+        try await wait("the reply") { chat.items.last?.text == "Done." && !chat.running }
+        XCTAssertEqual(chat.items.first { $0.kind == "user" }?.text, "Help me with the attached photo.")
+    }
+
+    /// S5: the photo is still on the line after the app restarts, and the next turn sends it again with the new text.
+    func testAReopenedConversationKeepsItsPhotoAndSendsLaterTurns() async throws {
+        let first = try makeAgent([Self.textStream("A teal square.")])
+        let chat = first.phoneChat
+        chat.start()
+        _ = await chat.attachPastedImage(Self.jpeg())
+        chat.draft = "What colour is this?"
+        await chat.send()
+        try await wait("the reply") { chat.items.last?.text == "A teal square." && !chat.running }
+        chat.stop()
+
+        let transport = ScriptedAgentTransport([Self.textStream("Still teal.")])
+        let keys = MemoryAgentKeyStore()
+        try keys.setKey("sk-ant", for: .anthropic)
+        let second = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory, transport: transport)
+        second.setRouting(ModelRouting(chat: AgentConfig(provider: .anthropic, model: "claude-chat")))
+        let reopened = second.phoneChat
+        reopened.start()
+        defer { reopened.stop() }
+        try await wait("the stored lines") { reopened.items.count == 3 }
+        XCTAssertEqual(reopened.items.map(\.kind), ["screenshot", "user", "assistant"])
+        let image = try await reopened.images.data(for: reopened.items[0].id).get()
+        XCTAssertNotNil(UIImage(data: image), "the stored photo opens")
+
+        reopened.draft = "And now?"
+        await reopened.send()
+        try await wait("the second reply") { reopened.items.last?.text == "Still teal." && !reopened.running }
+        let messages = try XCTUnwrap((try XCTUnwrap(JSONSerialization.jsonObject(with: transport.requests[0].body) as? [String: Any])["messages"] as? [[String: Any]]))
+        let firstTurn = try XCTUnwrap(messages.first?["content"] as? [[String: Any]])
+        XCTAssertEqual(firstTurn.map { $0["type"] as? String }, ["image", "text"], "the earlier photo goes with the history")
+    }
+
+    /// A photo that is too large or not a JPEG is converted before the model sees it.
+    func testALargePhotoIsShrunkBeforeItIsKept() async throws {
+        let agent = try makeAgent([])
+        _ = agent.phoneChat
+        let server = try XCTUnwrap(agent.chatServer)
+        let url = server.baseURL.appendingPathComponent("v1/uploads")
+        // A type the providers refuse goes through the same conversion as an oversized photo.
+        let answer = server.respond(method: "POST", url: url, body: Self.jpeg(side: 3000), headers: ["content-type": "image/heic", "x-file-name": "big.heic"])
+        XCTAssertEqual(answer.status, 200)
+        XCTAssertNotNil((try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any])?["id"])
+        let text = server.respond(method: "POST", url: url, body: Data("x".utf8), headers: ["content-type": "text/plain"])
+        XCTAssertEqual(text.status, 415, "other files are refused")
     }
 
     /// A new chat from the shared menu starts a new conversation of the phone's agent and clears the transcript.

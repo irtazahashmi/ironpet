@@ -2,7 +2,7 @@
 """UI test shards for the iOS CI jobs.
 
 Each shard lists the XCTestCase classes of IronPetRemoteUITests that one CI job runs.
-The shards are balanced by per-class run time, taken from the CI run of the faster tests (PR #412). To rebalance, move a class between SHARDS lists; `check` keeps
+The shards are balanced by per-class run time, taken from the CI run of PR #719 (the Phone variants of the chat tests added about 8 minutes, which made four shards too slow for the 30-minute job limit). To rebalance, move a class between SHARDS lists; `check` keeps
 every class in exactly one shard.
 
   ios_ui_shards.py check            fail if a UI test class is in no shard, in two shards, or no longer exists
@@ -15,14 +15,16 @@ import re
 import sys
 
 SHARDS = [
-    # Shard 1 (about 12 minutes of test time on CI)
-    ["ChatFileLinksUITests", "ChatFindUITests", "ChatSendStatesUITests", "ChatStreamingUITests", "DeviceSessionsUITests", "IronPetRemoteUITests", "PhaseFiveUITests", "PhoneSessionChatUITests", "PhoneChatFindUITests", "PhoneChatSelectionUITests", "PhoneChatSwipeReplyUITests", "PhoneChatPagingUITests", "PhoneChatMenuKeyboardUITests", "PhoneChatStreamingUITests", "PhoneChatSendStatesUITests", "PhoneChatTextSizeUITests", "PhoneChatMermaidUITests"],
-    # Shard 2 (about 12 minutes of test time on CI)
-    ["BackgroundUITests", "BackgroundWorkUITests", "CameraUITests", "ChatMenuKeyboardUITests", "PasteUITests", "PhaseThreeUITests", "StandaloneUITests", "VoiceRecordingUITests"],
-    # Shard 3 (about 12 minutes of test time on CI)
-    ["AttachPhotoUITests", "ChatCacheUITests", "ChatPagingUITests", "ChatParityUITests", "ChatSwipeReplyUITests", "NetworkStatesUITests", "PhaseFourUITests"],
-    # Shard 4 (about 12 minutes of test time on CI)
-    ["ChatFormPagesUITests", "ChatMermaidUITests", "ChatModeUITests", "ChatOutboxUITests", "ChatSelectionUITests", "ChatTextSizeUITests", "DemoModeUITests", "MemoryUITests"],
+    # Shard 1 (about 13 minutes of test time on CI)
+    ["BackgroundUITests", "ChatMermaidUITests", "ChatModeUITests", "DeviceSessionsUITests", "PhaseThreeUITests", "PhoneChatFindUITests", "PhoneSessionChatUITests"],
+    # Shard 2 (about 13 minutes of test time on CI)
+    ["ChatFileLinksUITests", "ChatMenuKeyboardUITests", "ChatOutboxUITests", "ChatSelectionUITests", "PhoneChatMermaidUITests", "PhoneChatSendStatesUITests", "PhoneChatStreamingUITests", "VoiceRecordingUITests"],
+    # Shard 3 (about 13 minutes of test time on CI)
+    ["AttachPhotoUITests", "ChatCacheUITests", "ChatStreamingUITests", "ChatSwipeReplyUITests", "IronPetRemoteUITests", "MemoryUITests", "PasteUITests", "PhoneChatTextSizeUITests"],
+    # Shard 4 (about 13 minutes of test time on CI)
+    ["ChatFormPagesUITests", "ChatPagingUITests", "ChatTextSizeUITests", "NetworkStatesUITests", "PhaseFiveUITests", "PhaseFourUITests", "PhoneChatMenuKeyboardUITests", "PhoneChatPagingUITests", "PhoneChatSwipeReplyUITests"],
+    # Shard 5 (about 13 minutes of test time on CI)
+    ["BackgroundWorkUITests", "CameraUITests", "ChatFindUITests", "ChatParityUITests", "ChatSendStatesUITests", "DemoModeUITests", "PhoneChatSelectionUITests", "StandaloneUITests"],
 ]
 
 TARGET = "IronPetRemoteUITests"

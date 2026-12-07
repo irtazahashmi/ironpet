@@ -169,6 +169,8 @@
             "voice" : "am_puck"
           },
           "tasks" : {
+            "inboxReview" : false,
+            "inboxReviewMinutes" : 60,
             "inboxScan" : false,
             "inboxScanBubbles" : true,
             "inboxScanMinutes" : 30,
@@ -383,6 +385,8 @@
             "voice" : "am_puck"
           },
           "tasks" : {
+            "inboxReview" : false,
+            "inboxReviewMinutes" : 60,
             "inboxScan" : false,
             "inboxScanBubbles" : true,
             "inboxScanMinutes" : 30,
@@ -594,6 +598,8 @@
             "voice" : "am_puck"
           },
           "tasks" : {
+            "inboxReview" : false,
+            "inboxReviewMinutes" : 60,
             "inboxScan" : false,
             "inboxScanBubbles" : true,
             "inboxScanMinutes" : 30,
