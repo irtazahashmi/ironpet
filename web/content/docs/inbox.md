@@ -118,7 +118,11 @@ See [Automations](/docs/automations/).
 
 ## On the iPhone
 
-The iPhone's Inbox tab shows the same list. Labels sync with the other fields of an item, so a label you add on the Mac reaches the phone, and a Mac or phone that doesn't know labels yet ignores the field. Adding and editing on the iPhone isn't available yet. When the Mac runs an older version that doesn't serve it, the tab is empty instead of showing an error. See [iPhone](/docs/iphone/).
+The iPhone's Inbox tab shows the same list, with each item's due date and labels under its title. The **+** button in the top right corner opens the same form as the Mac's **Add task**: a title (required, so **Save** stays disabled while it is empty), a description, a due date that can be set, changed and cleared, and labels. Typing in the label field suggests the labels already in use. Swiping a row left offers **Edit** next to **Remove**, and an item's page has an **Edit** button. Any open item can be edited, with its sources staying as they are. A row of chips above the list shows only the items with one label, and appears once an item has a label.
+
+The form saves through the Mac, so it needs the Mac to be reachable and up to date. A Mac that is too old to take it makes the form say so, and the form stays open. The phone's agent lists an item with its edited title, description, due date and labels.
+
+Labels sync with the other fields of an item, and a Mac or phone that doesn't know labels yet ignores the field. When the Mac runs an older version that doesn't serve the Inbox, the tab is empty instead of showing an error. See [iPhone](/docs/iphone/).
 
 ## Where items are kept
 

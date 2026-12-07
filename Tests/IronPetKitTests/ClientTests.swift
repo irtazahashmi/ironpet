@@ -155,6 +155,34 @@ final class ClientTests: XCTestCase {
         }
     }
 
+    // #701: the phone's Add and Edit forms.
+    func testAddingAndEditingAnItemSendTheFormAndReadTheMacsAnswer() async throws {
+        let client = paired()
+        let added = try await client.addSuggestion(title: "Book the MOT", notes: "Winter tyres", due: "2026-12-24", labels: ["car"])
+        let add = try XCTUnwrap(server.requests.last { $0.line == "POST /v1/suggestions/manual" })
+        XCTAssertEqual(add.json["title"] as? String, "Book the MOT")
+        XCTAssertEqual(add.json["notes"] as? String, "Winter tyres")
+        XCTAssertEqual(add.json["due"] as? String, "2026-12-24")
+        XCTAssertEqual(add.json["labels"] as? [String], ["car"])
+        XCTAssertEqual(added.labels, ["car"])
+        let listed = try await client.suggestions()
+        XCTAssertTrue(listed.contains { $0.id == added.id })
+
+        let edited = try await client.editSuggestion(id: added.id, title: "Book the MOT and service", notes: "", due: nil, labels: ["car", "home"])
+        let edit = try XCTUnwrap(server.requests.last { $0.line == "POST /v1/suggestions/\(added.id)/edit" })
+        XCTAssertEqual(edit.json["due"] as? String, "", "no date is sent as a blank, which clears it")
+        XCTAssertEqual(edited.title, "Book the MOT and service")
+        XCTAssertNil(edited.due)
+        XCTAssertEqual(edited.labels, ["car", "home"])
+    }
+
+    func testEditingAnItemTheMacDoesNotHaveIs404() async throws {
+        do { _ = try await paired().editSuggestion(id: "gone", title: "x", notes: "", due: nil, labels: []); XCTFail("expected 404") } catch {
+            guard case .api(let status, _, _) = error as? ClientError else { return XCTFail("\(error)") }
+            XCTAssertEqual(status, 404)
+        }
+    }
+
     func testInboxIdIsPercentEncodedExactlyOnce() async throws {
         let client = paired()
         let request = client.request("POST", APIPath.acceptSuggestion("ask-süd-nord"))

@@ -1,36 +1,64 @@
 import IronPetKit
 import SwiftUI
 
+/// What the Add and Edit sheet is for. An edit names the item, so the sheet keeps it when the list reloads under it.
+private enum InboxFormTarget: Identifiable {
+    case add
+    case edit(RemoteSuggestion)
+
+    var id: String {
+        switch self {
+        case .add: return "add"
+        case .edit(let item): return "edit-" + item.id
+        }
+    }
+}
+
 /// The Inbox tab: the Mac's open items in one group for each place they came from, newest first. A row has the Done circle, the title,
-/// when it arrived and, for an item with a link, an Open button. Swiping a row offers Remove. Tapping it opens the item page.
+/// when it arrived and, for an item with a link, an Open button. Swiping a row offers Edit and Remove. Tapping it opens the item page.
+/// The plus button adds a task, and the chips above the list filter by one label.
 struct InboxView: View {
     let model: InboxModel
     var onShowChat: () -> Void = {}
 
     @State private var path: [String] = []
+    @State private var form: InboxFormTarget?
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
                 Group {
-                    ForEach(RemoteSuggestion.groups(model.items), id: \.kind) { group in
+                    ForEach(RemoteSuggestion.groups(model.shownItems), id: \.kind) { group in
                         Section {
                             ForEach(group.items) { item in
-                                InboxRow(item: item, model: model) { path.append(item.id) }
+                                InboxRow(item: item, model: model, onShow: { path.append(item.id) }, onEdit: { form = .edit(item) })
                             }
                         } header: {
                             InboxGroupTitle(symbol: group.symbol, title: group.title, count: group.items.count)
                         }
                     }
                     if model.loaded, model.items.isEmpty, !model.lastRefreshFailed {
-                        ContentUnavailableView("Inbox is empty", systemImage: SharedSymbols.tasks, description: Text("Items from meetings and automations show up here."))
+                        ContentUnavailableView("Inbox is empty", systemImage: SharedSymbols.tasks, description: Text("Items from meetings and automations show up here. Tap + to add one."))
+                    } else if model.shownItems.isEmpty, !model.items.isEmpty {
+                        ContentUnavailableView("No tasks with this label", systemImage: "tag")
                     }
                 }
                 .listRowBackground(SharedTheme.card)
             }
             .refreshable { await model.reload() }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                LabelFilterBar(labels: model.labelsInUse, selection: Bindable(model).labelFilter)
+            }
             .navigationTitle("Inbox")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { form = .add } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Add task")
+                        .accessibilityIdentifier("inbox-add")
+                }
+            }
+            .sheet(item: $form) { target in InboxFormSheet(target: target, model: model) }
             .navigationDestination(for: String.self) { id in InboxItemPage(id: id, model: model, onShowChat: onShowChat) }
             .themedScreen()
             .fullPageLoadError(model)
@@ -85,6 +113,7 @@ struct InboxRow: View {
     let item: RemoteSuggestion
     let model: InboxModel
     let onShow: () -> Void
+    var onEdit: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 12) {
@@ -97,6 +126,10 @@ struct InboxRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).lineLimit(2)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                if !item.labels.isEmpty {
+                    Label(item.labels.joined(separator: ", "), systemImage: "tag").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityIdentifier("labels-\(item.id)")
+                }
             }
             Spacer(minLength: 4)
             if let url = item.openURL { OpenPill(url: url, identifier: "source-\(item.id)") }
@@ -107,15 +140,19 @@ struct InboxRow: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Remove", role: .destructive) { Task { await model.remove(item) } }
                 .accessibilityIdentifier("remove-\(item.id)")
+            Button("Edit", action: onEdit).tint(.accentColor)
+                .accessibilityIdentifier("edit-\(item.id)")
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Show details", onShow)
+        .accessibilityAction(named: "Edit", onEdit)
         .accessibilityIdentifier("inbox-\(item.id)")
     }
 
     private var subtitle: String {
         let age = item.created.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
-        return [age, item.otherSourcesLabel].compactMap { $0 }.joined(separator: " · ")
+        let due = item.due.flatMap { $0.isEmpty ? nil : "Due \($0)" }
+        return [age, due, item.otherSourcesLabel].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -126,6 +163,7 @@ struct InboxItemPage: View {
     var onShowChat: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var editing: RemoteSuggestion?
 
     var body: some View {
         if let item = model.items.first(where: { $0.id == id }) {
@@ -140,6 +178,12 @@ struct InboxItemPage: View {
                 .padding(16)
             }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Edit") { editing = item }.accessibilityIdentifier("page-edit")
+                }
+            }
+            .sheet(item: $editing) { item in InboxFormSheet(target: .edit(item), model: model) }
             .themedScreen()
         } else {
             // The item was done or removed on the Mac or on this phone while the page was open.
@@ -159,6 +203,10 @@ struct InboxItemPage: View {
             .foregroundStyle(.secondary)
             if let due = item.due, !due.isEmpty {
                 Label("Due \(due)", systemImage: "calendar").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if !item.labels.isEmpty {
+                Label(item.labels.joined(separator: ", "), systemImage: "tag").font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("page-labels")
             }
             HStack(spacing: 10) {
                 Button("Done") { Task { await model.done(item) } }
@@ -216,5 +264,20 @@ struct InboxItemPage: View {
         guard let thread = InboxChatLink.thread(from: url) else { return .discarded }
         Task { if await model.showChat(thread) { onShowChat() } }
         return .handled
+    }
+}
+
+/// The sheet for adding a task or editing one. It saves through the model, so the Mac validates and stores it.
+private struct InboxFormSheet: View {
+    let target: InboxFormTarget
+    let model: InboxModel
+
+    var body: some View {
+        switch target {
+        case .add:
+            InboxFormView(heading: "Add task", usedLabels: model.labelsInUse) { await model.save($0, editing: nil) }
+        case .edit(let item):
+            InboxFormView(heading: "Edit task", form: item.form, usedLabels: model.labelsInUse) { await model.save($0, editing: item) }
+        }
     }
 }
