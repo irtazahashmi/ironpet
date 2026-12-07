@@ -321,12 +321,17 @@ final class StandaloneAgentModel {
             language: { settings.voice.dictationLanguage })
     }
 
-    func makeLoop() -> AgentLoop {
+    /// The tools of the phone agent. The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.
+    func makeTools() -> [any AgentTool] {
         var tools: [any AgentTool] = InboxTools.all(inbox) + MemoryTools.all(memory) + [MemoryWriteTool(memory), DateTimeTool(), WebFetchTool(fetcher)]
             + CalendarTools.all(calendar) + [PhoneAgentSkills.LoadTool(PhoneAgentSkills.bundled)]
-        // The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.
+        if composio.isSignedIn { tools += ComposioTools.all(PhoneComposioCalls(model: composio), approver: approvals) }
+        return tools
+    }
+
+    func makeLoop() -> AgentLoop {
+        let tools = makeTools()
         let hasApps = composio.isSignedIn
-        if hasApps { tools += ComposioTools.all(PhoneComposioCalls(model: composio), approver: approvals) }
         return AgentLoop(transport: transport, keys: keys, tools: tools, system: PhoneAgentPrompt.system(skills: PhoneAgentSkills.bundled, name: settings.petName, standalone: true, apps: hasApps))
     }
 
