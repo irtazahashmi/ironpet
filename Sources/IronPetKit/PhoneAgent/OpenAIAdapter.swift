@@ -11,8 +11,13 @@ public struct OpenAIAdapter: AgentProviderAdapter {
         var input: [[String: Any]] = []
         for turn in turns {
             switch turn {
-            case .user(let text):
-                input.append(["role": "user", "content": text])
+            case .user(let text, let images):
+                if images.isEmpty {
+                    input.append(["role": "user", "content": text])
+                } else {
+                    let parts: [[String: Any]] = [["type": "input_text", "text": text]] + images.map { ["type": "input_image", "image_url": $0.dataURL] }
+                    input.append(["role": "user", "content": parts])
+                }
             case .assistant(let text, let calls):
                 if !text.isEmpty { input.append(["role": "assistant", "content": text]) }
                 for call in calls {

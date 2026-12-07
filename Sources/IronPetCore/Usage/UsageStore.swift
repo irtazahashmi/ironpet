@@ -4,7 +4,7 @@ import Foundation
 /// (Band agents, Claude Code or Codex sessions reported through hooks, automation shell commands) has no feature here, so it
 /// cannot be recorded.
 package enum UsageFeature: String, CaseIterable, Codable {
-    case chat, automations, jobs, voiceMode, meetingSummary, voiceTranscription, meetingTranscription, memory, taskScan, replyDraft, journal
+    case chat, automations, jobs, voiceMode, meetingSummary, voiceTranscription, meetingTranscription, memory, taskScan, replyDraft, journal, inboxReview
 
     package var title: String {
         switch self {
@@ -19,6 +19,7 @@ package enum UsageFeature: String, CaseIterable, Codable {
         case .taskScan: return "Task scan"
         case .replyDraft: return "Reply drafts"
         case .journal: return "Journal"
+        case .inboxReview: return "Inbox review"
         }
     }
 

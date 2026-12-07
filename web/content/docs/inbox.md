@@ -61,6 +61,20 @@ Each source has its own switch under Settings → Inbox, and chats and the scree
 - An item already in the Inbox isn't added again, and one you removed or marked done doesn't come back.
 - Apps on the screen capture skip list and secure fields are never read.
 
+### Checking items at their source
+
+The Inbox review looks at what each open item is about and keeps the list true. For each item it finds the subject (the link, then a PR or issue number, a ticket key, a mail thread, a sender, an event name or an ironpet job) and reads that source with the accounts and tools your agent already has: `gh` (github.com and GitHub Enterprise hosts), `acli` for Jira, `gws` for Gmail and Google Calendar, and ironpet's own jobs and automations.
+
+- A settled item leaves the list under Resolved, with the evidence as the reason ("PR #418 merged 2026-12-06 14:02") and "Inbox review" as resolver. A merged PR settles review, merge and fix-CI items. A reply from you after the mail settles "reply to" items. A passed event settles "attend" and "prepare for" items, not follow-ups.
+- An open item gets a note that starts with `Review <date and time>:` and says the current state in one line. A run that finds the same state adds no second note. The review also fills a missing link or due date.
+- Open items about the same subject are merged. The one you edited stays (else the one with a link, else the oldest) and gets a note naming the other, which is resolved as merged.
+- A source it can't reach (VPN off, login expired) never settles anything. The chat notice names it once per run. Items older than 14 days with no link are listed as "Still needed?".
+- When a run resolved, merged or flagged something, one notice in the main chat lists each item under Resolved, Merged and Still needed? with its link. A run that only added notes posts nothing.
+
+It skips items added in the last hour and items labelled `keep`. It checks an item that was never reviewed or was last reviewed more than 6 hours ago, and GitHub items every run. **Review all now** in Settings → Inbox checks every open item.
+
+It's off by default. Settings: `tasks.inboxReview` (on or off) and `tasks.inboxReviewMinutes` (60 minutes, 15 to 1440). The review never comments, replies, merges, labels, moves a ticket or starts an agent, and never uses Done or Remove.
+
 ### Watchers
 
 A script automation that watches your mail, Slack or GitHub can return `suggest_task` actions (see [Script actions](/docs/automations/#script-actions)). They show up as items marked "From &lt;automation name&gt;", with a link button when the watcher gave a URL, and one bubble per run without buttons. The text comes from outside, so it never reaches an agent.

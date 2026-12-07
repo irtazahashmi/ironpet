@@ -12,8 +12,13 @@ public struct AnthropicAdapter: AgentProviderAdapter {
         var messages: [[String: Any]] = []
         for turn in turns {
             switch turn {
-            case .user(let text):
-                messages.append(["role": "user", "content": [["type": "text", "text": text]]])
+            case .user(let text, let images):
+                // Anthropic reads the photos best before the question about them.
+                var blocks: [[String: Any]] = images.map {
+                    ["type": "image", "source": ["type": "base64", "media_type": $0.mediaType, "data": $0.data.base64EncodedString()]]
+                }
+                blocks.append(["type": "text", "text": text])
+                messages.append(["role": "user", "content": blocks])
             case .assistant(let text, let calls):
                 var blocks: [[String: Any]] = []
                 if !text.isEmpty { blocks.append(["type": "text", "text": text]) }

@@ -892,7 +892,9 @@ private struct Composer: View {
                         // The picker is presented from ChatView. A PhotosPicker inside the menu is removed when the menu closes.
                         Button { showPhotos = true } label: { Label("Photo", systemImage: SharedSymbols.photo) }
                             .accessibilityIdentifier("attach-photo")
-                        Button { showFiles = true } label: { Label("File", systemImage: SharedSymbols.file) }
+                        if model.canAttachFiles {
+                            Button { showFiles = true } label: { Label("File", systemImage: SharedSymbols.file) }
+                        }
                         if CameraAccess.current.isAvailable() {
                             Button(action: takePhoto) { Label("Take Photo", systemImage: SharedSymbols.camera) }
                                 .accessibilityIdentifier("attach-take-photo")

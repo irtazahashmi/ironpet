@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Ghost's memory: the background reflection pass and the search index. Nil until the database is open.
     private var memory: MemoryReflector?
     private var inboxScanner: InboxScanner?
+    private var inboxReviewer: InboxReviewer?
     /// Nil until the database is open, a moment after launch.
     private var activity: ActivityLog?
     private var remote: RemoteController?
@@ -531,6 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpInboxScan(tasks)
         setUpJobs(database, tasks: tasks)
         setUpReview(database, tasks: tasks, service: service)
+        setUpInboxReview(database, tasks: tasks)
         service.notifications = notificationStore
         service.latestThread = { ThreadStore.latest(automation: $0)?.id }
         service.notice = { [weak self] notice in
@@ -903,6 +905,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         })
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak scanner] in scanner?.tick() }
+        }
+    }
+
+    /// The inbox review: every `tasks.inboxReviewMinutes` an agent checks the open items at their source, and ironpet resolves, notes and
+    /// merges from its answer. Nothing runs while `tasks.inboxReview` is off, except "Review all now".
+    private func setUpInboxReview(_ database: Database, tasks: TaskStore) {
+        let reviewer = InboxReviewer(store: tasks, reviews: ReviewStore(database: database), spawner: platform.processes)
+        reviewer.automatic = !TestControl.isEnabled
+        reviewer.config = { [config] in config.config.tasks }
+        reviewer.agent = { [weak self] in self?.chat.agent.id }
+        reviewer.facts = { [weak self] in
+            let jobs = (self?.jobs?.jobs ?? []).prefix(30).map { "job \($0.id): \($0.title) (\($0.state.rawValue))" }
+            let automations = (self?.automations?.store.automations ?? []).prefix(30).map { "automation \($0.id): \($0.name) (\($0.enabled ? "on" : "off"))" }
+            return jobs + automations
+        }
+        // A report, not a question: it shows in the chat and starts no turn.
+        reviewer.post = { [weak self] text in
+            self?.chat.postSystemNotice(kind: "inbox-review", text: text, title: "Inbox review", triggersTurn: false)
+        }
+        inboxReviewer = reviewer
+        settingsModel.reviewInboxNow = { [weak reviewer] in reviewer?.reviewAllNow() }
+        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak reviewer] _ in
+            MainActor.assumeIsolated { reviewer?.tick() }
+        })
+        if !TestControl.isEnabled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 150) { [weak reviewer] in reviewer?.tick() }
         }
     }
 

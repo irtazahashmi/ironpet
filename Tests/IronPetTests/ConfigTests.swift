@@ -294,6 +294,21 @@ final class ConfigTests: XCTestCase {
         XCTAssertFalse(set.inboxScanBubbles)
     }
 
+    func testTheInboxReviewIsOffByDefaultHourlyAndClamped() throws {
+        XCTAssertFalse(Config().tasks.inboxReview)
+        XCTAssertEqual(Config().tasks.inboxReviewMinutes, 60)
+        try write(#"{"tasks":{"inboxScan":true}}"#)
+        XCTAssertFalse(Config.load(from: file).config.tasks.inboxReview, "an old file leaves the review off")
+        try write(#"{"tasks":{"inboxReview":true,"inboxReviewMinutes":120}}"#)
+        let set = Config.load(from: file).config.tasks
+        XCTAssertTrue(set.inboxReview)
+        XCTAssertEqual(set.inboxReviewMinutes, 120)
+        try write(#"{"tasks":{"inboxReviewMinutes":1}}"#)
+        XCTAssertEqual(Config.load(from: file).config.tasks.inboxReviewMinutes, 15)
+        try write(#"{"tasks":{"inboxReviewMinutes":99999}}"#)
+        XCTAssertEqual(Config.load(from: file).config.tasks.inboxReviewMinutes, 1_440)
+    }
+
     func testTheInboxScanIntervalIsClamped() throws {
         try write(#"{"tasks":{"inboxScanMinutes":0}}"#)
         XCTAssertEqual(Config.load(from: file).config.tasks.inboxScanMinutes, 5)

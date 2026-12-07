@@ -49,6 +49,8 @@ final class SettingsModel: ObservableObject {
     var updates: UpdateController?
     /// Opens the execution log window, for one automation or all of them.
     var showLogs: (String?) -> Void = { _ in }
+    /// Settings → Inbox → "Review all now": starts an inbox review of every open item.
+    var reviewInboxNow: () -> Void = {}
     /// Sends what the user wants to the chat, for the agent to create the automation.
     var createWithAgent: (String) -> Void = { _ in }
     /// Shortcut config strings that failed to register (taken by another app or invalid).

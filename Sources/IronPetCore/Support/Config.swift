@@ -522,13 +522,16 @@ package struct Config: Codable, Equatable {
 
     package struct Tasks: Codable, Equatable {
         package init(meetingSuggestions: Bool = true, meetingSuggestionBubbles: Bool = true, inboxScan: Bool = false,
-                     inboxScanMinutes: Int = Tasks.defaultInboxScanMinutes, inboxScanScreen: Bool = false, inboxScanBubbles: Bool = true) {
+                     inboxScanMinutes: Int = Tasks.defaultInboxScanMinutes, inboxScanScreen: Bool = false, inboxScanBubbles: Bool = true,
+                     inboxReview: Bool = false, inboxReviewMinutes: Int = Tasks.defaultInboxReviewMinutes) {
             self.meetingSuggestions = meetingSuggestions
             self.meetingSuggestionBubbles = meetingSuggestionBubbles
             self.inboxScan = inboxScan
             self.inboxScanMinutes = inboxScanMinutes
             self.inboxScanScreen = inboxScanScreen
             self.inboxScanBubbles = inboxScanBubbles
+            self.inboxReview = inboxReview
+            self.inboxReviewMinutes = inboxReviewMinutes
         }
 
         /// After a meeting summary, add the action items that belong to "Me" to the inbox. Nothing is done with them without a click.
@@ -545,8 +548,17 @@ package struct Config: Codable, Equatable {
         /// Show the bubble for items the scan added. Off skips only the bubble. The Inbox items and the notification are still added.
         package var inboxScanBubbles = true
 
+        /// The inbox review: every `inboxReviewMinutes` an agent checks the open items at their source (GitHub, Jira, mail, calendar, ironpet's
+        /// own jobs), resolves the ones that are settled, adds the current state to the rest and merges duplicates. Off by default, since
+        /// each run sends item text to an agent that runs read-only commands with the user's own accounts.
+        package var inboxReview = false
+        /// Minutes between two reviews.
+        package var inboxReviewMinutes = Tasks.defaultInboxReviewMinutes
+
         package static let defaultInboxScanMinutes = 30
         package static let inboxScanMinutesRange = 5...1440
+        package static let defaultInboxReviewMinutes = 60
+        package static let inboxReviewMinutesRange = 15...1440
     }
 
     /// Background jobs: work an agent hands off to its own agent session (`jobs_start`), each shown in the chat.
@@ -1077,6 +1089,7 @@ package struct Config: Codable, Equatable {
         c.memory.recallBytesPeople = clamp(c.memory.recallBytesPeople, Memory.recallBytesRange)
         c.memory.digestMinutes = clamp(c.memory.digestMinutes, Memory.digestMinutesRange)
         c.tasks.inboxScanMinutes = clamp(c.tasks.inboxScanMinutes, Tasks.inboxScanMinutesRange)
+        c.tasks.inboxReviewMinutes = clamp(c.tasks.inboxReviewMinutes, Tasks.inboxReviewMinutesRange)
         c.memory.maxClaimsPerEntity = clamp(c.memory.maxClaimsPerEntity, Memory.maxClaimsPerEntityRange)
         c.memory.noteMaxLength = clamp(c.memory.noteMaxLength, Memory.noteMaxLengthRange)
         c.jobs.retentionDays = clamp(c.jobs.retentionDays, Jobs.retentionDaysRange)
