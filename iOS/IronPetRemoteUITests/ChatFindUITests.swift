@@ -2,7 +2,7 @@ import IronPetKit
 import XCTest
 
 /// Find in chat on the phone: a search field that counts the matches, highlights them and steps through them.
-final class ChatFindUITests: XCTestCase {
+class ChatFindUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
 
@@ -15,6 +15,10 @@ final class ChatFindUITests: XCTestCase {
 
     override func tearDown() { server.stop() }
 
+    /// The chat the steps run on. A subclass sets `.phone`.
+    var surface: ChatSurface { .mac }
+    func bubbleID(_ id: String) -> String { surface == .phone ? PhoneChatFixture.uuid(id) : id }
+
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
@@ -23,6 +27,7 @@ final class ChatFindUITests: XCTestCase {
     }
 
     private func openChat() {
+        if surface == .phone { app.launchPhoneSession(items: server.chat.items); return }
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
@@ -49,7 +54,7 @@ final class ChatFindUITests: XCTestCase {
     func testSearchingAWordInSeveralMessagesShowsTheCountAndStepsThroughThem() {
         fixture()
         openChat()
-        XCTAssertTrue(app.staticTexts["bubble-m-28"].appears(timeout: 20) || app.otherElements["bubble-m-28"].appears(timeout: 5))
+        XCTAssertTrue(app.staticTexts["bubble-\(bubbleID("m-28"))"].appears(timeout: 20) || app.otherElements["bubble-\(bubbleID("m-28"))"].appears(timeout: 5))
         attach("find-1-chat")
 
         XCTAssertTrue(app.buttons["chat-more-button"].appears(timeout: 20))
@@ -75,7 +80,7 @@ final class ChatFindUITests: XCTestCase {
         // Stepping back past the first wraps to the last, which sits at the end of the chat.
         for _ in 0..<2 { app.buttons["find-previous"].tap() }
         expectLabel(label, "5 of 5")
-        XCTAssertTrue(app.otherElements["bubble-m-28"].appears(timeout: 5) || app.staticTexts["bubble-m-28"].exists, "the last match is on screen")
+        XCTAssertTrue(app.otherElements["bubble-\(bubbleID("m-28"))"].appears(timeout: 5) || app.staticTexts["bubble-\(bubbleID("m-28"))"].exists, "the last match is on screen")
         attach("find-4-wrapped-to-last")
 
         field.clearAndType("zzzz")

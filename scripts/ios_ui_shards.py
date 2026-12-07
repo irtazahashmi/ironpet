@@ -16,7 +16,7 @@ import sys
 
 SHARDS = [
     # Shard 1 (about 12 minutes of test time on CI)
-    ["ChatFileLinksUITests", "ChatFindUITests", "ChatSendStatesUITests", "ChatStreamingUITests", "DeviceSessionsUITests", "IronPetRemoteUITests", "PhaseFiveUITests"],
+    ["ChatFileLinksUITests", "ChatFindUITests", "ChatSendStatesUITests", "ChatStreamingUITests", "DeviceSessionsUITests", "IronPetRemoteUITests", "PhaseFiveUITests", "PhoneSessionChatUITests", "PhoneChatFindUITests", "PhoneChatSelectionUITests", "PhoneChatSwipeReplyUITests", "PhoneChatPagingUITests", "PhoneChatMenuKeyboardUITests", "PhoneChatStreamingUITests", "PhoneChatSendStatesUITests", "PhoneChatTextSizeUITests", "PhoneChatMermaidUITests"],
     # Shard 2 (about 12 minutes of test time on CI)
     ["BackgroundUITests", "BackgroundWorkUITests", "CameraUITests", "ChatMenuKeyboardUITests", "PasteUITests", "PhaseThreeUITests", "StandaloneUITests", "VoiceRecordingUITests"],
     # Shard 3 (about 12 minutes of test time on CI)
@@ -32,7 +32,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent / "iOS" / TARGET
 def classes_on_disk():
     found = set()
     for path in ROOT.glob("*.swift"):
-        found.update(re.findall(r"^\s*(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase", path.read_text(), re.M))
+        found.update(re.findall(r"^\s*(?:final\s+)?class\s+(\w+)\s*:\s*(?:XCTestCase|\w+UITests)\b", path.read_text(), re.M))
     return found
 
 

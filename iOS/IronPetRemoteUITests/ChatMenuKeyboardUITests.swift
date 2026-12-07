@@ -3,7 +3,7 @@ import XCTest
 
 /// The long-press menu of a message, with the keyboard up and down. With the keyboard up the transcript used to scroll while the keyboard
 /// hid, so the lifted message was drawn at its old place over another message and a bar showed under the tab bar.
-final class ChatMenuKeyboardUITests: XCTestCase {
+class ChatMenuKeyboardUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
 
@@ -15,6 +15,10 @@ final class ChatMenuKeyboardUITests: XCTestCase {
     }
 
     override func tearDown() { server.stop() }
+
+    /// The chat the steps run on. A subclass sets `.phone`.
+    var surface: ChatSurface { .mac }
+    func bubbleID(_ id: String) -> String { surface == .phone ? PhoneChatFixture.uuid(id) : id }
 
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -31,6 +35,7 @@ final class ChatMenuKeyboardUITests: XCTestCase {
         }
         server.chat.items = items
         server.chat.state = "done"
+        if surface == .phone { app.launchPhoneSession(items: server.chat.items); return }
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
@@ -43,7 +48,7 @@ final class ChatMenuKeyboardUITests: XCTestCase {
 
     func testTheMenuWithTheKeyboardUpAndDown() {
         openChat()
-        let bubble = app.staticTexts["bubble-a-6"]
+        let bubble = app.staticTexts["bubble-\(bubbleID("a-6"))"]
         XCTAssertTrue(bubble.appears(timeout: 20))
         attach("menu-1-keyboard-down-before")
 
@@ -54,7 +59,7 @@ final class ChatMenuKeyboardUITests: XCTestCase {
 
         app.textViews["chat-input"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.appears(timeout: 10))
-        let target = app.staticTexts["bubble-a-7"]
+        let target = app.staticTexts["bubble-\(bubbleID("a-7"))"]
         XCTAssertTrue(target.appears(timeout: 5))
         attach("menu-3-keyboard-up-before")
         target.press(forDuration: 1.2)

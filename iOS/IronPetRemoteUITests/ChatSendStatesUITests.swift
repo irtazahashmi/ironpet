@@ -3,7 +3,7 @@ import XCTest
 
 /// No chat state changes the height or position of anything in the transcript. A message shows its state on its bubble, and the
 /// working row has its final size from the first frame.
-final class ChatSendStatesUITests: XCTestCase {
+class ChatSendStatesUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
 
@@ -16,7 +16,19 @@ final class ChatSendStatesUITests: XCTestCase {
 
     override func tearDown() { server.stop() }
 
-    private func launch(dark: Bool = false) {
+    /// The chat the steps run on. A subclass sets `.phone`, whose agent and chat server the launch arguments script.
+    var surface: ChatSurface { .mac }
+
+    /// How a send behaves: it answers after `sendDelay` seconds, and the first `failSends` sends fail.
+    private func launch(dark: Bool = false, sendDelay: Int = 0, failSends: Int = 0, hold: Int = 0) {
+        if surface == .phone {
+            var extra = ["--preview-phone-reply", "Done.", "--preview-phone-send-delay", "\(sendDelay * 1000)", "--preview-phone-fail-sends", "\(failSends)"]
+            if hold > 0 { extra += ["--preview-phone-hold", "\(hold * 1000)"] }
+            app.launchPhoneSession(items: server.chat.items, extra: extra + (dark ? ["--force-dark"] : []))
+            return
+        }
+        server.sendDelay = TimeInterval(sendDelay)
+        if failSends > 0 { server.brokenRoutes = ["/v1/chat/current/messages": 500] }
         app.launchArguments = ["--reset-credentials", "--auto-unlock", "--network-strip-delay", "3", "--network-retry-ms", "100"] + (dark ? ["--force-dark"] : [])
         app.launch()
         let field = app.textFields["pairing-link-field"]
@@ -60,9 +72,8 @@ final class ChatSendStatesUITests: XCTestCase {
     func testASendingMessageIsDimmedWithNoTextAndKeepsItsFrameWhenConfirmed() {
         for dark in [false, true] {
             if dark { app.terminate(); app = XCUIApplication() }
-            launch(dark: dark)
             // Typing and tapping take several seconds on a slow runner, and the bubble must still read "Sending" when the test looks.
-            server.sendDelay = 15
+            launch(dark: dark, sendDelay: 15)
             send("sending state \(dark)")
             let sending = bubble("sending state \(dark)")
             XCTAssertTrue(sending.appears(timeout: 10))
@@ -84,9 +95,8 @@ final class ChatSendStatesUITests: XCTestCase {
             XCTAssertEqual(before.height, bubble("sending state \(dark)").frame.height, accuracy: 0.5, "the bubble does not resize when it is confirmed")
             XCTAssertEqual(before.minX, bubble("sending state \(dark)").frame.minX, accuracy: 0.5)
             attach("message-confirmed", dark: dark)
-            server.sendDelay = 0
-            // The mock started a turn. End it, or the next message waits in the Mac's queue.
-            server.finishTurn()
+            // The mock started a turn. End it, or the next message waits in the Mac's queue. A phone's own turn ends by itself.
+            if surface == .mac { server.sendDelay = 0; server.finishTurn() }
             XCTAssertTrue(any("running-row").vanishes(timeout: 10))
         }
     }
@@ -96,8 +106,7 @@ final class ChatSendStatesUITests: XCTestCase {
     func testAFailedMessageHasARetryButtonBesideItAndNoRowBelowInDark() { failedMessage(dark: true) }
 
     private func failedMessage(dark: Bool) {
-        launch(dark: dark)
-        server.brokenRoutes = ["/v1/chat/current/messages": 500]
+        launch(dark: dark, failSends: 1)
         send("will fail")
         let retry = app.buttons["outgoing-retry"]
         XCTAssertTrue(retry.appears(timeout: 20))
@@ -110,7 +119,7 @@ final class ChatSendStatesUITests: XCTestCase {
         XCTAssertLessThanOrEqual(retry.frame.maxX, failed.frame.minX + 8, "the button sits beside the bubble, clear of the source label and the time under it")
         attach("message-failed", dark: dark)
         let before = failed.frame
-        server.brokenRoutes = [:]
+        if surface == .mac { server.brokenRoutes = [:] }
         retry.tap()
         XCTAssertTrue(retry.vanishes(timeout: 20))
         XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
@@ -125,12 +134,15 @@ final class ChatSendStatesUITests: XCTestCase {
     private func workingRow(dark: Bool) {
         // The last message is the reader's own, so no reply text is streaming and the working row shows.
         server.chat.items = (1...6).map { RemoteChatItem(id: "old-\($0)", kind: $0 % 2 == 0 ? "user" : "assistant", date: Date(), text: "Earlier message number \($0)") }
-        launch(dark: dark)
+        // On a phone the turn is its own: a message is sent, and the agent holds its reply for a minute, so the working row stays.
+        launch(dark: dark, hold: 60)
         XCTAssertTrue(bubble("Earlier message number 6").appears(timeout: 20))
-        server.chat.running = true
-        server.chat.state = "running"
-        server.chat.runStarted = nil
-        server.publish(RemoteEvent.chatState)
+        if surface == .phone { send("keep working") } else {
+            server.chat.running = true
+            server.chat.state = "running"
+            server.chat.runStarted = nil
+            server.publish(RemoteEvent.chatState)
+        }
         let row = any("running-row")
         XCTAssertTrue(row.appears(timeout: 10))
         XCTAssertTrue(any("typing-dots").appears(timeout: 10), "three dots show while the pet works")
@@ -139,8 +151,13 @@ final class ChatSendStatesUITests: XCTestCase {
         let above = bubble("Earlier message number 6").frame
         let before = row.frame
         attach("working-before-start", dark: dark)
-        server.chat.runStarted = Date().addingTimeInterval(-5)
-        server.publish(RemoteEvent.chatState)
+        if surface == .mac {
+            server.chat.runStarted = Date().addingTimeInterval(-5)
+            server.publish(RemoteEvent.chatState)
+        } else {
+            // The phone's server stamps the turn start itself, a moment after the turn begins.
+            Thread.sleep(forTimeInterval: 3)
+        }
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+s'")).firstMatch.exists, "the turn start does not bring a counter")
         assertSame(before, row.frame, "the working row keeps its place and height")
         XCTAssertEqual(above, bubble("Earlier message number 6").frame, "the rows above do not move")
@@ -168,10 +185,12 @@ final class ChatSendStatesUITests: XCTestCase {
     }
 
     // S8
-    func testAnUnreachableMacShowsOneStripAndNoErrorRowInChat() { oneStrip(dark: false) }
-    func testAnUnreachableMacShowsOneStripAndNoErrorRowInChatInDark() { oneStrip(dark: true) }
+    func testAnUnreachableMacShowsOneStripAndNoErrorRowInChat() throws { try oneStrip(dark: false) }
+    func testAnUnreachableMacShowsOneStripAndNoErrorRowInChatInDark() throws { try oneStrip(dark: true) }
 
-    private func oneStrip(dark: Bool) {
+    private func oneStrip(dark: Bool) throws {
+        // Needs the Mac: it stops the mock Mac and reads the network strip. A phone session has no Mac to lose.
+        if surface == .phone { throw XCTSkip("the unreachable-Mac strip needs a Mac") }
         launch(dark: dark)
         server.stop()
         send("typed while away")
@@ -188,8 +207,7 @@ final class ChatSendStatesUITests: XCTestCase {
 
     // S7
     func testTheLongPressPreviewOfAFailedMessageIsRedLikeItsBubble() {
-        launch()
-        server.brokenRoutes = ["/v1/chat/current/messages": 500]
+        launch(failSends: 1)
         send("preview of a failure")
         XCTAssertTrue(app.buttons["outgoing-retry"].appears(timeout: 20))
         bubble("preview of a failure").press(forDuration: 1.2)

@@ -131,7 +131,7 @@ final class StandaloneUITests: XCTestCase {
         let app = launch()
         turnOnPhoneAgent(app)
         app.tabBars.buttons["Chat"].tap()
-        XCTAssertTrue(element(app, "standalone-needs-key").appears(timeout: 10))
+        XCTAssertTrue(element(app, "chat-notice").appears(timeout: 10))
         attachScreenshot(app, "3 Chat without a key")
         app.buttons["standalone-open-settings"].tap()
         XCTAssertTrue(element(app, "standalone-settings").appears(timeout: 10), "the link opens Settings")

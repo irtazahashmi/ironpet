@@ -164,6 +164,13 @@ final class ChatModel: SocketModel {
         super.init(client: client, events: events, network: network, onUnauthorized: onUnauthorized)
     }
 
+    /// False for a chat whose agent cannot read attachments, as the agent on this phone cannot yet. The composer then has no attach
+    /// button, and nothing is attached by pasting or sharing either.
+    var canAttach = true
+    /// False for a chat with no options to change (project, agent, model, mode), as the agent on this phone has none. The menu then has no
+    /// Chat settings item.
+    var hasSettings = true
+
     static let maxUploadBytes = 20 << 20
     /// Pending images at once, as many as the photo picker allows in one go.
     static let maxPendingImages = 4
@@ -579,6 +586,7 @@ final class ChatModel: SocketModel {
     // MARK: Composer
 
     func attach(data: Data, fileName: String, contentType: String) {
+        guard canAttach else { return }
         guard data.count <= Self.maxUploadBytes else {
             errorMessage = "\(fileName) is larger than 20 MB, which the Mac does not accept."
             return
@@ -590,6 +598,7 @@ final class ChatModel: SocketModel {
     /// thread, then added with a thumbnail. Returns false when it was refused, with `errorMessage` saying why.
     @discardableResult
     func attachPastedImage(_ raw: Data) async -> Bool {
+        guard canAttach else { return false }
         pastedCount += 1
         return await attachImage(raw, name: "pasted-image-\(pastedCount)")
     }
@@ -597,6 +606,7 @@ final class ChatModel: SocketModel {
     /// Photos from the picker. Each loader returns the photo's bytes. A photo that cannot be loaded is reported, and the others still
     /// attach. The picker hands over HEIC and full-size originals, so they go through the same conversion as a pasted image.
     func attachPhotos(_ loaders: [@Sendable () async throws -> Data?]) async {
+        guard canAttach else { return }
         var failed = 0
         for load in loaders {
             guard let raw = try? await load(), !raw.isEmpty else { failed += 1; continue }

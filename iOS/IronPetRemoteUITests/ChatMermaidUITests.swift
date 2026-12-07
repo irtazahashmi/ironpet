@@ -3,7 +3,7 @@ import XCTest
 
 /// Mermaid diagrams in the chat: a valid one draws as a diagram, an invalid one shows its source, and a long chat scrolls with
 /// several diagrams in it. Screenshots go to the test attachments.
-final class ChatMermaidUITests: XCTestCase {
+class ChatMermaidUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
     var dark = false
@@ -17,6 +17,9 @@ final class ChatMermaidUITests: XCTestCase {
 
     override func tearDown() { server.stop() }
 
+    /// The chat the steps run on. A subclass sets `.phone`.
+    var surface: ChatSurface { .mac }
+
     static let valid = "Here is the flow:\n\n```mermaid\ngraph TD\n  A[Login] --> B[Refresh token]\n  B --> C{Expired?}\n  C -->|yes| A\n  C -->|no| D[Done]\n```\n\nThat is all."
     static let invalid = "Broken:\n\n```mermaid\nthis is not ((a diagram\n```"
 
@@ -28,6 +31,12 @@ final class ChatMermaidUITests: XCTestCase {
     private func reply(_ id: String, _ text: String) -> RemoteChatItem { RemoteChatItem(id: id, kind: "assistant", date: Date(), text: text) }
 
     private func openChat() {
+        if surface == .phone {
+            // A stored phone conversation starts with the user's message.
+            let opening = server.chat.items.first?.kind == "user" ? [] : [RemoteChatItem(id: "opening", kind: "user", date: Date(), text: "Draw it")]
+            app.launchPhoneSession(items: opening + server.chat.items, extra: dark ? ["--force-dark"] : [])
+            return
+        }
         app.launchArguments = ["--reset-credentials"] + (dark ? ["--force-dark"] : [])
         app.launch()
         app.enterPairingLink(server.pairingLink)

@@ -32,7 +32,20 @@ struct SessionsPreview: View {
             let mac = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: value("--preview-mac-url") ?? "https://192.168.1.20:7443")!),
                                    token: value("--preview-mac-token") ?? "ipt_preview", deviceID: "dev-a", nodeID: SessionsPreview.macA, name: "MacBook Pro")
             try? app.addPairing(mac)
-            agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+            let keys = MemoryAgentKeyStore()
+            if let reply = value("--preview-phone-reply") {
+                // A phone that can answer: a key, a model, and a transport that replies with this text to every message.
+                try? keys.setKey("preview", for: .anthropic)
+                func milliseconds(_ flag: String) -> Duration { .milliseconds(value(flag).flatMap(Int.init) ?? 0) }
+                let transport = PreviewReplyTransport(text: reply, hold: milliseconds("--preview-phone-hold"), wordDelay: milliseconds("--preview-phone-word-delay"))
+                agent = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory, transport: transport)
+                agent.setRouting(ModelRouting(chat: AgentConfig(provider: .anthropic, model: "preview")))
+                _ = agent.phoneChat // makes the chat and its server, which the next two lines set up
+                agent.chatServer?.sendDelay = milliseconds("--preview-phone-send-delay")
+                agent.chatServer?.failSends = value("--preview-phone-fail-sends").flatMap(Int.init) ?? 0
+            } else {
+                agent = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory)
+            }
             sync = StandaloneSync(model: app, database: agent.database)
             let now = Date()
             let seen = arguments.contains("--preview-mac-unreachable") ? now.addingTimeInterval(-600) : now
@@ -40,11 +53,63 @@ struct SessionsPreview: View {
                                                                    deviceID: "dev-a"), at: seen)
             agent.chats.save(StoredConversation(id: "phone-1", updated: now.addingTimeInterval(-5400),
                                                 messages: [.init(role: .user, text: "Plan the coupon campaign"), .init(role: .assistant, text: "Here is a plan.")]))
+            // A chat to open on, as a UI test lays it out: lines as `{"id", "kind", "text"}`, where an id is a UUID.
+            if let json = value("--preview-phone-items"), let data = json.data(using: .utf8),
+               let lines = (try? JSONSerialization.jsonObject(with: data)) as? [[String: String]] {
+                let roles: [String: StoredChatMessage.Role] = ["user": .user, "assistant": .assistant, "tool": .tool, "error": .error]
+                let messages = lines.compactMap { line -> StoredChatMessage? in
+                    guard let id = line["id"], let role = line["kind"].flatMap({ roles[$0] }), let text = line["text"] else { return nil }
+                    return StoredChatMessage(id: id, role: role, text: text)
+                }
+                agent.chats.save(StoredConversation(id: "phone-open", updated: now, messages: messages))
+                agent.open(sessionID: "phone-open")
+            }
             _ = try? agent.database.apply(SessionsPreview.changes(now: now))
             sync.follow(app.syncDevices)
             voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: {
                 LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
             }, makeMic: { EngineMicSource(voiceProcessing: true) })
+        }
+    }
+
+    /// Answers every request of the phone's agent with one Anthropic text stream. It can wait first (`hold`), and send the text a
+    /// word at a time with a pause between the words (`wordDelay`), so a UI test sees the reply grow or a turn that is still working.
+    private struct PreviewReplyTransport: AgentTransport {
+        let text: String
+        var hold: Duration = .zero
+        var wordDelay: Duration = .zero
+
+        private func line(_ text: String) -> String {
+            let escaped = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n")
+            return #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"\#(escaped)"}}"#
+        }
+
+        func lines(for request: AgentHTTPRequest) -> AsyncThrowingStream<String, Error> {
+            let head = [
+                #"data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","content":[],"model":"preview","stop_reason":null}}"#, "",
+                #"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#, "",
+            ]
+            let tail = [
+                #"data: {"type":"content_block_stop","index":0}"#, "",
+                #"data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}"#, "",
+                #"data: {"type":"message_stop"}"#, "",
+            ]
+            let pieces = wordDelay > .zero ? text.split(separator: " ", omittingEmptySubsequences: false).map { String($0) + " " } : [text]
+            let hold = hold, wordDelay = wordDelay
+            return AsyncThrowingStream { continuation in
+                let task = Task {
+                    if hold > .zero { try? await Task.sleep(for: hold) }
+                    for line in head { continuation.yield(line) }
+                    for piece in pieces {
+                        if Task.isCancelled { continuation.finish(throwing: CancellationError()); return }
+                        continuation.yield(line(piece)); continuation.yield("")
+                        if wordDelay > .zero { try? await Task.sleep(for: wordDelay) }
+                    }
+                    for line in tail { continuation.yield(line) }
+                    continuation.finish()
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
         }
     }
 
