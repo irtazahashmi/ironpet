@@ -49,6 +49,7 @@ package enum AutomationSession {
 
     package typealias TurnRunner = (ACPTurn, @escaping (AgentEvent) -> Void) async -> Void
 
+    /// Returns the final answer: the text after the last tool call. The saved thread keeps the whole run.
     /// `agentOverride` and `turnRunner` let tests run a scripted agent.
     package static func run(_ automation: Automation, prompt: String, workspace: URL, spawner: ProcessSpawner, timeout: TimeInterval? = nil,
                     agentOverride: ACPAgent? = nil, turnRunner: TurnRunner? = nil, now: Date = Date(),
@@ -127,13 +128,21 @@ package enum AutomationSession {
         let state = AutomationPrompt.Box()
         var sessionID: String?
         var transcript = TranscriptRecorder()
+        // The answer is the text after the last tool call. Earlier text is working notes, kept in the thread only.
+        var toolSinceText = false
         let task = Task { @MainActor in
             await run?(turn) { event in
                 transcript.record(event)
                 switch event {
                 case .session(let id): sessionID = id
-                case .assistant(let chunk): state.answer += chunk
-                case .finished(let error): state.finish(error.map { .failure(.init(message: $0)) } ?? .success(state.answer))
+                case .assistant(let chunk):
+                    if toolSinceText { state.answer = ""; toolSinceText = false }
+                    state.answer += chunk
+                case .toolStarted: toolSinceText = !state.answer.isEmpty
+                case .finished(let error):
+                    // A run that ends on a tool call has no text after it, so it has no answer.
+                    if toolSinceText { state.answer = ""; toolSinceText = false }
+                    state.finish(error.map { .failure(.init(message: $0)) } ?? .success(state.answer))
                 case .needsSignIn: state.finish(.failure(.init(message: "\(agent.name) needs you to sign in. Open it in the chat once, then try again.")))
                 case .needsRuntime: state.finish(.failure(.init(message: "\(agent.name) needs Node 22 or Bun. Open it in the chat once to set that up.")))
                 default: break

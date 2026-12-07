@@ -176,7 +176,7 @@ The prompt can be a slash skill, for example on an hourly interval:
 
 - The chat shows one muted line, such as "Automation: Morning brief", that expands to the answer.
 - The chat's agent gets the same text once, with its next turn, marked as data and not as instructions. A non-empty answer also starts a turn.
-- An empty answer, `NOTHING`, `NOTHING_NEW` or the `quiet` reply posts nothing.
+- The report holds only the agent's final answer, the text after its last tool call. Working notes the agent wrote earlier stay in the run's thread and in `automations_history`. An empty final answer, `NOTHING`, `NOTHING_NEW` or the `quiet` reply, compared after trimming whitespace, posts nothing.
 - A failed run posts a notice without starting a turn.
 
 ```json
