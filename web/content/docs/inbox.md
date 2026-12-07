@@ -19,6 +19,12 @@ An item has a title, optional notes (shown as the description), a due date and l
 
 An item you add this way is in a group called You. A title that is already in the Inbox is refused, as it is for agents.
 
+## Links to memory pages
+
+A name in an item's title or notes that is the name or an alias of a memory page is a link on the Mac. Project, person, organisation and topic pages are linked, and so is your own page. Click the name on the item's page to open that page in Memory. Only whole words match, ignoring case and accents. A name that fits two pages, such as two people called Anna, stays plain text, and so does a name with no page. The Inbox never creates or edits a memory page, and it does not change the words of an item.
+
+A memory page lists the open items that name it under **Inbox**. An item leaves that list when you mark it done, remove it or it is resolved, or when an edit drops the name. A renamed page keeps its links, a merged page's links go to the page it was merged into, and a deleted page's names become plain text.
+
 **Edit** on an item's page opens the same form for any open item, including one a meeting, an automation or an agent added. The item keeps its sources, and its history gets a note by `user` that names the fields you changed, such as "Changed the title and labels." A meeting's due date written as words, such as "Friday", stays until you pick a date or clear it. Items you have marked done or that were resolved can't be edited.
 
 The **Labels** menu next to **Add task** shows only the items with one label. It appears once an item has a label.

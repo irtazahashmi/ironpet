@@ -154,6 +154,8 @@ final class IronPetWindowModel: ObservableObject {
     /// A notification a bubble opened. The Notifications page expands it, then clears it.
     @Published var focusNotification: String?
     @Published var focusMeeting: String?
+    /// An inbox item a memory page's Inbox list opened. The Inbox page opens it, then clears this.
+    @Published var focusInboxItem: String?
     /// True when the sidebar shows only the section icons. Saved, so it survives closing the window and restarting.
     @Published var sidebarCollapsed: Bool {
         didSet {
@@ -374,6 +376,20 @@ struct IronPetWindowView: View {
     @ObservedObject private var config = SettingsAPI.live
     @ObservedObject private var memoryModel = MemorySectionModel.shared
 
+    /// Lets the Inbox open a memory page and a memory page open an inbox item.
+    private func connectMemoryAndInbox() {
+        MemoryLinkRouter.open = { [model, memoryModel] page in
+            model.section = .memory
+            memoryModel.showList()
+            memoryModel.open(page)
+        }
+        memoryModel.inboxItems = { [tasks] page in tasks.items(mentioning: page) }
+        memoryModel.openInboxItem = { [model] id in
+            model.focusInboxItem = id
+            model.section = .inbox
+        }
+    }
+
     /// A source chip under a fact: open the chat, meeting or capture it came from.
     private func openMemorySource(_ source: MemorySource) {
         switch source.kind {
@@ -427,6 +443,7 @@ struct IronPetWindowView: View {
         .animation(.easeOut(duration: 0.12), value: model.railTip)
         // The pages the user followed in Memory are forgotten when they leave the section.
         .onChange(of: model.section) { _, section in if section != .memory { memoryModel.showList() } }
+        .onAppear { connectMemoryAndInbox() }
         // A dashboard deleted while it is open leaves the user on the Chat page, not on an empty one.
         .onChange(of: dashboards.list().map(\.id)) { old, ids in
             // A deleted dashboard, from here, the page menu or an MCP call, leaves the saved order.
@@ -639,7 +656,7 @@ struct IronPetWindowView: View {
                 case .notifications:
                     NotificationsSection(model: notifications, focus: $model.focusNotification)
                 case .inbox:
-                    InboxView(tasks: tasks, review: review, onOpenMeeting: { folder in
+                    InboxView(tasks: tasks, review: review, focus: $model.focusInboxItem, onOpenMeeting: { folder in
                         model.focusMeeting = folder
                         model.section = .transcripts
                     }, onOpenChat: actions.onOpenThread)

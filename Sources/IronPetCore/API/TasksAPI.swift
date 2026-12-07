@@ -87,6 +87,24 @@ package final class TasksAPI {
     /// Why the inbox is only in memory, when the database could not be opened.
     package var unavailable: String? { store.unavailable }
 
+    /// The memory pages a name in an item can link to. The app sets it once memory exists; until then no item has a mention.
+    package var linkablePages: @MainActor () -> [MemoryEntity] = { [] }
+
+    /// The names that link to a memory page, read from the pages as they are now.
+    package func mentionIndex() -> InboxMentionIndex { InboxMentionIndex(pages: linkablePages()) }
+
+    /// The names in `text` that link to a memory page. Titles and notes are searched one at a time, so a name never spans the two.
+    package func mentions(in text: String) -> [InboxMention] { mentionIndex().mentions(in: text) }
+
+    /// The open items whose title or notes name a memory page (its id or `page_` ref), oldest first. An item that was done, removed or
+    /// resolved is not open, so it is not listed. Mentions follow the item's text, so an edit that drops the name drops the item.
+    package func items(mentioning page: String) -> [TaskSuggestion] {
+        let pages = linkablePages()
+        guard let target = pages.first(where: { $0.id == page || $0.ref == page }) else { return [] }
+        let index = InboxMentionIndex(pages: pages)
+        return suggestions.filter { index.pages(in: $0).contains(target.id) }
+    }
+
     /// Every item, oldest first.
     package var suggestions: [TaskSuggestion] { store.suggestions }
 
