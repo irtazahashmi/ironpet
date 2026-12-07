@@ -24,7 +24,7 @@ final class InboxEditTests: XCTestCase {
 
     // MARK: S1
 
-    func testAHandAddedTaskKeepsItsTitleDescriptionDueDateAndLabels() throws {
+    func testAHandAddedTaskKeepsItsTitleDescriptionDueDateAndLabels() async throws {
         let item = try store.addByHand(title: "  Register the car ", notes: "Bring the papers", due: "2026-12-07", labels: ["car", "Car", " errands "])
         XCTAssertEqual(item.title, "Register the car")
         XCTAssertEqual(item.labels, ["car", "errands"], "a label repeated in another case is one label")
@@ -38,12 +38,12 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual(stored.sources.map(\.kind), [.user])
     }
 
-    func testMoreThanFiftyHandAddedTasksAreAllKept() throws {
+    func testMoreThanFiftyHandAddedTasksAreAllKept() async throws {
         for number in 1...55 { try store.addByHand(title: "Task \(number)") }
         XCTAssertEqual(store.suggestions.count, 55, "the cap on open items is for watchers and agents")
     }
 
-    func testAHandAddedTitleThatIsAlreadyInTheInboxIsRefused() throws {
+    func testAHandAddedTitleThatIsAlreadyInTheInboxIsRefused() async throws {
         try store.addByHand(title: "Register the car")
         XCTAssertThrowsError(try store.addByHand(title: "register the car."))
         XCTAssertEqual(store.suggestions.count, 1)
@@ -51,7 +51,7 @@ final class InboxEditTests: XCTestCase {
 
     // MARK: S2
 
-    func testEditingAnAutomationsTaskChangesItsValuesAndKeepsItsSource() throws {
+    func testEditingAnAutomationsTaskChangesItsValuesAndKeepsItsSource() async throws {
         let item = try automationItem()
         now += 60
         let edited = try store.edit(item.id, title: "Renew the parking permit", notes: "Online form", due: "2026-12-09", labels: ["car"])
@@ -66,7 +66,7 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual(stored.created, item.created)
     }
 
-    func testAnEditIsAddedToTheItemsHistoryAsANoteByTheUser() throws {
+    func testAnEditIsAddedToTheItemsHistoryAsANoteByTheUser() async throws {
         let item = try automationItem()
         now += 60
         try store.edit(item.id, title: "Renew the parking permit", notes: "", due: "2026-12-09", labels: ["car"])
@@ -79,13 +79,13 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual(history.last?["by"] as? String, "user")
     }
 
-    func testSavingWithNothingChangedWritesNoHistory() throws {
+    func testSavingWithNothingChangedWritesNoHistory() async throws {
         let item = try automationItem(due: "2026-12-04")
         try store.edit(item.id, title: item.title, notes: item.notes, due: item.due, labels: [])
         XCTAssertTrue(store.notes(for: item.id).isEmpty)
     }
 
-    func testAMeetingsFreeTextDueDateStaysWhenOtherFieldsChange() throws {
+    func testAMeetingsFreeTextDueDateStaysWhenOtherFieldsChange() async throws {
         let item = try automationItem(due: "Friday")
         try store.edit(item.id, title: item.title, notes: "More detail", due: "Friday", labels: [])
         XCTAssertEqual(store.suggestions.first?.due, "Friday")
@@ -94,7 +94,7 @@ final class InboxEditTests: XCTestCase {
 
     // MARK: S3
 
-    func testClearingTheDueDateLeavesNone() throws {
+    func testClearingTheDueDateLeavesNone() async throws {
         let item = try store.addByHand(title: "Register the car", due: "2026-12-07")
         try store.edit(item.id, title: item.title, notes: "", due: nil, labels: [])
         XCTAssertNil(store.suggestions.first?.due)
@@ -106,7 +106,7 @@ final class InboxEditTests: XCTestCase {
 
     // MARK: S4
 
-    func testFilteringByALabelShowsOnlyItsTasksWhateverTheCase() throws {
+    func testFilteringByALabelShowsOnlyItsTasksWhateverTheCase() async throws {
         try store.addByHand(title: "Register the car", labels: ["car"])
         try store.addByHand(title: "Fix the gate", labels: ["Home"])
         try store.addByHand(title: "Wash the car", labels: ["Car", "home"])
@@ -118,7 +118,7 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual(TaskSuggestion.labelsInUse(items), ["car", "Home"], "each label once, in its first spelling")
     }
 
-    func testSuggestionsStartWithWhatIsTypedAndSkipLabelsAlreadyOnTheItem() {
+    func testSuggestionsStartWithWhatIsTypedAndSkipLabelsAlreadyOnTheItem() async {
         var form = InboxEditForm()
         form.labels = ["car"]
         form.typedLabel = "H"
@@ -135,7 +135,7 @@ final class InboxEditTests: XCTestCase {
 
     // MARK: S6
 
-    func testTheAgentListsAnEditedTaskWithItsNewValues() throws {
+    func testTheAgentListsAnEditedTaskWithItsNewValues() async throws {
         let item = try automationItem()
         try store.edit(item.id, title: "Renew the parking permit", notes: "Online form", due: "2026-12-09", labels: ["car", "city"])
         let result = TaskJSON.call(api, "list", [:], by: "agent:mcp")
@@ -148,7 +148,7 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual((entry["sources"] as? [[String: Any]])?.first?["kind"] as? String, "automation")
     }
 
-    func testAnItemWithoutLabelsListsAnEmptyArray() throws {
+    func testAnItemWithoutLabelsListsAnEmptyArray() async throws {
         _ = try automationItem()
         guard case .success(let value) = TaskJSON.call(api, "list", [:], by: "agent:mcp"),
               let listed = (value as? [String: Any])?["items"] as? [[String: Any]] else { return XCTFail() }
@@ -157,7 +157,7 @@ final class InboxEditTests: XCTestCase {
 
     // MARK: S7
 
-    func testATaskWithoutATitleCannotBeSaved() throws {
+    func testATaskWithoutATitleCannotBeSaved() async throws {
         var form = InboxEditForm()
         XCTAssertFalse(form.canSave)
         form.title = "   \n"
@@ -170,11 +170,11 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual(store.suggestions.map(\.title), [item.title])
     }
 
-    func testEditingAnItemThatIsGoneFails() {
+    func testEditingAnItemThatIsGoneFails() async {
         XCTAssertThrowsError(try store.edit("missing", title: "A", notes: "", due: nil, labels: []))
     }
 
-    func testTheFormStartsFromTheItemAndReadsItsDate() throws {
+    func testTheFormStartsFromTheItemAndReadsItsDate() async throws {
         let item = try store.addByHand(title: "Register the car", notes: "Papers", due: "2026-12-07", labels: ["car"])
         var form = InboxEditForm(item: item)
         XCTAssertEqual(form.title, "Register the car")
@@ -202,7 +202,7 @@ final class InboxEditTests: XCTestCase {
         try b.write { try SyncLog.apply($0, fromA, now: self.now) }
     }
 
-    func testALabelEditArrivesOnTheOtherMacAndAConcurrentTitleEditStays() throws {
+    func testALabelEditArrivesOnTheOtherMacAndAConcurrentTitleEditStays() async throws {
         let (a, storeA) = try fresh(), (b, storeB) = try fresh()
         let created = try XCTUnwrap(storeA.file([.init(key: "k", title: "Renew the permit", due: "2026-12-04")], automation: "gmail-watch", name: "Gmail").first?.item)
         try sync(a, b)
@@ -224,7 +224,7 @@ final class InboxEditTests: XCTestCase {
         }
     }
 
-    func testRemovingEveryLabelSyncsAsAnEmptyList() throws {
+    func testRemovingEveryLabelSyncsAsAnEmptyList() async throws {
         let (a, storeA) = try fresh(), (b, storeB) = try fresh()
         let created = try storeA.addByHand(title: "Register the car", labels: ["car"])
         try sync(a, b)
@@ -237,7 +237,7 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual(storeB.suggestions.first?.labels, [])
     }
 
-    func testLabelsAreLoggedAsAJSONArrayAndOnlyForItemsThatHaveThem() throws {
+    func testLabelsAreLoggedAsAJSONArrayAndOnlyForItemsThatHaveThem() async throws {
         let (a, storeA) = try fresh()
         try storeA.addByHand(title: "Register the car", labels: ["car", "city"])
         try storeA.addByHand(title: "Call Ana")
@@ -248,7 +248,7 @@ final class InboxEditTests: XCTestCase {
 
     // MARK: Compatibility
 
-    func testADraftFromAClientThatKnowsNoLabelsStillDecodes() throws {
+    func testADraftFromAClientThatKnowsNoLabelsStillDecodes() async throws {
         let json = #"{"key":"k","title":"Reply","notes":""}"#
         let draft = try JSONDecoder().decode(TaskSuggestion.Draft.self, from: Data(json.utf8))
         XCTAssertEqual(draft.labels, [])
@@ -256,7 +256,7 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual(request.draft, draft)
     }
 
-    func testAMacThatSendsNoLabelsDecodesOnThePhone() throws {
+    func testAMacThatSendsNoLabelsDecodesOnThePhone() async throws {
         let json = #"{"id":"a","title":"Reply","created":"2026-12-01T10:00:00Z"}"#
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -265,7 +265,7 @@ final class InboxEditTests: XCTestCase {
         XCTAssertEqual(RemoteSuggestion(item).labels, ["car"])
     }
 
-    func testLabelsKeepTheirCaseAndCompareWithoutIt() {
+    func testLabelsKeepTheirCaseAndCompareWithoutIt() async {
         XCTAssertEqual(InboxLabels.clean(["Car", "car", "  ", "Home\nOffice"]), ["Car", "Home Office"])
         XCTAssertEqual(InboxLabels.parse(InboxLabels.encode(["a/b", "c"])), ["a/b", "c"])
         XCTAssertEqual(InboxLabels.encode(["a/b"]), #"["a/b"]"#)
