@@ -60,7 +60,8 @@ package enum MCPEndpoint {
                        caller: String? = nil, jobScope: Bool = false,
                        notifications: NotificationsAPI? = nil, records: RecordResolver? = nil,
                        agentRecords: AgentRecordsAPI? = nil, agent: String? = nil, chat: ChatAPI? = nil,
-                       dashboards: DashboardsAPI? = nil, journal: JournalAPI? = nil) async -> (status: String, body: Data) {
+                       dashboards: DashboardsAPI? = nil, journal: JournalAPI? = nil,
+                       author: String = "agent:mcp") async -> (status: String, body: Data) {
         guard let message = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let method = message["method"] as? String else {
             return ("400 Bad Request", encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "parse error"]]))
         }
@@ -127,7 +128,7 @@ package enum MCPEndpoint {
             }
             if name.hasPrefix("automations_") {
                 guard let automations else { return toolResult("ironpet's automations are not available right now", isError: true) }
-                switch await automations.callJSON(String(name.dropFirst("automations_".count)), arguments, by: "agent:mcp", agent: callingAgent) {
+                switch await automations.callJSON(String(name.dropFirst("automations_".count)), arguments, by: author, agent: callingAgent) {
                 case .success(let value): return toolResult(text(value), isError: false)
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }

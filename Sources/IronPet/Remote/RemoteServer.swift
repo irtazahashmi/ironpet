@@ -400,6 +400,7 @@ final class RemoteServer {
         addMemoryRoutes(to: router)
         addSettingsRoutes(to: router)
         addScreenRoutes(to: router)
+        addToolRoutes(to: router)
         addSyncRoutes(to: router)
     }
 
@@ -666,6 +667,35 @@ final class RemoteServer {
             let range = Self.query(request)["range"]?.first
             return await self.phoneFour(context) { api, _ in try RemotePhoneSettings(api: api).usage(range: range) }
         }
+    }
+
+    /// The tools this Mac serves to a paired device. They run under the Mac's own rules, and an approval goes back to the asking device.
+    private func addToolRoutes(to router: Router<RemoteContext>) {
+        router.get("/v1/tools") { [self] request, context in
+            let scope = Self.query(request)["scope"]?.first
+            return await self.tools(context) { tools, _ in RemoteTools.Reply(status: 200, body: tools.list(scope: scope)) }
+        }
+        router.post("/v1/tools/call") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.tools(context) { try await $0.call(device: $1, body) }
+        }
+        router.post("/v1/tools/approvals/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.tools(context) { try await $0.decide(device: $1, id: id, body) }
+        }
+    }
+
+    @MainActor private lazy var remoteTools = RemoteTools(
+        api: api, macName: { [service] in service.hostName() }, macNode: { [service] in service.store.nodeID })
+
+    private func tools(_ context: RemoteContext, _ body: @MainActor (RemoteTools, RemoteDevice) async throws -> RemoteTools.Reply) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do {
+            let reply = try await MainActor.run { remoteTools }
+            let answer = try await body(reply, device)
+            return Self.json(answer.status, answer.body)
+        } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
     /// Runs a phase 4 call on the main actor with the API and the calling device's id.

@@ -646,6 +646,9 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/screen/captures/:id` | none |
 | `GET /v1/screen/search` | none |
 | `POST /v1/screen/pause` | none |
+| `GET /v1/tools` | none |
+| `POST /v1/tools/call` | none |
+| `POST /v1/tools/approvals/:id` | none |
 | `GET /v1/dashboards` | `dashboards.list` |
 | `GET /v1/dashboards/:id/view` | `dashboards.view` |
 | `POST /v1/dashboards/:id/click` | `dashboards.click` |
