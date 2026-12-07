@@ -52,7 +52,7 @@ final class InboxMentionsTests: XCTestCase {
 
     // MARK: S1, S2
 
-    func testNamesOfExistingPagesLinkAndOtherWordsStayPlain() throws {
+    func testNamesOfExistingPagesLinkAndOtherWordsStayPlain() async throws {
         let project = try page(.project, "IronPet")
         let person = try page(.person, "Aleksandar")
         let text = "For IronPet, Aleksandar needs to add feature XYZ"
@@ -62,7 +62,7 @@ final class InboxMentionsTests: XCTestCase {
         XCTAssertEqual(memory.entities().count, 3, "the user's page, the project and the person: nothing was created")
     }
 
-    func testATopicPageLinksAMultiWordName() throws {
+    func testATopicPageLinksAMultiWordName() async throws {
         let topic = try page(.topic, "feature XYZ")
         let text = "For IronPet, Aleksandar needs to add feature XYZ"
         try page(.project, "IronPet")
@@ -71,27 +71,27 @@ final class InboxMentionsTests: XCTestCase {
         XCTAssertEqual(found.last?.page, topic)
     }
 
-    func testNamesMatchCaseInsensitivelyAndOnWholeWordsOnly() throws {
+    func testNamesMatchCaseInsensitivelyAndOnWholeWordsOnly() async throws {
         try page(.person, "Ana")
         XCTAssertEqual(words("ask ANA, then", api.mentions(in: "ask ANA, then")), ["ANA"])
         XCTAssertEqual(api.mentions(in: "Buy a banana for Anaconda").count, 0)
         XCTAssertEqual(words("Ana's laptop", api.mentions(in: "Ana's laptop")), ["Ana"])
     }
 
-    func testTheLongestNameWinsWhereTwoStartAtTheSameWord() throws {
+    func testTheLongestNameWinsWhereTwoStartAtTheSameWord() async throws {
         let long = try page(.project, "Rabbit Checkout")
         try page(.project, "Rabbit")
         let found = api.mentions(in: "Ship Rabbit Checkout today")
         XCTAssertEqual(found.map(\.page), [long])
     }
 
-    func testThePlainWordMeDoesNotLinkToTheUsersPage() throws {
+    func testThePlainWordMeDoesNotLinkToTheUsersPage() async throws {
         XCTAssertEqual(api.mentions(in: "Remind me about me").count, 0)
     }
 
     // MARK: S3, S4
 
-    func testANameTwoPagesShareStaysPlainText() throws {
+    func testANameTwoPagesShareStaysPlainText() async throws {
         try page(.person, "Anna")
         try page(.org, "Anna")
         XCTAssertEqual(api.mentions(in: "Call Anna").count, 0)
@@ -99,21 +99,21 @@ final class InboxMentionsTests: XCTestCase {
         XCTAssertEqual(api.mentions(in: "Call Dana").count, 1, "an unshared name still links")
     }
 
-    func testAnAliasLinksToItsPage() throws {
+    func testAnAliasLinksToItsPage() async throws {
         let id = try page(.person, "Ana Petrović", aliases: ["Ana"])
         let found = api.mentions(in: "Ask Ana to review")
         XCTAssertEqual(found.map(\.page), [id])
         XCTAssertEqual(api.mentions(in: "Ask Ana Petrovic to review").map(\.page), [id], "accents fold like the matcher's names")
     }
 
-    func testAStubPersonWithNoFactIsNotLinked() throws {
+    func testAStubPersonWithNoFactIsNotLinked() async throws {
         _ = memory.noteMention(.init(name: "Zed Quill", type: .person), source: "chat:a")
         XCTAssertEqual(api.mentions(in: "Call Zed Quill").count, 0)
     }
 
     // MARK: S5, S6
 
-    func testAnItemIsOnThePageUntilItIsDoneOrResolved() throws {
+    func testAnItemIsOnThePageUntilItIsDoneOrResolved() async throws {
         let project = try page(.project, "IronPet")
         let open = try store.addByHand(title: "Ship IronPet 2")
         let other = try store.addByHand(title: "Buy milk")
@@ -128,14 +128,14 @@ final class InboxMentionsTests: XCTestCase {
         XCTAssertEqual(api.items(mentioning: project).count, 0)
     }
 
-    func testNotesCountAndThePageCanBeAskedByRef() throws {
+    func testNotesCountAndThePageCanBeAskedByRef() async throws {
         let project = try page(.project, "IronPet")
         let ref = try XCTUnwrap(memory.entities().first { $0.id == project }?.ref)
         let item = try store.addByHand(title: "Write the release notes", notes: "Mention IronPet and the phone")
         XCTAssertEqual(api.items(mentioning: ref).map(\.id), [item.id])
     }
 
-    func testEditingATitleToDropANameRemovesTheItemFromThatPage() throws {
+    func testEditingATitleToDropANameRemovesTheItemFromThatPage() async throws {
         let person = try page(.person, "Aleksandar")
         let project = try page(.project, "IronPet")
         let item = try store.addByHand(title: "Aleksandar adds XYZ to IronPet")
@@ -147,7 +147,7 @@ final class InboxMentionsTests: XCTestCase {
 
     // MARK: S7
 
-    func testARenamedPageKeepsItsLinksAndAMergedPageLinksToTheKeptPage() throws {
+    func testARenamedPageKeepsItsLinksAndAMergedPageLinksToTheKeptPage() async throws {
         let checkout = try page(.project, "Rabbit Checkout")
         let old = try page(.project, "Checkout v2")
         let item = try store.addByHand(title: "Fix the Checkout v2 totals")
@@ -162,7 +162,7 @@ final class InboxMentionsTests: XCTestCase {
         XCTAssertEqual(api.items(mentioning: checkout).map(\.id), [item.id], "the old name stays as an alias")
     }
 
-    func testADeletedPagesMentionsBecomePlainText() throws {
+    func testADeletedPagesMentionsBecomePlainText() async throws {
         let project = try page(.project, "IronPet")
         try store.addByHand(title: "Ship IronPet")
         XCTAssertTrue(memory.deletePage(project, source: MemoryNote.userSource))
@@ -172,7 +172,7 @@ final class InboxMentionsTests: XCTestCase {
 
     // MARK: S8
 
-    func testNoMatchingPageLeavesTheItemAsItIsAndCreatesNoPage() throws {
+    func testNoMatchingPageLeavesTheItemAsItIsAndCreatesNoPage() async throws {
         let before = memory.entities().count
         let item = try store.addByHand(title: "Plan the offsite with the team")
         XCTAssertEqual(api.mentions(in: item.title).count, 0)
@@ -180,7 +180,7 @@ final class InboxMentionsTests: XCTestCase {
         XCTAssertEqual(memory.entities().count, before)
     }
 
-    func testWithoutMemoryNothingLinks() throws {
+    func testWithoutMemoryNothingLinks() async throws {
         let bare = TasksAPI(store: store)
         XCTAssertEqual(bare.mentions(in: "Ship IronPet").count, 0)
         XCTAssertEqual(bare.items(mentioning: "project:ironpet").count, 0)
@@ -188,7 +188,7 @@ final class InboxMentionsTests: XCTestCase {
 
     // MARK: S9
 
-    func testEveryWayAnItemEntersOrChangesIsSeenByTheSameQuery() throws {
+    func testEveryWayAnItemEntersOrChangesIsSeenByTheSameQuery() async throws {
         let project = try page(.project, "IronPet")
         // A watcher automation.
         _ = store.file([TaskSuggestion.Draft(key: "a", title: "Reply about IronPet")], automation: "gmail", name: "Gmail")
@@ -205,7 +205,7 @@ final class InboxMentionsTests: XCTestCase {
         XCTAssertEqual(api.items(mentioning: project).count, 3)
     }
 
-    func testMatchingStaysFastWithHundredsOfPagesAndItems() throws {
+    func testMatchingStaysFastWithHundredsOfPagesAndItems() async throws {
         for number in 0..<300 { try page(.topic, "Topic \(number) name") }
         let target = try page(.project, "IronPet")
         for number in 0..<300 { try store.addByHand(title: "Item \(number) about topic \(number) name", notes: number % 3 == 0 ? "IronPet" : "") }
@@ -216,7 +216,7 @@ final class InboxMentionsTests: XCTestCase {
 
     // MARK: Display
 
-    func testSegmentsJoinBackToTheTextAndLinksRoundTrip() throws {
+    func testSegmentsJoinBackToTheTextAndLinksRoundTrip() async throws {
         let project = try page(.project, "project/with space & id")
         let text = "For project/with space & id, ok"
         let index = api.mentionIndex()
@@ -227,7 +227,7 @@ final class InboxMentionsTests: XCTestCase {
         XCTAssertNil(InboxMentionLink.page(from: URL(string: "https://example.com")!))
     }
 
-    func testMarkdownLinksTheNameAndLeavesTheRestAlone() throws {
+    func testMarkdownLinksTheNameAndLeavesTheRestAlone() async throws {
         let id = try page(.project, "IronPet")
         let url = try XCTUnwrap(InboxMentionLink.url(page: id)).absoluteString
         XCTAssertEqual(api.mentionIndex().markdown("a *b* IronPet\nc"), "a *b* [IronPet](\(url))\nc")
