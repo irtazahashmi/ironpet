@@ -14,6 +14,16 @@ package enum DesktopOutput {
 package final class DesktopService: @unchecked Sendable {
     package typealias Failure = ScreenMCP.Failure
 
+    /// Who answers an approval raised by the calls made inside `$approver.withValue`. Nil means the user at this Mac, through
+    /// `Dependencies.approve`. A paired device that runs a tool here sets it, so the question goes to that device. Every check
+    /// before and after the question stays the same.
+    @TaskLocal package static var approver: (@Sendable (DesktopApproval) async -> Bool)?
+
+    private func ask(_ approval: DesktopApproval) async -> Bool {
+        if let approver = Self.approver { return await approver(approval) }
+        return await deps.approve(approval)
+    }
+
     package struct Dependencies {
         package init(
             ax: DesktopAX = IdleDesktopAX(),
@@ -370,7 +380,7 @@ package final class DesktopService: @unchecked Sendable {
                 asked = true
                 let approval = DesktopApproval(title: "\(action.label) \(entry.role.lowercased()) \"\(clip(entry.name))\" in \(entry.app.name)",
                                                detail: "\(entry.windowTitle.isEmpty ? "" : "Window: \(clip(entry.windowTitle)). ")Approval needed because \(reason).")
-                guard await deps.approve(approval) else {
+                guard await ask(approval) else {
                     log(entry, action, .declined, note: reason)
                     return .failure(Failure(message: "the user declined this action."))
                 }
@@ -769,7 +779,7 @@ private extension DesktopService {
         if let reason = plan.reason {
             let approval = DesktopApproval(title: "press \(stroke.label) in \(plan.app.name)",
                                            detail: "\(plan.windowTitle.isEmpty ? "" : "Window: \(clip(plan.windowTitle)). ")Approval needed because \(reason).")
-            guard await deps.approve(approval) else {
+            guard await ask(approval) else {
                 keyLog(plan.app, plan.windowTitle, stroke, plan.focus, .declined, note: reason)
                 return .failure(Failure(message: "the user declined this action."))
             }
@@ -908,7 +918,7 @@ private extension DesktopService {
             let what = planned.found ? " \(planned.role.lowercased()) \"\(clip(planned.name))\"" : " at a point"
             let approval = DesktopApproval(title: "\(kind.label)\(what) in \(planned.app.name)",
                                            detail: "\(planned.windowTitle.isEmpty ? "" : "Window: \(clip(planned.windowTitle)). ")Approval needed because \(reason).")
-            guard await deps.approve(approval) else {
+            guard await ask(approval) else {
                 mouseLog(planned, kind, .declined, note: reason)
                 return .failure(Failure(message: "the user declined this action."))
             }

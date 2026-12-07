@@ -116,6 +116,10 @@ public enum APIPath {
     public static func screenCapture(_ id: Int) -> String { "/v1/screen/captures/\(id)" }
     public static let screenSearch = "/v1/screen/search"
     public static let screenPause = "/v1/screen/pause"
+    /// `GET`: the tools a Mac serves. `POST toolsCall`: runs one. `POST toolApproval(id)`: answers the approval a call raised.
+    public static let tools = "/v1/tools"
+    public static let toolsCall = "/v1/tools/call"
+    public static func toolApproval(_ id: String) -> String { "/v1/tools/approvals/\(id)" }
 
     public static let settings = "/v1/settings"
     public static let settingsPets = "/v1/settings/pets"
