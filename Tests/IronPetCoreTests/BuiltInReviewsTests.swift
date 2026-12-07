@@ -1,7 +1,7 @@
 import XCTest
 @testable import IronPetCore
 
-/// The mail and calendar checks of earlier builds: no longer added, but a kept copy still reads its prompt from the editable store.
+/// The mail and calendar checks of earlier builds: no longer added, but a kept copy carries its prompt text itself.
 final class BuiltInReviewsTests: XCTestCase {
     private var directory: URL!
     private var savedDirectory: URL!
@@ -37,20 +37,36 @@ final class BuiltInReviewsTests: XCTestCase {
         }
     }
 
-    @MainActor
-    func testThePromptIsTheEditableFileAndAnEditAppliesToTheNextRun() {
-        let cases: [(Automation, String)] = [
-            (RetiredBuiltIns.mailCalendar(), "mail-calendar"),
-        ]
-        for (automation, id) in cases {
-            let prompt = automation.action.prompt ?? ""
-            XCTAssertFalse(AutomationService.usesItemData(prompt), id)
-            let shipped = Prompts.text(id)
-            XCTAssertFalse(shipped.isEmpty, id)
-            XCTAssertEqual(AutomationTemplate.render(prompt, values: [:]), shipped, id)
-            PromptStore.save(id, text: "Edited \(id).")
-            XCTAssertEqual(AutomationTemplate.render(prompt, values: [:]), "Edited \(id).", id)
-        }
+    // S1
+    func testMailAndCalendarIsNoLongerAPrompt() {
+        XCTAssertNil(Prompts.info("mail-calendar"))
+        XCTAssertNil(Prompts.defaultText("mail-calendar"))
+        XCTAssertFalse(Prompts.catalog.contains { $0.title == "Mail and calendar checks" })
+        XCTAssertFalse(BuiltInPromptsData.all.contains { $0.id == "mail-calendar" })
+    }
+
+    // S5
+    func testAKeptCopyCarriesTheDefaultTextWhenThePromptFileIsNotEdited() throws {
+        var kept = RetiredBuiltIns.mailCalendar(enabled: true)
+        kept.enabled = true
+        let result = try XCTUnwrap(RetiredBuiltIns.inliningMailCalendarPrompt(in: [kept], userText: nil))
+        XCTAssertEqual(result[0].action.prompt, RetiredBuiltIns.mailCalendarPromptText)
+        XCTAssertEqual(result[0].trigger, kept.trigger)
+        XCTAssertEqual(AutomationValidator.validate(result[0]), [])
+        XCTAssertFalse(RetiredBuiltIns.mailCalendarPromptText.isEmpty)
+    }
+
+    // S5
+    func testAKeptCopyCarriesTheUsersEditedText() throws {
+        let kept = RetiredBuiltIns.mailCalendar(enabled: true)
+        let result = try XCTUnwrap(RetiredBuiltIns.inliningMailCalendarPrompt(in: [kept], userText: "Only look for invoices."))
+        XCTAssertEqual(result[0].action.prompt, "Only look for invoices.")
+    }
+
+    func testAnAutomationWithoutThePlaceholderIsLeftAlone() {
+        var other = RetiredBuiltIns.mailCalendar(enabled: true)
+        other.action.prompt = "Check my mail for invoices."
+        XCTAssertNil(RetiredBuiltIns.inliningMailCalendarPrompt(in: [other], userText: "x"))
     }
 
     func testThePromptHasANoticeForAnEmptyOrNothingReply() {

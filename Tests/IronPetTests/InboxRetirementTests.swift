@@ -121,4 +121,19 @@ final class NoBuiltInAutomationsTests: AutomationTestCase {
         try store.replace([])
         XCTAssertEqual(start().automations, [])
     }
+
+    // S5
+    func testAKeptMailCalendarAutomationGetsItsPromptTextAtStartup() throws {
+        let saved = PromptStore.directory
+        let promptDir = dir.appendingPathComponent("prompts")
+        PromptStore.directory = promptDir
+        defer { PromptStore.directory = saved }
+        var kept = RetiredBuiltIns.mailCalendar(enabled: true)
+        kept.enabled = true
+        try write([kept])
+        try FileManager.default.createDirectory(at: promptDir, withIntermediateDirectories: true)
+        try "My mail rules.".write(to: promptDir.appendingPathComponent("mail-calendar.md"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(start().automations.first?.action.prompt, "My mail rules.")
+        XCTAssertEqual(start().automations.first?.action.prompt, "My mail rules.", "a second launch changes nothing")
+    }
 }

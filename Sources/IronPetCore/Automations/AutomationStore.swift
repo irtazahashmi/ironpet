@@ -69,6 +69,14 @@ package final class AutomationStore {
             if error == nil, automations.contains(where: RetiredBuiltIns.isUntouched) {
                 try? replace(automations.filter { !RetiredBuiltIns.isUntouched($0) }, agent: .default)
             }
+            // The mail and calendar prompt is gone from Settings → Prompts. A kept copy carries its text from now on. This runs
+            // before `PromptStore.removeUnknown`, which can delete an unedited `mail-calendar.md`.
+            if error == nil {
+                let userText = try? String(contentsOf: PromptStore.directory.appendingPathComponent("mail-calendar.md"), encoding: .utf8)
+                if let inlined = RetiredBuiltIns.inliningMailCalendarPrompt(in: automations, userText: userText) {
+                    try? replace(inlined, agent: .default)
+                }
+            }
         } else {
             automations = withHosts(defaults())
             try? write(automations)

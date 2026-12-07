@@ -70,6 +70,28 @@ package enum PromptStore {
         write(def, to: baseFile(id))
     }
 
+    /// Deletes the files of prompts this build no longer has. A file goes only when it still equals its `.defaults/` copy, so
+    /// nothing the user edited is lost. A file with no `.defaults/` copy to compare against counts as the user's text and stays.
+    /// A `.defaults/` copy whose prompt file is already gone is removed too.
+    package static func removeUnknown() {
+        lock.lock()
+        defer { lock.unlock() }
+        let fm = FileManager.default
+        let base = directory.appendingPathComponent(".defaults")
+        func ids(in folder: URL) -> [String] {
+            ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".md") }.map { String($0.dropLast(3)) }
+        }
+        for id in Set(ids(in: directory) + ids(in: base)) where Prompts.info(id) == nil {
+            let user = read(file(id))
+            let saved = read(baseFile(id))
+            if let user {
+                guard let saved, saved == user else { continue }
+                try? fm.removeItem(at: file(id))
+            }
+            try? fm.removeItem(at: baseFile(id))
+        }
+    }
+
     // MARK: Private. Callers hold `lock`.
 
     private static func file(_ id: String) -> URL { directory.appendingPathComponent(id + ".md") }
