@@ -37,6 +37,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 
 - **Notifications**: 90 days.
 - **Screen captures, active time and weekly reviews**: 30 days by default (`screenCapture.retentionDays`).
+- **Reply draft runs** (prompt, the agent's answer, outcome, app and time; Settings → Writing style → Recent drafts): the latest 50, and no longer than screen captures. They are in the screen capture database and are kept only with screen capture on.
 - **Journal entries**: 365 days by default (`journal.retentionDays`).
 - **Automation logs**: 14 days by default (`automations.logRetentionDays`).
 - **Background jobs**: 30 days after they end (`jobs.retentionDays`).

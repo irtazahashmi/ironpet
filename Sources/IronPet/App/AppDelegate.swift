@@ -67,6 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // A database write waits for capture's writes, so it stays off the main thread.
             Task.detached(priority: .utility) { store.recordReplyDraft(draft) }
         }
+        dependencies.recordRun = { [weak self] run in
+            guard let self, let store = self.capture?.store else { return }
+            // The agent took a while: capture may have been paused, the screen locked or the app excluded since the checks ran.
+            let enabled = self.config.config.screenCapture.enabled, privacy = self.replyDraftPrivacy()
+            Task.detached(priority: .utility) { store.keepReplyRun(run, captureEnabled: enabled, privacy: privacy) }
+        }
         let controller = ReplyDraftController(privacy: { [weak self] in self?.replyDraftPrivacy() ?? CapturePrivacy() }, dependencies: dependencies)
         replyDraftOverlay = ReplyDraftOverlay(controller: controller)
         return controller

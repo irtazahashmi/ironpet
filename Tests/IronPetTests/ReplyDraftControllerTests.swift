@@ -57,6 +57,7 @@ final class ReplyDraftControllerTests: XCTestCase {
         var ocrCalls = 0
         var prompts: [String] = []
         var delivered: [(text: String, target: DictationDelivery.Target)] = []
+        var runs: [ReplyRun] = []
     }
 
     private let slack = CaptureApp(bundleId: "com.tinyspeck.slackmacgap", name: "Slack", pid: 10)
@@ -92,6 +93,7 @@ final class ReplyDraftControllerTests: XCTestCase {
             spy.delivered.append((text, target))
             return outcome
         }
+        dependencies.recordRun = { spy.runs.append($0) }
         return ReplyDraftController(privacy: { privacy }, dependencies: dependencies)
     }
 
@@ -103,6 +105,43 @@ final class ReplyDraftControllerTests: XCTestCase {
         await drafts.run()
         XCTAssertEqual(drafts.state, .message(ReplyDraftSkip.noReplyNeeded.message), "S5")
         XCTAssertTrue(spy.delivered.isEmpty, "S5")
+    }
+
+    // MARK: Kept runs (#718)
+
+    func testAWrittenDraftEndsInOneRunWithPromptAnswerAndDraft() async {
+        let spy = Spy()
+        await controller(spy: spy, answer: "Ja, mache ich.").run()
+        XCTAssertEqual(spy.runs.count, 1, "S1")
+        XCTAssertEqual(spy.runs.first?.outcome, .written, "S1")
+        XCTAssertEqual(spy.runs.first?.prompt, spy.prompts.first, "S1")
+        XCTAssertEqual(spy.runs.first?.answer, "Ja, mache ich.", "S1")
+        XCTAssertEqual(spy.runs.first?.draft, "Ja, mache ich.", "S1")
+        XCTAssertEqual(spy.runs.first?.app, slack, "S1")
+    }
+
+    func testNoReplyEndsInARunWithNoDraft() async {
+        let spy = Spy()
+        await controller(spy: spy, answer: ReplyDraft.noReplyMarker).run()
+        XCTAssertEqual(spy.runs.map(\.outcome), [.noReply], "S1")
+        XCTAssertEqual(spy.runs.first?.answer, ReplyDraft.noReplyMarker, "S1")
+        XCTAssertNil(spy.runs.first?.draft)
+    }
+
+    func testAnAgentFailureEndsInAnErrorRun() async {
+        let spy = Spy()
+        let drafts = controller(spy: spy)
+        drafts.setDependencies { $0.draft = { _ in .failure(ReflectionError("timed out")) } }
+        await drafts.run()
+        XCTAssertEqual(spy.runs.map(\.outcome), [.error], "S1")
+        XCTAssertEqual(spy.runs.first?.detail, "timed out")
+        XCTAssertNil(spy.runs.first?.answer)
+    }
+
+    func testARunThatStopsBeforeTheAgentKeepsNothing() async {
+        let spy = Spy()
+        await controller(spy: spy, trusted: false).run()
+        XCTAssertTrue(spy.runs.isEmpty)
     }
 
     // MARK: OCR fallback
