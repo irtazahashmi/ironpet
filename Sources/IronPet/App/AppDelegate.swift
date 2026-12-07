@@ -419,6 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Before the engine and the away checks: they read the idle time from this client's session.
         registerLocalClient()
         let store = AutomationStore()
+        // After the store has copied `mail-calendar.md` into a kept automation.
+        PromptStore.removeUnknown()
         HeartbeatRemoval.runOnce(store: store)
         let engine = AutomationEngine(env: .init(
             now: { [weak self] in Date().addingTimeInterval(self?.testClockOffset ?? 0) },
