@@ -42,7 +42,7 @@ List only the keys you want to change. Anything missing uses the default.
   "screenCapture": { "enabled": false, "ocr": false, "retentionDays": 30, "excludedApps": [] },
   "review": { "enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": [] },
   "desktopControl": { "enabled": false },
-  "memory": { "reflect": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "noteMaxLength": 240 },
+  "memory": { "reflect": true, "learnFromMeetings": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "noteMaxLength": 240 },
   "replyDraft": { "agent": null, "model": null, "myNames": [] },
   "remote": { "enabled": false, "port": 47380, "address": "", "machineName": "" },
   "updates": { "checkAutomatically": true, "installAutomatically": true },
@@ -172,11 +172,13 @@ Pair, revoke and remove devices in Settings → Devices, including another Mac (
 
 ## Memory
 
-- `reflect` (on by default) learns from chats.
+- `reflect` (on by default) learns from chats and automation answers.
+- `learnFromMeetings` (on by default) learns from meeting summaries. A file without it takes the value of `reflect`.
 - `reflectAgent` is `null` (or empty) for each chat's own agent, or an agent id to have only that agent's text read by it.
 - `reflectModel` is `null` for the agent's cheap model (`haiku` for Claude Code, the default for the others), or a model id for the picked agent (ignored without one).
 - `digestMinutes` (15 to 1,440, default 60) is how often the digest reads what is new.
-- `learnFromScreen` (default `false`) also reads the text of new screen captures.
+- `learnFromScreen` (default `false`) also reads the text of new screen captures. It does not need `reflect`.
+- Page merges and the one-time re-sort run while any of `reflect`, `learnFromMeetings` and `learnFromScreen` is on.
 - `maxClaimsPerEntity` (10 to 200, default 30) is the page size above which the digest merges a page's oldest facts.
 - `reflectMaxNotes` (1 to 20, default 8) caps the notes one pass saves.
 - `reflectMaxInputChars` (2,000 to 200,000, default 24,000) is how much of a chat it reads.

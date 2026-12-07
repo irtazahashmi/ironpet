@@ -83,6 +83,7 @@
           },
           "memory" : {
             "digestMinutes" : 60,
+            "learnFromMeetings" : true,
             "learnFromScreen" : false,
             "maxClaimsPerEntity" : 30,
             "noteMaxLength" : 240,
@@ -296,6 +297,7 @@
           },
           "memory" : {
             "digestMinutes" : 60,
+            "learnFromMeetings" : true,
             "learnFromScreen" : false,
             "maxClaimsPerEntity" : 30,
             "noteMaxLength" : 240,
@@ -506,6 +508,7 @@
           },
           "memory" : {
             "digestMinutes" : 60,
+            "learnFromMeetings" : true,
             "learnFromScreen" : false,
             "maxClaimsPerEntity" : 30,
             "noteMaxLength" : 240,

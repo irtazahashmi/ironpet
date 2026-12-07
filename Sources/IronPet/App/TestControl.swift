@@ -515,6 +515,7 @@ final class TestControl {
         return Self.encode([
             "ok": true,
             "reflect": ConfigStore.shared.config.memory.reflect,
+            "learnFromMeetings": ConfigStore.shared.config.memory.learnFromMeetings,
             "running": memory.running != nil || !memory.queue.isEmpty,
             "queued": memory.queue.count,
             "lastOutcome": outcome,

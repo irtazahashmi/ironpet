@@ -791,6 +791,7 @@ package struct Config: Codable, Equatable {
     package struct Memory: Codable, Equatable {
         package init(
             reflect: Bool = true,
+            learnFromMeetings: Bool = true,
             reflectAgent: String? = nil,
             reflectModel: String? = nil,
             digestMinutes: Int = Memory.defaultDigestMinutes,
@@ -805,6 +806,7 @@ package struct Config: Codable, Equatable {
             noteMaxLength: Int = 240
         ) {
             self.reflect = reflect
+            self.learnFromMeetings = learnFromMeetings
             self.reflectAgent = reflectAgent
             self.reflectModel = reflectModel
             self.digestMinutes = digestMinutes
@@ -819,7 +821,10 @@ package struct Config: Codable, Equatable {
             self.noteMaxLength = noteMaxLength
         }
 
+        /// "Learn from chats": chat threads and automation answers.
         package var reflect = true
+        /// "Learn from meetings": meeting summaries. A config.json from before this key takes the value of `reflect` (`Config.load`).
+        package var learnFromMeetings = true
         /// nil: each chat is read by its own agent, a meeting summary by the summary agent and an automation's answer by the agent
         /// that ran it. An ACP agent id: only text that went to that agent is read, by it.
         package var reflectAgent: String?
@@ -861,6 +866,9 @@ package struct Config: Codable, Equatable {
         package static let cheapModels = ["claude": "haiku"]
         package static let defaultDigestMinutes = 60
         package static let defaultMaxClaimsPerEntity = 30
+
+        /// True when any of the three learning switches is on. Page merges, the re-sort and the cleanup run only then.
+        package var learnsAnything: Bool { reflect || learnFromMeetings || learnFromScreen }
 
         /// Who reads text that `source` already had, and with which model. Nil when a set `reflectAgent` is another agent, so the
         /// text is skipped rather than sent to a provider that did not have it.
@@ -1014,7 +1022,7 @@ package struct Config: Codable, Equatable {
                 return (Config(), "config.json must contain a JSON object")
             }
             let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as! [String: Any]
-            let merged = try JSONSerialization.data(withJSONObject: merge(user, over: defaults))
+            let merged = try JSONSerialization.data(withJSONObject: merge(migrated(user), over: defaults))
             return (try JSONDecoder().decode(Config.self, from: merged).sanitized(), nil)
         } catch {
             NSLog("ironpet: ignoring invalid \(file.path): \(error)")
@@ -1118,6 +1126,18 @@ package struct Config: Codable, Equatable {
         while c.remote.address.hasSuffix("/") { c.remote.address.removeLast() }
         c.remote.machineName = String(c.remote.machineName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
         return c
+    }
+
+    /// Keys added after a file was written that take an older key's value instead of the default. Meetings used to be read under
+    /// `memory.reflect`, so a file without `memory.learnFromMeetings` keeps the choice the user made for both.
+    static func migrated(_ user: [String: Any]) -> [String: Any] {
+        guard var memory = user["memory"] as? [String: Any], memory["learnFromMeetings"] == nil, let reflect = memory["reflect"] as? Bool else {
+            return user
+        }
+        var result = user
+        memory["learnFromMeetings"] = reflect
+        result["memory"] = memory
+        return result
     }
 
     package static func merge(_ user: [String: Any], over base: [String: Any]) -> [String: Any] {

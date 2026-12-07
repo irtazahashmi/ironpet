@@ -489,6 +489,158 @@ final class MemoryReflectorTests: XCTestCase {
         XCTAssertFalse(MemoryReflector.cites("PR 121 merged into main", in: "PR 120 merged into main"))
     }
 
+    // MARK: The three switches
+
+    /// A meeting folder with a summary, written as the summary agent would.
+    private func meeting(_ name: String, _ summary: String) throws -> URL {
+        let folder = dir.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try summary.write(to: folder.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
+        return folder
+    }
+
+    func testWithMeetingsOffAMeetingIsNotLearnedButChatsAre() async throws {
+        config.reflect = true
+        config.learnFromMeetings = false
+        chat("t1", [.init(kind: .user("I use zsh"))])
+        reflector.meetingSummaryWritten(try meeting("2026-12-01-1000", "Ana leads the payments migration."), agent: "claude")
+        answers = [notes(#"{"notes":[{"scope":"me","text":"Uses zsh.","replaces":[]}],"links":[]}"#)]
+        await digest()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("I use zsh"))
+        XCTAssertFalse(prompts.joined().contains("payments migration"), "the meeting summary is not sent")
+        XCTAssertEqual(claims("me"), ["Uses zsh."])
+        XCTAssertTrue(store.claims(of: EntityMatcher.personID("Ana")).isEmpty)
+    }
+
+    func testWithChatsOffAndMeetingsOnOnlyTheMeetingIsLearned() async throws {
+        config.reflect = false
+        config.learnFromMeetings = true
+        chat("t1", [.init(kind: .user("I use zsh"))])
+        reflector.meetingSummaryWritten(try meeting("2026-12-01-1000", "Ana leads the payments migration."), agent: "claude")
+        answers = [notes(#"{"notes":[{"scope":"people","person":"Ana","text":"Leads the payments migration.","replaces":[]}],"links":[]}"#)]
+        await digest()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("payments migration"))
+        XCTAssertFalse(prompts.joined().contains("I use zsh"), "chat messages are not read")
+        XCTAssertEqual(claims(EntityMatcher.personID("Ana")), ["Leads the payments migration."])
+        _ = await reflector.reflectNow(.thread("t1"))
+        XCTAssertEqual(prompts.count, 1, "a chat job does not run while Learn from chats is off")
+    }
+
+    func testSummariesWrittenWhileMeetingsWasOffAreNotReadAfterItIsTurnedOn() async throws {
+        config.learnFromMeetings = false
+        reflector.meetingSummaryWritten(try meeting("2026-12-01-1000", "First meeting about payments."), agent: "claude")
+        reflector.meetingSummaryWritten(try meeting("2026-12-02-1000", "Second meeting about billing."), agent: "claude")
+        config.learnFromMeetings = true
+        await digest()
+        XCTAssertTrue(prompts.isEmpty, "neither summary is read")
+    }
+
+    func testAMeetingQueuedBeforeTheSwitchWasTurnedOffIsDropped() async throws {
+        reflector.meetingSummaryWritten(try meeting("2026-12-01-1000", "Ana leads payments."), agent: "claude")
+        config.learnFromMeetings = false
+        await digest()
+        config.learnFromMeetings = true
+        await digest()
+        XCTAssertTrue(prompts.isEmpty)
+    }
+
+    func testAFailedMeetingRunIsNotQueuedAgainWhileMeetingsIsOff() async throws {
+        let folder = try meeting("2026-12-01-1000", "Ana leads payments.")
+        reflector.meetingSummaryWritten(folder, agent: "claude")
+        whileAnswering = { [unowned self] in config.learnFromMeetings = false }
+        answers = [.failure(MemoryReflector.RunError("agent missing"))]
+        await digest()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertEqual(reflector.lastOutcome?.skipped, true, "the run turned off mid-answer is skipped, not recorded as failed")
+        whileAnswering = nil
+        config.learnFromMeetings = true
+        await digest()
+        XCTAssertEqual(prompts.count, 1, "the failed summary was not queued again")
+    }
+
+    func testWithChatsOffTheScreenIsStillRead() async {
+        config.reflect = false
+        config.learnFromMeetings = false
+        config.learnFromScreen = true
+        captures = [StoredCapture(id: 3, at: clock, app: "a", appName: "Safari", window: "Docs", trigger: "timer", text: "Ana wrote the report")]
+        await digest()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("Ana wrote the report"))
+        XCTAssertEqual(index.cursor("screen")?.item, "3")
+    }
+
+    func testWithAllSwitchesOffNoPassAndNoMergeRuns() async throws {
+        config.reflect = false
+        config.learnFromMeetings = false
+        config.learnFromScreen = false
+        config.maxClaimsPerEntity = 10
+        for n in 1...12 { _ = try me("Fact number \(n)") }
+        chat("t1", [.init(kind: .user("I use zsh"))])
+        reflector.tick()
+        await waitIdle()
+        clock += 2 * 3600
+        reflector.tick()
+        await waitIdle()
+        XCTAssertTrue(prompts.isEmpty)
+        XCTAssertEqual(store.claims(of: "me").count, 12, "no page was merged")
+        XCTAssertNil(reflector.cleanupClassifier(agent: "claude"))
+    }
+
+    func testWithOnlyMeetingsOnAPageOverTheLimitIsStillMerged() async throws {
+        config.reflect = false
+        config.learnFromMeetings = true
+        config.maxClaimsPerEntity = 10
+        for n in 1...12 { _ = try me("Fact number \(n)") }
+        await digest()
+        XCTAssertEqual(prompts.count, 1, "the merge runs when any switch is on")
+    }
+
+    // MARK: Config
+
+    private func loadMemory(_ json: String) throws -> Config.Memory {
+        let file = dir.appendingPathComponent("config.json")
+        try json.write(to: file, atomically: true, encoding: .utf8)
+        return Config.load(from: file).config.memory
+    }
+
+    func testAFreshInstallLearnsFromChatsAndMeetings() throws {
+        XCTAssertTrue(Config().memory.reflect)
+        XCTAssertTrue(Config().memory.learnFromMeetings)
+        XCTAssertTrue(try loadMemory(#"{"pet":{"name":"Ghost"}}"#).learnFromMeetings)
+    }
+
+    func testAnOldConfigWithChatsOnHasMeetingsOn() throws {
+        let memory = try loadMemory(#"{"memory":{"reflect":true}}"#)
+        XCTAssertTrue(memory.reflect)
+        XCTAssertTrue(memory.learnFromMeetings)
+    }
+
+    func testAnOldConfigWithChatsOffHasMeetingsOff() throws {
+        let memory = try loadMemory(#"{"memory":{"reflect":false}}"#)
+        XCTAssertFalse(memory.reflect)
+        XCTAssertFalse(memory.learnFromMeetings)
+    }
+
+    func testASavedMeetingsSwitchWinsOverChats() throws {
+        let memory = try loadMemory(#"{"memory":{"reflect":false,"learnFromMeetings":true}}"#)
+        XCTAssertFalse(memory.reflect)
+        XCTAssertTrue(memory.learnFromMeetings)
+        let other = try loadMemory(#"{"memory":{"reflect":true,"learnFromMeetings":false}}"#)
+        XCTAssertTrue(other.reflect)
+        XCTAssertFalse(other.learnFromMeetings)
+    }
+
+    func testTheMeetingsSwitchSurvivesASave() throws {
+        var config = Config()
+        config.memory.reflect = false
+        config.memory.learnFromMeetings = true
+        let file = dir.appendingPathComponent("saved.json")
+        try config.save(to: file)
+        XCTAssertTrue(Config.load(from: file).config.memory.learnFromMeetings)
+    }
+
     private func me(_ text: String) throws -> MemoryNote {
         try store.replace([], with: text, scope: .me, person: nil, project: nil, source: "chat:x").get()
     }
