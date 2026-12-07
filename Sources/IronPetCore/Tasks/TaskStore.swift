@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 #if canImport(Combine)
 import Combine
 #endif
@@ -214,6 +215,14 @@ package final class TaskStore {
                 try db.execute("ALTER TABLE task_suggestion_resolved ADD COLUMN resolved_by TEXT")
             }
         },
+        // The user's labels on an item: the text of a JSON array (`InboxLabels`). It is NULL until a label is first set, so an item that
+        // never had one adds nothing to the sync log. Not the `task_labels` table of migration 520, which migration 590 dropped.
+        // Numbered above every migration in the app (the sync log's 634 is the highest).
+        .init(635, "inbox: labels") { db in
+            if try !TaskStore.columns(db, "task_suggestions").contains("labels") {
+                try db.execute("ALTER TABLE task_suggestions ADD COLUMN labels TEXT")
+            }
+        },
     ]
 
     /// Where the inbox scan stopped in `key` (a chat's id, or `screen`), or nil when it has not read it.
@@ -264,11 +273,15 @@ package final class TaskStore {
     private var lastPrune = Date.distantPast
     /// Whether the inbox tables have `node_id` and `agent_id` (migration 609). A test that opens only this store's migrations has neither.
     private let provenanceColumns: Bool
+    /// Whether the table has `labels` (migration 635). A test that opens an older schema, such as the sync log's upgrade tests, does not.
+    private let labelsColumn: Bool
 
     package init(database: Database, now: @escaping () -> Date = Date.init) {
         self.database = database
         self.now = now
-        provenanceColumns = (try? database.read { try Self.columns($0, "task_suggestions").contains("node_id") }) ?? false
+        let existing = (try? database.read { try Self.columns($0, "task_suggestions") }) ?? []
+        provenanceColumns = existing.contains("node_id")
+        labelsColumn = existing.contains("labels")
         prune()
         reload()
     }
@@ -326,7 +339,7 @@ package final class TaskStore {
     /// The one path every draft takes. `scope` is the automation id or `agent:<kind>` the draft's id belongs to, nil for meetings.
     /// `agentID` is the agent the change log names as the writer.
     private func file(_ drafts: [TaskSuggestion.Draft], origin: TaskSuggestion.Origin, scope: String?, sourceRef: String?, kind: TaskSource,
-                      ref: String, agentID: AgentID = .default) -> [SuggestFiling] {
+                      ref: String, agentID: AgentID? = .default) -> [SuggestFiling] {
         // Compared by `ActionItems.normalized`, so a regenerated summary that words an item with another case, spacing or
         // closing full stop does not offer it a second time.
         let time = now()
@@ -401,7 +414,7 @@ package final class TaskStore {
                 filings.append(SuggestFiling(change: .ignored("the title is already in the inbox")))
                 continue
             }
-            guard scope == nil || waiting < Self.maxPendingPerAutomation else {
+            guard scope == nil || scope == Self.userScope || waiting < Self.maxPendingPerAutomation else {
                 filings.append(SuggestFiling(change: .ignored("this source already has \(Self.maxPendingPerAutomation) items waiting")))
                 continue
             }
@@ -418,7 +431,8 @@ package final class TaskStore {
                              "at": ISO8601DateFormatter().string(from: time)]
             }
             let item = TaskSuggestion(id: id, title: title, due: draft.due, notes: draft.notes, url: draft.url, origin: origin, created: time,
-                                      waitingOn: waitingOn, sourceRef: sourceRef ?? draft.sourceRef ?? Self.refText(reference), sources: [source])
+                                      waitingOn: waitingOn, sourceRef: sourceRef ?? draft.sourceRef ?? Self.refText(reference), sources: [source],
+                                      labels: draft.labels)
             items.append(item)
             writes.append((item, true, scope == nil ? nil : key))
             if scope != nil { pendingKeys[key] = .some(id); newKeys.append((key, id)) }
@@ -433,7 +447,7 @@ package final class TaskStore {
                     try db.execute("INSERT OR REPLACE INTO task_suggestion_keys(automation, key, at, item) VALUES(?, ?, ?, ?)",
                                    [scope, key, time.timeIntervalSince1970, item])
                 }
-                let provenance = provenanceColumns ? Provenance.current(db, agent: agentID) : nil
+                let provenance = provenanceColumns ? Provenance.current(db, agent: agentID ?? .default) : nil
                 for (item, isNew, _) in writes {
                     if isNew { try Self.insert(item, provenance, db) } else { try Self.update(item, provenance, db) }
                 }
@@ -510,6 +524,9 @@ package final class TaskStore {
             VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [s.id, s.title, s.due, s.notes, s.url?.absoluteString, meeting, automation, name, s.created.timeIntervalSince1970,
                   s.waitingOn, s.sourceRef])
+        if !s.labels.isEmpty, try columns(db, "task_suggestions").contains("labels") {
+            try db.execute("UPDATE task_suggestions SET labels = ? WHERE id = ?", [InboxLabels.encode(s.labels), s.id])
+        }
         if provenance != nil { try number(s.id, db) }
         try stamp(s.id, provenance, db)
         try writeSources(s, db)
@@ -519,6 +536,12 @@ package final class TaskStore {
     private static func update(_ s: TaskSuggestion, _ provenance: Provenance?, _ db: Database.Connection) throws {
         try db.execute("UPDATE task_suggestions SET title = ?, due = ?, notes = ?, url = ? WHERE id = ?",
                        [s.title, s.due, s.notes, s.url?.absoluteString, s.id])
+        // An item that never had a label keeps NULL, so it logs nothing. One whose labels were all removed stores `[]`, which syncs.
+        if try columns(db, "task_suggestions").contains("labels") {
+            let labels = InboxLabels.encode(s.labels)
+            try db.execute("UPDATE task_suggestions SET labels = CASE WHEN ? = '[]' AND labels IS NULL THEN NULL ELSE ? END WHERE id = ?",
+                           [labels, labels, s.id])
+        }
         try stamp(s.id, provenance, db)
         try writeSources(s, db)
     }
@@ -630,6 +653,75 @@ package final class TaskStore {
         return item
     }
 
+    // MARK: Add and edit by hand
+
+    /// The scope of items the user added in the app. It has no cap on open items, unlike a watcher's or an agent's.
+    package static let userScope = "agent:user"
+
+    /// Adds an item the user typed in the app. It goes through the same path as an agent's item, so the title must not already be in
+    /// the inbox, and the change log names no agent.
+    @discardableResult
+    package func addByHand(title: String, notes: String = "", due: String? = nil, labels: [String] = []) throws -> TaskSuggestion {
+        let draft = TaskSuggestion.Draft(key: "user:\(UUID().uuidString)", title: try TaskValidator.title(title),
+                                         due: try Self.validDue(due, keeping: nil), notes: try TaskValidator.notes(notes),
+                                         labels: InboxLabels.clean(labels))
+        let reason = TaskRef.text(["ref": "inbox", "reason": "Added by hand in the Inbox"]) ?? ""
+        let filing = file([draft], origin: .automation(id: Self.userScope, name: "You"), scope: Self.userScope, sourceRef: reason, kind: .user,
+                          ref: "inbox", agentID: nil).first
+        switch filing?.change {
+        case .added: if let item = filing?.item { return item }
+        case .ignored(let why): throw TaskError(message: "Nothing was added: \(why)")
+        default: break
+        }
+        throw TaskError(message: "Nothing was added")
+    }
+
+    /// Replaces an open item's title, description, due date and labels with what the user's edit form holds, and adds a note by `user`
+    /// that says which fields changed. The item keeps its sources and notes. Nothing is written, and no note added, when no field changed.
+    /// `agentID` nil is the user in the app.
+    @discardableResult
+    package func edit(_ suggestionID: String, title: String, notes: String, due: String?, labels: [String], by agentID: AgentID? = nil) throws -> TaskSuggestion {
+        guard let current = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
+        var item = current
+        item.title = try TaskValidator.title(title)
+        item.notes = try TaskValidator.notes(notes)
+        item.due = try Self.validDue(due, keeping: current.due)
+        item.labels = InboxLabels.clean(labels)
+        var changed: [String] = []
+        if item.title != current.title { changed.append("title") }
+        if item.notes != current.notes { changed.append("description") }
+        if item.due != current.due { changed.append("due date") }
+        if item.labels != current.labels { changed.append("labels") }
+        guard !changed.isEmpty else { return current }
+        let time = now()
+        do {
+            try database.write { db in
+                let provenance = provenanceColumns ? Provenance.current(db, agent: agentID ?? .default) : nil
+                try Self.update(item, provenance, db)
+                try Self.insertNote(suggestionID, text: "Changed the " + Self.list(changed) + ".", by: "user", at: time, provenance: provenance, db)
+                try SyncLog.record(db, agent: agentID, now: time)
+            }
+        } catch {
+            throw TaskError(message: "could not save the item: \(error.localizedDescription)")
+        }
+        reload()
+        didChange()
+        return item
+    }
+
+    /// "title", "title and labels", "title, due date and labels".
+    private static func list(_ names: [String]) -> String {
+        names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+    }
+
+    /// A due date from the edit form: nil or blank for none, the item's own text unchanged (a meeting's "Friday"), or `yyyy-MM-dd`.
+    private static func validDue(_ value: String?, keeping existing: String?) throws -> String? {
+        guard let raw = value?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return nil }
+        if raw == existing { return raw }
+        guard raw.count == 10, (try? TaskValidator.due(raw)) != nil else { throw TaskError(message: "due must be a date such as 2026-11-20") }
+        return raw
+    }
+
     /// Items that were resolved, newest first.
     package func resolved(limit: Int = 100) -> [ResolvedSuggestion] {
         let rows = (try? database.read { db in
@@ -700,18 +792,21 @@ package final class TaskStore {
         let time = now()
         do {
             try database.write { db in
-                try db.execute("INSERT INTO task_suggestion_notes(item, at, by, text) VALUES(?, ?, ?, ?)",
-                               [suggestionID, time.timeIntervalSince1970, by, clean])
-                if self.provenanceColumns {
-                    try db.execute("UPDATE task_suggestion_notes SET node_id = ?, agent_id = ? WHERE id = last_insert_rowid()",
-                                   Provenance.current(db, agent: agentID).columns)
-                }
+                let provenance = self.provenanceColumns ? Provenance.current(db, agent: agentID) : nil
+                try Self.insertNote(suggestionID, text: clean, by: by, at: time, provenance: provenance, db)
                 try SyncLog.record(db, agent: agentID, now: time)
             }
         } catch {
             throw TaskError(message: "could not save the note: \(error.localizedDescription)")
         }
         didChange()
+    }
+
+    private static func insertNote(_ item: String, text: String, by: String, at time: Date, provenance: Provenance?, _ db: Database.Connection) throws {
+        try db.execute("INSERT INTO task_suggestion_notes(item, at, by, text) VALUES(?, ?, ?, ?)", [item, time.timeIntervalSince1970, by, text])
+        if let provenance {
+            try db.execute("UPDATE task_suggestion_notes SET node_id = ?, agent_id = ? WHERE id = last_insert_rowid()", provenance.columns)
+        }
     }
 
     // MARK: Storage
@@ -742,7 +837,7 @@ package final class TaskStore {
                     sources[id, default: []].append(InboxSource(kind: kind, ref: ref, url: (row[3] as? String).flatMap(URL.init(string:)), label: row[4] as? String))
                 }
                 return try db.rows("""
-                    SELECT id, title, due, notes, url, meeting, automation, automation_name, created, waiting_on, source_ref
+                    SELECT id, title, due, notes, url, meeting, automation, automation_name, created, waiting_on, source_ref, \(labelsColumn ? "labels" : "NULL")
                     FROM task_suggestions ORDER BY created, \(provenanceColumns ? "COALESCE(filed, 0), " : "")id
                     """).compactMap { row -> TaskSuggestion? in
                     guard let id = row[0] as? String, let title = row[1] as? String, let created = row[8] as? Double else { return nil }
@@ -757,7 +852,7 @@ package final class TaskStore {
                     return TaskSuggestion(id: id, title: title, due: row[2] as? String, notes: row[3] as? String ?? "",
                                           url: (row[4] as? String).flatMap(URL.init(string:)), origin: origin,
                                           created: Date(timeIntervalSince1970: created), waitingOn: row[9] as? String,
-                                          sourceRef: row[10] as? String, sources: sources[id])
+                                          sourceRef: row[10] as? String, sources: sources[id], labels: InboxLabels.parse(row[11] as? String))
                 }
             }
             if suggested != suggestions { suggestions = suggested }

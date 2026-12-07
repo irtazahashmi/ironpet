@@ -39,6 +39,7 @@ package enum TaskJSON {
         if !s.notes.isEmpty { object["notes"] = s.notes }
         if let url = s.url { object["url"] = url.absoluteString }
         if let waitingOn = s.waitingOn { object["waiting_on"] = waitingOn }
+        object["labels"] = s.labels
         if let ref = s.sourceRef { object["source_ref"] = refValue(ref) }
         object["sources"] = s.sources.map(json)
         return object

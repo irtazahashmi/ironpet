@@ -41,6 +41,9 @@
           {
             "created" : "<date>",
             "id" : "$inboxId",
+            "labels" : [
+
+            ],
             "notes" : "",
             "origin" : {
               "automation" : {
@@ -75,6 +78,9 @@
           {
             "created" : "<date>",
             "id" : "$inboxId",
+            "labels" : [
+
+            ],
             "notes" : "",
             "origin" : {
               "automation" : {
@@ -176,6 +182,9 @@
           {
             "created" : "<date>",
             "id" : "$inboxId",
+            "labels" : [
+
+            ],
             "notes" : "",
             "origin" : {
               "automation" : {
@@ -257,6 +266,9 @@
             "created" : "<date>",
             "due" : "2026-12-01",
             "id" : "$deckId",
+            "labels" : [
+
+            ],
             "notes" : "",
             "origin" : {
               "automation" : {
@@ -305,6 +317,9 @@
             "created" : "<date>",
             "due" : "2026-12-01",
             "id" : "$deckId",
+            "labels" : [
+
+            ],
             "notes" : "",
             "origin" : {
               "automation" : {
@@ -358,6 +373,9 @@
             "created" : "<date>",
             "due" : "2026-12-08",
             "id" : "$deckId",
+            "labels" : [
+
+            ],
             "notes" : "",
             "origin" : {
               "automation" : {
