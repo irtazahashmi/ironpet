@@ -122,6 +122,19 @@ final class AutomationSessionTests: AutomationTestCase {
         XCTAssertNil(ACPBackend.toolRulesMeta(turns.last!))
     }
 
+    func testRunEndingOnAToolCallHasNoAnswer() async {
+        let runner: AutomationSession.TurnRunner = { _, emit in
+            emit(.session("m2"))
+            emit(.assistant("Checking the items now."))
+            emit(.toolStarted(id: "a", summary: "Run gh"))
+            emit(.toolFinished(id: "a", ok: true))
+            emit(.finished(error: nil))
+        }
+        let result = await AutomationSession.run(job(), prompt: "p", workspace: dir.appendingPathComponent("ws"), spawner: UnsupportedProcessSpawner(), turnRunner: runner)
+        guard case .success(let answer) = result else { return XCTFail("run failed") }
+        XCTAssertEqual(answer, "")
+    }
+
     // S5
     func testQuietReplyShowsNothingButStaysInHistoryAndThread() async {
         reply = "NOTHING_NEW"
@@ -204,5 +217,78 @@ final class AutomationSessionTests: AutomationTestCase {
         var chat = old
         chat.action.session = "chat"
         XCTAssertEqual(chat.riskText, old.riskText)
+    }
+    // The final answer is the text after the last tool call.
+    private func multiTurn(_ final: String) -> AutomationSession.TurnRunner {
+        { turn, emit in
+            emit(.session("m1"))
+            emit(.assistant("Checking the items now."))
+            emit(.toolStarted(id: "a", summary: "Run gh"))
+            emit(.toolFinished(id: "a", ok: true))
+            emit(.assistant("Looking at the second item."))
+            emit(.toolStarted(id: "b", summary: "Run gh"))
+            emit(.toolFinished(id: "b", ok: true))
+            emit(.assistant(final))
+            emit(.finished(error: nil))
+        }
+    }
+
+    private func multiTurnRig(report: String, quiet: String? = nil, final: String) -> (Rig, chat: () -> [String]) {
+        var a = job(quiet: quiet)
+        a.action.report = report
+        let rig = makeRig([a])
+        var posted: [String] = []
+        rig.service.postNotice = { _, _, text, _ in posted.append(text) }
+        let runner = multiTurn(final)
+        rig.service.runSession = { [unowned self] a, prompt, _ in await AutomationSession.run(a, prompt: prompt, workspace: dir, spawner: UnsupportedProcessSpawner(), turnRunner: runner) }
+        run(rig, minutes: 60)
+        return (rig, { posted })
+    }
+
+    // S1
+    func testMultiTurnRunEndingInTheQuietReplyPostsNothingToTheChat() async {
+        let (rig, posted) = multiTurnRig(report: "chat", final: "NOTHING_NEW")
+        await until("no changes") { rig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
+        XCTAssertEqual(posted(), [])
+    }
+
+    // S2
+    func testChatNoticeHoldsOnlyTheFinalAnswer() async {
+        let (rig, posted) = multiTurnRig(report: "chat", final: "Resolved: PR 412 merged")
+        await until("notice") { !posted().isEmpty }
+        XCTAssertEqual(posted(), ["Resolved: PR 412 merged"])
+        _ = rig
+    }
+
+    // S3
+    func testBubbleHoldsOnlyTheFinalMessageAndAQuietFinalShowsNone() async {
+        let (rig, _) = multiTurnRig(report: "bubble", final: "Resolved: PR 412 merged")
+        await until("bubble") { rig.notices.last("automation:mail") != nil }
+        XCTAssertEqual(rig.notices.last("automation:mail")?.body, "Resolved: PR 412 merged")
+
+        let (quietRig, _) = multiTurnRig(report: "bubble", quiet: "NOTHING_NEW", final: "NOTHING_NEW")
+        await until("no changes") { quietRig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
+        XCTAssertNil(quietRig.notices.last("automation:mail"))
+    }
+
+    // S4
+    func testThreadKeepsTheWholeRunIncludingWorkingNotes() async {
+        let a = job()
+        let result = await AutomationSession.run(a, prompt: "p", workspace: dir.appendingPathComponent("ws"), spawner: UnsupportedProcessSpawner(), turnRunner: multiTurn("Resolved: PR 412 merged"))
+        guard case .success(let answer) = result else { return XCTFail("run failed") }
+        XCTAssertEqual(answer, "Resolved: PR 412 merged")
+        let text = ThreadStore.load("m1")?.items.map { "\($0.kind)" }.joined(separator: "\n") ?? ""
+        XCTAssertTrue(text.contains("Checking the items now."))
+        XCTAssertTrue(text.contains("Looking at the second item."))
+        XCTAssertTrue(text.contains("Resolved: PR 412 merged"))
+    }
+
+    // S5
+    func testQuietRepliesAreComparedAfterTrimming() async {
+        for final in ["  NOTHING_NEW\n", "\n NOTHING ", "  ", ""] {
+            let (rig, posted) = multiTurnRig(report: "chat", final: final)
+            await until("no changes for '\(final)'") { rig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
+            XCTAssertEqual(posted(), [], final)
+        }
     }
 }
