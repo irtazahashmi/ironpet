@@ -6,9 +6,10 @@ public struct InboxEntry: Equatable, Sendable {
     public var title: String
     public var due: String?
     public var notes: String
+    public var labels: [String]
 
-    public init(id: String, title: String, due: String? = nil, notes: String = "") {
-        self.id = id; self.title = title; self.due = due; self.notes = notes
+    public init(id: String, title: String, due: String? = nil, notes: String = "", labels: [String] = []) {
+        self.id = id; self.title = title; self.due = due; self.notes = notes; self.labels = labels
     }
 }
 

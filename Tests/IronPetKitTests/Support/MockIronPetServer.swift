@@ -424,6 +424,8 @@ final class MockIronPetServer: @unchecked Sendable {
         case ("POST", 2) where parts[1] == "suggestions": addSuggestion(request, connection)
         case ("PUT", 4) where request.path == APIPath.deviceAgent: registerPhoneAgent(request, connection)
         case ("GET", 2) where parts[1] == "suggestions": respond(connection, 200, SuggestionListResponse(suggestions: suggestions))
+        case ("POST", 3) where parts[1] == "suggestions" && parts[2] == "manual": saveSuggestion(nil, request, connection)
+        case ("POST", 4) where parts[1] == "suggestions" && parts[3] == "edit": saveSuggestion(parts[2], request, connection)
         case ("POST", 4) where parts[1] == "suggestions" && parts[3] == "accept": accept(parts[2], connection)
         case ("POST", 4) where parts[1] == "suggestions" && parts[3] == "reject": reject(parts[2], connection)
         default: fail(connection, 404, "not_found", "not found")
@@ -546,6 +548,33 @@ final class MockIronPetServer: @unchecked Sendable {
         let body = request.json
         respond(connection, 200, RemoteAgentRecord(id: "agent_phone", number: 2, name: body["name"] as? String ?? "", agentCli: body["provider"] as? String ?? "",
                                                    model: body["model"] as? String, deviceID: deviceID))
+    }
+
+    /// What the phone's form sent to `POST /v1/suggestions/manual` (an add) or `POST /v1/suggestions/:id/edit`, as the Mac answers it: the
+    /// item with the form's title, description, due date (blank clears it) and labels.
+    private func saveSuggestion(_ id: String?, _ request: Recorded, _ connection: NWConnection) {
+        let body = request.json
+        guard let title = body["title"] as? String, !title.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return fail(connection, 400, "invalid", "title is empty")
+        }
+        let due = (body["due"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        lock.lock()
+        var item: RemoteSuggestion
+        if let id {
+            guard let index = _suggestions.firstIndex(where: { $0.id == id }) else {
+                lock.unlock(); return fail(connection, 404, "not_found", "no inbox item \"\(id)\"")
+            }
+            item = _suggestions[index]
+            item.title = title; item.notes = body["notes"] as? String ?? ""; item.due = due; item.labels = body["labels"] as? [String] ?? []
+            _suggestions[index] = item
+        } else {
+            item = RemoteSuggestion(id: "item-\(UUID().uuidString.lowercased())", title: title, origin: "user", due: due, notes: body["notes"] as? String ?? "",
+                                    labels: body["labels"] as? [String] ?? [])
+            _suggestions.append(item)
+        }
+        lock.unlock()
+        respond(connection, 200, item)
+        publish(RemoteEvent.suggestionsChanged)
     }
 
     private func accept(_ id: String, _ connection: NWConnection) {

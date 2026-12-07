@@ -41,4 +41,23 @@ final class SyncPhoneTests: XCTestCase {
         XCTAssertEqual(try changes(mac).filter { $0.nodeID == macNode }.count, fromMac.count, "the Mac logs nothing it applied")
         XCTAssertEqual(try phone.changes().filter { $0.nodeID == phoneNode }.count, fromPhone.count, "the phone logs nothing it applied")
     }
+    /// S5 of #701: an item added and edited on the standalone phone shows the edited values on the Mac after the next exchange, and a
+    /// date the phone cleared is cleared there.
+    func testAnItemEditedOnThePhoneShowsTheEditedValuesOnTheMac() async throws {
+        let mac = try Database(path: nil, migrations: AppMigrations.all)
+        let phone = StandaloneDatabase(directory: directory)
+        let inbox = LocalInboxRemote(database: phone)
+        let added = try await inbox.addByHand(InboxForm(title: "Book the MOT", notes: "Ask about tyres", due: "2026-12-24", labels: ["car"]))
+        try mac.write { try SyncLog.apply($0, try phone.changes()) }
+        let first = try XCTUnwrap(TaskStore(database: mac).suggestions.first { $0.id == added.id })
+        XCTAssertEqual([first.title, first.notes, first.due ?? "none"] + first.labels, ["Book the MOT", "Ask about tyres", "2026-12-24", "car"])
+
+        try await inbox.edit(id: added.id, InboxForm(title: "Book the MOT and service", notes: "Winter tyres", due: nil, labels: ["car", "Home"]))
+        try mac.write { try SyncLog.apply($0, try phone.changes()) }
+        let edited = try XCTUnwrap(TaskStore(database: mac).suggestions.first { $0.id == added.id })
+        XCTAssertEqual(edited.title, "Book the MOT and service")
+        XCTAssertEqual(edited.notes, "Winter tyres")
+        XCTAssertNil(edited.due)
+        XCTAssertEqual(edited.labels, ["car", "Home"])
+    }
 }

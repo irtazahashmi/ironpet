@@ -40,6 +40,11 @@ public final class StandaloneDatabase: @unchecked Sendable {
             // Other devices learn which chat is open here without waiting for the next save.
             try LocalChatStore.logCurrent(db)
         },
+        // NULL until a label is first set, then the text of a JSON array, as the Mac's `task_suggestions.labels` (635). Items the phone
+        // already has keep every value; they just have no labels.
+        .init(636, "phone: labels on inbox items") { db in
+            try db.script("ALTER TABLE standalone_inbox ADD COLUMN labels TEXT;")
+        },
     ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
