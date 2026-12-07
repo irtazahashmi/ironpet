@@ -280,11 +280,16 @@ extension SyncLogWriter {
 
     private mutating func inboxItem(_ id: String) throws {
         let columns = ["title", "due", "notes", "url", "meeting", "automation", "automation_name", "created", "waiting_on", "source_ref"]
-        guard let row = try db.rows("SELECT \(columns.joined(separator: ", ")), agent_id FROM task_suggestions WHERE id = ?", [id]).first else {
+        // The labels column exists from migration 635, after this log's 609. It is NULL until a label is first set, and then the field is
+        // logged as a JSON array, so an item that never had one logs nothing.
+        let hasLabels = try TaskStore.columns(db, "task_suggestions").contains("labels")
+        guard let row = try db.rows("SELECT \(columns.joined(separator: ", ")), agent_id\(hasLabels ? ", labels" : "") FROM task_suggestions WHERE id = ?", [id]).first else {
             return try delete(SyncLog.inboxItem, id)
         }
         let rowAgent = row[columns.count] as? String
-        try set(SyncLog.inboxItem, id, Array(zip(columns, row.prefix(columns.count))), rowAgent: rowAgent)
+        var fields = Array(zip(columns, row.prefix(columns.count)))
+        if hasLabels, let labels = row[columns.count + 1] as? String { fields.append(("labels", SyncLog.JSONText(InboxLabels.encode(InboxLabels.parse(labels))))) }
+        try set(SyncLog.inboxItem, id, fields, rowAgent: rowAgent)
         // A source or note from another node has the entry id it was logged under there. Before migration 613 there is no such column.
         let entries = try TaskStore.columns(db, "task_suggestion_sources").contains("entry")
         for source in try db.rows("SELECT position, kind, ref, url, label\(entries ? ", entry" : "") FROM task_suggestion_sources WHERE suggestion = ? ORDER BY position", [id]) {

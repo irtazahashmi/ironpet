@@ -210,6 +210,10 @@ private struct SyncTables {
                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(filed), 0) + 1 FROM task_suggestions))
                 """, args + provenance(SyncLog.inboxItem, id))
         }
+        // The labels column comes from migration 635, after the replay of 614 and the backfill of 609 ran, so it may not exist yet.
+        if values.keys.contains("labels"), try TaskStore.columns(db, "task_suggestions").contains("labels"), try exists("task_suggestions", "id", id) {
+            try update("task_suggestions", key: "id", id, ["labels"], values)
+        }
         for change in appends(SyncLog.inboxItem, id, "sources") {
             let object = SyncLog.object(change.value)
             guard let entry = change.entry, let kind = object["kind"] as? String, let ref = object["ref"] as? String else { continue }

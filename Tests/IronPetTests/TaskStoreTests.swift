@@ -195,8 +195,8 @@ final class TaskStoreTests: XCTestCase {
     func testNoTwoMigrationsShareAVersionAndTheNewOneComesAfterEveryOldOne() {
         let versions = AppMigrations.all.map(\.version)
         XCTAssertEqual(versions.count, Set(versions).count)
-        XCTAssertEqual(TaskStore.migrations.map(\.version).max(), 604)
-        XCTAssertEqual(AppMigrations.latestVersion, 634)
+        XCTAssertEqual(TaskStore.migrations.map(\.version).max(), 635)
+        XCTAssertEqual(AppMigrations.latestVersion, 635)
     }
 
     // MARK: Migration 590 (S1)

@@ -18,6 +18,10 @@ struct InboxView: View {
     @State private var search = ""
     @State private var resolvedOpen = true
     @State private var resolvedAll = false
+    /// The add or edit form, when it is open.
+    @State private var editor: InboxEditor?
+    /// Only items with this label show. Nil shows all.
+    @State private var labelFilter: String?
 
     enum Content: Equatable { case unavailable, empty, list }
 
@@ -34,15 +38,19 @@ struct InboxView: View {
     static func resolvedKey(_ record: ResolvedSuggestion) -> String { "resolved:\(record.id):\(record.resolved.timeIntervalSince1970)" }
 
     var body: some View {
-        ListScreen(title: IronPetSection.inbox.title, search: $search, detailOpen: nav.opened != nil,
-                   titleView: nav.opened == nil ? AnyView(header) : nil, trailing: { EmptyView() }) {
+        ListScreen(title: IronPetSection.inbox.title, search: $search, detailOpen: isDetailOpen,
+                   titleView: isDetailOpen ? nil : AnyView(header), trailing: { toolbar }) {
             // The list stays in the hierarchy under the detail page so its scroll position survives opening an item.
             ZStack {
                 listPage
                     .opacity(isDetailOpen ? 0 : 1)
                     .allowsHitTesting(!isDetailOpen)
                     .accessibilityHidden(isDetailOpen)
-                if let key = nav.opened {
+                if let editor {
+                    editPage(editor)
+                        .background(Color(nsColor: .windowBackgroundColor).opacity(0.001))
+                        .transition(.opacity)
+                } else if let key = nav.opened {
                     detailPage(key)
                         .background(Color(nsColor: .windowBackgroundColor).opacity(0.001))
                         .transition(.opacity)
@@ -51,7 +59,70 @@ struct InboxView: View {
         }
     }
 
-    private var isDetailOpen: Bool { nav.opened != nil }
+    private var isDetailOpen: Bool { nav.opened != nil || editor != nil }
+
+    // MARK: Add and edit
+
+    private var toolbar: some View {
+        HStack(spacing: 8) {
+            let labels = TaskSuggestion.labelsInUse(tasks.suggestions)
+            if !labels.isEmpty || labelFilter != nil {
+                Menu {
+                    Button("All labels") { labelFilter = nil }
+                    Divider()
+                    ForEach(labels, id: \.self) { label in
+                        Button { labelFilter = label } label: {
+                            if let current = labelFilter, InboxLabels.contains([current], label) {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(labelFilter ?? "Labels", systemImage: "tag")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .scaledFont(.caption)
+                .help("Show only the tasks with one label")
+                .accessibilityLabel("Filter by label")
+            }
+            Button { editor = .add } label: { Label("Add task", systemImage: "plus") }
+                .controlSize(.small)
+                .fixedSize()
+                .help("Add a task to the inbox")
+        }
+    }
+
+    @ViewBuilder private func editPage(_ editor: InboxEditor) -> some View {
+        switch editor {
+        case .add:
+            InboxEditPage(editor: editor, form: InboxEditForm(), usedLabels: TaskSuggestion.labelsInUse(tasks.suggestions),
+                          onSave: { form in
+                              do {
+                                  try tasks.add(title: form.title, notes: form.notes, due: form.due, labels: form.labels)
+                                  self.editor = nil
+                                  return nil
+                              } catch { return error.localizedDescription }
+                          }, onCancel: { self.editor = nil })
+        case .edit(let id):
+            if let item = tasks.suggestions.first(where: { $0.id == id }) {
+                InboxEditPage(editor: editor, form: InboxEditForm(item: item), usedLabels: TaskSuggestion.labelsInUse(tasks.suggestions),
+                              onSave: { form in
+                                  do {
+                                      // The user's own edit: the change log names no agent.
+                                      try tasks.edit(EditSuggestionRequest(id: id, title: form.title, notes: form.notes, due: form.due, labels: form.labels), agent: nil)
+                                      self.editor = nil
+                                      return nil
+                                  } catch { return error.localizedDescription }
+                              }, onCancel: { self.editor = nil })
+            } else {
+                // The item was marked done or removed elsewhere while its form was open.
+                Color.clear.onAppear { self.editor = nil }
+            }
+        }
+    }
 
     private var header: some View {
         HStack(spacing: 8) {
@@ -69,6 +140,7 @@ struct InboxView: View {
         if let item = tasks.suggestions.first(where: { Self.openKey($0) == key }) {
             ListDetailPage(section: "Inbox", onBack: { nav.close() }) {
                 InboxItemHeader(item: item, onDone: { done(item); nav.close() }, onRemove: { remove(item); nav.close() },
+                                onEdit: { editor = .edit(item.id) },
                                 onOpenURL: open(_:), onOpenChat: onOpenChat, onAutomate: automation(for: item))
                 if !item.shownNotes.isEmpty {
                     CardSection(title: "Notes") {
@@ -143,7 +215,9 @@ struct InboxView: View {
     }
 
     private var groups: [InboxGroup<TaskSuggestion>] {
-        TaskSuggestion.groups(tasks.suggestions.filter { ListSearch.matches(search, in: [$0.title, $0.notes]) })
+        TaskSuggestion.groups(TaskSuggestion.filter(tasks.suggestions, label: labelFilter).filter {
+            ListSearch.matches(search, in: [$0.title, $0.notes] + $0.labels)
+        })
     }
 
     private var resolved: [ResolvedSuggestion] { tasks.resolvedToday() }
@@ -231,6 +305,9 @@ private struct InboxRow: View {
                 Text(others).scaledFont(12).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
             }
             Spacer(minLength: 8)
+            ForEach(item.labels.prefix(3), id: \.self) { label in
+                Chip(text: label, tint: .accentColor).lineLimit(1)
+            }
             if let due = item.due {
                 Text("Due \(due)").scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -313,6 +390,7 @@ private struct InboxItemHeader: View {
     let item: TaskSuggestion
     let onDone: () -> Void
     let onRemove: () -> Void
+    let onEdit: () -> Void
     let onOpenURL: (URL) -> Void
     let onOpenChat: (String) -> Void
     var onAutomate: (() -> Void)?
@@ -324,7 +402,11 @@ private struct InboxItemHeader: View {
             if let due = item.due, !due.isEmpty {
                 Label("Due \(due)", systemImage: "calendar").scaledFont(12).foregroundStyle(.secondary)
             }
+            if !item.labels.isEmpty {
+                FlowLayout(spacing: 6) { ForEach(item.labels, id: \.self) { Chip(text: $0, tint: .accentColor) } }
+            }
             HStack(spacing: 6) {
+                Button("Edit", action: onEdit).help("Change the title, description, due date and labels")
                 if let onAutomate {
                     Button("Automate this", action: onAutomate)
                         .buttonStyle(.borderedProminent)
