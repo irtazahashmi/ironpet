@@ -9,7 +9,7 @@ final class WritingStyleSettingsModel: ObservableObject {
     private let api: WritingStyleAPI
     private var token: ChangeToken?
     @Published private(set) var rules: [WritingRule] = []
-    /// The apps and websites with rules or with sent messages, for the filter and for Add rule.
+    /// The apps and websites with rules or with sent messages, for Add rule. The filter uses `filterChoices`.
     @Published private(set) var choices: [WritingScopeOption] = []
     @Published var query = ""
     /// Nil shows every rule.
@@ -20,6 +20,12 @@ final class WritingStyleSettingsModel: ObservableObject {
         self.api = api
         reload()
         token = api.changes.observe { [weak self] in self?.reload() }
+    }
+
+    /// The apps and websites the filter lists: those with a rule, enabled or not, and the filtered one until the user picks another.
+    var filterChoices: [WritingScopeOption] {
+        let ruled = Set(rules.map(\.scope))
+        return choices.filter { ruled.contains($0.scope) || $0.scope == filter }
     }
 
     /// The rules the search and filter leave, in the order the list shows them.
@@ -122,8 +128,8 @@ struct WritingStyleSettingsBody: View {
                     Picker("App or website", selection: $state.filter) {
                         Text("Every app and website").tag(WritingRuleScope?.none)
                         Text("All apps only").tag(WritingRuleScope?.some(.all))
-                        if !state.choices.isEmpty { Divider() }
-                        ForEach(state.choices) { option in Text(option.name).tag(WritingRuleScope?.some(option.scope)) }
+                        if !state.filterChoices.isEmpty { Divider() }
+                        ForEach(state.filterChoices) { option in Text(option.name).tag(WritingRuleScope?.some(option.scope)) }
                     }
                     .labelsHidden()
                     .fixedSize()
