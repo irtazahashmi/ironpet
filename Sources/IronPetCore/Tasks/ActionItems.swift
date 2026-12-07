@@ -75,19 +75,12 @@ package enum ActionItems {
         return lines.joined(separator: "\n")
     }
 
-    /// The suggestions for `TaskStore.suggest`: the user's own items. Other people's items stay in the summary.
+    /// The user's own items, the ones the inbox scan reads. Other people's items stay in the summary.
     package static func suggestions(_ markdown: String) -> [(title: String, due: String?, waitingOn: String?)] {
         parse(markdown).compactMap { item in
             guard let owner = item.owner else { return nil }
             return owner.caseInsensitiveCompare("me") == .orderedSame ? (item.title, item.due, nil) : nil
         }
-    }
-
-    /// The suggestions of a regenerated summary that the summary it replaces did not have. The ones it had were already
-    /// offered, and the user may have skipped them.
-    package static func newSuggestions(old: String?, new: String) -> [(title: String, due: String?, waitingOn: String?)] {
-        let known = Set((old.map(parse) ?? []).map { normalized($0.title) })
-        return suggestions(new).filter { !known.contains(normalized($0.title)) }
     }
 
     /// `- [ ] text` or `* [ ] text`, also already ticked ones, which are still open work from the meeting's view.
