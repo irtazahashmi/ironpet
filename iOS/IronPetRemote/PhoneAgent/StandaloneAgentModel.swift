@@ -97,12 +97,12 @@ final class StandaloneAgentModel {
     @ObservationIgnored let meetings: LocalMeetingStore
     @ObservationIgnored let recordings: MeetingRecordingQueue
     /// The phone's own chat as the shared chat screen reads it: the `ChatModel` a computer's session uses, over a server that answers
-    /// from this agent. It reads no attachments yet, because the agent takes text only, so its composer has no attach button.
+    /// from this agent. The agent reads photos, so the composer attaches photos and no other files.
     @ObservationIgnored private(set) lazy var phoneChat: ChatModel = {
         let server = PhoneChatServer(agent: self)
         chatServer = server
         let chat = ChatModel(client: server.makeClient(), events: server.events, onUnauthorized: {})
-        chat.canAttach = false
+        chat.canAttachFiles = false
         chat.hasSettings = false
         chat.sessionDevice = RemoteDeviceLabel(name: PhoneDeviceName().current, symbol: SharedSymbols.sourceIPhone)
         return chat
@@ -183,10 +183,18 @@ final class StandaloneAgentModel {
 
     // MARK: Conversation
 
-    func send(_ text: String) {
+    func send(_ text: String, photos: [AgentImage] = []) {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !isRunning else { return }
-        task = Task { [weak self] in await self?.perform(message) ?? "" }
+        task = Task { [weak self] in await self?.perform(message, photos: photos) ?? "" }
+    }
+
+    /// The bytes of photo `index` on the line `id`, from memory for the open turn or from the store for a line read back.
+    func photo(ofMessage id: String, at index: Int) -> AgentImage? {
+        guard let message = messages.first(where: { $0.id.uuidString.caseInsensitiveCompare(id) == .orderedSame }), index >= 0, index < message.photoCount else { return nil }
+        if index < message.photos.count { return message.photos[index] }
+        let stored = chats.photos(of: message.id.uuidString)
+        return index < stored.count ? stored[index] : nil
     }
 
     /// Sends what the user said aloud and returns the reply, for voice mode to read. A turn that fails shows its error in the chat and
@@ -200,14 +208,14 @@ final class StandaloneAgentModel {
     }
 
     /// One turn of the conversation. Returns the text of the reply.
-    private func perform(_ message: String) async -> String {
+    private func perform(_ message: String, photos: [AgentImage] = []) async -> String {
         guard canChat else {
             messages.append(.init(role: .error, text: "Connect a provider with an API key and a model in Settings first."))
             return ""
         }
         let turnStart = messages.count
         let conversation = conversationID
-        messages.append(.init(role: .user, text: message))
+        messages.append(.init(role: .user, text: message, photos: photos, photoCount: photos.count))
         messages.append(.init(role: .assistant, text: ""))
         isRunning = true
         saveConversation()
@@ -215,7 +223,7 @@ final class StandaloneAgentModel {
         let history = history
         var reply = ""
         do {
-            let added = try await makeLoop().run(message, history: history, config: config) { event in
+            let added = try await makeLoop().run(message, images: photos, history: history, config: config) { event in
                 Task { @MainActor [weak self] in self?.apply(event) }
             }
             await MainActor.run {}
@@ -263,8 +271,8 @@ final class StandaloneAgentModel {
         approvals.answer(false)
         task?.cancel()
         conversationID = conversation.id
-        messages = conversation.messages.map { .init(id: UUID(uuidString: $0.id) ?? UUID(), role: Self.role($0.role), text: $0.text) }
-        history = conversation.turns
+        messages = conversation.messages.map { .init(id: UUID(uuidString: $0.id) ?? UUID(), role: Self.role($0.role), text: $0.text, photoCount: $0.photoCount) }
+        history = chats.turns(of: conversation)
     }
 
     /// Opens the session with this id from the store, the phone's own or a synced one, as the Chats list does.
@@ -288,7 +296,9 @@ final class StandaloneAgentModel {
 
     /// Writes the open conversation to disk, so a restart or a trip through the computer mode finds it again.
     func saveConversation() {
-        chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map { .init(id: $0.id.uuidString, role: Self.storedRole($0.role), text: $0.text) }))
+        chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map {
+            .init(id: $0.id.uuidString, role: Self.storedRole($0.role), text: $0.text, photos: $0.photos, photoCount: $0.photoCount)
+        }))
     }
 
     private static func role(_ stored: StoredChatMessage.Role) -> PhoneChatMessage.Role {

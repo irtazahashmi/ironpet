@@ -164,9 +164,12 @@ final class ChatModel: SocketModel {
         super.init(client: client, events: events, network: network, onUnauthorized: onUnauthorized)
     }
 
-    /// False for a chat whose agent cannot read attachments, as the agent on this phone cannot yet. The composer then has no attach
-    /// button, and nothing is attached by pasting or sharing either.
+    /// False for a chat whose agent cannot read attachments. The composer then has no attach button, and nothing is attached by pasting
+    /// or sharing either.
     var canAttach = true
+    /// False for a chat whose agent reads photos only, as the agent on this phone does. The attach menu then has no File item, and a
+    /// file that is not an image is refused.
+    var canAttachFiles = true
     /// False for a chat with no options to change (project, agent, model, mode), as the agent on this phone has none. The menu then has no
     /// Chat settings item.
     var hasSettings = true
@@ -587,6 +590,10 @@ final class ChatModel: SocketModel {
 
     func attach(data: Data, fileName: String, contentType: String) {
         guard canAttach else { return }
+        guard canAttachFiles || contentType.hasPrefix("image/") else {
+            errorMessage = "The agent on this phone reads photos only."
+            return
+        }
         guard data.count <= Self.maxUploadBytes else {
             errorMessage = "\(fileName) is larger than 20 MB, which the Mac does not accept."
             return

@@ -1,3 +1,4 @@
+import IronPetKit
 import SwiftUI
 
 /// One line of a conversation with the agent on this phone.
@@ -7,6 +8,10 @@ struct PhoneChatMessage: Identifiable, Equatable {
     var id = UUID()
     var role: Role
     var text: String
+    /// Photos the user attached, kept in memory for the turn that sends them. A line read back from the store has none here and
+    /// `photoCount` says how many the store holds.
+    var photos: [AgentImage] = []
+    var photoCount = 0
 
     static func toolLabel(_ name: String) -> String {
         switch name {

@@ -5,6 +5,8 @@ import Foundation
 public final class AgentLoop: Sendable {
     /// The most rounds of model and tools in one request, so a model that keeps calling tools cannot run forever.
     public static let maxRounds = 8
+    /// The most photos in one request, the new ones and those of earlier turns together.
+    public static let maxImagesSent = 8
 
     private let transport: any AgentTransport
     private let keys: any AgentKeyProviding
@@ -28,13 +30,15 @@ public final class AgentLoop: Sendable {
 
     /// Runs one user message over `history` and returns the turns it added, the user's message first. `onEvent` hears the text as it
     /// streams and each tool as it starts and finishes.
-    public func run(_ message: String, history: [AgentTurn], config: AgentConfig,
+    public func run(_ message: String, images: [AgentImage] = [], history: [AgentTurn], config: AgentConfig,
                     onEvent: @Sendable (AgentLoopEvent) -> Void = { _ in }) async throws -> [AgentTurn] {
         guard let key = keys.apiKey(for: config.provider), !key.isEmpty else {
             throw AgentError("Add your \(config.provider.label) API key in Settings first.")
         }
         let adapter = Self.adapter(for: config.provider)
-        var added: [AgentTurn] = [.user(message)]
+        // Older photos stay in the stored chat but are not sent again, which keeps a long chat under the providers' request limits.
+        let history = history.keepingNewestImages(Self.maxImagesSent - images.count)
+        var added: [AgentTurn] = [.user(message, images: images)]
         for _ in 0..<Self.maxRounds {
             try Task.checkCancellation()
             let request = try adapter.request(system: system, turns: history + added, tools: tools, config: config, apiKey: key)
