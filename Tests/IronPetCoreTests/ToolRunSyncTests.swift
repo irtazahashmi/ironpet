@@ -74,7 +74,7 @@ final class ToolRunSyncTests: XCTestCase {
     }
 
     /// The row on the wire and on the other Mac, as the phone and a remote Mac read it.
-    func testTheWireItemCarriesTheRun() throws {
+    func testTheWireItemCarriesTheRun() async throws {
         let run = ToolRun(name: "Bash", askedNode: "node_a", askedAgent: "agent_default", ranNode: "node_b")
         let item = ChatSession.Item(kind: .tool("Ran `ls`", ok: true), run: run)
         let json = try JSONSerialization.data(withJSONObject: RemoteChat.json(item))
@@ -83,7 +83,7 @@ final class ToolRunSyncTests: XCTestCase {
         XCTAssertEqual(RemoteSessionChat.item(remote, owner: "node_a", session: "s").run, run)
     }
 
-    func testANewToolStepRecordsTheToolTheAskingAgentAndThisMac() throws {
+    func testANewToolStepRecordsTheToolTheAskingAgentAndThisMac() async throws {
         let session = ChatSession(restore: false)
         session.handleBackground(.toolStarted(id: "t1", summary: "Ran `ls`", name: "Bash"))
         let item = try XCTUnwrap(session.items.first { if case .tool = $0.kind { return true } else { return false } })
@@ -128,7 +128,7 @@ final class ToolRunSyncTests: XCTestCase {
 
     // MARK: S2: the label
 
-    func testOnlyARowThatRanOnAnotherDeviceGetsALabel() {
+    func testOnlyARowThatRanOnAnotherDeviceGetsALabel() async {
         let devices = SessionDevices(thisNode: "node_mac", thisName: "MacBook Pro", devices: [], peers: [], tokens: [],
                                      named: [SyncedDevice(node: "node_phone", name: "iPhone 17", kind: .phone)], now: Date())
         XCTAssertEqual(devices.ranOn(ToolRun(ranNode: "node_phone"), sessionOwner: nil), "Ran on iPhone 17")
