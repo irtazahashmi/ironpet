@@ -28,8 +28,13 @@ public struct ChatCompletionsAdapter: AgentProviderAdapter {
         var messages: [[String: Any]] = [["role": "system", "content": system]]
         for turn in turns {
             switch turn {
-            case .user(let text):
-                messages.append(["role": "user", "content": text])
+            case .user(let text, let images):
+                if images.isEmpty {
+                    messages.append(["role": "user", "content": text])
+                } else {
+                    let parts: [[String: Any]] = [["type": "text", "text": text]] + images.map { ["type": "image_url", "image_url": ["url": $0.dataURL]] }
+                    messages.append(["role": "user", "content": parts])
+                }
             case .assistant(let text, let calls):
                 var message: [String: Any] = ["role": "assistant", "content": text]
                 if !calls.isEmpty {

@@ -80,11 +80,44 @@ public struct AgentToolResult: Equatable, Sendable {
     }
 }
 
+/// A photo on a user turn, already shrunk by the app to fit the providers' limits. `mediaType` is `image/jpeg` or `image/png`.
+public struct AgentImage: Equatable, Codable, Sendable {
+    public var mediaType: String
+    public var data: Data
+
+    public init(mediaType: String, data: Data) {
+        self.mediaType = mediaType
+        self.data = data
+    }
+
+    /// The photo as a `data:` URL, which the OpenAI formats take in place of an upload.
+    public var dataURL: String { "data:\(mediaType);base64,\(data.base64EncodedString())" }
+}
+
 /// One step of the conversation, in the form both providers can be written from.
 public enum AgentTurn: Equatable, Sendable {
-    case user(String)
+    case user(String, images: [AgentImage] = [])
     case assistant(text: String, calls: [AgentToolCall])
     case toolResults([AgentToolResult])
+}
+
+extension Array where Element == AgentTurn {
+    /// The turns with the photos of all but the newest `limit` photos removed, so a long chat of photos stays under a provider's
+    /// request size limit. The text of the turn stays.
+    public func keepingNewestImages(_ limit: Int) -> [AgentTurn] {
+        var remaining = limit
+        var out = self
+        for index in out.indices.reversed() {
+            guard case .user(let text, let images) = out[index], !images.isEmpty else { continue }
+            if images.count <= remaining {
+                remaining -= images.count
+            } else {
+                out[index] = .user(text, images: [AgentImage](images.suffix(remaining)))
+                remaining = 0
+            }
+        }
+        return out
+    }
 }
 
 /// What a provider's stream says, after the wire format is read.

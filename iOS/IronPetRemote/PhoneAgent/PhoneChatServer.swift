@@ -6,6 +6,7 @@ import Observation
 struct PhoneChatResponse {
     var status = 200
     var body: Data
+    var contentType = "application/json"
 }
 
 /// The event socket of the phone's own chat. It opens at once and carries what the server publishes, as the Mac's socket does.
@@ -68,6 +69,10 @@ final class PhoneChatServer {
     private var runStarted: Date?
     private var lastPending: UUID?
     private var observing = true
+    /// Photos uploaded and not sent yet, by upload id. A send takes the ones it names, and a new conversation drops the rest.
+    private var uploads: [String: AgentImage] = [:]
+    /// What the user is told when a photo is no longer waiting, which happens after the app restarted between the upload and the send.
+    static let uploadGone = "That photo is no longer on the phone. Attach it again."
 #if DEBUG
     /// For UI tests of the sending states (`SessionsPreview`): how long a message waits before the server answers it, and how many
     /// sends fail with a 500 before one goes through.
@@ -147,18 +152,33 @@ final class PhoneChatServer {
         }
         let saved = agent.chats.conversation(id: agent.conversationID)?.updated
         let sender = RemoteChatSender(deviceID: "phone", kind: "phone", name: deviceName())
-        return agent.messages.compactMap { message in
+        return agent.messages.flatMap { message -> [RemoteChatItem] in
             let id = message.id.uuidString.lowercased()
-            if message.role == .assistant, message.text.isEmpty { return nil }
+            if message.role == .assistant, message.text.isEmpty { return [] }
             let date = firstSeen[id] ?? saved ?? now()
             firstSeen[id] = date
             switch message.role {
-            case .user: return RemoteChatItem(id: id, kind: "user", date: date, origin: "ios", text: message.text, sender: sender)
-            case .assistant: return RemoteChatItem(id: id, kind: "assistant", date: date, text: message.text)
-            case .tool: return RemoteChatItem(id: id, kind: "tool", date: date, text: message.text, ok: true)
-            case .error: return RemoteChatItem(id: id, kind: "error", date: date, text: message.text)
+            case .user:
+                // The Mac lists a message's attachments before its text, and the chat shows them in that order.
+                let shots = (0..<message.photoCount).map { index in
+                    RemoteChatItem(id: Self.photoID(message: id, index: index), kind: "screenshot", date: date, origin: "ios",
+                                   fileName: "photo-\(index + 1).jpg", isImage: true, sender: sender)
+                }
+                return shots + [RemoteChatItem(id: id, kind: "user", date: date, origin: "ios", text: message.text, sender: sender)]
+            case .assistant: return [RemoteChatItem(id: id, kind: "assistant", date: date, text: message.text)]
+            case .tool: return [RemoteChatItem(id: id, kind: "tool", date: date, text: message.text, ok: true)]
+            case .error: return [RemoteChatItem(id: id, kind: "error", date: date, text: message.text)]
             }
         }
+    }
+
+    /// The id of photo `index` of the line `message`, which the chat asks `/v1/chat/messages/<id>/file` for.
+    static func photoID(message: String, index: Int) -> String { "\(message)-photo-\(index)" }
+
+    /// The photo a `screenshot` item names, for `GET /v1/chat/messages/<id>/file`.
+    private func photo(forItem id: String) -> AgentImage? {
+        guard let range = id.range(of: "-photo-", options: .backwards), let index = Int(id[range.upperBound...]) else { return nil }
+        return agent.photo(ofMessage: String(id[..<range.lowerBound]), at: index)
     }
 
     /// The chat as the Mac pages it: the `limit` lines before `before`, with `has_more`. Without `limit`, every line.
@@ -184,11 +204,16 @@ final class PhoneChatServer {
 
     // MARK: Requests
 
-    func respond(method: String, url: URL, body: Data) -> PhoneChatResponse {
+    func respond(method: String, url: URL, body: Data, headers: [String: String] = [:]) -> PhoneChatResponse {
         let parts = url.path.split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
+        if method == "POST", parts == ["v1", "uploads"] { return receive(photo: body, contentType: headers["content-type"] ?? "", fileName: headers["x-file-name"]) }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        if method == "GET", parts.count == 5, parts[..<3] == ["v1", "chat", "messages"], parts[4] == "file" {
+            guard let image = photo(forItem: parts[3]) else { return fail(404, "not_found", "That photo is gone.") }
+            return PhoneChatResponse(body: image.data, contentType: image.mediaType)
+        }
         guard parts.count >= 3, parts[0] == "v1", parts[1] == "chat" else { return fail(404, "not_found", "The phone chat has no such page.") }
         let id = parts.count > 3 ? parts[3] : nil
         switch (method, parts.count, parts[2]) {
@@ -198,18 +223,24 @@ final class PhoneChatServer {
             return ok(item)
         case ("GET", 3, "threads"): return ok(ChatThreadListResponse(threads: []))
         case ("POST", 4, "current") where id == "messages":
-            let text = (json["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var text = (json["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let ids = json["upload_ids"] as? [String] ?? []
+            let photos = ids.compactMap { uploads[$0] }
+            guard photos.count == ids.count else { return fail(400, "invalid", Self.uploadGone) }
+            if text.isEmpty, !photos.isEmpty { text = "Help me with the attached photo." }
             guard !text.isEmpty else { return fail(400, "invalid", "The message is empty.") }
             guard !agent.isRunning else { return fail(409, "busy", "Wait for the reply to finish, then send again.") }
 #if DEBUG
             if failSends > 0 { failSends -= 1; return fail(500, "failed", "The phone chat is set to fail this send.") }
 #endif
-            agent.send(text)
+            ids.forEach { uploads[$0] = nil }
+            agent.send(text, photos: photos)
             return ok(RemoteSendResult(outcome: "sent", threadID: Self.threadID))
         case ("POST", 4, "current") where id == "stop":
             agent.cancelRun()
             return ok(#"{"stopped":true}"#)
         case ("POST", 3, "new"):
+            uploads = [:]
             agent.newConversation()
             return ok()
         case ("POST", 5, "approvals") where parts[4] == "answer", ("POST", 4, "approvals"):
@@ -217,11 +248,27 @@ final class PhoneChatServer {
             let allow = json["allow"] as? Bool ?? false
             agent.approvals.answer(allow)
             return ok(#"{"allowed":\#(allow)}"#)
-        case ("POST", _, "uploads"): return fail(501, "unsupported", "The agent on this phone cannot read attachments yet.")
         case ("PATCH", 3, "options"): return fail(400, "invalid", "The agent on this phone has no chat settings.")
         default: return fail(404, "not_found", "The phone chat has no such page.")
         }
     }
+
+    /// Keeps a photo the composer uploads until its message is sent. The composer shrinks photos before it uploads them, so a photo
+    /// that is still too large or not a JPEG or PNG goes through the same conversion here, because the providers refuse such images.
+    private func receive(photo data: Data, contentType: String, fileName: String?) -> PhoneChatResponse {
+        guard contentType.lowercased().hasPrefix("image/") else { return fail(415, "unsupported", "The agent on this phone reads photos only.") }
+        var image = AgentImage(mediaType: contentType.lowercased(), data: data)
+        if !Self.providerTypes.contains(image.mediaType) || data.count > PastedImage.maxBytes {
+            guard let normalized = PastedImage.normalize(data: data) else { return fail(400, "invalid", "That image could not be read.") }
+            image = AgentImage(mediaType: normalized.contentType, data: normalized.data)
+        }
+        let id = UUID().uuidString.lowercased()
+        uploads[id] = image
+        let name = (fileName?.removingPercentEncoding).flatMap { $0.isEmpty ? nil : $0 } ?? "photo"
+        return ok(RemoteUpload(id: id, fileName: name, storedName: id, bytes: image.data.count))
+    }
+
+    private static let providerTypes: Set<String> = ["image/jpeg", "image/png"]
 
     private func ok<T: Encodable>(_ value: T, status: Int = 200) -> PhoneChatResponse { PhoneChatResponse(status: status, body: (try? encoder.encode(value)) ?? Data("{}".utf8)) }
     private func ok(_ raw: String = "{}") -> PhoneChatResponse { PhoneChatResponse(body: Data(raw.utf8)) }
@@ -246,16 +293,17 @@ final class PhoneChatURLProtocol: URLProtocol {
         guard let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
         let method = request.httpMethod ?? "GET"
         let body = request.httpBody ?? Self.read(request.httpBodyStream)
+        let headers = Dictionary((request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
         let target = Self.server(for: url.host)
         Task { @MainActor [weak self] in
 #if DEBUG
             if method == "POST", url.path.hasSuffix("/messages"), let delay = target?.server?.sendDelay, delay > .zero { try? await Task.sleep(for: delay) }
 #endif
-            let answer = target?.server?.respond(method: method, url: url, body: body)
+            let answer = target?.server?.respond(method: method, url: url, body: body, headers: headers)
                 ?? PhoneChatResponse(status: 404, body: Data(#"{"error":{"code":"not_found","message":"The phone chat has ended."}}"#.utf8))
             guard let self, let client = self.client else { return }
             let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
-                                           headerFields: ["Content-Type": "application/json", "Content-Length": String(answer.body.count)])!
+                                           headerFields: ["Content-Type": answer.contentType, "Content-Length": String(answer.body.count)])!
             client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client.urlProtocol(self, didLoad: answer.body)
             client.urlProtocolDidFinishLoading(self)
