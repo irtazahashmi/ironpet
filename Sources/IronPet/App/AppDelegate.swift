@@ -1288,7 +1288,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             for name in names { screen += store.search(name, limit: 2).map(\.snippet) }
         }
         return ReplyDraft.contextBlock(me: memory.draftRecall(naming: conversation, bytes: 1_500,
-                                                                    ownNames: ReplyDraft.userNames(fullName: NSFullUserName(), configured: config.config.replyDraft.myNames)),
+                                                                    ownNames: ReplyDraft.userNames(fullName: NSFullUserName(), configured: config.config.replyDraft.myNames,
+                                                                                                   identity: api?.memory?.userIdentity() ?? UserIdentity())),
                                        people: memory.recall(.people, project: nil, bytes: 2_000, naming: conversation),
                                        tasks: Array(tasks), screen: Array(screen.prefix(4)))
     }
