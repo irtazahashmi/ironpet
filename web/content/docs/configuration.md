@@ -115,7 +115,7 @@ Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. E
 
 - **Inbox** (`tasks`):
   - `meetingSuggestions` (on by default) offers a meeting's action items to the Inbox, and `meetingSuggestionBubbles` (on by default) shows the "From your meeting" bubble for them.
-  - `inboxScan` (off by default) turns on the Inbox scan, `inboxScanMinutes` (5 to 1,440, default 30) is how often it runs, `inboxScanScreen` (off by default) also reads new screen captures, and `inboxScanBubbles` (on by default) shows the bubble for items it adds. See [Inbox](/docs/inbox/).
+  - `inboxScan` (off by default) is Add from chats, `meetingSuggestions` (on by default) is Add from meetings, `inboxScanMinutes` (5 to 1,440, default 30) is how often it runs, `inboxScanScreen` (off by default) also reads new screen captures, and `inboxScanBubbles` (on by default) shows the bubble for items it adds. See [Inbox](/docs/inbox/).
 - **Background jobs** (`jobs`):
   - `maxRunning` (1 to 5, default 3) is how many run at once.
   - `permissionTimeoutMinutes` (1 to 1440, default 10) is how long a permission request from a job or an automation's own session waits before the agent gets its reject option.

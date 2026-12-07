@@ -629,11 +629,8 @@ final class TestControl {
         }
         let meeting = URL(fileURLWithPath: path)
         let before = Set(store.suggestions.map(\.id))
-        if let onMeetingSummaryText {
-            onMeetingSummaryText(summary, meeting)
-        } else {
-            store.suggest(ActionItems.suggestions(summary), meeting: meeting)
-        }
+        // The meeting summary never writes to the inbox itself. The app hands the text to the inbox scan.
+        if let onMeetingSummaryText { onMeetingSummaryText(summary, meeting) }
         return Self.encode([
             "ok": true,
             "appPath": onMeetingSummaryText != nil,

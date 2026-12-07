@@ -33,7 +33,7 @@ Items resolved today are listed at the end with the reason and the time. Their p
 
 ### Meetings
 
-After a meeting summary, the action items marked `owner: Me` are added to the Inbox, and one bubble without buttons says how many.
+After a meeting summary, the Inbox scan adds the action items marked `owner: Me` to the Inbox, and one bubble without buttons says how many. The scan reads only those items, so the summary text of other people's items goes nowhere. It runs when the summary finishes, and follows **Add from meetings** in Settings → Inbox (`tasks.meetingSuggestions`, on by default). An item already in the Inbox with the same title gets the meeting as another source instead of a second copy.
 
 - Items owned by someone else stay in the summary.
 - Items without an owner, or already in the Inbox, are skipped.
@@ -44,18 +44,20 @@ See [Meetings](/docs/meetings/).
 
 ### Chats and the screen
 
-The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Read screen text** on, it also reads the text of new screen captures, so a commitment typed in a chat app gets in. Text you only read, such as a website, an article, docs or someone else's demo, adds nothing.
+The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Add from the screen** on, it reads the text of new screen captures, so a commitment typed in a chat app gets in. Text you only read, such as a website, an article, docs or someone else's demo, adds nothing.
 
-It's off by default. Under Settings → Inbox (`tasks.inboxScan`) you set:
+Each source has its own switch under Settings → Inbox, and chats and the screen are off by default. The scan can add an item or add information to an open item, such as a link, a due date, a note or a source. It never marks an item done. You set:
 
 | Setting | Key | Default |
 | --- | --- | --- |
+| Whether it reads chats (Add from chats) | `tasks.inboxScan` | Off |
+| Whether it reads meetings (Add from meetings) | `tasks.meetingSuggestions` | On |
 | How often it runs | `tasks.inboxScanMinutes` | 30 minutes (5 to 1440) |
-| Whether it reads screen text | `tasks.inboxScanScreen` | Off. Needs [screen capture](/docs/screen/). |
+| Whether it reads screen text (Add from the screen) | `tasks.inboxScanScreen` | Off. Needs [screen capture](/docs/screen/). |
 | Whether its bubble shows | `tasks.inboxScanBubbles` | On. Off skips only the bubble. |
 
 - A run sends only the text since the last run: a chat's text to that chat's own agent, and screen text to the current chat's agent. The agent gets no tools and every permission is refused.
-- The scan also keeps open items current. When a later message gives an item's missing link, due date or notes, the item gets that field. When a later message says an item is done ("merged it"), the item leaves the list under Resolved today, with the scan as resolver and a reason that names the message. When it is in doubt, it leaves the item open.
+- The scan compares what it finds with the open items by meaning. It adds a new item, adds information to an open item (a link or due date the item lacks, a note, or the place it read as a new source), or leaves the finding out because an open item already covers it. The scan only takes things in. It never marks an item done.
 - An item already in the Inbox isn't added again, and one you removed or marked done doesn't come back.
 - Apps on the screen capture skip list and secure fields are never read.
 

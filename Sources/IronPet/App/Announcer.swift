@@ -228,7 +228,8 @@ final class Announcer {
         let title: String
         switch first.origin {
         case .meeting: title = "From your meeting"
-        case .automation(_, let name): title = name
+        // The inbox scan files a meeting's items as an agent of kind meeting.
+        case .automation(_, let name): title = first.originKind == .meeting ? "From your meeting" : name
         }
         let count = added.count
         return BubbleDraft(id: taskSuggestionsID, symbol: first.source.symbol, tint: .blue, title: title,

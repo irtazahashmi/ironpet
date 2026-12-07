@@ -252,6 +252,20 @@ final class ConfigTests: XCTestCase {
         XCTAssertTrue(Config().tasks.meetingSuggestions)
     }
 
+    /// S12: the "Add from meetings" switch is the old meeting suggestions setting. The other two switches keep their state.
+    func testAddFromMeetingsKeepsTheOldMeetingSuggestionsStateAndTheOtherSwitchesStay() throws {
+        try write(#"{"tasks":{"inboxScan":true,"inboxScanScreen":false}}"#)
+        var tasks = Config.load(from: file).config.tasks
+        XCTAssertTrue(tasks.meetingSuggestions, "a file from before the switch has meetings on")
+        XCTAssertTrue(tasks.inboxScan)
+        XCTAssertFalse(tasks.inboxScanScreen)
+        try write(#"{"tasks":{"meetingSuggestions":false,"inboxScan":false,"inboxScanScreen":true}}"#)
+        tasks = Config.load(from: file).config.tasks
+        XCTAssertFalse(tasks.meetingSuggestions)
+        XCTAssertFalse(tasks.inboxScan)
+        XCTAssertTrue(tasks.inboxScanScreen)
+    }
+
     func testMeetingSuggestionBubblesAreOnByDefaultAndForAnOldFile() throws {
         XCTAssertTrue(Config().tasks.meetingSuggestionBubbles)
         try write(#"{"tasks":{"meetingSuggestions":false}}"#)

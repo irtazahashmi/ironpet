@@ -1415,7 +1415,7 @@ enum PreviewRenderer {
         }
         clock = Date()
         if let done = store.suggestions.first(where: { $0.title.hasPrefix("Answer the permission") }) {
-            _ = try? store.resolve(done.id, reason: "The agent got past the prompt: its fix PR merged and closed the issue (checked with gh)", by: InboxScanner.resolverName)
+            _ = try? store.resolve(done.id, reason: "The agent got past the prompt: its fix PR merged and closed the issue (checked with gh)", by: "Inbox review")
         }
         return TasksAPI(store: store)
     }

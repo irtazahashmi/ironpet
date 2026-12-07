@@ -144,4 +144,11 @@ final class BubbleDataTests: XCTestCase {
             XCTAssertNotNil(object[key], "\(key) is still on the wire")
         }
     }
+
+    func testAMeetingItemFiledByTheInboxScanKeepsTheMeetingBubbleTitle() throws {
+        let store = TaskStore(database: try Database(path: nil, migrations: AppMigrations.all))
+        let draft = TaskSuggestion.Draft(key: "scan:x", title: "Send the deck to Anna")
+        let added = store.suggest(draft, agent: .meeting, sourceRef: "")
+        XCTAssertEqual(Announcer.taskSuggestionsBubble(added)?.title, "From your meeting")
+    }
 }

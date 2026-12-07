@@ -329,8 +329,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         meetings.regenerator.onReplaced = { [weak self] replaced in
             self?.memorySawMeeting(replaced.folder, agent: replaced.agent)
             self?.meetings.reload()
-            // Only items the old summary did not have: the user may have skipped the others.
-            self?.offerTasks(ActionItems.newSuggestions(old: replaced.previousSummary, new: replaced.summary), meeting: replaced.folder)
+            // The scan files each item once. One the user skipped or removed does not come back.
+            self?.suggestTasks(fromSummary: replaced.summary, meeting: replaced.folder, agent: replaced.agent)
         }
         meeting.regenerateSummaryOf = { [weak self] folder in
             guard let self, let record = MeetingLibrary.record(folder) else { return false }
@@ -891,9 +891,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         scanner.config = { [config] in config.config.tasks }
         scanner.captures = { [weak self] in self?.capture?.store.recent(limit: 200) ?? [] }
         scanner.digestAgent = { [weak self] in self?.chat.agent.id }
-        scanner.added = { [weak self] added in
+        scanner.added = { [weak self] added, job in
             guard let self else { return }
-            offerSuggestions(added, bubble: config.config.tasks.inboxScanBubbles)
+            // A meeting's items follow the meeting's bubble switch, the others the scan's.
+            offerSuggestions(added, bubble: job.isMeeting ? config.config.tasks.meetingSuggestionBubbles : config.config.tasks.inboxScanBubbles)
         }
         scanner.seedIfNeeded()
         inboxScanner = scanner
@@ -1777,15 +1778,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     ///
     /// The picker is a small window. Once recording starts, the status lives in a pet bubble. The user can hide that
     /// bubble, and the pet then shows a Recording button that brings it back.
-    /// Offers the action items from a meeting summary as tasks: the user's own, and the ones they wait on from others. The
-    /// text stays data: it is stored as suggestions and shown, never sent to an agent.
-    private func suggestTasks(fromSummary text: String, meeting: URL) {
-        offerTasks(ActionItems.suggestions(text), meeting: meeting)
-    }
-
-    private func offerTasks(_ items: [(title: String, due: String?, waitingOn: String?)], meeting: URL) {
-        guard config.config.tasks.meetingSuggestions, let tasks = taskStore, !items.isEmpty else { return }
-        offerSuggestions(tasks.suggest(items, meeting: meeting))
+    /// Hands a meeting summary to the inbox scan, the only code that adds items to the Inbox. The summary marks the owner of each
+    /// action item, and the scan files the user's own. It runs with the scheduled scan off. The reader is the agent that wrote the summary.
+    private func suggestTasks(fromSummary text: String, meeting: URL, agent: String? = nil) {
+        guard let scanner = inboxScanner else { return }
+        let reader = agent ?? config.config.meetings.summaryAgent
+        if TestControl.isEnabled {
+            Task { _ = await scanner.scanNow(.meeting(folder: meeting, summary: text, agent: reader)) }
+        } else {
+            scanner.scanMeeting(folder: meeting, summary: text, agent: reader)
+        }
     }
 
     /// One info bubble for suggestions that just arrived, from a meeting, a watcher or screen capture. They wait in the Inbox
