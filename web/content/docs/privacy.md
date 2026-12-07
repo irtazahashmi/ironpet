@@ -19,7 +19,7 @@ ironpet runs on your Mac with your user's permissions. It has no account, no ser
 
 When you chat, ironpet sends your messages to the agent you picked, and from there to that agent's model provider, exactly as if you used the agent directly. Anything an agent reads through ironpet's tools (memory, screen captures when that is on, the Inbox, meeting summaries) also goes to that agent's provider.
 
-**Memory learning is on by default.** Once an hour ironpet sends a chat's new messages back to the same agent that already had them, so it can save lasting facts as notes. No provider gets text it didn't already have, but each pass spends that agent's quota. Turn it off in Settings → Memory → **Learn from chats**.
+**Memory learning is on by default.** Once an hour ironpet sends a chat's new messages back to the same agent that already had them, and each new meeting summary to the agent that wrote it, so it can save lasting facts as notes. No provider gets text it didn't already have, but each pass spends that agent's quota. Turn chats off with Settings → Memory → **Learn from chats** and meetings off with **Learn from meetings**.
 
 ## Approvals depend on the agent
 

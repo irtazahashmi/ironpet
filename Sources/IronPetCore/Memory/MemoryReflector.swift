@@ -1,8 +1,9 @@
 import Foundation
 
 /// The background pass that learns from what Ghost saw. Once an hour the digest reads what is new since the last one: each chat's
-/// messages, each meeting summary written since, the screen captures when `memory.learnFromScreen` is on, and any page
-/// with more claims than `memory.maxClaimsPerEntity`, which it merges. An automation's final answer is read when it arrives. Each run
+/// messages when `memory.reflect` is on, each meeting summary written since when `memory.learnFromMeetings` is on, the screen captures
+/// when `memory.learnFromScreen` is on, and, when any of the three is, any page with more claims than `memory.maxClaimsPerEntity`,
+/// which it merges. An automation's final answer is read when it arrives. Each run
 /// sends only what is new to one agent, with the notes Ghost already has, and saves what the agent names through `MemoryStore`. One run
 /// at a time.
 ///
@@ -32,6 +33,17 @@ package final class MemoryReflector {
         case merge(entity: String, agent: String)
         /// The one-time move of notes filed under a project page to the page they are about (`MemoryResort`).
         case resort(agent: String)
+
+        /// Whether the switches in `config` let this job run: chats and automation answers need "Learn from chats", meeting
+        /// summaries "Learn from meetings", the screen "Learn from the screen", and merges and the re-sort any of the three.
+        package func allowed(by config: Config.Memory) -> Bool {
+            switch self {
+            case .thread, .automation: return config.reflect
+            case .meeting: return config.learnFromMeetings
+            case .screen: return config.learnFromScreen
+            case .merge, .resort: return config.learnsAnything
+            }
+        }
 
         fileprivate var isResort: Bool { if case .resort = self { return true } else { return false } }
         fileprivate var isAutomation: Bool { if case .automation = self { return true } else { return false } }
@@ -127,13 +139,17 @@ package final class MemoryReflector {
         digest()
     }
 
-    /// The hourly digest: queues what is new since the last one.
+    /// The hourly digest: queues what is new since the last one, from each source whose switch is on.
     package func digest() {
-        guard automatic, config().reflect else { return }
-        lastDigest = now()
         let config = config()
-        for thread in recentThreads() where !thread.isAutomationRun && thread.job == nil && config.reader(for: thread.agent) != nil {
-            if !unread(in: thread).isEmpty { enqueue(.thread(thread.id)) }
+        // A summary queued before "Learn from meetings" was turned off is never read, also when it is turned on again.
+        if !config.learnFromMeetings { pendingMeetings = [] }
+        guard automatic, config.learnsAnything else { return }
+        lastDigest = now()
+        if config.reflect {
+            for thread in recentThreads() where !thread.isAutomationRun && thread.job == nil && config.reader(for: thread.agent) != nil {
+                if !unread(in: thread).isEmpty { enqueue(.thread(thread.id)) }
+            }
         }
         for meeting in pendingMeetings { enqueue(.meeting(meeting.folder, agent: meeting.agent)) }
         pendingMeetings = []
@@ -151,9 +167,10 @@ package final class MemoryReflector {
         }
     }
 
-    /// A meeting summary was written. It is read by the next digest, by the agent that wrote it.
+    /// A meeting summary was written. It is read by the next digest, by the agent that wrote it. While "Learn from meetings" is off
+    /// it is dropped, so turning the switch on later does not read it.
     package func meetingSummaryWritten(_ folder: URL, agent: String) {
-        guard automatic, config().reflect, !pendingMeetings.contains(where: { $0.folder == folder }) else { return }
+        guard automatic, config().learnFromMeetings, !pendingMeetings.contains(where: { $0.folder == folder }) else { return }
         pendingMeetings.append((folder, agent))
     }
 
@@ -217,7 +234,9 @@ package final class MemoryReflector {
             if !(outcome.skipped && job.isResort) { self.lastOutcome = outcome }
             self.running = nil
             // A meeting summary's cursor did not move, so the next digest must queue it again; it is not in `pendingMeetings` any more.
-            if outcome.error != nil, case .meeting(let folder, let agent) = job, !self.pendingMeetings.contains(where: { $0.folder == folder }) {
+            // Not while "Learn from meetings" is off.
+            if outcome.error != nil, case .meeting(let folder, let agent) = job, self.config().learnFromMeetings,
+               !self.pendingMeetings.contains(where: { $0.folder == folder }) {
                 self.pendingMeetings.append((folder, agent))
             }
             if let at = self.waiting.firstIndex(where: { $0.0 == job }) { self.waiting.remove(at: at).1.resume(returning: outcome) }
@@ -300,8 +319,8 @@ package final class MemoryReflector {
         if case .resort(let agent) = job { return await resort(agent: agent, generation: started) }
         var outcome = Outcome(job: job)
         let config = config()
-        guard config.reflect, let input = input(for: job), let found = config.reader(for: input.agent) else {
-            if config.reflect, let input = input(for: job) { moveCursors(input.cursors) }
+        guard job.allowed(by: config), let input = input(for: job), let found = config.reader(for: input.agent) else {
+            if job.allowed(by: config), let input = input(for: job) { moveCursors(input.cursors) }
             outcome.skipped = true
             return outcome
         }
@@ -316,7 +335,7 @@ package final class MemoryReflector {
                                  hasProject: input.project != nil, projectName: input.project?.name, petName: petName())
         let answer = await runner(prompt, reader)
         // Forget Everything, or the switch turned off, while the agent ran.
-        guard generation == started, self.config().reflect else {
+        guard generation == started, job.allowed(by: self.config()) else {
             outcome.skipped = true
             return outcome
         }
@@ -510,7 +529,7 @@ package final class MemoryReflector {
         let settings = config()
         let claims = store.claims(of: entity)
         let overflow = claims.count - settings.maxClaimsPerEntity
-        guard settings.reflect, overflow > 0, let found = settings.reader(for: agent) else {
+        guard settings.learnsAnything, overflow > 0, let found = settings.reader(for: agent) else {
             outcome.skipped = true
             return outcome
         }
@@ -525,7 +544,7 @@ package final class MemoryReflector {
             "pet": petName(), "claims": facts, "maxLength": String(MemoryNote.maxLength),
         ])
         let answer = await runner(prompt, Reader(agent: found.agent, model: found.model))
-        guard generation == started, self.config().reflect else {
+        guard generation == started, self.config().learnsAnything else {
             outcome.skipped = true
             return outcome
         }
@@ -619,7 +638,7 @@ package final class MemoryReflector {
     private func resort(agent: String, generation started: Int) async -> Outcome {
         let job = Job.resort(agent: agent)
         var outcome = Outcome(job: job)
-        guard config().reflect, !MemoryResort.isDone(store), let found = config().reader(for: agent) else {
+        guard config().learnsAnything, !MemoryResort.isDone(store), let found = config().reader(for: agent) else {
             outcome.skipped = true
             return outcome
         }
@@ -630,7 +649,7 @@ package final class MemoryReflector {
             let pages = Self.pageList(store.entities()).map { "<pages>\n\($0)\n</pages>" } ?? ""
             let prompt = Prompts.render(id: "memory-resort", ["pet": petName(), "pages": pages, "notes": notes])
             let answer = await runner(prompt, reader)
-            guard generation == started, config().reflect else { return nil }
+            guard generation == started, config().learnsAnything else { return nil }
             switch answer {
             case .failure(let error):
                 failure = error.message
@@ -657,7 +676,7 @@ package final class MemoryReflector {
     /// The model side of the cleanup: asks the agent which page each note is about and which pages name one thing. Nil answers when the
     /// agent fails or does not answer with the cleanup JSON.
     package func cleanupClassifier(agent: String) -> MemoryCleanup.Classifier? {
-        guard config().reflect, let found = config().reader(for: agent) else { return nil }
+        guard config().learnsAnything, let found = config().reader(for: agent) else { return nil }
         let reader = Reader(agent: found.agent, model: found.model)
         return { [self] batch, entities in
             let notes = batch.map { "\($0.ref) (on \($0.page)): \($0.text)" }.joined(separator: "\n")
