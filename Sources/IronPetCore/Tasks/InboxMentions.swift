@@ -96,7 +96,7 @@ package struct InboxMentionIndex {
         var cursor = text.startIndex
         for mention in mentions(in: text) {
             if cursor < mention.range.lowerBound { runs.append(InboxTextSegment(text: String(text[cursor..<mention.range.lowerBound]), page: nil)) }
-            runs.append(InboxTextSegment(text: String(text[mention.range]), page: mention.page))
+            runs.append(InboxTextSegment(text: String(text[mention.range]), page: mention.page, ref: mention.ref))
             cursor = mention.range.upperBound
         }
         if cursor < text.endIndex { runs.append(InboxTextSegment(text: String(text[cursor...]), page: nil)) }
@@ -154,8 +154,16 @@ package struct InboxMentionIndex {
 
 /// A run of an item's text. `page` is set when the run is a mention.
 package struct InboxTextSegment: Equatable {
+    package init(text: String, page: String?, ref: String? = nil) {
+        self.text = text
+        self.page = page
+        self.ref = ref
+    }
+
     package let text: String
     package let page: String?
+    /// The page's public `page_` ref, the id the phone uses.
+    package let ref: String?
 }
 
 /// The address a mention link opens. The Inbox view turns a click on it into opening that page in the Memory section.

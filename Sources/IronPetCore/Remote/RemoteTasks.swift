@@ -59,7 +59,8 @@ package struct RemoteTasks {
 
     package func suggestions() throws -> [String: Any] {
         try available()
-        return RemoteWire.object(SuggestionListResponse(suggestions: tasks.suggestions.map { RemoteSuggestion($0) }))
+        let index = tasks.mentionIndex()
+        return RemoteWire.object(SuggestionListResponse(suggestions: tasks.suggestions.map { RemoteSuggestion($0, mentions: index) }))
     }
 
     /// `POST /v1/suggestions`: an item the agent on a phone queued while the Mac was out of reach. `id` is the stable id the phone made
@@ -86,7 +87,7 @@ package struct RemoteTasks {
         try available()
         let form = try Self.form(args)
         let item = try tasks.add(title: form.title, notes: form.notes, due: form.due, labels: form.labels)
-        return RemoteWire.object(RemoteSuggestion(item))
+        return RemoteWire.object(RemoteSuggestion(item, mentions: tasks.mentionIndex()))
     }
 
     /// `POST /v1/suggestions/:id/edit`: the phone's form replaces the item's title, description, due date and labels. A missing or
@@ -98,7 +99,7 @@ package struct RemoteTasks {
             throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no inbox item \"\(id)\"")
         }
         let item = try tasks.edit(EditSuggestionRequest(id: id, title: form.title, notes: form.notes, due: form.due, labels: form.labels), agent: nil)
-        return RemoteWire.object(RemoteSuggestion(item))
+        return RemoteWire.object(RemoteSuggestion(item, mentions: tasks.mentionIndex()))
     }
 
     private static func form(_ args: [String: Any]) throws -> (title: String, notes: String, due: String?, labels: [String]) {
@@ -123,7 +124,9 @@ package struct RemoteTasks {
 }
 
 extension RemoteSuggestion {
-    package init(_ suggestion: TaskSuggestion) {
+    /// `mentions` is the Mac's index of the memory pages an item may name. The title and the notes are sent in runs, with the page ref on
+    /// each mention, so the phone never matches names itself. A text that names no page sends no runs.
+    package init(_ suggestion: TaskSuggestion, mentions: InboxMentionIndex? = nil) {
         let origin: String, detail: String
         switch suggestion.origin {
         case .meeting(let folder): origin = "meeting"; detail = folder.path
@@ -133,6 +136,13 @@ extension RemoteSuggestion {
                   notes: suggestion.notes, url: suggestion.url?.absoluteString, waitingOn: suggestion.waitingOn,
                   sourceRef: suggestion.sourceRef.map { RemoteJSON(reference: $0) },
                   sources: suggestion.sources.map { RemoteSource(kind: $0.kind.rawValue, ref: $0.ref, url: $0.url?.absoluteString, label: $0.label) },
-                  labels: suggestion.labels)
+                  labels: suggestion.labels, titleRuns: Self.runs(suggestion.title, mentions), notesRuns: Self.runs(suggestion.notes, mentions))
+    }
+
+    private static func runs(_ text: String, _ index: InboxMentionIndex?) -> [RemoteTextRun] {
+        guard let index else { return [] }
+        let runs = index.segments(in: text)
+        guard runs.contains(where: { $0.ref != nil }) else { return [] }
+        return runs.map { RemoteTextRun(text: $0.text, page: $0.ref) }
     }
 }

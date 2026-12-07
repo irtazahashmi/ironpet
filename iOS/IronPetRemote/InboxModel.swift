@@ -11,6 +11,8 @@ final class InboxModel: SocketModel {
 
     /// The label the list is filtered by, or nil for every item. It resets when no item has the label any more.
     var labelFilter: String?
+    /// An item a memory page's Inbox list asked to open. The Inbox tab pushes its page, then clears this.
+    var focusItem: String?
     /// Ids the person has finished or removed. A read that was already in flight when they did it must not bring them back.
     @ObservationIgnored private var hidden: Set<String> = []
     /// The phone's own inbox. It shows when no computer is paired (`localOnly`) or when the paired Mac does not answer.

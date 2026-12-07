@@ -234,4 +234,51 @@ final class InboxMentionsTests: XCTestCase {
         try page(.topic, "red*blue")
         XCTAssertEqual(api.mentionIndex().markdown("see red*blue"), "see red*blue")
     }
+
+    // MARK: Phone wire (#728)
+
+    func testThePhoneGetsTheTitleInRunsWithPageRefs() async throws {
+        let projectID = try page(.project, "IronPet")
+        let personID = try page(.person, "Aleksandar")
+        let item = try store.addByHand(title: "For IronPet, Aleksandar needs to add feature XYZ")
+        let wire = RemoteSuggestion(item, mentions: api.mentionIndex())
+        let projectRef = try XCTUnwrap(api.linkablePages().first { $0.id == projectID }?.ref)
+        let personRef = try XCTUnwrap(api.linkablePages().first { $0.id == personID }?.ref)
+        XCTAssertTrue(projectRef.hasPrefix("page_"))
+        XCTAssertEqual(wire.titleRuns, [RemoteTextRun(text: "For "), RemoteTextRun(text: "IronPet", page: projectRef), RemoteTextRun(text: ", "),
+                                        RemoteTextRun(text: "Aleksandar", page: personRef), RemoteTextRun(text: " needs to add feature XYZ")])
+        XCTAssertEqual(wire.titleRuns.map(\.text).joined(), item.title, "the rest of the text is unchanged")
+        XCTAssertTrue(wire.notesRuns.isEmpty)
+    }
+
+    func testAnItemWithNoMentionsSendsNoRunsAndEncodesAsBefore() async throws {
+        try page(.project, "IronPet")
+        let item = try store.addByHand(title: "Buy milk", notes: "Two litres")
+        let wire = RemoteSuggestion(item, mentions: api.mentionIndex())
+        XCTAssertTrue(wire.titleRuns.isEmpty)
+        XCTAssertTrue(wire.notesRuns.isEmpty)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(wire)) as? [String: Any])
+        XCTAssertNil(json["title_runs"])
+        XCTAssertNil(json["notes_runs"])
+    }
+
+    func testNotesAreSentInRunsToo() async throws {
+        let id = try page(.project, "IronPet")
+        let item = try store.addByHand(title: "Plan", notes: "Ask about IronPet tomorrow")
+        let wire = RemoteSuggestion(item, mentions: api.mentionIndex())
+        XCTAssertTrue(wire.titleRuns.isEmpty)
+        XCTAssertEqual(wire.notesRuns.map(\.text), ["Ask about ", "IronPet", " tomorrow"])
+        XCTAssertEqual(wire.notesRuns.compactMap(\.page), [try XCTUnwrap(api.linkablePages().first { $0.id == id }?.ref)])
+    }
+
+    func testAMemoryPageListsOnlyTheOpenItemsThatNameIt() async throws {
+        let id = try page(.project, "IronPet")
+        let ref = try XCTUnwrap(api.linkablePages().first { $0.id == id }?.ref)
+        let open = try store.addByHand(title: "Ship IronPet")
+        let done = try store.addByHand(title: "Rename IronPet")
+        try store.addByHand(title: "Buy milk")
+        XCTAssertEqual(api.items(mentioning: ref).map(\.id).sorted(), [open.id, done.id].sorted())
+        try api.done(done.id)
+        XCTAssertEqual(api.items(mentioning: ref).map { RemoteMemoryInboxItem(id: $0.id, title: $0.title) }, [RemoteMemoryInboxItem(id: open.id, title: "Ship IronPet")])
+    }
 }
