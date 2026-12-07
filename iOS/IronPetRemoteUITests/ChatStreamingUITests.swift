@@ -75,7 +75,14 @@ class ChatStreamingUITests: XCTestCase {
         openChat()
         let result = streamedTexts()
         if surface == .mac { server.finishTurn() }
-        XCTAssertGreaterThanOrEqual(result.seen.count, 10, "intermediate texts: \(result.seen.count)")
+        // How many texts a poll sees depends on how fast the runner answers accessibility queries, so the count is not fixed. A reply that
+        // streams shows at least two texts shorter than the final one, and each text extends the one before it.
+        let finalText = result.final
+        let partial = result.seen.filter { $0.trimmingCharacters(in: .whitespaces) != finalText }
+        XCTAssertGreaterThanOrEqual(partial.count, 2, "texts before the final one: \(partial.count) of \(result.seen.count)")
+        for (earlier, later) in zip(result.seen, result.seen.dropFirst()) {
+            XCTAssertTrue(later.hasPrefix(earlier), "the reply grew from '\(earlier)' to '\(later)'")
+        }
         if surface == .mac { XCTAssertEqual(server.messageReads, 0, "the events carried the text") }
         let bubble = surface == .phone ? app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-' AND label BEGINSWITH 'w1'")).firstMatch
                                        : app.staticTexts.matching(identifier: "bubble-reply").firstMatch
