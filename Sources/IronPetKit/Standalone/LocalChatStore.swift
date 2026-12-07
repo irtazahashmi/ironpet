@@ -9,9 +9,12 @@ public struct StoredChatMessage: Codable, Equatable, Sendable {
     public var text: String
     /// An image of a session synced from another device, which stays on that device. The line's text says what it is.
     public var image: SyncedImage?
+    /// For a tool line: the tool, the device and agent that asked for it and the device that ran it. Nil for other lines and for
+    /// tool lines saved before it existed.
+    public var run: ToolRun?
 
-    public init(id: String = UUID().uuidString, role: Role, text: String, image: SyncedImage? = nil) {
-        self.id = id; self.role = role; self.text = text; self.image = image
+    public init(id: String = UUID().uuidString, role: Role, text: String, image: SyncedImage? = nil, run: ToolRun? = nil) {
+        self.id = id; self.role = role; self.text = text; self.image = image; self.run = run
     }
 
     /// Lines saved before they had an id get one when they are read.
@@ -21,6 +24,7 @@ public struct StoredChatMessage: Codable, Equatable, Sendable {
         role = try container.decode(Role.self, forKey: .role)
         text = try container.decode(String.self, forKey: .text)
         image = try container.decodeIfPresent(SyncedImage.self, forKey: .image)
+        run = try? container.decodeIfPresent(ToolRun.self, forKey: .run)
     }
 }
 
@@ -172,13 +176,14 @@ public final class LocalChatStore: @unchecked Sendable {
         let condition = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
         var messages: [String: [StoredChatMessage]] = [:]
         for row in try db.rows("""
-            SELECT conversation, id, role, text, image FROM standalone_messages
+            SELECT conversation, id, role, text, image, run FROM standalone_messages
             WHERE conversation IN (SELECT id FROM standalone_conversations \(condition)) ORDER BY conversation, position
             """, args) {
             guard let conversation = row[0] as? String, let id = row[1] as? String,
                   let role = (row[2] as? String).flatMap(StoredChatMessage.Role.init(rawValue:)), let text = row[3] as? String else { continue }
             messages[conversation, default: []].append(StoredChatMessage(id: id, role: role, text: text,
-                                                                         image: (row[4] as? String).flatMap(SyncedImage.init(reference:))))
+                                                                         image: (row[4] as? String).flatMap(SyncedImage.init(reference:)),
+                                                                         run: (row[5] as? String).flatMap(ToolRun.init(json:))))
         }
         return try db.rows("SELECT id, updated, owner, title FROM standalone_conversations \(condition) ORDER BY saved", args).compactMap { row in
             guard let id = row[0] as? String, let updated = row[1] as? Double else { return nil }
@@ -202,8 +207,8 @@ public final class LocalChatStore: @unchecked Sendable {
             """, [conversation.id, conversation.updated.timeIntervalSince1970, saved, node])
         try db.execute("DELETE FROM standalone_messages WHERE conversation = ?", [conversation.id])
         for (position, message) in conversation.messages.enumerated() {
-            try db.execute("INSERT INTO standalone_messages(conversation, position, id, role, text) VALUES(?, ?, ?, ?, ?)",
-                           [conversation.id, position, message.id, message.role.rawValue, message.text])
+            try db.execute("INSERT INTO standalone_messages(conversation, position, id, role, text, run) VALUES(?, ?, ?, ?, ?, ?)",
+                           [conversation.id, position, message.id, message.role.rawValue, message.text, message.run?.json])
         }
         try SyncLog.log(db, snapshot(conversation, owner: node), agent: .default)
     }
@@ -237,7 +242,8 @@ public final class LocalChatStore: @unchecked Sendable {
 
     /// A line as the Mac encodes a chat item: `{"id": …, "kind": {"user": {"_0": text}}}`, keys sorted. A tool line is a `tool` item.
     static func item(_ message: StoredChatMessage) -> String {
-        let object: [String: Any] = ["id": message.id, "kind": [message.role.rawValue: ["_0": message.text]]]
+        var object: [String: Any] = ["id": message.id, "kind": [message.role.rawValue: ["_0": message.text]]]
+        if message.role == .tool, let run = message.run?.object { object["run"] = run }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return "null" }
         return String(data: data, encoding: .utf8) ?? "null"
     }

@@ -264,8 +264,8 @@ extension StandaloneTables {
         var position: Int64 = 0
         for (entry, value) in chat.items {
             guard let message = Self.message(entry: entry, value, owner: owner, session: id) else { continue }
-            try db.execute("INSERT INTO standalone_messages(conversation, position, id, role, text, image) VALUES(?, ?, ?, ?, ?, ?)",
-                           [id, position, message.id, message.role.rawValue, message.text, message.image?.reference])
+            try db.execute("INSERT INTO standalone_messages(conversation, position, id, role, text, image, run) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                           [id, position, message.id, message.role.rawValue, message.text, message.image?.reference, message.run?.json])
             position += 1
         }
     }
@@ -286,7 +286,7 @@ extension StandaloneTables {
             guard let text, !text.isEmpty else { return nil }
             return StoredChatMessage(id: id, role: .assistant, text: text)
         case "error": return text.map { StoredChatMessage(id: id, role: .error, text: $0) }
-        case "tool": return text.map { StoredChatMessage(id: id, role: .tool, text: $0) }
+        case "tool": return text.map { StoredChatMessage(id: id, role: .tool, text: $0, run: ToolRun(object: object["run"])) }
         case "screenshot":
             return StoredChatMessage(id: id, role: .tool, text: "Image", image: SyncedImage(node: owner, session: session, item: id))
         case "form":

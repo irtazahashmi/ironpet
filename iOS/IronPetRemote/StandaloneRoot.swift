@@ -36,14 +36,15 @@ struct StandaloneChatView: View {
     @State private var showsHistory = false
 
     /// The open session of another device, with the notice that says why it is read-only here. Nil for the phone's own conversation.
-    private var readOnly: (session: StoredConversation, device: PhoneSessionDevice, notice: String)? {
+    private var readOnly: (session: StoredConversation, device: PhoneSessionDevice, notice: String, ranOn: RanOnLabels)? {
         guard let session = agent.syncedSession else { return nil }
         let devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current)
         let device = devices.device(session.owner)
+        let ranOn = devices.ranOnLabels(sessionOwner: session.owner)
         switch devices.access(owner: session.owner) {
-        case .readOnly(let notice): return (session, device, notice)
+        case .readOnly(let notice): return (session, device, notice, ranOn)
         // A reachable Mac's session is a chat with that Mac, which the root shows instead. Until it does, nothing is sent from here.
-        case .online, .local: return (session, device, "\(device.name) runs this chat.")
+        case .online, .local: return (session, device, "\(device.name) runs this chat.", ranOn)
         }
     }
 
@@ -53,7 +54,7 @@ struct StandaloneChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(Array(readOnly.session.messages.enumerated()), id: \.offset) { _, message in
-                            SyncedSessionRow(message: message, device: readOnly.device)
+                            SyncedSessionRow(message: message, device: readOnly.device, ranOn: readOnly.ranOn)
                         }
                     }.padding(16)
                 }.defaultScrollAnchor(.bottom)
@@ -145,6 +146,8 @@ struct StandaloneChatView: View {
 struct SyncedSessionRow: View {
     let message: StoredChatMessage
     let device: PhoneSessionDevice
+    /// Says where a tool line ran when it was not on the device that runs the session.
+    var ranOn: RanOnLabels?
 
     var body: some View {
         if message.image != nil {
@@ -154,7 +157,8 @@ struct SyncedSessionRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("synced-image-placeholder")
         } else {
-            PhoneAgentRow(message: PhoneChatMessage(role: Self.role(message.role), text: message.text))
+            PhoneAgentRow(message: PhoneChatMessage(role: Self.role(message.role), text: message.text, run: message.run),
+                          ranOn: ranOn?.label(message.run))
         }
     }
 
@@ -180,7 +184,9 @@ struct MacSessionChatView: View {
         self.macChat = macChat
         sessionID = session.id
         // The chat outlives this screen while a message in it waits for the Mac, and comes back when the session is opened again.
-        _model = State(initialValue: agent.sessionChats.model(session: session.id, pairing: pairing, agentID: agent.chats.agentID(of: session.id), device: device))
+        let model = agent.sessionChats.model(session: session.id, pairing: pairing, agentID: agent.chats.agentID(of: session.id), device: device)
+        model.ranOnLabels = sync.sessionDevices(thisDevice: PhoneDeviceName().current).ranOnLabels(sessionOwner: session.owner)
+        _model = State(initialValue: model)
     }
 
     var body: some View {

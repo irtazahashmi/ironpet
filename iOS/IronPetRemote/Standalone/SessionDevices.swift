@@ -75,6 +75,13 @@ struct PhoneSessionDevices {
         return devices[owner] ?? PhoneSessionDevice(node: owner, name: Self.unknownName, kind: .unknown)
     }
 
+    /// The labels for the tool rows of a session of `owner`: this phone and every device it knows, by node id.
+    func ranOnLabels(sessionOwner owner: String?) -> RanOnLabels {
+        var names = devices.mapValues(\.name)
+        if let thisNode { names[thisNode] = thisName }
+        return RanOnLabels(sessionOwner: owner ?? thisNode, names: names, unknownName: Self.unknownName)
+    }
+
     /// Whether the phone can chat in a session of `owner`, and the notice when it cannot.
     func access(owner: String?) -> PhoneSessionAccess {
         let device = device(owner)

@@ -151,6 +151,8 @@ final class ChatModel: SocketModel {
     @ObservationIgnored let sessionID: String?
     /// The device that runs the session, for the chat menu's header (mockup 02). Nil in remote mode.
     var sessionDevice: RemoteDeviceLabel?
+    /// Says where a tool row ran when it was not on the device that runs the session. Nil in remote mode.
+    var ranOnLabels: RanOnLabels?
     /// True while the Mac's open chat is this session, so its events and its running turn belong to this chat.
     private(set) var sessionOpen = false
     /// How long a message into a busy session waits before it goes again (decision 1 of sync step 4).

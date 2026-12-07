@@ -589,6 +589,7 @@ package struct RemoteChat {
         if let order = item.order { object["order"] = order }
         if let origin = item.origin { object["origin"] = origin }
         if let sender = item.sender { object["sender"] = ["device_id": sender.device, "kind": sender.kind, "name": sender.name] }
+        if let run = item.run?.object { object["run"] = run }
         if let reply = item.reply { object["reply"] = json(reply) }
         if let selection = item.selection { object["selection"] = json(selection) }
         switch item.kind {

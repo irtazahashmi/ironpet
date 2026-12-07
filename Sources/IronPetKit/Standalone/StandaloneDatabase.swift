@@ -45,6 +45,10 @@ public final class StandaloneDatabase: @unchecked Sendable {
         .init(636, "phone: labels on inbox items") { db in
             try db.script("ALTER TABLE standalone_inbox ADD COLUMN labels TEXT;")
         },
+        // NULL for a line with no tool record, then the text of a `ToolRun` as JSON.
+        .init(637, "phone: the tool, asking device and agent, and running device of a tool line") { db in
+            try db.script("ALTER TABLE standalone_messages ADD COLUMN run TEXT;")
+        },
     ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the

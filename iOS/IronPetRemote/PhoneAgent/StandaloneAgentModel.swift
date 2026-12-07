@@ -251,7 +251,7 @@ final class StandaloneAgentModel {
         approvals.answer(false)
         task?.cancel()
         conversationID = conversation.id
-        messages = conversation.messages.map { .init(id: UUID(uuidString: $0.id) ?? UUID(), role: Self.role($0.role), text: $0.text) }
+        messages = conversation.messages.map { .init(id: UUID(uuidString: $0.id) ?? UUID(), role: Self.role($0.role), text: $0.text, run: $0.run) }
         history = conversation.turns
     }
 
@@ -276,7 +276,7 @@ final class StandaloneAgentModel {
 
     /// Writes the open conversation to disk, so a restart or a trip through the computer mode finds it again.
     func saveConversation() {
-        chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map { .init(id: $0.id.uuidString, role: Self.storedRole($0.role), text: $0.text) }))
+        chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map { .init(id: $0.id.uuidString, role: Self.storedRole($0.role), text: $0.text, run: $0.run) }))
     }
 
     private static func role(_ stored: StoredChatMessage.Role) -> PhoneChatMessage.Role {
@@ -336,7 +336,10 @@ final class StandaloneAgentModel {
             if messages.last?.role == .assistant { messages[messages.count - 1].text += piece } else { messages.append(.init(role: .assistant, text: piece)) }
         case .toolStarted(let name):
             dropEmptyAssistantRow()
-            messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(name)))
+            // The phone runs its own tools, so it asked for the call and ran it.
+            let node = database.nodeID
+            messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(name),
+                                  run: ToolRun(name: name, askedNode: node, askedAgent: ToolRun.defaultAgent, ranNode: node)))
         case .toolFinished:
             messages.append(.init(role: .assistant, text: ""))
         }

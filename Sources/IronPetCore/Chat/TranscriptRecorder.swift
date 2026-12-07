@@ -32,7 +32,7 @@ package struct TranscriptRecorder {
             answer += chunk
             if let last = items.last, case .assistant(let text) = last.kind { items[items.count - 1].kind = .assistant(text + chunk) }
             else { items.append(.init(kind: .assistant(chunk))) }
-        case .toolStarted(let id, let summary):
+        case .toolStarted(let id, let summary, _):
             toolRows[id] = items.count
             items.append(.init(kind: .tool(summary, ok: nil)))
             lastStep = summary

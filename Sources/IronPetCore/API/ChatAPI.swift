@@ -976,6 +976,15 @@ package final class ChatAPI {
         return ChatSessionDevice(label: ChatDeviceLabel(name: device.name, symbol: device.symbol), access: access)
     }
 
+    /// "Ran on <device name>" for a tool step of the open thread that ran on another device than the one that runs the thread. Nil for
+    /// a step that ran on the thread's own device, which is every step today, and for one saved before steps recorded their device.
+    package func toolRanOn(_ item: ChatItem) -> String? {
+        guard let ran = item.run?.ranNode else { return nil }
+        let owner = session.threadOwner ?? ThreadStore.localNode
+        guard ran != owner else { return nil }
+        return ChatDevices.shared?.current().ranOn(item.run, sessionOwner: session.threadOwner)
+    }
+
     private func endRemote(reason: String? = nil) {
         remote?.cancel(reason: reason)
         remote = nil
