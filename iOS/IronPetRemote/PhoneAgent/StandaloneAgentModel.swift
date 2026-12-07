@@ -96,6 +96,18 @@ final class StandaloneAgentModel {
     @ObservationIgnored let sessionChats = SessionChats()
     @ObservationIgnored let meetings: LocalMeetingStore
     @ObservationIgnored let recordings: MeetingRecordingQueue
+    /// The phone's own chat as the shared chat screen reads it: the `ChatModel` a computer's session uses, over a server that answers
+    /// from this agent. It reads no attachments yet, because the agent takes text only, so its composer has no attach button.
+    @ObservationIgnored private(set) lazy var phoneChat: ChatModel = {
+        let server = PhoneChatServer(agent: self)
+        chatServer = server
+        let chat = ChatModel(client: server.makeClient(), events: server.events, onUnauthorized: {})
+        chat.canAttach = false
+        chat.hasSettings = false
+        chat.sessionDevice = RemoteDeviceLabel(name: PhoneDeviceName().current, symbol: SharedSymbols.sourceIPhone)
+        return chat
+    }()
+    @ObservationIgnored private(set) var chatServer: PhoneChatServer?
     /// One recorder and one meetings model for the whole session. A second recorder would close the recording the first one is making.
     @ObservationIgnored private(set) lazy var meetingRecorder = MeetingRecorder(queue: recordings)
     @ObservationIgnored private(set) lazy var meetingsModel = StandaloneMeetingsModel(agent: self)

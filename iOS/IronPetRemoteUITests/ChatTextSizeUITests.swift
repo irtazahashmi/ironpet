@@ -4,7 +4,7 @@ import Vision
 import XCTest
 
 /// The chat text size setting, and the composer scrolling to the end of a long draft, against the mock server.
-final class ChatTextSizeUITests: XCTestCase {
+class ChatTextSizeUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
     var dark = false
@@ -25,9 +25,13 @@ final class ChatTextSizeUITests: XCTestCase {
         server.stop()
     }
 
+    /// The chat the steps run on. A subclass sets `.phone`.
+    var surface: ChatSurface { .mac }
+
     private var input: XCUIElement { app.textViews["chat-input"] }
 
     private func pair(reset: Bool = true) {
+        if surface == .phone { app.launchPhoneSession(items: server.chat.items, extra: dark ? ["--force-dark"] : []); return }
         app.launchArguments = (reset ? ["--reset-credentials"] : []) + (dark ? ["--force-dark"] : [])
         app.launch()
         if reset {
@@ -37,6 +41,7 @@ final class ChatTextSizeUITests: XCTestCase {
     }
 
     private func openChat() {
+        if surface == .phone { return }
         let tab = app.tabBars.buttons["Chat"]
         XCTAssertTrue(tab.appears(timeout: 20))
         tab.tap()
@@ -65,6 +70,7 @@ final class ChatTextSizeUITests: XCTestCase {
     }
 
     private func chooseSize(_ label: String) {
+        if surface == .phone { return }
         let more = app.tabBars.buttons["More"]
         XCTAssertTrue(more.appears(timeout: 20))
         more.tap()
@@ -88,7 +94,9 @@ final class ChatTextSizeUITests: XCTestCase {
     }
 
     // S1 and S2
-    func testTheSizeSettingChangesTheMessagesAndSurvivesRelaunch() {
+    func testTheSizeSettingChangesTheMessagesAndSurvivesRelaunch() throws {
+        // The size is an app-wide choice made in the Mac tabs' Settings, which a single phone session does not show.
+        if surface == .phone { throw XCTSkip("the text size picker is in Settings, outside the session") }
         seed()
         pair()
         // Defaults outlive a test run on the simulator, so start from the default explicitly.

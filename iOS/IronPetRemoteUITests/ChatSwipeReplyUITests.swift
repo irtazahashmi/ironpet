@@ -3,7 +3,7 @@ import XCTest
 
 /// A right swipe on a message starts a reply, the same as Reply in its menu. A short swipe does nothing, a swipe on a code block or a
 /// table scrolls it, and the edge swipe still goes back.
-final class ChatSwipeReplyUITests: XCTestCase {
+class ChatSwipeReplyUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
 
@@ -15,6 +15,10 @@ final class ChatSwipeReplyUITests: XCTestCase {
     }
 
     override func tearDown() { server.stop() }
+
+    /// The chat the steps run on. A subclass sets `.phone`.
+    var surface: ChatSurface { .mac }
+    func bubbleID(_ id: String) -> String { surface == .phone ? PhoneChatFixture.uuid(id) : id }
 
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -42,6 +46,7 @@ final class ChatSwipeReplyUITests: XCTestCase {
             RemoteChatItem(id: "m-3", kind: "assistant", date: Date(), text: Self.blocks),
         ]
         server.chat.state = "done"
+        if surface == .phone { app.launchPhoneSession(items: server.chat.items); return }
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
@@ -65,7 +70,7 @@ final class ChatSwipeReplyUITests: XCTestCase {
 
     func testARightSwipeStartsAReplyAndAShortOneDoesNot() {
         openChat()
-        let bubble = app.staticTexts["bubble-m-2"]
+        let bubble = app.staticTexts["bubble-\(bubbleID("m-2"))"]
         XCTAssertTrue(bubble.appears(timeout: 20))
         attach("swipe-1-before")
 
@@ -92,7 +97,7 @@ final class ChatSwipeReplyUITests: XCTestCase {
 
     /// The two sideways scroll views of the reply that holds a code block and a table, code first.
     private func blocks() -> (code: XCUIElement, table: XCUIElement) {
-        XCTAssertTrue(app.staticTexts["bubble-m-3"].exists || app.buttons["bubble-m-3"].appears(timeout: 20))
+        XCTAssertTrue(app.staticTexts["bubble-\(bubbleID("m-3"))"].exists || app.buttons["bubble-\(bubbleID("m-3"))"].appears(timeout: 20))
         let found = app.scrollViews.allElementsBoundByIndex.filter { $0.frame.height < 90 && $0.frame.width > 250 && $0.frame.width < 330 }
         XCTAssertEqual(found.count, 2, "a code block and a table: \(app.debugDescription)")
         return (found[0], found[1])
@@ -117,9 +122,11 @@ final class ChatSwipeReplyUITests: XCTestCase {
         attach("swipe-5-blocks")
     }
 
-    func testTheEdgeSwipeStillGoesBack() {
+    func testTheEdgeSwipeStillGoesBack() throws {
+        // Needs the Mac: it opens the Mac's list of chats and goes back from one of its threads.
+        if surface == .phone { throw XCTSkip("opens the Mac's chat threads") }
         openChat()
-        let bubble = app.staticTexts["bubble-m-2"]
+        let bubble = app.staticTexts["bubble-\(bubbleID("m-2"))"]
         XCTAssertTrue(bubble.appears(timeout: 20))
         // From the screen edge on a message of the open chat, nothing is a reply.
         let window = app.windows.firstMatch
