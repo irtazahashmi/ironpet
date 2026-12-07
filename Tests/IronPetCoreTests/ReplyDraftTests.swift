@@ -578,4 +578,59 @@ final class ReplyDraftTests: XCTestCase {
         try? #"{"hotkeys":{"replyDraft":"cmd+opt+f"}}"#.write(to: file, atomically: true, encoding: .utf8)
         XCTAssertEqual(Config.load(from: file).config.hotkeys.replyDraft, "cmd+opt+f", "S6: a saved shortcut still loads under the same key")
     }
+
+    // MARK: Marking the user's messages (#718)
+
+    private func chatPrompt(_ chat: String, names: [String] = ["Alex Morgan"], addresses: [String] = []) -> String {
+        ReplyDraft.prompt(conversation: chat, appName: "Slack", windowTitle: "Sam Rivera", context: "", petName: "Ghost", kind: .chat,
+                          userNames: names, userAddresses: addresses)
+    }
+
+    func testTheOpeningLineAsksForAFollowUpWhenTheLastMessageIsTheUsers() {
+        let prompt = chatPrompt("Sam Rivera\nCan you send me the tool?\nAlex Morgan\nhere is the tool we talked about https://example.test/tool")
+        XCTAssertTrue(prompt.contains("The last message in it is the user's own. Write a short follow-up from the user, or answer exactly NO_REPLY"), "S1")
+        XCTAssertFalse(prompt.contains("Write the reply the user would send to the last message"), "S1")
+        XCTAssertTrue(prompt.contains("[user] here is the tool we talked about"), "S1")
+    }
+
+    func testThePromptAsksForAReplyWhenTheOtherPersonWroteLast() {
+        let prompt = chatPrompt("Alex Morgan\nhere is the tool we talked about https://example.test/tool\nSam Rivera\nThanks, looks good")
+        XCTAssertTrue(prompt.contains("Write the reply the user would send to the last message in it."), "S2")
+        XCTAssertFalse(prompt.contains("Write a short follow-up from the user, or answer exactly"), "S2")
+    }
+
+    func testAnIdentityOnlyNameMarksTheUsersMessages() {
+        let names = ReplyDraft.userNames(fullName: "", configured: [], identity: UserIdentity(name: "Alex Morgan"))
+        XCTAssertEqual(names, ["Alex Morgan"], "S3")
+        let prompt = chatPrompt("Sam Rivera\nhello\nalex morgan\nhi Sam", names: names)
+        XCTAssertTrue(prompt.contains("The user is Alex Morgan."), "S3")
+        XCTAssertTrue(prompt.contains("[user] hi Sam"), "S3")
+    }
+
+    func testEveryLineOfAGroupedRunUnderOneNameIsMarked() {
+        let chat = "Sam Rivera\n10:30 AM\nCan you send the tool?\nAlex Morgan\n10:32 AM\nsure\nhere it is\nhttps://example.test/tool\nSam Rivera\n10:35 AM\nthanks\nand the docs?"
+        let read = ConversationAuthors.read(chat, userNames: ["Alex Morgan"], userAddresses: [])
+        let lines = read.text.components(separatedBy: "\n")
+        XCTAssertEqual(lines.filter { $0.hasPrefix("[user] ") }, ["[user] Alex Morgan", "[user] 10:32 AM", "[user] sure", "[user] here it is", "[user] https://example.test/tool"], "S4")
+        XCTAssertTrue(lines.contains("thanks") && lines.contains("and the docs?"), "S4")
+        XCTAssertEqual(read.lastAuthor, .other, "S4")
+    }
+
+    func testInlineLabelsAndAddressesAreRead() {
+        let read = ConversationAuthors.read("[10:30, 11/18/2026] Ana Lopez: ping\n[10:31, 11/18/2026] Sam: pong", userNames: ["Sam"], userAddresses: [])
+        XCTAssertEqual(read.lastAuthor, .user)
+        XCTAssertEqual(ConversationAuthors.read("Ana: hi\nYou: hello", userNames: [], userAddresses: []).lastAuthor, .user)
+        XCTAssertEqual(ConversationAuthors.read("Ana: hi\nsam@example.test: hello", userNames: [], userAddresses: ["Sam@Example.test"]).lastAuthor, .user)
+    }
+
+    func testAConversationWithoutAuthorsHasAnUnknownLastAuthorAndTheOldRule() {
+        let chat = "see you at ten, bring the laptop.\nok."
+        let read = ConversationAuthors.read(chat, userNames: ["Alex Morgan"], userAddresses: [])
+        XCTAssertEqual(read.lastAuthor, .unknown, "S5")
+        XCTAssertFalse(read.marksUser, "S5")
+        let prompt = chatPrompt(chat)
+        XCTAssertTrue(prompt.contains("Write the reply the user would send to the last message in it."), "S5")
+        XCTAssertTrue(prompt.contains("If the last message is the user's own, do not answer it."), "S5")
+        XCTAssertFalse(prompt.contains("[user]"), "S5")
+    }
 }
