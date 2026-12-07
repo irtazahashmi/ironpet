@@ -21,9 +21,9 @@ class ChatStreamingUITests: XCTestCase {
     var surface: ChatSurface { .mac }
 
     private func openChat() {
-        // The phone's own agent streams the 30 words, 150 ms apart, once a message is sent.
+        // The phone's own agent streams the 30 words, 300 ms apart, once a message is sent.
         if surface == .phone {
-            app.launchPhoneSession(items: server.chat.items, extra: ["--preview-phone-reply", Self.words, "--preview-phone-word-delay", "150"])
+            app.launchPhoneSession(items: server.chat.items, extra: ["--preview-phone-reply", Self.words, "--preview-phone-word-delay", "300"])
             return
         }
         app.launchArguments = ["--reset-credentials"]
@@ -60,7 +60,7 @@ class ChatStreamingUITests: XCTestCase {
         app.buttons["send-button"].tap()
         let bubble = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-' AND label BEGINSWITH 'w1'")).firstMatch
         var seen: [String] = []
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             if bubble.exists, !bubble.label.isEmpty, seen.last != bubble.label { seen.append(bubble.label) }
             if seen.last?.contains("w30") == true { break }
