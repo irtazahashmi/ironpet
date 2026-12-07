@@ -11,7 +11,17 @@ ironpet has no task list. If you tell your pet in the chat what you did, it can 
 
 ## Items
 
-An item has a title, optional notes and a due date, and links to every source it came from (a meeting, a mail or an issue URL).
+An item has a title, optional notes (shown as the description), a due date and labels, and links to every source it came from (a meeting, a mail or an issue URL).
+
+## Add and edit a task
+
+**Add task** in the Inbox's top right corner opens a form with a title, a description, a due date and labels. The title is required, so **Add task** stays disabled while it is empty. The due date is optional and can be set, changed and cleared. A label is free text. Type one and press Return, or click a label that is already on another item. Labels keep the case you typed and are compared without it, so "Car" and "car" are one label. An item has up to 10 labels of up to 40 characters.
+
+An item you add this way is in a group called You. A title that is already in the Inbox is refused, as it is for agents.
+
+**Edit** on an item's page opens the same form for any open item, including one a meeting, an automation or an agent added. The item keeps its sources, and its history gets a note by `user` that names the fields you changed, such as "Changed the title and labels." A meeting's due date written as words, such as "Friday", stays until you pick a date or clear it. Items you have marked done or that were resolved can't be edited.
+
+The **Labels** menu next to **Add task** shows only the items with one label. It appears once an item has a label.
 
 The list has one group for each place items came from (Chat, Screen capture, Meeting and so on), with a count, newest first, one line per item. An **Open** button shows only for an item with a link. Click a row to open its page: the title, why the item exists with the chat it came from as a link, Done, Remove and Open, then the notes and the sources.
 
@@ -59,7 +69,7 @@ Agents use seven MCP tools:
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `inbox_list` | optional `source`, `since`, `include_resolved` | Lists items. |
+| `inbox_list` | optional `source`, `since`, `include_resolved` | Lists items with their title, notes, due date, labels and sources. |
 | `inbox_get` | `id` | Returns the item with its origin and history. |
 | `inbox_note` | `id`, `text` | Adds a note to an item. |
 | `inbox_add` | `id`, `title`, `notes`, `due`, `url`, optional `same_as`, and an `origin` with `kind`, `ref` and `reason` | Adds or updates an item. |
@@ -71,6 +81,7 @@ Agents use seven MCP tools:
 - `same_as` (or the same `url`) adds a second source to an existing item instead of a second item.
 - An `id` whose item you removed or resolved is ignored, and so is a title that's already in the Inbox.
 - A note stays with its item and goes when the item is done or removed.
+- Agents read labels but can't set them. Labels are the user's.
 
 ## From the terminal
 
@@ -107,11 +118,15 @@ See [Automations](/docs/automations/).
 
 ## On the iPhone
 
-The iPhone's Inbox tab shows the same list. When the Mac runs an older version that doesn't serve it, the tab is empty instead of showing an error. See [iPhone](/docs/iphone/).
+The iPhone's Inbox tab shows the same list, with each item's due date and labels under its title. The **+** button in the top right corner opens the same form as the Mac's **Add task**: a title (required, so **Save** stays disabled while it is empty), a description, a due date that can be set, changed and cleared, and labels. Typing in the label field suggests the labels already in use. Swiping a row left offers **Edit** next to **Remove**, and an item's page has an **Edit** button. Any open item can be edited, with its sources staying as they are. A row of chips above the list shows only the items with one label, and appears once an item has a label.
+
+The form saves through the Mac, so it needs the Mac to be reachable and up to date. A Mac that is too old to take it makes the form say so, and the form stays open. The phone's agent lists an item with its edited title, description, due date and labels.
+
+Labels sync with the other fields of an item, and a Mac or phone that doesn't know labels yet ignores the field. When the Mac runs an older version that doesn't serve the Inbox, the tab is empty instead of showing an error. See [iPhone](/docs/iphone/).
 
 ## Where items are kept
 
-Items, and the ids each automation has added (kept for a year), are in `~/.ironpet/ironpet.db`, in the `task_suggestions`, `task_suggestion_sources`, `task_suggestion_notes`, `task_suggestion_keys` and `task_suggestion_resolved` tables. Every change to an item, its notes and its sources is also copied into the change log (the `sync_*` tables), so an item that is done, removed or resolved stays there. The change log stays on this Mac and is not pruned yet. See [Your data](/docs/your-data/).
+Items, and the ids each automation has added (kept for a year), are in `~/.ironpet/ironpet.db`, in the `task_suggestions`, `task_suggestion_sources`, `task_suggestion_notes`, `task_suggestion_keys` and `task_suggestion_resolved` tables. Labels are the `labels` column of `task_suggestions`, a JSON array such as `["car","home"]`. Every change to an item, its notes and its sources is also copied into the change log (the `sync_*` tables), so an item that is done, removed or resolved stays there. The change log stays on this Mac and is not pruned yet. See [Your data](/docs/your-data/).
 
 ## Upgrading from an earlier version
 

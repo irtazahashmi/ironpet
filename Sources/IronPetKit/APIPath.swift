@@ -16,6 +16,10 @@ public enum APIPath {
     public static let deviceAgent = "/v1/devices/me/agent"
     /// Marks the item done.
     public static func acceptSuggestion(_ id: String) -> String { "/v1/suggestions/\(id)/accept" }
+    /// `POST`: an item the user typed in the phone's Inbox form.
+    public static let manualSuggestion = "/v1/suggestions/manual"
+    /// `POST`: replaces an open item's title, description, due date and labels.
+    public static func editSuggestion(_ id: String) -> String { "/v1/suggestions/\(id)/edit" }
     /// Removes the item. The Mac calls it "reject".
     public static func rejectSuggestion(_ id: String) -> String { "/v1/suggestions/\(id)/reject" }
     public static let events = "/v1/events"

@@ -39,7 +39,7 @@ final class SyncLogTests: XCTestCase {
     func testFreshDatabase() async throws {
         let database = try fresh()
         XCTAssertEqual(database.schemaVersion, AppMigrations.latestVersion)
-        XCTAssertEqual(AppMigrations.latestVersion, 634)
+        XCTAssertEqual(AppMigrations.latestVersion, 635)
         let tables = try database.read { try $0.rows("SELECT name FROM sqlite_master WHERE type = 'table'") }.compactMap { $0[0] as? String }
         for table in ["sync_changes", "sync_versions", "sync_clock"] { XCTAssertTrue(tables.contains(table), table) }
         let clock = try database.read { try $0.rows("SELECT node_id, sequence FROM sync_clock") }

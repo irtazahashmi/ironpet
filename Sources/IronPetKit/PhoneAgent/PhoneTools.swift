@@ -18,12 +18,22 @@ public enum InboxTools {
             var lines: [String] = []
             do {
                 let items = try await inbox.items()
-                lines += items.isEmpty ? ["The Mac's inbox is empty."] : items.map { "- \($0.id): \($0.title)" + ($0.due.map { " (due \($0))" } ?? "") }
+                lines += items.isEmpty ? ["The Mac's inbox is empty."] : items.map(Self.line)
             } catch {
                 lines.append("The Mac is not reachable, so its inbox cannot be read now.")
             }
             for item in waiting { lines.append("- waiting on this phone: \(item.title)" + (item.failure.map { " (the Mac refused it: \($0))" } ?? "")) }
             return answer(lines)
+        }
+
+        /// One item as the model reads it: the title, the due date and labels when set, and the description on the next line.
+        static func line(_ item: InboxEntry) -> String {
+            var text = "- \(item.id): \(item.title)"
+            if let due = item.due, !due.isEmpty { text += " (due \(due))" }
+            if !item.labels.isEmpty { text += " [labels: \(item.labels.joined(separator: ", "))]" }
+            let notes = item.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !notes.isEmpty { text += "\n  description: " + (notes.count > 500 ? String(notes.prefix(500)) + "…" : notes) }
+            return text
         }
     }
 

@@ -35,7 +35,7 @@ public struct ClientInboxRemote: InboxRemote {
     public init(_ client: IronPetClient) { self.client = client }
 
     public func items() async throws -> [InboxEntry] {
-        try await client.suggestions().map { InboxEntry(id: $0.id, title: $0.title, due: $0.due, notes: $0.notes) }
+        try await client.suggestions().map { InboxEntry(id: $0.id, title: $0.title, due: $0.due, notes: $0.notes, labels: $0.labels) }
     }
 
     public func deliver(_ item: QueuedInboxItem) async throws { try await client.deliver(item) }

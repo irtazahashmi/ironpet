@@ -638,6 +638,8 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/suggestions/:id/accept` | `inbox.done` |
 | `POST /v1/suggestions/:id/reject` | `inbox.remove` |
 | `POST /v1/suggestions` | none |
+| `POST /v1/suggestions/manual` | none |
+| `POST /v1/suggestions/:id/edit` | none |
 | `PUT /v1/devices/me/agent` | none |
 | `GET /v1/screen/status` | none |
 | `GET /v1/screen/changes` | none |

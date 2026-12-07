@@ -378,6 +378,15 @@ final class RemoteServer {
             let id = Self.parameter(context, "id")
             return try await self.call(context) { try $0.accept(id) }
         }
+        router.post("/v1/suggestions/manual") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return try await self.call(context) { try $0.addByHand(body) }
+        }
+        router.post("/v1/suggestions/:id/edit") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return try await self.call(context) { try $0.edit(id, body) }
+        }
         router.post("/v1/suggestions/:id/reject") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)

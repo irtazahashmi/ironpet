@@ -80,6 +80,34 @@ package struct RemoteTasks {
         }
     }
 
+    /// `POST /v1/suggestions/manual`: an item the user typed in the phone's Inbox form. It is the user's, not the agent's, and has no
+    /// stable id to deduplicate on, so a request that is sent twice adds two items. The answer is the item as the list shows it.
+    package func addByHand(_ args: [String: Any]) throws -> [String: Any] {
+        try available()
+        let form = try Self.form(args)
+        let item = try tasks.add(title: form.title, notes: form.notes, due: form.due, labels: form.labels)
+        return RemoteWire.object(RemoteSuggestion(item))
+    }
+
+    /// `POST /v1/suggestions/:id/edit`: the phone's form replaces the item's title, description, due date and labels. A missing or
+    /// blank `due` clears the date. The answer is the item as the list shows it.
+    package func edit(_ id: String, _ args: [String: Any]) throws -> [String: Any] {
+        try available()
+        let form = try Self.form(args)
+        guard tasks.suggestions.contains(where: { $0.id == id }) else {
+            throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no inbox item \"\(id)\"")
+        }
+        let item = try tasks.edit(EditSuggestionRequest(id: id, title: form.title, notes: form.notes, due: form.due, labels: form.labels), agent: nil)
+        return RemoteWire.object(RemoteSuggestion(item))
+    }
+
+    private static func form(_ args: [String: Any]) throws -> (title: String, notes: String, due: String?, labels: [String]) {
+        guard let title = args["title"] as? String else { throw RemoteFailure.invalid("title is required") }
+        if let labels = args["labels"], !(labels is [String]) { throw RemoteFailure.invalid("labels must be a list of text") }
+        let due = (args["due"] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        return (title, args["notes"] as? String ?? "", due, args["labels"] as? [String] ?? [])
+    }
+
     /// Marks the item done. It leaves the list on the Mac and on every phone.
     package func accept(_ id: String) throws -> [String: Any] {
         try available()
@@ -104,6 +132,7 @@ extension RemoteSuggestion {
         self.init(id: suggestion.id, title: suggestion.title, created: suggestion.created, origin: origin, originDetail: detail, due: suggestion.due,
                   notes: suggestion.notes, url: suggestion.url?.absoluteString, waitingOn: suggestion.waitingOn,
                   sourceRef: suggestion.sourceRef.map { RemoteJSON(reference: $0) },
-                  sources: suggestion.sources.map { RemoteSource(kind: $0.kind.rawValue, ref: $0.ref, url: $0.url?.absoluteString, label: $0.label) })
+                  sources: suggestion.sources.map { RemoteSource(kind: $0.kind.rawValue, ref: $0.ref, url: $0.url?.absoluteString, label: $0.label) },
+                  labels: suggestion.labels)
     }
 }

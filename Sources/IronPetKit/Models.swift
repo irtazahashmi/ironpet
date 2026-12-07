@@ -35,9 +35,11 @@ public struct RemoteSuggestion: Codable, Equatable, Hashable, Identifiable, Send
     public var sourceRef: RemoteJSON?
     /// Every place the item came from. An older Mac sends none, and the phone falls back to `url`.
     public var sources: [RemoteSource]
+    /// The item's labels, as `InboxLabels` cleans them. An older Mac sends none.
+    public var labels: [String]
 
     enum CodingKeys: String, CodingKey {
-        case id, title, created, origin, due, notes, url, sources
+        case id, title, created, origin, due, notes, url, sources, labels
         case originDetail = "origin_detail"
         case waitingOn = "waiting_on"
         case sourceRef = "source_ref"
@@ -45,8 +47,9 @@ public struct RemoteSuggestion: Codable, Equatable, Hashable, Identifiable, Send
 
     public init(id: String, title: String, created: Date = Date(timeIntervalSince1970: 1_700_000_000), origin: String = "meeting",
                 originDetail: String? = nil, due: String? = nil, notes: String = "", url: String? = nil, waitingOn: String? = nil,
-                sourceRef: RemoteJSON? = nil, sources: [RemoteSource] = []) {
+                sourceRef: RemoteJSON? = nil, sources: [RemoteSource] = [], labels: [String] = []) {
         self.sources = sources
+        self.labels = labels
         self.id = id; self.title = title; self.created = created; self.origin = origin; self.originDetail = originDetail
         self.due = due; self.notes = notes; self.url = url; self.waitingOn = waitingOn; self.sourceRef = sourceRef
     }
@@ -64,6 +67,7 @@ public struct RemoteSuggestion: Codable, Equatable, Hashable, Identifiable, Send
         waitingOn = try c.decodeIfPresent(String.self, forKey: .waitingOn)
         sourceRef = try c.decodeIfPresent(RemoteJSON.self, forKey: .sourceRef)
         sources = try c.decodeIfPresent([RemoteSource].self, forKey: .sources) ?? []
+        labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -79,6 +83,7 @@ public struct RemoteSuggestion: Codable, Equatable, Hashable, Identifiable, Send
         try c.encodeIfPresent(waitingOn, forKey: .waitingOn)
         try c.encodeIfPresent(sourceRef, forKey: .sourceRef)
         if !sources.isEmpty { try c.encode(sources, forKey: .sources) }
+        if !labels.isEmpty { try c.encode(labels, forKey: .labels) }
     }
 }
 

@@ -152,9 +152,11 @@ package struct TaskSuggestion: Identifiable, Equatable, Codable {
         created: Date,
         waitingOn: String? = nil,
         sourceRef: String? = nil,
-        sources: [InboxSource]? = nil
+        sources: [InboxSource]? = nil,
+        labels: [String] = []
     ) {
         self.sources = sources ?? Self.firstSource(origin: origin, url: url)
+        self.labels = InboxLabels.clean(labels)
         self.id = id
         self.title = title
         self.due = due
@@ -176,7 +178,8 @@ package struct TaskSuggestion: Identifiable, Equatable, Codable {
     /// (cleaned by `init?(action:)`).
     package struct Draft: Equatable, Codable {
         package init(key: String, title: String, due: String? = nil, notes: String = "", url: URL? = nil, waitingOn: String? = nil,
-                     sourceRef: String? = nil, sameAs: String? = nil) {
+                     sourceRef: String? = nil, sameAs: String? = nil, labels: [String] = []) {
+            self.labels = labels
             self.sameAs = sameAs
             self.sourceRef = sourceRef
             self.key = key
@@ -200,6 +203,8 @@ package struct TaskSuggestion: Identifiable, Equatable, Codable {
         /// The id of an item already in the inbox that this is the same thing as, named by the caller. The item gains this draft's
         /// source instead of a second item appearing.
         package var sameAs: String?
+        /// Labels a new item starts with. The user's add form sets them. An update or a merge leaves an item's labels alone.
+        package var labels: [String] = []
     }
 
     package let id: String
@@ -216,6 +221,8 @@ package struct TaskSuggestion: Identifiable, Equatable, Codable {
     package var sourceRef: String? = nil
     /// Every place the item came from, first the one that created it. A mail that arrives about a meeting's item adds a second.
     package var sources: [InboxSource]
+    /// Free-text labels the user put on the item, as `InboxLabels.clean` leaves them.
+    package var labels: [String] = []
 
     /// The source an item has when it is created: its origin and the page it names.
     package static func firstSource(origin: Origin, url: URL?) -> [InboxSource] {
@@ -286,6 +293,22 @@ package struct TaskSuggestion: Identifiable, Equatable, Codable {
 }
 
 extension TaskSuggestion.Draft {
+    private enum CodingKeys: String, CodingKey { case key, title, due, notes, url, waitingOn, sourceRef, sameAs, labels }
+
+    /// A client older than labels sends no `labels`, so a draft without them still decodes.
+    package init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        title = try c.decode(String.self, forKey: .title)
+        due = try c.decodeIfPresent(String.self, forKey: .due)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        url = try c.decodeIfPresent(URL.self, forKey: .url)
+        waitingOn = try c.decodeIfPresent(String.self, forKey: .waitingOn)
+        sourceRef = try c.decodeIfPresent(String.self, forKey: .sourceRef)
+        sameAs = try c.decodeIfPresent(String.self, forKey: .sameAs)
+        labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
+    }
+
     package static let maxKey = 200
     package static let maxTitle = 200
     package static let maxNotes = 2000

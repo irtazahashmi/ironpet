@@ -42,6 +42,24 @@ package struct ResolveSuggestionRequest: Codable, Equatable {
     package var by: String?
 }
 
+/// Replaces an open item's title, description (`notes`), due date and labels, as the user's edit form does. A blank `due` clears the
+/// date. `due` is `yyyy-MM-dd`, or the item's own text when it is not changed.
+package struct EditSuggestionRequest: Codable, Equatable {
+    package init(id: String, title: String, notes: String = "", due: String? = nil, labels: [String] = []) {
+        self.id = id
+        self.title = title
+        self.notes = notes
+        self.due = due
+        self.labels = labels
+    }
+
+    package var id: String
+    package var title: String
+    package var notes: String
+    package var due: String?
+    package var labels: [String]
+}
+
 /// The inbox: items waiting for the user to mark them done or remove them. The one way a client reads or changes them.
 ///
 /// This is an `ObservableObject` on Apple platforms, so a SwiftUI view can redraw when the list changes. The list itself is read through the
@@ -82,6 +100,18 @@ package final class TasksAPI {
     /// `suggest` with what happened to the request.
     package func file(_ request: SuggestTaskRequest, agent: AgentID = .default) -> SuggestFiling {
         store.file(request.draft, agent: request.kind, sourceRef: request.sourceRef, by: agent).first ?? SuggestFiling(change: .ignored("nothing was filed"))
+    }
+
+    /// Adds an item the user typed in the app. `agent` is nil because only the app calls it.
+    @discardableResult
+    package func add(title: String, notes: String = "", due: String? = nil, labels: [String] = []) throws -> TaskSuggestion {
+        try run { try store.addByHand(title: title, notes: notes, due: due, labels: labels) }
+    }
+
+    /// Changes an open item's title, description, due date and labels, and records the edit as a note by `user`. `agent` nil is the user, in the app.
+    @discardableResult
+    package func edit(_ request: EditSuggestionRequest, agent: AgentID? = .default) throws -> TaskSuggestion {
+        try run { try store.edit(request.id, title: request.title, notes: request.notes, due: request.due, labels: request.labels, by: agent) }
     }
 
     /// Items that left the list because their source settled them, newest first, with the reason.

@@ -97,7 +97,7 @@ private struct StandaloneTables {
 
     // MARK: Inbox
 
-    /// The phone keeps an item's title, due date and notes. A deleted item stays as a done row, so the agent's id for it is still
+    /// The phone keeps an item's title, due date, notes and labels. A deleted item stays as a done row, so the agent's id for it is still
     /// ignored if it is delivered again.
     private func inboxItem(_ id: String) throws {
         let (values, deleted) = try fields(SyncLog.inboxItem, id)
@@ -110,12 +110,20 @@ private struct StandaloneTables {
             if let title = Self.text(values["title"] ?? nil) { sets.append("title = ?"); args.append(title) }
             if values.keys.contains("notes") { sets.append("notes = ?"); args.append(Self.text(values["notes"] ?? nil) ?? "") }
             if values.keys.contains("due") { sets.append("due = ?"); args.append(Self.text(values["due"] ?? nil)) }
+            if let labels = Self.labels(values) { sets.append("labels = ?"); args.append(labels) }
             guard !sets.isEmpty else { return }
             try db.execute("UPDATE standalone_inbox SET \(sets.joined(separator: ", ")) WHERE id = ?", args + [id])
         } else if let title = Self.text(values["title"] ?? nil) {
-            try db.execute("INSERT INTO standalone_inbox(id, title, notes, due, done) VALUES(?, ?, ?, ?, 0)",
-                           [id, title, Self.text(values["notes"] ?? nil) ?? "", Self.text(values["due"] ?? nil)])
+            try db.execute("INSERT INTO standalone_inbox(id, title, notes, due, done, labels) VALUES(?, ?, ?, ?, 0, ?)",
+                           [id, title, Self.text(values["notes"] ?? nil) ?? "", Self.text(values["due"] ?? nil), Self.labels(values)])
         }
+    }
+
+    /// The labels column for a merged `labels` field: the cleaned JSON array text, or nil when no device has logged the field. A Mac that
+    /// does not know labels never logs it, and then the column stays as it is.
+    private static func labels(_ values: [String: Database.Value]) -> String? {
+        guard values.keys.contains("labels") else { return nil }
+        return InboxLabels.encode(InboxLabels.parse(text(values["labels"] ?? nil)))
     }
 
     // MARK: Memory

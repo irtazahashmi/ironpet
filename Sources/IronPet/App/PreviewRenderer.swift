@@ -204,6 +204,14 @@ enum PreviewRenderer {
         ConfigStore.shared.usePreview(screenConfig)
         render(list(sessions, tasks: tasks, on: .inbox), to: dir, "inbox")
         render(list(sessions, tasks: tasks, on: .inbox), to: dir, "inbox-light", scheme: .light)
+        // The add form, and the edit form of an item with labels.
+        let usedLabels = TaskSuggestion.labelsInUse(tasks.suggestions)
+        render(InboxEditPage(editor: .add, form: InboxEditForm(), usedLabels: usedLabels, onSave: { _ in nil }, onCancel: {})
+            .frame(width: 780, height: 560).panel(), to: dir, "inbox-add")
+        if let item = tasks.suggestions.first(where: { $0.title == "Register the car" }) {
+            render(InboxEditPage(editor: .edit(item.id), form: InboxEditForm(item: item), usedLabels: usedLabels, onSave: { _ in nil }, onCancel: {})
+                .frame(width: 780, height: 560).panel(), to: dir, "inbox-edit")
+        }
         let noTasks = TasksAPI(store: TaskStore(database: Database.open(path: nil, migrations: TaskStore.migrations).database))
         render(list(sessions, tasks: noTasks, on: .inbox), to: dir, "inbox-empty")
 
@@ -1399,6 +1407,12 @@ enum PreviewRenderer {
                    sourceRef: TaskStore.refText(["ref": "capture:1", "reason": "Found by the inbox scan in the text on the user's screen"]) ?? "")
         clock = Date().addingTimeInterval(-7200)
         store.file(TaskSuggestion.Draft(key: "scan:d", title: "Answer the permission prompt blocking the agent"), agent: .chat, sourceRef: chatRef)
+        // Tasks the user added by hand, and a label on a meeting's item, for the Inbox's label filter and edit form.
+        clock = Date().addingTimeInterval(-120)
+        _ = try? store.addByHand(title: "Register the car", notes: "Bring the insurance papers.", due: "2026-12-07", labels: ["car", "errands"])
+        if let meetingItem = store.suggestions.first(where: { $0.title.hasPrefix("Share the load test") }) {
+            _ = try? store.edit(meetingItem.id, title: meetingItem.title, notes: meetingItem.notes, due: meetingItem.due, labels: ["work"])
+        }
         clock = Date()
         if let done = store.suggestions.first(where: { $0.title.hasPrefix("Answer the permission") }) {
             _ = try? store.resolve(done.id, reason: "The agent got past the prompt: its fix PR merged and closed the issue (checked with gh)", by: InboxScanner.resolverName)

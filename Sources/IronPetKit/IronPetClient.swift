@@ -167,6 +167,21 @@ public final class IronPetClient: @unchecked Sendable {
         _ = try await perform(request("POST", APIPath.rejectSuggestion(id), body: Data("{}".utf8)))
     }
 
+    /// Adds an item the user typed in the Inbox form. `due` is `yyyy-MM-dd`. The Mac answers the item as the list shows it. A Mac from
+    /// before labels answers 404, and the caller says the Mac needs an update.
+    public func addSuggestion(title: String, notes: String, due: String?, labels: [String]) async throws -> RemoteSuggestion {
+        try await post(RemoteSuggestion.self, APIPath.manualSuggestion, json: Self.formJSON(title: title, notes: notes, due: due, labels: labels))
+    }
+
+    /// Replaces an open item's title, description, due date and labels. A nil `due` clears the date.
+    public func editSuggestion(id: String, title: String, notes: String, due: String?, labels: [String]) async throws -> RemoteSuggestion {
+        try await post(RemoteSuggestion.self, APIPath.editSuggestion(id), json: Self.formJSON(title: title, notes: notes, due: due, labels: labels))
+    }
+
+    private static func formJSON(title: String, notes: String, due: String?, labels: [String]) -> [String: Any] {
+        ["title": title, "notes": notes, "due": due ?? "", "labels": labels]
+    }
+
     // MARK: Pet, bubbles, agents, alerts, today
 
     public func pet() async throws -> RemotePet { try await get(RemotePet.self, APIPath.pet) }

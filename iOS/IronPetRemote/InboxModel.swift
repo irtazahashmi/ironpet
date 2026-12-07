@@ -6,6 +6,11 @@ import Observation
 @MainActor @Observable
 final class InboxModel: SocketModel {
     private(set) var items: [RemoteSuggestion] = []
+    /// Where the form saves. The paired Mac by default; the phone's own inbox when the Inbox screen runs over local data.
+    @ObservationIgnored lazy var editor: any InboxEditBackend = client
+
+    /// The label the list is filtered by, or nil for every item. It resets when no item has the label any more.
+    var labelFilter: String?
     /// Ids the person has finished or removed. A read that was already in flight when they did it must not bring them back.
     @ObservationIgnored private var hidden: Set<String> = []
     /// The phone's own inbox. It shows when no computer is paired (`localOnly`) or when the paired Mac does not answer.
@@ -40,6 +45,41 @@ final class InboxModel: SocketModel {
         showsLocal = false
         hidden.formIntersection(list.map(\.id))
         items = list.filter { !hidden.contains($0.id) }
+        dropStaleFilter()
+    }
+
+    /// The items that show under the current label filter.
+    var shownItems: [RemoteSuggestion] { RemoteSuggestion.filter(items, label: labelFilter) }
+
+    /// The labels on the open items, for the filter chips and the suggestions in the form.
+    var labelsInUse: [String] { RemoteSuggestion.labelsInUse(items) }
+
+    private func dropStaleFilter() {
+        if let labelFilter, !labelsInUse.contains(where: { InboxLabels.contains([$0], labelFilter) }) { self.labelFilter = nil }
+    }
+
+    /// Adds an item, or changes `item`, on the Mac. Returns nil when the Mac took it, otherwise the sentence for the form, which stays
+    /// open. The form is checked here first, so a blank title never reaches the Mac.
+    func save(_ form: InboxForm, editing item: RemoteSuggestion?) async -> String? {
+        do { _ = try form.validated(keepingDue: item?.due) } catch { return error.localizedDescription }
+        errorMessage = nil
+        let saved = await run { () async throws -> RemoteSuggestion in
+            if let item { return try await self.editor.editItem(id: item.id, form) }
+            return try await self.editor.addItem(form)
+        }
+        defer { errorMessage = nil }
+        guard let saved else { return failureText(editing: item != nil) }
+        hidden.remove(saved.id)
+        if let index = items.firstIndex(where: { $0.id == saved.id }) { items[index] = saved } else { items.append(saved) }
+        return nil
+    }
+
+    private func failureText(editing: Bool) -> String {
+        if case ClientError.api(404, _, _)? = lastError {
+            // A Mac from before this feature has no such route, or an edit named an item the Mac no longer has.
+            return editing ? "The Mac does not have this task any more, or needs the latest ironpet to edit tasks." : "This Mac needs the latest ironpet to add tasks from the phone."
+        }
+        return errorMessage ?? lastError?.localizedDescription ?? "The Mac did not take the task."
     }
 
     override func handle(_ event: RemoteEvent) async {
