@@ -39,7 +39,7 @@ struct LocalTabs: View {
                 .tabItem { Label("Pet", systemImage: AppTab.pet.symbol) }.tag(AppTab.pet)
             chatTab
                 .tabItem { Label("Chat", systemImage: AppTab.chat.symbol) }.tag(AppTab.chat)
-            InboxView(model: inbox)
+            InboxView(model: inbox, memory: memory)
                 .tabItem { Label("Inbox", systemImage: AppTab.tasks.symbol) }.tag(AppTab.tasks)
             NeedsComputerView(title: "Agents", detail: "Coding agents that Ghost watches on a computer show up here. Pair one in Settings.", open: openSettings, symbol: SharedSymbols.agents)
                 .tabItem { Label("Agents", systemImage: AppTab.agents.symbol) }.tag(AppTab.agents)

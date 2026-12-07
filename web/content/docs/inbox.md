@@ -144,6 +144,8 @@ The iPhone's Inbox tab shows the same list, with each item's due date and labels
 
 The form saves through the Mac, so it needs the Mac to be reachable and up to date. A Mac that is too old to take it makes the form say so, and the form stays open. The phone's agent lists an item with its edited title, description, due date and labels.
 
+A name in an item's title or notes that is a memory page shows as a link on the iPhone too, and a tap opens that page. A memory page lists the open items that name it under **Inbox**, and a tap opens the item. The Mac finds the names, so a Mac that is too old to send them shows plain text and no list.
+
 Labels sync with the other fields of an item, and a Mac or phone that doesn't know labels yet ignores the field. When the Mac runs an older version that doesn't serve the Inbox, the tab is empty instead of showing an error. See [iPhone](/docs/iphone/).
 
 ## Where items are kept

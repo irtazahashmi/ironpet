@@ -37,9 +37,15 @@ public struct RemoteSuggestion: Codable, Equatable, Hashable, Identifiable, Send
     public var sources: [RemoteSource]
     /// The item's labels, as `InboxLabels` cleans them. An older Mac sends none.
     public var labels: [String]
+    /// The title in runs, with the name of each memory page a link. Empty when the title names no page, and from a Mac that sends none.
+    public var titleRuns: [RemoteTextRun]
+    /// The notes in runs, as `titleRuns`.
+    public var notesRuns: [RemoteTextRun]
 
     enum CodingKeys: String, CodingKey {
         case id, title, created, origin, due, notes, url, sources, labels
+        case titleRuns = "title_runs"
+        case notesRuns = "notes_runs"
         case originDetail = "origin_detail"
         case waitingOn = "waiting_on"
         case sourceRef = "source_ref"
@@ -47,9 +53,12 @@ public struct RemoteSuggestion: Codable, Equatable, Hashable, Identifiable, Send
 
     public init(id: String, title: String, created: Date = Date(timeIntervalSince1970: 1_700_000_000), origin: String = "meeting",
                 originDetail: String? = nil, due: String? = nil, notes: String = "", url: String? = nil, waitingOn: String? = nil,
-                sourceRef: RemoteJSON? = nil, sources: [RemoteSource] = [], labels: [String] = []) {
+                sourceRef: RemoteJSON? = nil, sources: [RemoteSource] = [], labels: [String] = [], titleRuns: [RemoteTextRun] = [],
+                notesRuns: [RemoteTextRun] = []) {
         self.sources = sources
         self.labels = labels
+        self.titleRuns = titleRuns
+        self.notesRuns = notesRuns
         self.id = id; self.title = title; self.created = created; self.origin = origin; self.originDetail = originDetail
         self.due = due; self.notes = notes; self.url = url; self.waitingOn = waitingOn; self.sourceRef = sourceRef
     }
@@ -68,6 +77,8 @@ public struct RemoteSuggestion: Codable, Equatable, Hashable, Identifiable, Send
         sourceRef = try c.decodeIfPresent(RemoteJSON.self, forKey: .sourceRef)
         sources = try c.decodeIfPresent([RemoteSource].self, forKey: .sources) ?? []
         labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
+        titleRuns = try c.decodeIfPresent([RemoteTextRun].self, forKey: .titleRuns) ?? []
+        notesRuns = try c.decodeIfPresent([RemoteTextRun].self, forKey: .notesRuns) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -84,6 +95,8 @@ public struct RemoteSuggestion: Codable, Equatable, Hashable, Identifiable, Send
         try c.encodeIfPresent(sourceRef, forKey: .sourceRef)
         if !sources.isEmpty { try c.encode(sources, forKey: .sources) }
         if !labels.isEmpty { try c.encode(labels, forKey: .labels) }
+        if !titleRuns.isEmpty { try c.encode(titleRuns, forKey: .titleRuns) }
+        if !notesRuns.isEmpty { try c.encode(notesRuns, forKey: .notesRuns) }
     }
 }
 

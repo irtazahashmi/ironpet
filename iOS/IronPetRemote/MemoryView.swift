@@ -129,6 +129,18 @@ enum MemoryType {
     }
 }
 
+private struct OpenInboxItemKey: EnvironmentKey {
+    static let defaultValue: (String) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    /// Opens an inbox item from a memory page's Inbox list. The tabs set it to switch to the Inbox tab and push the item.
+    var openInboxItem: (String) -> Void {
+        get { self[OpenInboxItemKey.self] }
+        set { self[OpenInboxItemKey.self] = newValue }
+    }
+}
+
 /// One page in full: facts (pinned first), the facts it replaced, and links that push the linked page.
 struct MemoryPageView: View {
     @Bindable var model: MemoryModel
@@ -136,6 +148,7 @@ struct MemoryPageView: View {
     @State private var showAllFacts = false
     @State private var confirmForget = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openInboxItem) private var openInboxItem
 
     private static let collapsed = 5
 
@@ -213,6 +226,20 @@ struct MemoryPageView: View {
                     }
                 }
                 .accessibilityIdentifier("memory-earlier")
+            }
+        }
+        if !page.inbox.isEmpty {
+            Section("Inbox \(page.inbox.count)") {
+                ForEach(page.inbox) { item in
+                    Button { openInboxItem(item.id) } label: {
+                        HStack {
+                            Text(item.title).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .accessibilityIdentifier("memory-inbox-\(item.id)")
+                }
             }
         }
         ForEach(page.linkGroups) { group in

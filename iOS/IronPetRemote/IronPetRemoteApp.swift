@@ -232,7 +232,7 @@ struct MainTabs: View {
                 .tabItem { Label("Pet", systemImage: AppTab.pet.symbol) }.tag(AppTab.pet)
             chatTab
                 .tabItem { Label("Chat", systemImage: AppTab.chat.symbol) }.badge(chats.waitingCount).tag(AppTab.chat)
-            InboxView(model: inbox, onShowChat: { tab = .chat })
+            InboxView(model: inbox, memory: memory, onShowChat: { tab = .chat })
                 .tabItem { Label("Inbox", systemImage: AppTab.tasks.symbol) }.tag(AppTab.tasks)
             if tracksAgents {
                 AgentsView(model: agents)
@@ -243,6 +243,10 @@ struct MainTabs: View {
                 .tag(AppTab.more)
         }
         .themedTabBar()
+        .environment(\.openInboxItem, { id in
+            inbox.focusItem = id
+            tab = .tasks
+        })
         .environment(\.exitDemo, isDemo ? { [model] in model.exitDemo() } : nil)
         .networkStatusStrip(network)
         .sheet(item: Binding(get: { network.problem }, set: { network.problem = $0 })) { problem in

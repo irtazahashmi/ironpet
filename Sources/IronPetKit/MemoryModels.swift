@@ -107,9 +107,11 @@ public struct RemoteMemoryPage: Codable, Equatable, Sendable {
     public var linkGroups: [RemoteMemoryLinkGroup]
     public var updated: Date?
     public var firstSeen: Date?
+    /// The open inbox items that name this page. An older Mac sends none, and the page shows no Inbox list.
+    public var inbox: [RemoteMemoryInboxItem]
 
     enum CodingKeys: String, CodingKey {
-        case id, type, title, aliases, identifiers, facts, earlier, updated
+        case id, type, title, aliases, identifiers, facts, earlier, updated, inbox
         case typeLabel = "type_label"
         case linkGroups = "link_groups"
         case firstSeen = "first_seen"
@@ -117,10 +119,43 @@ public struct RemoteMemoryPage: Codable, Equatable, Sendable {
 
     public init(id: String, type: String, typeLabel: String, title: String, aliases: [String] = [], identifiers: [String] = [],
                 facts: [RemoteMemoryFact] = [], earlier: [RemoteMemoryFact] = [], linkGroups: [RemoteMemoryLinkGroup] = [],
-                updated: Date? = nil, firstSeen: Date? = nil) {
+                updated: Date? = nil, firstSeen: Date? = nil, inbox: [RemoteMemoryInboxItem] = []) {
+        self.inbox = inbox
         self.id = id; self.type = type; self.typeLabel = typeLabel; self.title = title; self.aliases = aliases
         self.identifiers = identifiers; self.facts = facts; self.earlier = earlier; self.linkGroups = linkGroups
         self.updated = updated; self.firstSeen = firstSeen
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        type = try c.decode(String.self, forKey: .type)
+        typeLabel = try c.decode(String.self, forKey: .typeLabel)
+        title = try c.decode(String.self, forKey: .title)
+        aliases = try c.decode([String].self, forKey: .aliases)
+        identifiers = try c.decode([String].self, forKey: .identifiers)
+        facts = try c.decode([RemoteMemoryFact].self, forKey: .facts)
+        earlier = try c.decode([RemoteMemoryFact].self, forKey: .earlier)
+        linkGroups = try c.decode([RemoteMemoryLinkGroup].self, forKey: .linkGroups)
+        updated = try c.decodeIfPresent(Date.self, forKey: .updated)
+        firstSeen = try c.decodeIfPresent(Date.self, forKey: .firstSeen)
+        inbox = try c.decodeIfPresent([RemoteMemoryInboxItem].self, forKey: .inbox) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(type, forKey: .type)
+        try c.encode(typeLabel, forKey: .typeLabel)
+        try c.encode(title, forKey: .title)
+        try c.encode(aliases, forKey: .aliases)
+        try c.encode(identifiers, forKey: .identifiers)
+        try c.encode(facts, forKey: .facts)
+        try c.encode(earlier, forKey: .earlier)
+        try c.encode(linkGroups, forKey: .linkGroups)
+        try c.encodeIfPresent(updated, forKey: .updated)
+        try c.encodeIfPresent(firstSeen, forKey: .firstSeen)
+        if !inbox.isEmpty { try c.encode(inbox, forKey: .inbox) }
     }
 }
 
