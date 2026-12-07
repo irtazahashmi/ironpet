@@ -531,6 +531,8 @@ final class ChatViewModel: ObservableObject {
     func delete(_ thread: ChatThreadInfo) { read { _ in try? await self.api.deleteThread(thread.id); self.refreshDevice() } }
     /// An image of another device's session, from that device. Throws a line naming the device when it cannot be fetched.
     func syncedImage(_ reference: String) async throws -> Data { try await api.syncedImage(reference) }
+    /// "Ran on <device name>" for a tool step that ran on another device than the one that runs the thread.
+    func toolRanOn(_ item: ChatItem) -> String? { api.toolRanOn(item) }
     func setAgent(_ agent: ChatNamedInfo) { read { _ in try? await self.api.setAgent(agent.id) } }
     func use(_ url: URL) { read { _ in try? await self.api.useFolder(url.path) } }
     func useNoProject() { read { _ in await self.api.useNoProject() } }

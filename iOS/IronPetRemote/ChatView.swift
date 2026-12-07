@@ -62,6 +62,7 @@ struct ChatView: View {
                     .fullPageLoadError(model)
                     .environment(\.openFilePath, { preview = FilePreviewTarget(path: $0, thread: model.snapshot?.threadID, agentId: model.agentId) })
                     .environment(\.openRecord, { record = RecordLink(id: $0) })
+                    .environment(\.ranOnLabels, model.ranOnLabels)
                     .glassBottomBar {
                         VStack(spacing: 6) {
                             if let notice = model.snapshot?.notice {

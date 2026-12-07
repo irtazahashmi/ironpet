@@ -53,7 +53,8 @@ package enum AgentEvent {
     case models(current: String?, [ChatModel])
     case commands([SlashCommand])
     case assistant(String)
-    case toolStarted(id: String, summary: String)
+    /// `name` is the agent's own name for the tool, when it gives one.
+    case toolStarted(id: String, summary: String, name: String? = nil)
     case toolUpdated(id: String, summary: String)
     case toolFinished(id: String, ok: Bool)
     /// A tool call made by a subagent. It belongs under the subagent's own tool row (`parent`), not in the reply.
@@ -486,7 +487,7 @@ package final class ACPBackend {
     private func emitTool(_ call: ACPToolCall, _ event: AgentEvent) {
         if let parent = call.parentToolUseID {
             switch event {
-            case .toolStarted(let id, let summary), .toolUpdated(let id, let summary):
+            case .toolStarted(let id, let summary, _), .toolUpdated(let id, let summary):
                 emitTranscript(.subagentTool(parent: parent, id: id, summary: summary, ok: nil))
             case .toolFinished(let id, let ok):
                 emitTranscript(.subagentTool(parent: parent, id: id, summary: call.summary, ok: ok))
@@ -917,7 +918,7 @@ package final class ACPBackend {
         case "tool_call":
             let call = ACPToolCall(json: update)
             tools[call.id] = call
-            emitTool(call, .toolStarted(id: call.id, summary: call.summary))
+            emitTool(call, .toolStarted(id: call.id, summary: call.summary, name: call.toolName ?? call.mcp?.tool ?? call.kind))
             finishIfDone(update, call)
         case "tool_call_update":
             guard let id = update["toolCallId"] as? String else { return }
