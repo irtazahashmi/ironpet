@@ -50,6 +50,9 @@ extension CaptureService: CaptureControl {
         return store.sentScopes(privacy: privacy)
     }
 
+    /// Empty with capture off. Runs are deleted with capture's retention and "Delete all", so none outlive the switch for long.
+    func replyRuns() -> [StoredReplyRun] { live().enabled ? store.replyRuns() : [] }
+
     func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure> {
         ScreenMCP.call(name, args, store: store, projectRules: projectRules())
     }

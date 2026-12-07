@@ -48,6 +48,8 @@ final class ReplyDraftController: ObservableObject {
         /// Keeps a draft that landed in the field, so capture can pair it with what the user sends and learning can see the edits.
         /// AppDelegate records only with screen capture on.
         var recordDraft: (WrittenReplyDraft) -> Void = { _ in }
+        /// Keeps the run for Settings → Writing style → Recent drafts. AppDelegate keeps it only with screen capture on.
+        var recordRun: (ReplyRun) -> Void = { _ in }
         /// The frame of the focused field in screen coordinates, for the overlay.
         var anchor: (DictationFocus) -> CGRect? = { focus in
             if case .field(let field) = focus { return field.frame }
@@ -167,26 +169,46 @@ final class ReplyDraftController: ObservableObject {
                                        userNames: deps.userNames(identity), userAddresses: identity.identifiers)
         let answer = await deps.draft(prompt)
         guard !Task.isCancelled else { return }
+        var run = ReplyRun(app: app, title: window.title, url: window.url, prompt: prompt, answer: nil, outcome: .error)
+        defer { deps.recordRun(run) }
         switch answer {
         case .failure(let failure):
+            run.detail = failure.message
             show(.message("No draft: \(failure.message)"))
         case .success(let reply):
+            run.answer = reply
             let cleaned = ReplyDraft.cleaned(reply, short: description?.isShort == true)
             // The agent's own "nothing to fill in" never lands in the field.
-            if mode == .reply, ReplyDraft.isNoReply(reply) { return show(.message(ReplyDraftSkip.noReplyNeeded.message)) }
-            guard !cleaned.isEmpty else { return show(.message("The agent returned an empty draft.")) }
-            await write(cleaned, mode: mode, app: app, text: startText, selection: startSelection, window: window)
+            if mode == .reply, ReplyDraft.isNoReply(reply) {
+                run.outcome = .noReply
+                return show(.message(ReplyDraftSkip.noReplyNeeded.message))
+            }
+            guard !cleaned.isEmpty else {
+                run.detail = "The agent returned an empty draft."
+                return show(.message("The agent returned an empty draft."))
+            }
+            if let problem = await write(cleaned, mode: mode, app: app, text: startText, selection: startSelection, window: window) {
+                run.detail = problem
+            } else {
+                run.outcome = .written
+                run.draft = cleaned
+            }
         }
     }
 
     /// Writes the result when the user is still in the same field with the same text. Anything else leaves the field alone.
-    private func write(_ text: String, mode: ReplyDraft.Mode, app: CaptureApp, text before: String?, selection: String?, window: WindowRead) async {
-        guard deps.frontmost()?.pid == app.pid else { return show(.message("The window changed while ironpet was writing, so nothing was written.")) }
-        guard case .field(let now) = deps.focus.current() else { return show(.message("The field is no longer in focus, so nothing was written.")) }
-        guard now.text == before, now.selectedText == selection else {
-            return show(.message("The field changed while ironpet was writing, so nothing was written."))
+    /// Returns why nothing was written, or nil when the draft is in the field or on the clipboard.
+    private func write(_ text: String, mode: ReplyDraft.Mode, app: CaptureApp, text before: String?, selection: String?, window: WindowRead) async -> String? {
+        func skip(_ message: String) -> String? {
+            show(.message(message))
+            return message
         }
-        guard !Task.isCancelled else { return }
+        guard deps.frontmost()?.pid == app.pid else { return skip("The window changed while ironpet was writing, so nothing was written.") }
+        guard case .field(let now) = deps.focus.current() else { return skip("The field is no longer in focus, so nothing was written.") }
+        guard now.text == before, now.selectedText == selection else {
+            return skip("The field changed while ironpet was writing, so nothing was written.")
+        }
+        guard !Task.isCancelled else { return "Cancelled." }
         switch await deps.deliver(text, mode.replacesSelection ? .selection : .wholeField) {
         case .inserted, .pasted:
             // A rewrite changes part of the field, so the field's sent text is not this draft.
@@ -194,6 +216,7 @@ final class ReplyDraftController: ObservableObject {
             close()
         case .copied: show(.message("Copied. Paste it with Cmd+V; ironpet could not type it here."))
         }
+        return nil
     }
 
     /// Stops any work and hides the overlay. The message field is not touched.
