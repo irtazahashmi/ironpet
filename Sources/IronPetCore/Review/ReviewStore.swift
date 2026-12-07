@@ -94,6 +94,36 @@ package final class ReviewStore: @unchecked Sendable {
         try? database.write { try $0.execute("DELETE FROM review_flag WHERE key = ?", [key]) }
     }
 
+    // MARK: Inbox review stamps
+
+    /// The flag rows of the inbox review start with this, then the item id. A stamp is when the review last checked an item, which a
+    /// note cannot say because a run whose finding is unchanged adds no note.
+    private static let inboxPrefix = "inbox-review:"
+
+    /// When the inbox review last checked `item`, or nil when it never did.
+    package func inboxReviewed(_ item: String) -> Date? {
+        let rows = (try? database.read { try $0.rows("SELECT at FROM review_flag WHERE key = ?", [Self.inboxPrefix + item]) }) ?? []
+        return (rows.first?.first as? Double).map(Date.init(timeIntervalSince1970:))
+    }
+
+    package func markInboxReviewed(_ items: [String], at: Date) {
+        try? database.write { db in
+            for item in items {
+                try db.execute("INSERT OR REPLACE INTO review_flag(key, at) VALUES(?, ?)", [Self.inboxPrefix + item, at.timeIntervalSince1970])
+            }
+        }
+    }
+
+    /// Forgets the stamps of items that are no longer open, so the table holds only what the inbox holds.
+    package func forgetInboxReviews(except open: Set<String>) {
+        try? database.write { db in
+            let rows = try db.rows("SELECT key FROM review_flag WHERE key LIKE ?", [Self.inboxPrefix + "%"])
+            for key in rows.compactMap({ $0.first as? String }) where !open.contains(String(key.dropFirst(Self.inboxPrefix.count))) {
+                try db.execute("DELETE FROM review_flag WHERE key = ?", [key])
+            }
+        }
+    }
+
     // MARK: Retention
 
     /// Deletes reviews and routines of weeks that started before the retention window, as capture does.
