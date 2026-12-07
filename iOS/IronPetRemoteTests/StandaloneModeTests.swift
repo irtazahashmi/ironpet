@@ -113,7 +113,7 @@ final class StandaloneModeTests: XCTestCase {
         let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
         _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
         guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
-        let items = await LocalInboxSource(inbox: agent.inbox).items()
+        let items = await LocalInboxSource(inbox: agent.inbox, database: agent.database).items()
         XCTAssertEqual(items.map(\.title), ["Call Anna"])
         let source = LocalMemorySource(memory: agent.memory)
         let list = source.list(filter: .all, query: "")
@@ -134,7 +134,7 @@ final class StandaloneModeTests: XCTestCase {
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x")
 
         let inbox = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
-        inbox.local = LocalInboxSource(inbox: agent.inbox)
+        inbox.local = LocalInboxSource(inbox: agent.inbox, database: agent.database)
         await inbox.reload()
         XCTAssertEqual(inbox.items.map(\.title), ["Call Anna"], "the Inbox shows the phone's copy")
 
@@ -154,6 +154,11 @@ final class StandaloneModeTests: XCTestCase {
         await inbox.reload()
         XCTAssertEqual(Set(inbox.items.map(\.title)), ["Call Anna", "Written while the Mac was off"])
         XCTAssertFalse(try agent.database.changes().isEmpty, "the new item is in the change log that sync sends")
+
+        // The Add form saves to the phone while the Mac is away, with its labels (#701 over local data).
+        let saved = await inbox.save(InboxForm(title: "Form item while offline", labels: ["home"]), editing: nil)
+        XCTAssertNil(saved, "the form saves to the phone's own inbox")
+        XCTAssertTrue(inbox.items.contains { $0.title == "Form item while offline" && $0.labels == ["home"] })
     }
 
     /// #704 S12 on the phone: an address that is not one is refused with a reason, and a good one gives the phone a code and a link for

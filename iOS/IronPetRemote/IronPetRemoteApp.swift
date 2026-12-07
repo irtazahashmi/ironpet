@@ -140,7 +140,7 @@ struct MainTabs: View {
         _network = State(initialValue: network)
         let inbox = InboxModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         // When the Mac does not answer, the Inbox shows the phone's own.
-        inbox.local = phone.map { LocalInboxSource(inbox: $0.agent.inbox) }
+        inbox.local = phone.map { LocalInboxSource(inbox: $0.agent.inbox, database: $0.agent.database) }
         _inbox = State(initialValue: inbox)
         let pet = PetModel(client: client, events: events, cache: AssetCache(directory: backend.assetsDirectory), network: network, onUnauthorized: unauthorized)
         // The Home Screen widget and the Live Activity show the real pet only.

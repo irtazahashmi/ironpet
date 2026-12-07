@@ -64,8 +64,10 @@ final class InboxModel: SocketModel {
         do { _ = try form.validated(keepingDue: item?.due) } catch { return error.localizedDescription }
         errorMessage = nil
         let saved = await run { () async throws -> RemoteSuggestion in
-            if let item { return try await self.editor.editItem(id: item.id, form) }
-            return try await self.editor.addItem(form)
+            // Over the phone's own copy (no computer, or the Mac does not answer) the form saves to the phone, and sync sends it later.
+            let backend: any InboxEditBackend = (self.localOnly || self.showsLocal) ? (self.local?.editor ?? self.editor) : self.editor
+            if let item { return try await backend.editItem(id: item.id, form) }
+            return try await backend.addItem(form)
         }
         defer { errorMessage = nil }
         guard let saved else { return failureText(editing: item != nil) }

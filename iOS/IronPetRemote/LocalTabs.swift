@@ -20,7 +20,7 @@ struct LocalTabs: View {
         // Nothing here talks to a computer: the models have no client of their own to use and read the phone's data.
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "")
         let inbox = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
-        inbox.local = LocalInboxSource(inbox: phone.agent.inbox)
+        inbox.local = LocalInboxSource(inbox: phone.agent.inbox, database: phone.agent.database)
         inbox.localOnly = true
         _inbox = State(initialValue: inbox)
         let memory = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})

@@ -10,10 +10,17 @@ struct NoEvents: EventSignalSource {
 /// answers: the items the phone's agent added and those synced from a computer.
 struct LocalInboxSource {
     let inbox: PhoneInbox
+    /// Where the Add and Edit form saves while the Inbox shows the phone's own copy: the phone's database, as a paired Mac's inbox would.
+    let editor: any InboxEditBackend
+
+    init(inbox: PhoneInbox, database: StandaloneDatabase) {
+        self.inbox = inbox
+        editor = LocalInboxRemote(database: database)
+    }
 
     func items() async -> [RemoteSuggestion] {
         let entries = (try? await inbox.items()) ?? []
-        return entries.map { RemoteSuggestion(id: $0.id, title: $0.title, origin: "agent", due: $0.due, notes: $0.notes) }
+        return entries.map { RemoteSuggestion($0) }
     }
 
     func done(_ id: String) async throws { try await inbox.done(id) }
