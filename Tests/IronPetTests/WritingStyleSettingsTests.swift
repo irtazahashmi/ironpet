@@ -87,4 +87,31 @@ final class WritingStyleSettingsTests: XCTestCase {
         XCTAssertTrue(model.add(text: "Lowercase is fine", scope: slack, name: "com.tinyspeck.slackmacgap"))
         XCTAssertNil(api.list().first { $0.text == "Lowercase is fine" }?.scopeName, "a bundle id is not stored as the name")
     }
+
+    private let textEdit = WritingRuleScope.app(bundleId: "com.apple.TextEdit")
+
+    func testFilterListsOnlyAppsAndWebsitesWithRulesWhileAddRuleListsEverySentApp() {
+        api.sentScopes = { [WritingScopeOption(scope: self.textEdit, name: "TextEdit")] }
+        let model = WritingStyleSettingsModel(api: api)
+        XCTAssertEqual(Set(model.filterChoices.map(\.name)), ["Slack", "mail.example.com"])
+        XCTAssertEqual(Set(model.choices.map(\.name)), ["Slack", "mail.example.com", "TextEdit"])
+    }
+
+    func testAnAppWithOnlyASwitchedOffRuleIsInTheFilter() throws {
+        try api.add(AddWritingRuleRequest(text: "Keep it short", scope: textEdit, scopeName: "TextEdit", source: .sent))
+        let model = WritingStyleSettingsModel(api: api)
+        let rule = try XCTUnwrap(model.rules.first { $0.scope == textEdit })
+        model.setEnabled(rule, false)
+        XCTAssertTrue(model.filterChoices.contains { $0.scope == textEdit })
+    }
+
+    func testFilteredAppStaysInTheFilterAfterItsLastRuleIsDeletedUntilAnotherIsPicked() {
+        let model = WritingStyleSettingsModel(api: api)
+        model.filter = slack
+        for rule in model.rules where rule.scope == slack { model.delete(rule) }
+        XCTAssertEqual(model.filter, slack)
+        XCTAssertTrue(model.filterChoices.contains { $0.scope == slack })
+        model.filter = mail
+        XCTAssertFalse(model.filterChoices.contains { $0.scope == slack })
+    }
 }
