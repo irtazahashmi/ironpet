@@ -1,7 +1,7 @@
 import IronPetCore
 import SwiftUI
 
-/// Settings → Inbox: the scan that adds items from chats and screen text.
+/// Settings → Inbox: the scan that adds items from chats and screen text, and the review that checks open items at their source.
 struct InboxSettings: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var store = SettingsAPI.live
@@ -31,6 +31,25 @@ struct InboxSettings: View {
                     .disabled(!tasks.inboxScan)
             } footer: {
                 Text("Each scan sends the chat messages that are new to the agent of that chat, and the screen text that is new to the agent of the current chat. An item already in the Inbox is not added again, and one you removed does not come back. Apps on the screen capture skip list and secure fields are never read. Off by default.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Check open items at their source", isOn: Binding(
+                    get: { tasks.inboxReview }, set: { on in store.update { $0.tasks.inboxReview = on } }))
+                Stepper {
+                    Text("Review every \(Self.interval(tasks.inboxReviewMinutes))")
+                } onIncrement: {
+                    let m = tasks.inboxReviewMinutes
+                    store.update { $0.tasks.inboxReviewMinutes = min(Config.Tasks.inboxReviewMinutesRange.upperBound, m < 60 ? m + 15 : m + 60) }
+                } onDecrement: {
+                    let m = tasks.inboxReviewMinutes
+                    store.update { $0.tasks.inboxReviewMinutes = max(Config.Tasks.inboxReviewMinutesRange.lowerBound, m > 60 ? m - 60 : m - 15) }
+                }
+                .disabled(!tasks.inboxReview)
+                Button("Review all now") { model.reviewInboxNow() }
+                    .help("Checks every open item now, except items added in the last hour and items labelled keep.")
+            } footer: {
+                Text("An agent looks at each item's pull request, ticket, mail thread or calendar event with read-only commands of your own accounts (gh, acli, gws). It resolves an item only with evidence it read, adds a dated note with the current state, and merges items about the same thing. It never comments, replies, merges or changes anything outside ironpet. Items added in the last hour and items labelled keep are skipped. Each run sends item titles and notes to your chat's agent. Off by default.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

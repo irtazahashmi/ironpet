@@ -106,10 +106,12 @@ package enum ReflectionReading {
 /// Runs one prompt on an agent that may only answer: no MCP servers, a scratch folder, every permission request refused.
 package enum ReflectionAgent {
     /// `scratch` is the folder under `~/.ironpet/scratch`, `feature` the Usage row the turn counts under, `refusal` the reason shown
-    /// to the agent when it asks for a permission, and `settings` where the user picks the agent (for the error text).
+    /// to the agent when it asks for a permission, and `settings` where the user picks the agent (for the error text). `decide`, when
+    /// given, answers a permission request instead of the blanket refusal: the inbox review uses it to allow read-only commands.
     @MainActor
     package static func run(prompt: String, reader: ReflectionReader, spawner: ProcessSpawner, scratch: String, feature: UsageFeature,
                             refusal: String, settings: String, timeout: TimeInterval,
+                            decide: (@Sendable (ACPToolCall) -> ApprovalDecision)? = nil,
                             programs: [String: String] = Config.load().config.chat.agentPrograms, path: String = LoginShell.path) async -> Result<String, ReflectionError> {
         guard let agent = AgentCatalog.agent(id: reader.agent) else {
             return .failure(ReflectionError("the agent \"\(reader.agent)\" is not available. Pick another in Settings → \(settings)."))
@@ -122,7 +124,7 @@ package enum ReflectionAgent {
         let backend = ACPBackend(agent: agent, spawner: spawner)
         backend.restricted = true
         backend.usageFeature = feature
-        backend.onPermission = { _, respond in respond(.deny(refusal)) }
+        backend.onPermission = { call, respond in respond(decide?(call) ?? .deny(refusal)) }
         let turn = ACPTurn(prompt: prompt, preamble: nil, workspace: workspace, resume: nil, model: reader.model, images: [], files: [])
         let result = Answer()
         let task = Task { @MainActor in
