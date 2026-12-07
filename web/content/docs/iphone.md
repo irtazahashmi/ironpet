@@ -15,6 +15,10 @@ There's no public cloud involved. The phone talks only to your Mac, over your Wi
 2. On the Mac, open **Settings → Devices**, turn on the remote API, and leave the page open. It shows a pairing code as a QR code and a copyable `ironpet://` link. The code works once, for five minutes.
 3. On the phone, scan the code or paste the link. Allow the device when your pet asks on the Mac.
 
+You can also start from the phone. In **More → Settings → Paired devices**, tap **Pair a computer**. The sheet lists the Macs on your network that have the remote API on. Tap yours. The phone and the Mac then show the same six digits. If they match, click **Allow** on the Mac. If they differ, click **Deny**, because something else answered.
+
+If the Mac is not in the list, for example because you reach it over Tailscale, tap **Mac not listed? Enter its address**, type the Mac's name or address (the port defaults to 47380) and tap **Continue**. The phone shows an eight character code and a link. On the Mac, open **Settings → Devices**, press **Pair with a code…** and type the code or paste the link. The Mac shows its Allow prompt with the six digits only after that, and drops a request nobody typed a code for after two minutes.
+
 Revoke any device from the same Settings page. To pair more Macs or phones, see [Several devices](#several-devices).
 
 ## Try the demo
@@ -27,7 +31,7 @@ The demo runs entirely on the phone. It sends nothing over the network, asks for
 
 The phone has five tabs: Pet (with Today), Chat, Inbox, Agents and More. More holds Alerts, Automations, Meetings, Screen and Settings, plus your [dashboards](/docs/dashboards/#on-the-iphone) and [Memory](/docs/memory/#the-memory-section).
 
-- **Chat.** Messages land in the chat that's open on the Mac and are marked "iPhone". The Mac doesn't read them aloud. **Chats** in the chat menu lists the Mac's saved chats, including those synced to it from your other devices. The chat open on each device carries that device's icon and name. A chat that runs on another device opens read-only, with "This chat runs on <device>. Continue it there." and no **Open on Mac**. Remote mode stores none of it on the phone. When background subagents, shells, monitors, workflows or jobs are active, a pill above the input opens the **Background work** sheet where you can inspect output, stop shells, workflows or jobs, and clear finished rows.
+- **Chat.** Messages land in the chat that's open on the Mac and are marked "iPhone". The Mac doesn't read them aloud. **Chats** in the chat menu lists the Mac's saved chats, including those synced to it from your other devices. The chat open on each device carries that device's icon and name. A chat that runs on another device opens read-only, with "This chat runs on <device>. Continue it there." and no **Open on Mac**. When background subagents, shells, monitors, workflows or jobs are active, a pill above the input opens the **Background work** sheet where you can inspect output, stop shells, workflows or jobs, and clear finished rows.
 - **Attachments.** The attach button in the chat input offers Photo, File and Take Photo. Take Photo opens the camera and attaches the picture you confirm like a library photo. It does not appear on a device with no camera. If camera access is off, tapping it shows how to turn it on in Settings, with a button that opens the app's Settings page.
 - **Approvals.** The phone can answer Allow / Deny and chat forms, so treat a paired, unlocked phone like your Mac.
 - **Voice.** With [voice notes](/docs/voice/#voice-notes) on the Mac, the phone can stream dictation into the chat, and in voice mode it plays [spoken replies](/docs/voice/#spoken-replies) on the phone.
@@ -44,30 +48,31 @@ The phone has five tabs: Pet (with Today), Chat, Inbox, Agents and More. More ho
 
 Meetings and screen capture can only be turned off from the phone, never on.
 
-## Phone agent
+## One app, on the phone or on a computer
 
-**More → Phone agent** opens an agent that runs on the phone itself, so it works when the Mac is asleep. It calls Claude (the default, `claude-sonnet-5-5`) or OpenAI directly, with an API key you enter in its settings. The key stays in the phone's Keychain.
+The app is the same with or without a computer paired. The tabs are Pet, Chat, Inbox, Agents and More, and a fresh install asks for nothing before showing them. Where a chat runs is the only difference. A chat from a computer talks to that computer's agent while it is reachable, and a chat from the phone talks to the agent on the phone.
 
-It can add and read Inbox items, read memory, read your calendar, add reminders, fetch public web pages and tell the date. An item it adds while the Mac is out of reach waits on the phone and goes to the Mac's Inbox when the Mac answers. Coding, repositories and the Mac's screen need the agent on the Mac, and the phone agent says so. What you type to the phone agent goes to the provider you picked.
+The agent on the phone calls Claude (the default, `claude-sonnet-5-5`), OpenAI or any server that speaks the Chat Completions format directly, with your own API key, so it works when the Mac is asleep. Add the key and pick the model in **More → Settings**, at any time. Without a key, a chat on the phone says it needs one and links to Settings. Chats on a computer need no key. Without a computer, chats on the phone work alone.
 
-Once a key is set, the phone agent appears in the Mac's agent list (`agents_list`) as an agent of that device, with no pet and no chat on the Mac. Details are in [SPEC.md](https://github.com/irtazahashmi/ironpet/blob/main/SPEC.md#phone-agent).
+The agent on the phone can add and read Inbox items, read memory, read your calendar, add reminders, fetch public web pages and tell the date. Coding, repositories and the Mac's screen need the agent on a computer, and the phone agent says so. What you type to it goes to the provider you picked.
+
+**Pairing a computer.** Without a computer, the Pet tab shows the pairing steps, and **More → Settings → Paired devices** pairs one at any time. Pet, Agents, Alerts, Automations, Dashboards and Screen come from a computer, so without one they say so. Inbox and Memory show the phone's own copy, which syncs with every paired computer, and they show it too when the computer you use does not answer. **Try the demo** in the same Settings screen opens every tab with sample data. A phone updated from an earlier version keeps its pairing, and a phone that ran on its own keeps its chats, meetings, memory, inbox and key. A key and model set on the old **Phone agent** screen are now in Settings, and items it queued for the Mac go to the Mac's Inbox when the Mac answers.
+
+**The old setup steps.** Apps, Voice, About you and the pet are settings now. With **Phone agent** on, **More → Settings** has app connections (Composio), the speech model downloads, dictation language and spoken replies, a pet picker with its name, and the About you questions. **Save to memory** under the questions writes the answers as memory pages. Nothing downloads until you tap it.
+
+**The phone agent switch.** The agent on the phone is off until you turn on **Phone agent** in **More → Settings**. Turning it on shows the provider, the API key and the model. A phone that ran on its own before this version starts with it on, and a phone that was only a remote starts with it off. With it off, a new chat starts on the computer, and the phone agent is not offered.
+
+**Starting a chat.** **Chats** in the chat menu lists the chats of every device with their device label. **New chat** asks where the chat runs when there is more than one choice: the agents of the computers that answer, with the computer's name, and the phone's agent when it is on. With one choice it starts there without asking. **New chat on this phone** starts a chat on the phone's agent. A chat on another device that is not reachable opens read-only with the reason.
 
 ## Running on the phone alone
 
-On a fresh install the app asks **Connect to a computer** or **Run on this phone**. A phone that already paired with a Mac stays a remote.
-
-**Run on this phone** needs no Mac. The setup walks through Welcome, Agent, Apps, Voice, About you, Pet and Ready, and ends in a chat with your pet.
-
-The Voice step lists the speech models with their sizes and downloads the ones you tap, with a progress bar. With the models downloaded, dictation, voice mode and meetings run on the phone: the microphone button types what you say, voice mode sends it to the agent and reads the reply aloud, and **Meetings** (in the chat menu) records a room, then shows a transcript with speaker labels and a summary from your summary model. Tap a speaker to name them, and later meetings label that voice. Settings → Voice sets the speech model, spoken replies and the dictation language (Serbian is written in Latin script). Conversations are saved and listed under **Chats** in the chat menu, with the chats of your other devices (see [Chats on several devices](#chats-on-several-devices)), and switching to a computer and back keeps them, your meetings, memory, inbox and app connections.
-
 The chats, meetings, inbox and memory are in one database in the app's storage, left out of backups. It also keeps a log of every change to them, with an id for this phone, for sync between your devices; the log never holds recordings or voices. Memory is kept the way the Mac keeps it: pages of short facts, one per line the agent writes, so a page made on either device is the same page on both. An automation synced from your Mac runs only on the Mac. A phone updated from an earlier version moves its data into the database at the first launch.
 
-If the phone was paired with your Mac before you switched it to run on its own, it syncs with that Mac whenever it can reach it: when you open the app, every minute while it is open, and a couple of seconds after you or the phone's agent change something. It can sync with more than one Mac; see [Several devices](#several-devices). An inbox item added on the phone shows in the Mac's Inbox, memory written on either device shows on both, and the Mac's automations and dashboards come to the phone. When both devices changed the same item while apart, a change to a different field is kept from each, and for the same field the later change wins. A delete wins over changes made before it, on both devices. Chats sync too, as [Chats on several devices](#chats-on-several-devices) describes. Meetings stay on the device that has them for now. A phone that never paired with a Mac keeps everything to itself, and a phone used as a remote keeps nothing.
+A phone paired with a Mac syncs with that Mac whenever it can reach it: when you open the app, every minute while it is open, and a couple of seconds after you or the phone's agent change something. It can sync with more than one Mac; see [Several devices](#several-devices). An inbox item added on the phone shows in the Mac's Inbox, memory written on either device shows on both, and the Mac's automations and dashboards come to the phone. When both devices changed the same item while apart, a change to a different field is kept from each, and for the same field the later change wins. A delete wins over changes made before it, on both devices. Chats sync too, as [Chats on several devices](#chats-on-several-devices) describes. Meetings stay on the device that has them for now. A phone that never paired with a Mac keeps everything to itself.
 
 - **Agent.** Add an API key for Anthropic, OpenAI or any server that speaks the Chat Completions format at a base URL you type, and pick a model. Meeting summaries can use a different provider and model from the chat. Keys stay in the phone's Keychain and go only to their provider.
 - **Apps.** Sign in to Composio, or paste a Composio API key, then connect Gmail, Calendar, Slack and more. Ask "what did Anna email me today?" and the agent reads your mail. Sending, posting, deleting or paying asks first.
-- **About you and Pet.** Your answers become memory pages on the phone. Pick one of the built-in pets and give it a name.
-- **Settings.** Open the chat menu, then **Settings**, to change providers, models and app connections, or to switch to a computer. A remote phone switches the other way in **More → Settings → Mode**. Your memory, inbox and connections stay on the phone when you switch. The conversation itself is not saved when you close the app.
+- **Settings.** **More → Settings** changes providers, models, app connections and paired computers.
 
 Coding agents, repositories, the Mac's screen and desktop apps need a computer. Voice without a Mac, and meeting recording with a transcript, speaker labels and a summary on the phone, are not available yet.
 
@@ -80,7 +85,7 @@ You can pair any number of Macs and phones. Each device keeps its own copy of th
 - **Changes travel through the devices in between.** A device syncs only with the devices it paired with. A change still reaches the others: when your phone is paired with Mac A, and Mac A with Mac B, an inbox item added on the phone reaches A at the phone's next sync and B at A's next sync with B, marked as made on the phone. A Mac that only answers the other one gets that Mac's changes at its next sync, within a minute.
 - **A new device gets the whole history.** The first sync of a newly paired device brings everything the other device has, including what that device got from others, in pages.
 
-An iPhone shows under its model name, such as "iPhone 16 Pro", because iOS gives apps only "iPhone" as the device name. A phone that runs on its own can rename itself in Settings, under **This device**, with **Name**. The Mac's Devices page and the session labels show the new name after the next sync. Clearing the field brings the model name back. A phone used as a remote sends its model name when it pairs and has no rename field.
+An iPhone shows under its model name, such as "iPhone 16 Pro", because iOS gives apps only "iPhone" as the device name. The phone can rename itself in Settings, under **This device**, with **Name**. The Mac's Devices page and the session labels show the new name after the next sync. Clearing the field brings the model name back. 
 
 Each device lists itself and the devices it paired with, not the whole set. On a Mac, **Devices paired with <name>** in **Settings → Devices** lists the phones and Macs that paired to it, then the Macs it paired to (**Paired from this Mac**). On a phone that runs on its own, the list is under **Paired devices** in Settings. Each device shows **Reachable** when its last sync with that one worked in the last 2 minutes, and **Unreachable since** the time of that sync otherwise, for example "Unreachable since today 09:12". A device that never synced shows **Not reached yet** on the Mac and **Not synced yet** on the phone.
 
@@ -91,7 +96,7 @@ To stop syncing with a device, remove it:
 
 The two devices no longer sync, and data they already synced stays on both. The other device forgets this one the next time the two can reach each other: a Mac you removed from another Mac or from a phone is told at once when it answers. A Mac that cannot be reached is told later: the Mac or phone you removed it on asks again at launch and every minute until it answers. A device that a Mac revoked learns it at its next request to that Mac and drops the Mac from its own list.
 
-A phone paired with one Mac before this version keeps that Mac in both modes, with no new pairing.
+A phone paired with one Mac before this version keeps that Mac, with no new pairing.
 
 ### Chats on several devices
 

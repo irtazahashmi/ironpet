@@ -50,7 +50,7 @@ public final class IronPetClient: @unchecked Sendable {
 
     /// `protocolClasses`, when given, replaces the session's protocols, so those classes answer every request and nothing reaches the
     /// network. The phone's demo mode passes its sample Mac this way. Sockets do not go through them.
-    public init(endpoint: ServerEndpoint, token: String? = nil, node: String? = nil, protocolClasses: [AnyClass] = []) {
+    public init(endpoint: ServerEndpoint, token: String? = nil, node: String? = nil, protocolClasses: [AnyClass] = [], capture: SeenCertificate? = nil) {
         self.endpoint = endpoint
         self.token = token
         self.node = node
@@ -64,7 +64,9 @@ public final class IronPetClient: @unchecked Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         if !protocolClasses.isEmpty { configuration.protocolClasses = protocolClasses }
 #if canImport(Security)
-        if endpoint.pinsCertificate, let pin = endpoint.pin {
+        if let capture {
+            session = URLSession(configuration: configuration, delegate: CapturingSessionDelegate(seen: capture), delegateQueue: nil)
+        } else if endpoint.pinsCertificate, let pin = endpoint.pin {
             session = URLSession(configuration: configuration, delegate: PinnedSessionDelegate(pin: pin), delegateQueue: nil)
         } else {
             session = URLSession(configuration: configuration)

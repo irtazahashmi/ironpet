@@ -37,7 +37,7 @@ struct RemoteGate: RouterMiddleware {
     let service: RemoteService
 
     /// The two routes a device without a token may call.
-    private static let open: Set<String> = ["/v1/pair", "/v1/pair/:id"]
+    private static let open: Set<String> = ["/v1/pair", "/v1/pair/ask", "/v1/pair/:id", "/v1/pair/:id/reveal"]
 
     func handle(_ request: Request, context: Context, next: (Request, Context) async throws -> Response) async throws -> Response {
         let started = ContinuousClock.now
@@ -297,6 +297,30 @@ final class RemoteServer {
                                 peer: peer) {
             case .accepted(let accepted):
                 return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn])
+            case .invalid(let message): return Self.error(400, "invalid", message)
+            case .unauthorized: return Self.error(401, "unauthorized", "unauthorized")
+            case .limited(let seconds): return Self.limited(seconds)
+            }
+        }
+        // A phone asks to pair without a code from this Mac (issue 704). Nothing is handed out before the user presses Allow, and the
+        // bubble shows six digits the phone shows too. Registered before `/v1/pair/:id` so "ask" is not read as an id.
+        router.post("/v1/pair/ask") { request, context -> Response in
+            let body = try await Self.object(request, context)
+            let text = { (key: String) -> String? in body[key].flatMap { $0 is NSNull ? nil : $0 as? String ?? "" } }
+            switch service.askPairing(deviceName: body["device_name"] as? String ?? "", nodeID: text("node_id"), nonceCommit: body["nonce_commit"] as? String ?? "",
+                                      shortCode: text("short_code")) {
+            case .accepted(let accepted):
+                return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn, "mac_nonce": accepted.macNonce])
+            case .invalid(let message): return Self.error(400, "invalid", message)
+            case .limited(let seconds): return Self.limited(seconds)
+            }
+        }
+        // The phone reveals the nonce it committed to in the ask. The Allow bubble shows after this.
+        router.post("/v1/pair/:id/reveal") { request, context -> Response in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            switch service.revealPairing(id: id, secret: request.headers[.pairingSecret] ?? "", nonce: body["nonce"] as? String ?? "") {
+            case .revealed: return Self.json(200, ["status": "revealed"])
             case .invalid(let message): return Self.error(400, "invalid", message)
             case .unauthorized: return Self.error(401, "unauthorized", "unauthorized")
             case .limited(let seconds): return Self.limited(seconds)

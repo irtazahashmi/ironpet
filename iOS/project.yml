@@ -78,6 +78,7 @@ targets:
         NSCalendarsFullAccessUsageDescription: The agent on this phone reads your calendar when you ask what is coming up.
         NSRemindersFullAccessUsageDescription: The agent on this phone adds a reminder to the Reminders app when you ask for one.
         NSLocalNetworkUsageDescription: IronPet talks to the IronPet app on your Mac over your local network.
+        NSBonjourServices: ["_ironpet._tcp"]
         NSSupportsLiveActivities: true
         # Recording and a spoken reply continue when the phone locks or the user switches apps.
         UIBackgroundModes: [audio]

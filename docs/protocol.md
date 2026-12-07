@@ -602,6 +602,23 @@ A method and its REST route do the same thing, but the two bodies are not the sa
 
 Neither side changes in core PR 11. The conformance tests pin the RPC side only.
 
+## Pairing that starts on the phone
+
+Two unauthenticated routes let a phone ask for a pairing without a code from the Mac (issue 704). Neither hands out a token.
+
+1. `POST /v1/pair/ask`, request `{"device_name", "nonce_commit", "node_id"?, "short_code"?}`. `nonce_commit` is the lowercase hex SHA-256 of a nonce the phone chose, written as text. The nonce is 16 to 64 hex digits. `short_code` is the fallback's eight characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. Answer `202`: `{"pairing_id", "secret", "expires_in": 120, "mac_nonce"}`.
+2. `POST /v1/pair/:id/reveal` with the header `X-Pairing-Secret`, request `{"nonce"}`. The Mac checks that the SHA-256 of `nonce` equals the commitment. A wrong nonce ends the request, so there is one try. Answer `200` `{"status": "revealed"}`.
+
+The phone polls `GET /v1/pair/:id` with `X-Pairing-Secret` as after `POST /v1/pair`, with the same answers.
+
+The comparison digits are the first four bytes of `SHA-256("ironpet-pair|" + fingerprint + "|" + nonce + "|" + mac_nonce)` as a big-endian number modulo 1,000,000, written with six digits. `fingerprint` is the lowercase hex SHA-256 of the certificate. The phone uses the certificate it saw on the connection and the Mac uses its own. A device in the middle must present a certificate of its own, so the two sides compute different digits unless it can pick a nonce that makes them equal. The commitment stops that: the phone fixes its nonce before it sees the Mac's, and reveals it only after the Mac's nonce has arrived, so the device in the middle has to choose the Mac's nonce for the phone before it knows the phone's.
+
+The Mac shows its Allow bubble, with the digits, after the reveal. With a `short_code` it also waits until the same code is typed under Settings → Devices → Pair with a code, whichever comes last. Allow before that does nothing. `400` is a bad body, and `429` with `Retry-After` is a limit.
+
+Limits: 5 asks a minute, 3 open requests, 1 waiting Allow bubble, 120 seconds to live, and 5 typed codes a minute, after which typing is locked for the rest of the minute.
+
+The Mac announces `_ironpet._tcp` over Bonjour while its HTTPS listener runs, with its computer name as the service name, its port, and a TXT record `v=1`. Nothing secret is in it.
+
 ## REST routes
 
 Every route `RemoteServer` registers, and the method that serves the same call. Routes with no method are about pairing, devices, uploads,
@@ -610,6 +627,8 @@ audio, or an area that is not on the wire yet.
 | Route | RPC method |
 |---|---|
 | `POST /v1/pair` | none |
+| `POST /v1/pair/ask` | none |
+| `POST /v1/pair/:id/reveal` | none |
 | `GET /v1/pair/:id` | none |
 | `GET /v1/devices/me` | none |
 | `DELETE /v1/devices/me` | none |

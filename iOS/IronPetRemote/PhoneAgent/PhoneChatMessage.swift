@@ -1,0 +1,45 @@
+import SwiftUI
+
+/// One line of a conversation with the agent on this phone.
+struct PhoneChatMessage: Identifiable, Equatable {
+    enum Role: Equatable { case user, assistant, tool, error }
+    /// Kept with the stored line, so a reopened conversation logs each line once (`LocalChatStore`).
+    var id = UUID()
+    var role: Role
+    var text: String
+
+    static func toolLabel(_ name: String) -> String {
+        switch name {
+        case "inbox_add": return "Adding to the inbox"
+        case "inbox_list": return "Reading the inbox"
+        case "inbox_done", "inbox_remove": return "Updating the inbox"
+        case "memory_search", "memory_read": return "Reading memory"
+        case "calendar_events": return "Reading the calendar"
+        case "reminder_add": return "Adding a reminder"
+        case "web_fetch": return "Reading a web page"
+        case "composio_search": return "Looking for an app action"
+        case "composio_run": return "Using your apps"
+        case "memory_write": return "Saving to memory"
+        case "load_skill": return "Loading a skill"
+        default: return "Working"
+        }
+    }
+}
+
+struct PhoneAgentRow: View {
+    let message: PhoneChatMessage
+
+    var body: some View {
+        switch message.role {
+        case .user:
+            Text(message.text).padding(10).background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 12)).frame(maxWidth: .infinity, alignment: .trailing)
+        case .assistant:
+            Text((try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(message.text))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .tool:
+            Label(message.text, systemImage: "wrench.and.screwdriver").font(.caption).foregroundStyle(.secondary)
+        case .error:
+            Text(message.text).font(.callout).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}

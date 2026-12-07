@@ -13,8 +13,18 @@ final class InboxModel: SocketModel {
     var labelFilter: String?
     /// Ids the person has finished or removed. A read that was already in flight when they did it must not bring them back.
     @ObservationIgnored private var hidden: Set<String> = []
+    /// The phone's own inbox. It shows when no computer is paired (`localOnly`) or when the paired Mac does not answer.
+    @ObservationIgnored var local: LocalInboxSource?
+    @ObservationIgnored var localOnly = false
+    @ObservationIgnored private var showsLocal = false
 
     override func reload() async {
+        if localOnly, let local {
+            showsLocal = true
+            items = await local.items().filter { !hidden.contains($0.id) }
+            loaded = true
+            return
+        }
         // A Mac that has no inbox route, or that answers it with an error or with something this phone cannot read, is a Mac on another
         // version. The phone shows an empty Inbox for it. Only a failure to reach the Mac counts as a failed read.
         let list = await read { () async throws -> [RemoteSuggestion] in
@@ -24,7 +34,15 @@ final class InboxModel: SocketModel {
                 return []
             }
         }
-        guard let list else { return }
+        guard let list else {
+            // The Mac did not answer. The screen shows what the phone has, and the Mac's items come back when it answers.
+            if let local, lastError.map(RequestRetry.isTransient) ?? false {
+                showsLocal = true
+                items = await local.items().filter { !hidden.contains($0.id) }
+            }
+            return
+        }
+        showsLocal = false
         hidden.formIntersection(list.map(\.id))
         items = list.filter { !hidden.contains($0.id) }
         dropStaleFilter()
@@ -46,8 +64,10 @@ final class InboxModel: SocketModel {
         do { _ = try form.validated(keepingDue: item?.due) } catch { return error.localizedDescription }
         errorMessage = nil
         let saved = await run { () async throws -> RemoteSuggestion in
-            if let item { return try await self.editor.editItem(id: item.id, form) }
-            return try await self.editor.addItem(form)
+            // Over the phone's own copy (no computer, or the Mac does not answer) the form saves to the phone, and sync sends it later.
+            let backend: any InboxEditBackend = (self.localOnly || self.showsLocal) ? (self.local?.editor ?? self.editor) : self.editor
+            if let item { return try await backend.editItem(id: item.id, form) }
+            return try await backend.addItem(form)
         }
         defer { errorMessage = nil }
         guard let saved else { return failureText(editing: item != nil) }
@@ -69,10 +89,16 @@ final class InboxModel: SocketModel {
     }
 
     /// Marks the item done on the Mac.
-    func done(_ item: RemoteSuggestion) async { await take(item) { try await self.client.acceptSuggestion(id: item.id) } }
+    func done(_ item: RemoteSuggestion) async {
+        if showsLocal, let local { return await take(item) { try await local.done(item.id) } }
+        await take(item) { try await self.client.acceptSuggestion(id: item.id) }
+    }
 
     /// Removes the item on the Mac.
-    func remove(_ item: RemoteSuggestion) async { await take(item) { try await self.client.rejectSuggestion(id: item.id) } }
+    func remove(_ item: RemoteSuggestion) async {
+        if showsLocal, let local { return await take(item) { try await local.remove(item.id) } }
+        await take(item) { try await self.client.rejectSuggestion(id: item.id) }
+    }
 
     /// Opens the chat thread an item came from, on the Mac, and shows the Chat tab. A thread the Mac no longer has says so in `errorMessage`.
     func showChat(_ thread: String) async -> Bool {

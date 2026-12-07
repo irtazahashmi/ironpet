@@ -104,7 +104,7 @@ final class IronPetRemoteUITests: XCTestCase {
         paste(server.pairingLink)
         XCTAssertTrue(app.staticTexts["The Mac denied this device."].appears(timeout: 20))
         XCTAssertTrue(app.buttons["pair-button"].exists, "still on the pairing screen")
-        XCTAssertFalse(app.tabBars.buttons["Inbox"].exists)
+        XCTAssertFalse(app.buttons["unpair-button"].exists, "no computer was paired")
     }
 
     func testShowsWaitingForAllowUntilCancelled() {

@@ -117,12 +117,20 @@ final class Announcer {
     /// bubble says so and expires with the code.
     static func remotePairingBubble(_ request: RemotePairingRequest, machine: String, allow: @escaping () -> Void, deny: @escaping () -> Void) -> BubbleDraft {
         let mac = request.kind == .mac
+        let lifetime = request.comparison == nil ? RemoteService.codeLifetime : RemoteService.askLifetime
+        // A phone that asked from its own screen shows the same six digits. Without them matching, Allow would trust whoever asked first.
+        let body: String
+        if let digits = request.comparison {
+            body = "Code \(digits). Allow only if this phone shows the same six digits and you just asked to pair it yourself. Allow gives it a token that reads and changes tasks on this Mac."
+        } else if mac {
+            body = "This Mac asked to pair and sync with this one. It gets the same access as a paired phone. Only allow it if you just pasted the pairing link into it yourself."
+        } else {
+            body = "This device asked to pair with the remote API. Only allow it if you just scanned the pairing code yourself."
+        }
         return BubbleDraft(id: remotePairingID(request.id), symbol: mac ? "laptopcomputer" : SharedSymbols.sourceIPhone, tint: .blue,
-               title: "Allow \(request.deviceName) to connect to \(machine)?",
-               body: mac ? "This Mac asked to pair and sync with this one. It gets the same access as a paired phone. Only allow it if you just pasted the pairing link into it yourself."
-                         : "This device asked to pair with the remote API. Only allow it if you just scanned the pairing code yourself.",
+               title: "Allow \(request.deviceName) to connect to \(machine)?", body: body,
                actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)],
-               expires: request.created.addingTimeInterval(RemoteService.codeLifetime), macOnly: true)
+               expires: request.created.addingTimeInterval(lifetime), macOnly: true)
     }
 
     /// Too many requests without a valid token. One bubble per lockout, replaced if it comes again.

@@ -61,17 +61,6 @@ struct TabsBackend {
         return LocalAuthenticator()
     }
 
-    /// The phone's own agent. In the demo it keeps its key, settings and queue in memory and answers from `DemoAgentTransport`.
-    func makePhoneAgent(network: NetworkHealth, onUnauthorized: @escaping () -> Void) -> PhoneAgentModel {
-        guard let demo else { return PhoneAgentModel(client: client, events: events, network: network, onUnauthorized: onUnauthorized) }
-        let keys = MemoryAgentKeyStore()
-        try? keys.setKey("demo", for: .anthropic)
-        try? keys.setKey("demo", for: .openai)
-        return PhoneAgentModel(client: client, events: events, network: network, keys: keys, settings: PhoneAgentSettings(defaults: demo.defaults),
-                               queue: MemoryInboxQueueStore(), transport: DemoAgentTransport(), fetcher: DemoAgentTools(), calendar: DemoAgentTools(),
-                               onUnauthorized: onUnauthorized)
-    }
-
     /// The voice model. A paired phone shares it with the Action button's intent; the demo's is its own and talks to `DemoVoiceChannel`.
     func makeVoice() -> VoiceModel {
         guard let demo else { return VoiceLaunch.shared.model(for: client) }

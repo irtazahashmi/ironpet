@@ -2,40 +2,58 @@ import IronPetKit
 import SwiftUI
 import UIKit
 
-/// Settings of the phone running on its own: the mode, the Macs it syncs with, the providers and models for chat and summaries, and
-/// the app connections.
-struct StandaloneSettingsView: View {
+/// The settings of the agent on this phone: the Macs it syncs with, the providers and models for chat and summaries, the app
+/// connections and voice. The phone's own tabs and the Settings of a paired Mac both show these sections, so a key, a model and a
+/// pairing are in the same place whether or not a computer is paired.
+struct PhoneSettingsSections: View {
+    let app: AppModel
     let agent: StandaloneAgentModel
     let sync: StandaloneSync
-    let switchToRemote: () -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var routing: ModelRouting
     @State private var separateSummary: Bool
-    @State private var pairing = false
+    @State private var petID: String
+    @State private var petName: String
+    @State private var about: [AboutYouQuestion: AboutYouAnswer]
+    @State private var aboutSaved: Int?
+    private let pets = StandalonePet.bundled()
     /// Moves on every 30 s while Settings is open, so a Mac whose last success gets older than 2 minutes turns unreachable on screen.
     @State private var now = Date()
 
-    init(agent: StandaloneAgentModel, sync: StandaloneSync, switchToRemote: @escaping () -> Void) {
+    init(app: AppModel, agent: StandaloneAgentModel, sync: StandaloneSync) {
+        self.app = app
         self.agent = agent
         self.sync = sync
-        self.switchToRemote = switchToRemote
         _routing = State(initialValue: agent.routing)
         _separateSummary = State(initialValue: agent.routing.summary != nil)
+        _petID = State(initialValue: agent.settings.petID)
+        _petName = State(initialValue: agent.settings.petName)
+        _about = State(initialValue: agent.settings.aboutYou)
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Mode") {
-                    LabeledContent("This phone", value: "Runs IronPet on its own")
-                    Button("Use a computer instead") { dismiss(); switchToRemote() }.accessibilityIdentifier("settings-switch-to-remote")
-                    Text("Your conversations, meetings, memory, inbox and app connections stay on this phone when you switch.").font(.footnote).foregroundStyle(.secondary)
+        Group {
+            Section("This device") { DeviceNameRow { sync.rename($0) } }
+            PairedDevicesSection(rows: sync.rows(thisDevice: PhoneDeviceName().current, now: now),
+                                 remove: { id in Task { await sync.remove(deviceID: id) } },
+                                 pair: {},
+                                 pairSheet: { [database = agent.database, sync] in
+                                     AnyView(PairDeviceSheet(nodeID: { database.nodeID }, paired: { try sync.add($0) }))
+                                 })
+            // The sample Mac stays for App Review and for someone without a computer. It runs only while no computer is paired.
+            if app.phase == .unpaired {
+                Section {
+                    Button { app.startDemo() } label: { Label("Try the demo", systemImage: "play.circle") }.accessibilityIdentifier("demo-button")
+                } footer: {
+                    Text("Look around with sample data from a sample Mac. Nothing leaves this phone.")
                 }
-                Section("This device") { DeviceNameRow { sync.rename($0) } }
-                PairedDevicesSection(rows: sync.rows(thisDevice: PhoneDeviceName().current, now: now),
-                                     remove: { id in Task { await sync.remove(deviceID: id) } },
-                                     pair: { pairing = true })
-                ProviderFields(title: "Chat", keys: agent.keys, config: $routing.chat, idPrefix: "settings-chat")
+            }
+            Section {
+                Toggle("Phone agent", isOn: Bindable(agent).phoneAgentEnabled).accessibilityIdentifier("phone-agent-toggle")
+            } footer: {
+                Text("An agent that runs on this phone with your own API key. It works when no computer does. Off, the app uses your computers' agents only.")
+            }
+            if agent.phoneAgentEnabled {
+                ProviderFields(title: "Phone agent", keys: agent.keys, config: $routing.chat, idPrefix: "settings-chat")
                 Section {
                     Toggle("Use another model for meeting summaries", isOn: $separateSummary).accessibilityIdentifier("settings-summary-toggle")
                 }
@@ -45,28 +63,78 @@ struct StandaloneSettingsView: View {
                 }
                 ComposioSection(model: agent.composio)
                 VoiceSettingsRows(agent: agent)
+                // The pet and the answers to About you were steps of the setup. They are settings now, changed whenever you like.
+                StandalonePetStep(petID: $petID, petName: $petName, pets: pets)
+                aboutYouSections
             }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { save(); dismiss() }.accessibilityIdentifier("settings-done") } }
-            .onChange(of: routing) { _, _ in save() }
-            .onChange(of: separateSummary) { _, _ in save() }
-            .sheet(isPresented: $pairing) {
-                PairDeviceSheet(nodeID: { [database = agent.database] in database.nodeID }, paired: { try sync.add($0) })
+        }
+        .onChange(of: petID) { _, _ in savePet() }
+        .onChange(of: petName) { _, _ in savePet() }
+        .onChange(of: routing) { _, _ in save() }
+        .onChange(of: separateSummary) { _, _ in save() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                now = Date()
             }
-            .task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(30))
-                    now = Date()
+        }
+    }
+
+    @ViewBuilder private var aboutYouSections: some View {
+        ForEach(AboutYouQuestion.allCases, id: \.self) { question in
+            Section(question.prompt) {
+                ForEach(question.chips, id: \.self) { chip in
+                    let picked = about[question]?.picks.contains(chip) == true
+                    Button {
+                        var answer = about[question] ?? AboutYouAnswer()
+                        if picked { answer.picks.removeAll { $0 == chip } } else if question.multiple { answer.picks.append(chip) } else { answer.picks = [chip] }
+                        about[question] = answer
+                        aboutSaved = nil
+                    } label: {
+                        HStack { Text(chip); Spacer(); if picked { Image(systemName: "checkmark") } }
+                    }.foregroundStyle(.primary)
                 }
             }
         }
-        .accessibilityIdentifier("standalone-settings")
+        Section {
+            Button("Save to memory") {
+                agent.settings.aboutYou = about
+                aboutSaved = agent.saveAboutYou(about)
+            }.accessibilityIdentifier("about-you-save")
+        } footer: {
+            if let aboutSaved {
+                Text(aboutSaved == 1 ? "1 answer saved to memory." : "\(aboutSaved) answers saved to memory.").accessibilityIdentifier("about-you-saved")
+            } else {
+                Text("Your answers become memory pages the agent reads.")
+            }
+        }
+    }
+
+    private func savePet() {
+        agent.settings.petID = petID
+        agent.settings.petName = petName
     }
 
     private func save() {
         var next = routing
         if !separateSummary { next.summary = nil } else if next.summary == nil { next.summary = next.chat }
         agent.setRouting(next)
+    }
+}
+
+/// Settings of a phone with no computer paired: the same sections as a paired phone's Settings, without the Mac's own.
+struct PhoneOwnSettingsView: View {
+    let app: AppModel
+    let agent: StandaloneAgentModel
+    let sync: StandaloneSync
+
+    var body: some View {
+        Form {
+            PhoneSettingsSections(app: app, agent: agent, sync: sync).listRowBackground(SharedTheme.card)
+        }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .themedScreen()
+        .accessibilityIdentifier("standalone-settings")
     }
 }

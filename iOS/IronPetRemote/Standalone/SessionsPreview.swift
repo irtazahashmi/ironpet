@@ -28,8 +28,7 @@ struct SessionsPreview: View {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let defaults = UserDefaults(suiteName: "sessions-preview") ?? .standard
             defaults.removePersistentDomain(forName: "sessions-preview")
-            app = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
-            app.choose(.standalone)
+            app = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults)
             let mac = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: value("--preview-mac-url") ?? "https://192.168.1.20:7443")!),
                                    token: value("--preview-mac-token") ?? "ipt_preview", deviceID: "dev-a", nodeID: SessionsPreview.macA, name: "MacBook Pro")
             try? app.addPairing(mac)
@@ -51,7 +50,7 @@ struct SessionsPreview: View {
 
     var body: some View {
         let seeded = Self.seeded
-        StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync, switchToRemote: {})
+        StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync)
     }
 
     /// A string as JSON text, as the change log holds a value.

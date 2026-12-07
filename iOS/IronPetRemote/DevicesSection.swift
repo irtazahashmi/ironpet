@@ -10,6 +10,10 @@ struct PairedDevicesSection: View {
     var select: ((String) -> Void)?
     let remove: (String) -> Void
     let pair: () -> Void
+    /// When set, the button opens this sheet itself. The sheet belongs to the one button because a sheet attached to a group of rows is
+    /// attached to every row, and SwiftUI then dismisses it again.
+    var pairSheet: (() -> AnyView)?
+    @State private var showsPairSheet = false
 
     var body: some View {
         Section {
@@ -29,7 +33,9 @@ struct PairedDevicesSection: View {
                     }
                 }
             }
-            Button("Pair a new device", action: pair).accessibilityIdentifier("pair-new-device")
+            Button("Pair a computer") { if pairSheet != nil { showsPairSheet = true } else { pair() } }
+                .accessibilityIdentifier("pair-new-device")
+                .sheet(isPresented: $showsPairSheet) { pairSheet?() }
         } header: {
             Text("Paired devices")
         } footer: {
@@ -63,6 +69,7 @@ private struct DeviceLabelStyle: LabelStyle {
 struct PairDeviceSheet: View {
     let paired: (PairedDevice) throws -> Void
     @State private var pairing: PairingModel
+    @State private var ask: AskPairingModel
     @State private var scanning = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -72,13 +79,15 @@ struct PairDeviceSheet: View {
     init(nodeID: @escaping () -> String?, paired: @escaping (PairedDevice) throws -> Void) {
         self.paired = paired
         _pairing = State(initialValue: PairingModel(deviceName: PhoneDeviceName().current, nodeID: nodeID, onPaired: { _ in }))
+        _ask = State(initialValue: AskPairingModel(deviceName: PhoneDeviceName().current, nodeID: nodeID, onPaired: { _ in }))
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 28) {
-                    PairingControls(pairing: pairing, scanning: $scanning)
+                    PairFromPhoneSection(ask: ask)
+                    if !ask.isBusy { PairingControls(pairing: pairing, scanning: $scanning) }
                     if let error {
                         Label(error, systemImage: SharedSymbols.warning).foregroundStyle(.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -86,12 +95,12 @@ struct PairDeviceSheet: View {
                     }
                 }.padding()
             }
-            .navigationTitle("Pair a new device")
+            .navigationTitle("Pair a computer")
             .navigationBarTitleDisplayMode(.inline)
             .themedScreen()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { pairing.cancel(); dismiss() }.accessibilityIdentifier("pair-device-cancel")
+                    Button("Cancel") { pairing.cancel(); ask.cancel(); dismiss() }.accessibilityIdentifier("pair-device-cancel")
                 }
             }
             .sheet(isPresented: $scanning) {
@@ -103,7 +112,7 @@ struct PairDeviceSheet: View {
             }
         }
         .onAppear {
-            pairing.onPaired = { device in
+            let keep: (PairedDevice) -> Void = { device in
                 do {
                     try paired(device)
                     dismiss()
@@ -111,6 +120,8 @@ struct PairDeviceSheet: View {
                     error = failure.localizedDescription
                 }
             }
+            pairing.onPaired = keep
+            ask.onPaired = keep
         }
         .accessibilityIdentifier("pair-device-sheet")
     }
@@ -134,10 +145,6 @@ struct DevicesPreview: View {
         })
         return NavigationStack {
             Form {
-                Section("Mode") {
-                    LabeledContent("This phone", value: "Runs IronPet on its own")
-                    Button("Use a computer instead") {}
-                }
                 PairedDevicesSection(rows: DeviceRow.rows(thisDevice: "iPhone", pairings: pairings, records: records, now: now), remove: { _ in }, pair: {})
             }
             .navigationTitle("Settings")

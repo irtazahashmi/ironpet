@@ -32,13 +32,13 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
     }
 
     /// A page with its valid facts, in the order they were added.
-    struct Page: Equatable {
-        var id: String
-        var name: String
-        var facts: [String]
+    public struct Page: Equatable, Sendable {
+        public var id: String
+        public var name: String
+        public var facts: [String]
     }
 
-    func pages() throws -> [Page] {
+    public func pages() throws -> [Page] {
         try database.read { db in
             var facts: [String: [String]] = [:]
             for row in try db.rows("SELECT entity, text FROM standalone_memory_claims WHERE invalid_at IS NULL ORDER BY rowid") {

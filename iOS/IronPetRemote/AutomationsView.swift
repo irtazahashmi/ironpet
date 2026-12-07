@@ -255,3 +255,34 @@ struct AutomationEditor: View {
         }
     }
 }
+
+
+/// The automations synced to this phone, read-only. The phone runs none of them: each runs on the device that hosts it.
+struct LocalAutomationsView: View {
+    let items: [LocalAutomation]
+
+    var body: some View {
+        List {
+            Group {
+                Label("Read only. Automations run on the computer that hosts them.", systemImage: "info.circle")
+                    .accessibilityIdentifier("local-automations-notice")
+                ForEach(items, id: \.id) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                        Text([item.enabled ? "On" : "Paused", item.runsHere ? "Runs on this phone" : "Runs on another device"].joined(separator: ", "))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("local-automation-\(item.id)")
+                }
+                if items.isEmpty {
+                    ContentUnavailableView("No automations synced", systemImage: SharedSymbols.automations,
+                                           description: Text("Automations of a paired computer show here after the first sync."))
+                }
+            }.listRowBackground(SharedTheme.card)
+        }
+        .navigationTitle("Automations")
+        .themedScreen()
+        .accessibilityIdentifier("local-automations")
+    }
+}
