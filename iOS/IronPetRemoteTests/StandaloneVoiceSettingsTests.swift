@@ -32,10 +32,8 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
     }
 
     /// S10: chats, meeting transcripts, app connections, inbox and memory are all still there after standalone, paired and back.
-    func testAllFiveStoresSurviveAModeSwitch() async throws {
-        let modes = UsageModeStore(defaults: defaults)
-        let model = AppModel(store: MemoryCredentialStore(nil), resumeDefaults: defaults, modeStore: modes)
-        model.choose(.standalone)
+    func testAllFiveStoresSurviveTheUpdateToOneApp() async throws {
+        let model = AppModel(store: MemoryCredentialStore(nil), resumeDefaults: defaults)
         let store = MemoryComposioStore()
         let first = agent(store: store)
         first.chats.save(StoredConversation(messages: [.init(role: .user, text: "Plan my week"), .init(role: .assistant, text: "Here is a plan.")]))
@@ -44,11 +42,7 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         first.composio.saveAPIKey("ck_test")
         _ = first.memory.write(title: "Anna", body: "Leads the Oslo team.")
         guard case .delivered = await first.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
-
-        model.choose(.remote)
-        XCTAssertEqual(model.phase, .unpaired)
-        model.choose(.standalone)
-        XCTAssertEqual(model.phase, .standalone)
+        XCTAssertEqual(model.phase, .unpaired, "no computer is paired, so the tabs run on the phone")
 
         let again = agent(store: store)
         XCTAssertEqual(again.messages.map(\.text), ["Plan my week", "Here is a plan."], "the conversation opens again")

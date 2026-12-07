@@ -47,6 +47,8 @@ final class RemoteController: ObservableObject {
     private var pageOpen = false
     /// Reads the rows again while the Devices page is open, so a status changes without reopening it.
     private var statusTicker: Task<Void, Never>?
+    /// Announces the listener on the network while it serves HTTPS, so a phone can find this Mac (issue 704).
+    private let bonjour = BonjourAdvertiser()
     /// How often the open Devices page reads the status again. A peer that stops answering shows as unreachable within the two
     /// minutes of decision 5 plus this.
     static let statusRefresh: Duration = .seconds(15)
@@ -143,12 +145,15 @@ final class RemoteController: ObservableObject {
             let served = bind == nil ? nil : service.identity.fingerprint
             if server.isRunning, !want.enabled || server.port != want.port || server.secureAddress != bind || server.servedFingerprint != served {
                 await server.stop()
+                bonjour.stop()
                 status = .off
                 pairing = nil
             } else if want.enabled, !server.isRunning {
                 do {
                     try await server.start(port: want.port, secureAddress: bind)
                     status = .listening(port: server.port ?? want.port)
+                    // Only the listener on the network is announced. A plain loopback listener is nobody else's to find.
+                    bonjour.update(name: machineName, port: bind == nil ? nil : server.port ?? want.port)
                     ensurePairing()
                 } catch {
                     let place = bind.map { "\($0):\(want.port)" } ?? "127.0.0.1:\(want.port)"
@@ -157,7 +162,7 @@ final class RemoteController: ObservableObject {
                 }
             } else {
                 // Switching off after a failed start must not leave the failure on the page.
-                if !want.enabled { status = .off }
+                if !want.enabled { status = .off; bonjour.stop() }
                 return
             }
         }
@@ -261,6 +266,16 @@ final class RemoteController: ObservableObject {
         parts.queryItems = items
         // Reserved characters inside a value, such as the ':' and '/' of a URL, stay as they are. Only '&', '=', '+' and '#' would break the link.
         return parts.string
+    }
+
+    /// The user typed a short code, or pasted the link that holds it, under "Pair with a code". A phone that is waiting with that code gets
+    /// its Allow bubble. Returns the line to show.
+    func submitShortCode(_ input: String) -> (matched: Bool, message: String) {
+        switch service.submitShortCode(input) {
+        case .matched(let name): return (true, "\(name) asked to pair. Check the six digits on its screen, then press Allow.")
+        case .wrong: return (false, "No phone is waiting with that code. Check it on the phone, which shows it while it waits.")
+        case .locked: return (false, "Too many wrong codes. Wait a minute and try again.")
+        }
     }
 
     private func showPairing(_ request: RemotePairingRequest) {

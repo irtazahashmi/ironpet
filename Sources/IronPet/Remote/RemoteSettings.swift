@@ -28,6 +28,7 @@ private struct RemoteSettingsBody: View {
     @State private var confirmRotate = false
     @State private var copied = false
     @State private var pairingMac = false
+    @State private var pairingCode = false
 
     private var config: Config.Remote { store.config.remote }
 
@@ -174,6 +175,14 @@ private struct RemoteSettingsBody: View {
                 }
                 .sheet(isPresented: $pairingMac) { PairMacSheet(remote: remote) }
             }
+            LabeledContent {
+                Button("Pair with a code…") { pairingCode = true }
+                    .accessibilityIdentifier("pair-with-code-button")
+            } label: {
+                Text("Pair with a code")
+                Text("For a phone that cannot find this Mac on the network, for example over Tailscale. The phone shows a code. Type it here.")
+            }
+            .sheet(isPresented: $pairingCode) { PairCodeSheet(remote: remote) }
             if !remote.devices.isEmpty {
                 Button("Revoke all and rotate", role: .destructive) { confirmRotate = true }
                     .confirmationDialog("Revoke every device and make a new certificate?", isPresented: $confirmRotate) {
@@ -323,5 +332,52 @@ struct PairMacSheet: View {
                 phase = .failed(error.localizedDescription)
             }
         }
+    }
+}
+
+
+/// Settings → Devices → Pair with a code. A phone that cannot find this Mac asks for it by address and shows a short code. The user types
+/// the code, or pastes the link the phone shows, and the Allow bubble with the six digits then appears (issue 704).
+struct PairCodeSheet: View {
+    @ObservedObject var remote: RemoteController
+    @Environment(\.dismiss) private var dismiss
+    @State private var input = ""
+    @State private var message: String?
+    @State private var matched = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pair with a code").font(.headline)
+            Text("On the phone, open Settings › Devices › Pair a computer, and choose Enter an address. Type the code it shows, or paste its link.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("Code or link", text: $input, prompt: Text("ABCD-EFGH"))
+                .textFieldStyle(.roundedBorder)
+                .disabled(matched)
+                .onSubmit(submit)
+                .accessibilityIdentifier("pair-code-field")
+            if let message {
+                Label(message, systemImage: matched ? SharedSymbols.done : SharedSymbols.warning).font(.caption)
+                    .foregroundStyle(matched ? Color.green : Color.orange).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("pair-code-message")
+            }
+            HStack {
+                Spacer()
+                if matched {
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Continue", action: submit).keyboardShortcut(.defaultAction)
+                        .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+
+    private func submit() {
+        let result = remote.submitShortCode(input)
+        matched = result.matched
+        message = result.message
     }
 }

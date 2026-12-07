@@ -10,12 +10,29 @@ struct StandaloneSettings {
     static let answersKey = "standalone.aboutYou"
     static let petKey = "standalone.pet"
     static let petNameKey = "standalone.petName"
+    static let phoneAgentKey = "phoneAgent.enabled"
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     var routing: ModelRouting {
         get { defaults.data(forKey: Self.routingKey).flatMap { try? JSONDecoder().decode(ModelRouting.self, from: $0) } ?? ModelRouting() }
         nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.routingKey) }
+    }
+
+    /// Whether the agent on this phone runs. Off until the user turns it on in Settings; a phone that ran on its own starts with it on
+    /// (`adoptPhoneAgentSwitch`).
+    var phoneAgentEnabled: Bool {
+        get { defaults.bool(forKey: Self.phoneAgentKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.phoneAgentKey) }
+    }
+
+    /// The first launch of this version decides the switch once. A phone that ran on its own (it stored the standalone mode, or a
+    /// routing, a conversation or a pet of its own) already has a key, so its agent starts on. Any other phone starts with it off, so
+    /// a phone paired with a computer works as it did.
+    static func adoptPhoneAgentSwitch(defaults: UserDefaults = .standard, hadStandaloneData: Bool) {
+        guard defaults.object(forKey: phoneAgentKey) == nil else { return }
+        let wasStandalone = defaults.string(forKey: "usage-mode") == "standalone" || defaults.data(forKey: routingKey) != nil
+        defaults.set(wasStandalone || hadStandaloneData, forKey: phoneAgentKey)
     }
 
     var onboarding: OnboardingProgress? {
@@ -53,10 +70,12 @@ struct StandaloneSettings {
 /// the phone. It needs no Mac, no socket and no pairing.
 @MainActor @Observable
 final class StandaloneAgentModel {
-    private(set) var messages: [PhoneAgentModel.Message] = []
+    private(set) var messages: [PhoneChatMessage] = []
     private(set) var isRunning = false
     private(set) var routing: ModelRouting
     private(set) var inboxCount = 0
+    /// The agent on this phone is on. Chats on the phone and the phone in the new chat choice exist only while it is.
+    var phoneAgentEnabled: Bool { didSet { settings.phoneAgentEnabled = phoneAgentEnabled } }
     /// A session of another device opened from the Chats list (sync step 4d). The phone runs no turn in it: it shows the session read-only,
     /// or as a chat with the Mac that runs it while that Mac is reachable. The phone's own open conversation stays as it was underneath.
     private(set) var syncedSession: StoredConversation?
@@ -88,6 +107,15 @@ final class StandaloneAgentModel {
     @ObservationIgnored private var history: [AgentTurn] = []
     @ObservationIgnored private var task: Task<String, Never>?
 
+    /// A phone that set its provider and model on the old Phone agent screen, and never on its own Settings, keeps them: they become the
+    /// model of its chat. The key was in the Keychain under the same provider, so it is there already.
+    static func adoptPhoneAgentConfig(defaults: UserDefaults = .standard) {
+        guard defaults.data(forKey: StandaloneSettings.routingKey) == nil, defaults.string(forKey: PhoneAgentSettings.providerKey) != nil else { return }
+        var routing = ModelRouting()
+        routing.chat = PhoneAgentSettings(defaults: defaults).config
+        StandaloneSettings(defaults: defaults).routing = routing
+    }
+
     init(keys: any AgentKeyStoring = KeychainAgentKeyStore(), composio: PhoneComposioModel? = nil, settings: StandaloneSettings = StandaloneSettings(), directory: URL = StandaloneAgentModel.defaultDirectory,
          transport: any AgentTransport = URLSessionAgentTransport(), fetcher: any WebFetching = URLSessionWebFetcher(), calendar: any DeviceCalendarHost = EventKitCalendar(),
          speech: SpeechModelsModel? = nil) {
@@ -99,6 +127,7 @@ final class StandaloneAgentModel {
         self.calendar = calendar
         routing = settings.routing
         voiceSettings = settings.voice
+        phoneAgentEnabled = settings.phoneAgentEnabled
         self.directory = directory
         self.speech = speech ?? SpeechModelsModel()
         database = StandaloneDatabase(directory: directory)
@@ -250,11 +279,11 @@ final class StandaloneAgentModel {
         chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map { .init(id: $0.id.uuidString, role: Self.storedRole($0.role), text: $0.text) }))
     }
 
-    private static func role(_ stored: StoredChatMessage.Role) -> PhoneAgentModel.Message.Role {
+    private static func role(_ stored: StoredChatMessage.Role) -> PhoneChatMessage.Role {
         switch stored { case .user: .user; case .assistant: .assistant; case .tool: .tool; case .error: .error }
     }
 
-    private static func storedRole(_ role: PhoneAgentModel.Message.Role) -> StoredChatMessage.Role {
+    private static func storedRole(_ role: PhoneChatMessage.Role) -> StoredChatMessage.Role {
         switch role { case .user: .user; case .assistant: .assistant; case .tool: .tool; case .error: .error }
     }
 
@@ -307,7 +336,7 @@ final class StandaloneAgentModel {
             if messages.last?.role == .assistant { messages[messages.count - 1].text += piece } else { messages.append(.init(role: .assistant, text: piece)) }
         case .toolStarted(let name):
             dropEmptyAssistantRow()
-            messages.append(.init(role: .tool, text: PhoneAgentModel.toolLabel(name)))
+            messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(name)))
         case .toolFinished:
             messages.append(.init(role: .assistant, text: ""))
         }

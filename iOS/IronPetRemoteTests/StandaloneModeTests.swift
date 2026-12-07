@@ -17,36 +17,163 @@ final class StandaloneModeTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
 
     private func app(device: PairedDevice? = nil) -> AppModel {
-        AppModel(store: MemoryCredentialStore(device), resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
+        AppModel(store: MemoryCredentialStore(device), resumeDefaults: defaults)
     }
 
     private var device: PairedDevice { PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://mac.local:47380")!), token: "ipt_x", deviceID: "d") }
 
-    /// S1.
-    func testAFreshInstallOffersTheChoice() {
-        XCTAssertEqual(app().phase, .choosing)
+    /// #704 S1: a fresh install shows the tabs on the phone's own data, with no choice to make first.
+    func testAFreshInstallShowsTheTabsWithNoChoice() {
+        XCTAssertEqual(app().phase, .unpaired)
     }
 
-    /// S2: a phone that paired before the choice existed lands in remote mode, and picking the remote shows pairing.
-    func testAPairedPhoneStaysARemoteAndTheChoiceOfRemoteShowsPairing() {
+    /// #704 S6: a phone that was a remote before the update (usage mode remote, the pairing in the Keychain, no data of its own) is
+    /// still paired with the same Mac and shows its tabs, without pairing again.
+    func testARemoteModePhoneStaysPairedAfterTheUpdate() {
+        defaults.set("remote", forKey: "usage-mode")
+        let model = app(device: device)
+        XCTAssertEqual(model.phase, .paired(device))
+        XCTAssertEqual(model.pairings.devices, [device])
+    }
+
+    /// #704 S7: a phone that ran on its own keeps its sessions, memory, inbox and key, whatever mode it stored. With no Mac it shows its
+    /// own tabs. With a Mac paired from standalone Settings it shows that Mac's tabs and keeps syncing.
+    func testAStandaloneModePhoneKeepsItsDataAfterTheUpdate() async throws {
+        defaults.set("standalone", forKey: "usage-mode")
+        let keys = MemoryAgentKeyStore()
+        try keys.setKey("sk-ant", for: .anthropic)
+        let before = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory)
+        before.setRouting(ModelRouting(chat: AgentConfig(provider: .anthropic, model: "claude-chat")))
+        before.chats.save(StoredConversation(id: "c1", messages: [.init(role: .user, text: "Plan my week")]))
+        _ = before.memory.write(title: "Anna", body: "Leads the Oslo team.")
+        guard case .delivered = await before.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
+
+        XCTAssertEqual(app().phase, .unpaired)
         XCTAssertEqual(app(device: device).phase, .paired(device))
-        let fresh = app()
-        fresh.choose(.remote)
-        XCTAssertEqual(fresh.phase, .unpaired)
+        let after = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory)
+        XCTAssertTrue(after.canChat, "the key and the model are still set")
+        XCTAssertEqual(after.chats.sessions().map(\.id), ["c1"])
+        let kept = try await after.inbox.items()
+        XCTAssertEqual(kept.map(\.title), ["Call Anna"])
+        let found = try await after.memory.search("anna")
+        XCTAssertTrue(found.contains("Anna"))
     }
 
-    /// #661, #666: a standalone phone that was paired syncs with that Mac; a remote runs no sync, and a standalone phone never paired has
-    /// no Mac to sync with.
-    func testOnlyAStandalonePhoneWithAPairedMacSyncs() {
-        let remote = app(device: device)
-        XCTAssertEqual(remote.phase, .paired(device))
-        XCTAssertEqual(remote.syncDevices, [], "remote mode keeps no data and runs no sync")
-        remote.choose(.standalone)
-        XCTAssertEqual(remote.syncDevices, [device])
+    /// #704 v3: the phone agent starts off for a phone that was a remote or is new, and on for one that ran on its own, and the
+    /// first decision is kept.
+    func testThePhoneAgentStartsOnlyForAPhoneThatRanOnItsOwn() {
+        func decide(_ prepare: (UserDefaults) -> Void = { _ in }, data: Bool = false) -> Bool {
+            let name = "switch-\(UUID().uuidString)"
+            let fresh = UserDefaults(suiteName: name)!
+            defer { fresh.removePersistentDomain(forName: name) }
+            prepare(fresh)
+            StandaloneSettings.adoptPhoneAgentSwitch(defaults: fresh, hadStandaloneData: data)
+            return StandaloneSettings(defaults: fresh).phoneAgentEnabled
+        }
+        XCTAssertFalse(decide(), "a fresh install")
+        XCTAssertFalse(decide { $0.set("remote", forKey: "usage-mode") }, "a remote-mode phone works as before")
+        XCTAssertTrue(decide { $0.set("standalone", forKey: "usage-mode") }, "a standalone phone keeps its agent")
+        XCTAssertTrue(decide(data: true), "a phone with a database of its own")
+        let kept = UserDefaults(suiteName: "switch-kept-\(UUID().uuidString)")!
+        StandaloneSettings(defaults: kept).phoneAgentEnabled = false
+        kept.set("standalone", forKey: "usage-mode")
+        StandaloneSettings.adoptPhoneAgentSwitch(defaults: kept, hadStandaloneData: true)
+        XCTAssertFalse(StandaloneSettings(defaults: kept).phoneAgentEnabled, "a choice made in Settings is never decided again")
+    }
 
-        let alone = app()
-        alone.choose(.standalone)
-        XCTAssertEqual(alone.syncDevices, [])
+    /// #703 S1 to S3: a provider and model set on the old Phone agent screen show in Settings and can be changed there. They were kept
+    /// under keys of their own, and become the model of the phone's chat when the phone has none of its own.
+    func testTheOldPhoneAgentProviderAndModelShowInSettings() throws {
+        PhoneAgentSettings(defaults: defaults).config = AgentConfig(provider: .openai, model: "gpt-old")
+        StandaloneAgentModel.adoptPhoneAgentConfig(defaults: defaults)
+        let keys = MemoryAgentKeyStore()
+        try keys.setKey("sk-old", for: .openai)
+        let agent = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory)
+        XCTAssertEqual(agent.routing.chat.provider, .openai)
+        XCTAssertEqual(agent.routing.chat.model, "gpt-old")
+        XCTAssertTrue(agent.canChat, "the key saved on the old screen is the one in use")
+        agent.setRouting(ModelRouting(chat: AgentConfig(provider: .openai, model: "gpt-new")))
+        StandaloneAgentModel.adoptPhoneAgentConfig(defaults: defaults)
+        XCTAssertEqual(StandaloneSettings(defaults: defaults).routing.chat.model, "gpt-new", "a model changed in Settings is not replaced again")
+    }
+
+    /// #703 S4: an item the old Phone agent queued while the Mac was away reaches the Mac's inbox when the Mac answers.
+    func testAnItemTheOldPhoneAgentQueuedIsDeliveredWhenTheMacAnswers() async throws {
+        let queue = MemoryInboxQueueStore([QueuedInboxItem(id: "phone-1", title: "Call Anna")])
+        let remote = RecordingInboxRemote()
+        let inbox = PhoneInbox(store: queue, remote: remote)
+        let taken = await inbox.flush()
+        XCTAssertEqual(taken, 1)
+        XCTAssertEqual(remote.delivered, ["phone-1"])
+        XCTAssertTrue(queue.load().isEmpty, "nothing waits any more")
+    }
+
+        /// #704: a phone without a computer reads its inbox and memory from its own data, in the shapes the screens already show.
+    func testThePhonesOwnInboxAndMemoryFillTheSameScreens() async throws {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
+        guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
+        let items = await LocalInboxSource(inbox: agent.inbox).items()
+        XCTAssertEqual(items.map(\.title), ["Call Anna"])
+        let source = LocalMemorySource(memory: agent.memory)
+        let list = source.list(filter: .all, query: "")
+        XCTAssertEqual(list.pages.map(\.name), ["Anna"])
+        XCTAssertEqual(list.pages.first?.factCount, 2)
+        XCTAssertEqual(source.list(filter: .people, query: "").pages.count, 0)
+        XCTAssertEqual(source.list(filter: .all, query: "tea").pages.first?.matchedInFact, true)
+        XCTAssertEqual(source.page(list.pages[0].id)?.facts.map(\.text), ["Leads the Oslo team.", "Likes tea."])
+    }
+
+    /// #704 S4 and S10: with a paired Mac that does not answer, Inbox, Memory and Automations show what the phone synced, in the same
+    /// screens, and the Automations are read-only. Meetings and Dashboards are not part of this fallback: they say the Mac is offline.
+    func testTheTabsFallBackToThePhonesCopyWhenThePairedMacDoesNotAnswer() async throws {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.")
+        guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
+        // Nothing listens on port 9, so every request to this Mac fails to connect, as when the Mac is off.
+        let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x")
+
+        let inbox = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
+        inbox.local = LocalInboxSource(inbox: agent.inbox)
+        await inbox.reload()
+        XCTAssertEqual(inbox.items.map(\.title), ["Call Anna"], "the Inbox shows the phone's copy")
+
+        let memory = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})
+        memory.local = LocalMemorySource(memory: agent.memory)
+        await memory.reload()
+        XCTAssertEqual(memory.list?.pages.map(\.name), ["Anna"], "Memory shows the phone's copy")
+
+        let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
+        automations.local = LocalAutomations(database: agent.database)
+        await automations.reload()
+        XCTAssertTrue(automations.showsLocal, "Automations switch to the read-only copy")
+        XCTAssertTrue(automations.automations.isEmpty, "the Mac's list is not invented")
+
+        // A change made on the phone while the Mac is away stays in the phone's own data, which sync sends when the Mac is back.
+        guard case .delivered = await agent.inbox.add(title: "Written while the Mac was off") else { return XCTFail("the local inbox takes the item") }
+        await inbox.reload()
+        XCTAssertEqual(Set(inbox.items.map(\.title)), ["Call Anna", "Written while the Mac was off"])
+        XCTAssertFalse(try agent.database.changes().isEmpty, "the new item is in the change log that sync sends")
+    }
+
+    /// #704 S12 on the phone: an address that is not one is refused with a reason, and a good one gives the phone a code and a link for
+    /// the Mac's "Pair with a code". The Mac's side of the code flow is in `PhoneStartedPairingTests`.
+    func testTheFallbackShowsACodeAndALinkForAnAddress() async {
+        let bad = AskPairingModel(deviceName: "iPhone", onPaired: { _ in })
+        bad.ask(address: "two words")
+        guard case .failed = bad.state else { return XCTFail("an address with a space is refused") }
+        XCTAssertNil(bad.shortCode)
+
+        let model = AskPairingModel(deviceName: "iPhone", onPaired: { _ in })
+        model.ask(address: "127.0.0.1:9")
+        let code = try? XCTUnwrap(model.shortCode)
+        XCTAssertEqual(code?.count, ShortPairingCode.length + 1, "four letters, a dash and four letters")
+        let link = model.link ?? ""
+        XCTAssertTrue(link.hasPrefix("ironpet://pair-request?"))
+        XCTAssertTrue(link.contains("h=127.0.0.1:9"))
+        XCTAssertEqual(ShortPairingCode.normalize(link), ShortPairingCode.normalize(code ?? ""), "the Mac reads the same code from the link")
+        model.cancel()
+        XCTAssertNil(model.shortCode)
     }
 
     private func mac(_ id: String) -> PairedDevice {
@@ -57,25 +184,20 @@ final class StandaloneModeTests: XCTestCase {
     /// #666: pairing Mac A and then Mac B from standalone Settings gives the phone two Macs to sync with. The remote keeps using A.
     func testPairingTwoMacsFromStandaloneSyncsWithBoth() throws {
         let store = MemoryCredentialStore()
-        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
-        model.choose(.standalone)
+        let model = AppModel(store: store, resumeDefaults: defaults)
         try model.addPairing(mac("a"))
         try model.addPairing(mac("b"))
         XCTAssertEqual(model.syncDevices, [mac("a"), mac("b")])
         XCTAssertEqual(store.loadAll().devices, [mac("a"), mac("b")], "both are in the Keychain")
-        XCTAssertEqual(store.load(), mac("a"), "the first Mac stays the one the remote uses")
-
-        model.choose(.remote)
-        XCTAssertEqual(model.phase, .paired(mac("a")))
-        XCTAssertEqual(model.syncDevices, [])
+        XCTAssertEqual(store.load(), mac("a"), "the first Mac stays the one the tabs use")
+        XCTAssertEqual(model.phase, .paired(mac("a")), "the first pairing opens that Mac's tabs")
     }
 
-    /// #666: the standalone sync runs a loop per paired Mac, follows the list, and removing a Mac stops its loop, drops it from the
+    /// #666: the sync runs a loop per paired Mac, follows the list, and removing a Mac stops its loop, drops it from the
     /// Keychain and from `sync_peers`, and keeps the data.
     func testTheStandaloneSyncFollowsTheListAndRemoveForgetsOneMac() async throws {
         let store = MemoryCredentialStore()
-        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
-        model.choose(.standalone)
+        let model = AppModel(store: store, resumeDefaults: defaults)
         let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
         guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
         let sync = StandaloneSync(model: model, database: agent.database)
@@ -99,8 +221,7 @@ final class StandaloneModeTests: XCTestCase {
 
     /// #696, S2 and S3: renaming the phone logs the name the other devices read, and clearing it logs the model name again.
     func testRenamingThePhoneLogsItsNameForTheOtherDevices() throws {
-        let model = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
-        model.choose(.standalone)
+        let model = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults)
         let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
         let sync = StandaloneSync(model: model, database: agent.database, deviceName: "iPhone 16 Pro")
         XCTAssertEqual(agent.chats.devices().map(\.name), ["iPhone 16 Pro"])
@@ -115,11 +236,10 @@ final class StandaloneModeTests: XCTestCase {
     func testRemovingAMacThatIsAwayKeepsTheRequestUntilItAnswers() async throws {
         let store = MemoryCredentialStore()
         let reachable = Flag()
-        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults)) { _, token in
+        let model = AppModel(store: store, resumeDefaults: defaults) { _, token in
             guard reachable.value else { throw URLError(.cannotConnectToHost) }
             reachable.sent.append(token)
         }
-        model.choose(.standalone)
         let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
         let sync = StandaloneSync(model: model, database: agent.database)
         try sync.add(mac("a"))
@@ -141,8 +261,7 @@ final class StandaloneModeTests: XCTestCase {
     /// #668: a Mac that revoked this phone (the user removed it there) is forgotten as by Remove, and the data stays.
     func testAMacThatRevokedThePhoneIsForgotten() async throws {
         let store = MemoryCredentialStore()
-        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
-        model.choose(.standalone)
+        let model = AppModel(store: store, resumeDefaults: defaults)
         let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
         guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
         let sync = StandaloneSync(model: model, database: agent.database)
@@ -177,7 +296,7 @@ final class StandaloneModeTests: XCTestCase {
         let store = MemoryCredentialStore(mac("a"))
         try store.save(mac("b"))
         try store.save(mac("a"))
-        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
+        let model = AppModel(store: store, resumeDefaults: defaults)
         XCTAssertEqual(model.phase, .paired(mac("a")))
         let rows = DeviceRow.remoteRows(thisDevice: "iPhone", pairings: model.pairings, currentReachable: true)
         XCTAssertEqual(rows.map(\.trailing), ["This device", "In use", nil])
@@ -197,40 +316,12 @@ final class StandaloneModeTests: XCTestCase {
     /// #664: a Mac paired before node ids were exchanged gets its node id when a sync names it, and keeps it with the pairing.
     func testANodeIDLearnedFromASyncIsKeptWithThePairing() {
         let store = MemoryCredentialStore(device)
-        let model = AppModel(store: store, resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
-        model.choose(.standalone)
+        let model = AppModel(store: store, resumeDefaults: defaults)
         model.learnedNode("node_00000000000000aa", deviceID: "d")
         XCTAssertEqual(store.load()?.nodeID, "node_00000000000000aa")
         XCTAssertEqual(store.load()?.token, device.token, "the token stays")
         model.learnedNode("node_00000000000000bb", deviceID: "unknown")
         XCTAssertEqual(store.loadAll().devices.count, 1)
-    }
-
-    func testTheChoiceIsRememberedAcrossLaunches() {
-        app().choose(.standalone)
-        XCTAssertEqual(app().phase, .standalone)
-    }
-
-    /// S10: what the phone kept while it ran on its own is still there after it connects to a computer, and after it switches back.
-    func testSwitchingModesKeepsTheLocalStores() async throws {
-        let model = app()
-        model.choose(.standalone)
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
-        agent.setRouting(ModelRouting(chat: AgentConfig(provider: .anthropic, model: "claude-chat")))
-        _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.")
-        guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
-
-        model.choose(.remote)
-        XCTAssertEqual(model.phase, .unpaired)
-        model.choose(.standalone)
-        XCTAssertEqual(model.phase, .standalone)
-
-        let again = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
-        XCTAssertEqual(again.routing.chat.model, "claude-chat")
-        let found = try await again.memory.search("anna")
-        XCTAssertTrue(found.contains("Anna"))
-        let items = try await again.inbox.items()
-        XCTAssertEqual(items.map(\.title), ["Call Anna"])
     }
 
     func testTheChatNeedsAKeyAndAModelBeforeItAnswers() throws {
@@ -252,6 +343,40 @@ final class StandaloneModeTests: XCTestCase {
         let found = try await agent.memory.search("meetings")
         XCTAssertFalse(found.hasPrefix("Nothing"))
     }
+
+    private func plan(reachable: Bool, agents: [NewChatPlan.Agent] = [], phoneOn: Bool) -> [NewChatPlan.Option] {
+        NewChatPlan.options(macReachable: reachable, macName: "MacBook", macChatName: "Ghost", macAgents: agents, phoneAgentOn: phoneOn, phoneName: "iPhone 17")
+    }
+
+    /// #704 S5: with the phone agent off, a new chat starts on the Mac without asking and the phone is not offered.
+    func testANewChatStartsOnTheMacWhenThePhoneAgentIsOff() {
+        let options = plan(reachable: true, phoneOn: false)
+        XCTAssertEqual(NewChatPlan.onlyChoice(options)?.target, .macDefault)
+        XCTAssertFalse(options.contains { $0.target == .phone })
+    }
+
+    /// #704 S8: with both on, a new chat asks where it runs and lists the Mac's agents and the phone's agent with the device names.
+    func testANewChatAsksWhereItRunsWhenTheMacAndThePhoneAnswer() {
+        let options = plan(reachable: true, agents: [.init(id: "a1", name: "Ghost"), .init(id: "a2", name: "Reviewer")], phoneOn: true)
+        XCTAssertNil(NewChatPlan.onlyChoice(options))
+        XCTAssertEqual(options.map(\.target), [.macAgent("a1"), .macAgent("a2"), .phone])
+        XCTAssertEqual(options.map(\.deviceName), ["MacBook", "MacBook", "iPhone 17"])
+    }
+
+    /// #704 S9 and S4: with the Mac off, only the phone's agent is offered and a new chat starts there without asking.
+    func testANewChatStartsOnThePhoneWhenTheMacIsOff() {
+        let options = plan(reachable: false, agents: [.init(id: "a1", name: "Ghost")], phoneOn: true)
+        XCTAssertEqual(NewChatPlan.onlyChoice(options)?.target, .phone)
+        XCTAssertTrue(plan(reachable: false, phoneOn: false).isEmpty, "nothing answers, so nothing is offered")
+    }
+}
+
+private final class RecordingInboxRemote: InboxRemote, @unchecked Sendable { // one test, one thread at a time
+    var delivered: [String] = []
+    func items() async throws -> [InboxEntry] { [] }
+    func deliver(_ item: QueuedInboxItem) async throws { delivered.append(item.id) }
+    func markDone(id: String) async throws {}
+    func remove(id: String, note: String?) async throws {}
 }
 
 private final class Flag: @unchecked Sendable { // touched from the forget closure and the test, one at a time

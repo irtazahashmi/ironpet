@@ -186,7 +186,7 @@ enum AppTab: Hashable {
 
 /// The screens behind the More tab.
 enum MoreDestination: Hashable {
-    case alerts, automations, meetings, memory, screen, settings, phoneAgent
+    case alerts, automations, meetings, memory, screen, settings
     /// A memory page, by its `page_` ref. A link inside a page pushes the next one.
     case memoryPage(String)
     /// A user-defined dashboard, by its id.

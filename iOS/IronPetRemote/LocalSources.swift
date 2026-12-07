@@ -1,0 +1,49 @@
+import Foundation
+import IronPetKit
+
+/// An event source that never sends. The phone's own Inbox and Memory use it where a computer's would use the socket.
+struct NoEvents: EventSignalSource {
+    func signals() -> AsyncStream<EventSignal> { AsyncStream { $0.finish() } }
+}
+
+/// The phone's own inbox, shaped as the Mac's items so the Inbox screen shows it unchanged. It is what the Inbox shows when no computer
+/// answers: the items the phone's agent added and those synced from a computer.
+struct LocalInboxSource {
+    let inbox: PhoneInbox
+
+    func items() async -> [RemoteSuggestion] {
+        let entries = (try? await inbox.items()) ?? []
+        return entries.map { RemoteSuggestion(id: $0.id, title: $0.title, origin: "agent", due: $0.due, notes: $0.notes) }
+    }
+
+    func done(_ id: String) async throws { try await inbox.done(id) }
+    func remove(_ id: String) async throws { try await inbox.remove(id, note: nil) }
+}
+
+/// The phone's own memory, shaped as the Mac's pages and facts so the Memory screen shows it unchanged. A fact is one line of a page.
+struct LocalMemorySource {
+    let memory: LocalMemory
+
+    func list(filter: RemoteMemoryFilter, query: String) -> RemoteMemoryList {
+        // The phone's pages are all topics, as the Mac files a page written by title.
+        let pages = (filter == .all || filter == .topics) ? ((try? memory.pages()) ?? []) : []
+        let words = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let rows = pages.compactMap { page -> RemoteMemoryRow? in
+            let inName = words.allSatisfy { page.name.lowercased().contains($0) }
+            let inFact = !inName && words.allSatisfy { word in page.facts.contains { $0.lowercased().contains(word) } }
+            guard words.isEmpty || inName || inFact else { return nil }
+            return RemoteMemoryRow(id: page.id, type: "topic", typeLabel: "Topic", name: page.name, summary: page.facts.first ?? "",
+                                   factCount: page.facts.count, matchedInFact: inFact)
+        }
+        let label = rows.count == 1 ? "1 page" : "\(rows.count) pages"
+        return RemoteMemoryList(pages: rows, total: pages.count, countLabel: label, otherMatches: [:])
+    }
+
+    func page(_ id: String) -> RemoteMemoryPage? {
+        guard let page = try? memory.pages().first(where: { $0.id == id }) else { return nil }
+        let facts = page.facts.enumerated().map { RemoteMemoryFact(id: "\(page.id)#\($0.offset)", text: $0.element, date: "", pinned: false, sources: []) }
+        return RemoteMemoryPage(id: page.id, type: "topic", typeLabel: "Topic", title: page.name, facts: facts)
+    }
+
+    func forgetPage(_ id: String) { try? memory.delete(id: id) }
+}

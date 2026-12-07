@@ -6,19 +6,14 @@ import UIKit
 /// The settings the Mac lets the phone change. Where data goes (voice server, Telegram, hooks) and the approval rules stay on the Mac.
 struct PhoneSettingsView: View {
     let model: PhoneSettingsModel
-    /// Leaves the Mac connection for an agent that runs on this phone. The pairing stays, so switching back needs no new code.
-    var switchToStandalone: () -> Void = {}
+    /// The agent on this phone, its sync and the app, for the sections that hold the key, the model and the pairings.
+    var phone: (app: AppModel, core: PhoneCore)?
     @Environment(VoiceModel.self) private var voice: VoiceModel?
     @AppStorage(ChatTextSize.storageKey) private var chatTextSize = ChatTextSize.default.rawValue
     @Environment(\.exitDemo) private var exitDemo
 
     var body: some View {
         Form {
-            Section("Mode") {
-                LabeledContent("This phone", value: "A remote for your Mac")
-                Button("Run on this phone instead", action: switchToStandalone).accessibilityIdentifier("settings-switch-to-standalone")
-                Text("The agent then runs here with your own API keys. The pairing stays, so you can switch back.").font(.footnote).foregroundStyle(.secondary)
-            }
             Group {
                 if let exitDemo { DemoExitSection(exit: exitDemo) }
                 Section("Chat") {
@@ -84,8 +79,9 @@ struct PhoneSettingsView: View {
                         if usage.hasCost { LabeledContent("Cost today", value: usage.todayCost.formatted(.number.precision(.fractionLength(2)))) }
                     }
                 }
-        
+
             }.listRowBackground(SharedTheme.card)
+            if let phone { PhoneSettingsSections(app: phone.app, agent: phone.core.agent, sync: phone.core.sync).listRowBackground(SharedTheme.card) }
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)

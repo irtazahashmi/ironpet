@@ -129,9 +129,7 @@ final class DemoModeTests: XCTestCase {
         let store = CountingCredentialStore()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "DemoModeTests"))
         defaults.removePersistentDomain(forName: "DemoModeTests")
-        let modes = UsageModeStore(defaults: defaults)
-        modes.mode = .remote
-        let app = AppModel(store: store, resumeDefaults: defaults, modeStore: modes)
+        let app = AppModel(store: store, resumeDefaults: defaults)
         XCTAssertEqual(store.loads, 1, "launch reads the pairing once")
 
         app.startDemo()
@@ -159,7 +157,7 @@ final class DemoModeTests: XCTestCase {
         let device = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://127.0.0.1:47380")!), token: "ipt_x", deviceID: "d")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "DemoModeTestsPaired"))
         defaults.removePersistentDomain(forName: "DemoModeTestsPaired")
-        let app = AppModel(store: MemoryCredentialStore(device), resumeDefaults: defaults, modeStore: UsageModeStore(defaults: defaults))
+        let app = AppModel(store: MemoryCredentialStore(device), resumeDefaults: defaults)
         app.startDemo()
         XCTAssertEqual(app.phase, .paired(device))
         XCTAssertNil(app.demo)
@@ -217,13 +215,5 @@ final class DemoModeTests: XCTestCase {
         guard case .ttsEnd? = VoiceServerMessage.parse(second) else { return XCTFail(second) }
         XCTAssertTrue(mac.currentChat.items.contains { $0.kind == "user" && $0.origin == "ios" && $0.text == DemoData.voiceTranscript })
         channel.close()
-    }
-
-    func testThePhoneAgentAnswersWithoutAKeyOrTheNetwork() async throws {
-        let model = TabsBackend.demo(mac).makePhoneAgent(network: NetworkHealth(), onUnauthorized: {})
-        XCTAssertTrue(model.hasKey)
-        model.send("What can you do?")
-        await waitUntil { !model.isRunning && model.messages.last?.role == .assistant }
-        XCTAssertEqual(model.messages.last?.text, DemoAgentTransport.answer)
     }
 }

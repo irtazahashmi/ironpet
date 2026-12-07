@@ -3,6 +3,10 @@ import Foundation
 /// The routes of the remote API (SPEC.md > Remote API). The Mac's `RemoteServer` registers the same strings.
 public enum APIPath {
     public static let pair = "/v1/pair"
+    /// `POST`: a phone asks a Mac to pair without a code from the Mac (issue 704). The Mac shows Allow.
+    public static let pairAsk = "/v1/pair/ask"
+    /// `POST`: the phone reveals the nonce it committed to in its ask. The Mac shows Allow after this.
+    public static func pairReveal(_ id: String) -> String { "/v1/pair/\(id)/reveal" }
     public static func pairStatus(_ id: String) -> String { "/v1/pair/\(id)" }
     public static let deviceMe = "/v1/devices/me"
     /// The inbox. The routes keep the name they had when the inbox held suggestions for the task list, so a phone and a Mac on

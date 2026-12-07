@@ -17,9 +17,26 @@ final class MemoryModel: SocketModel {
 
     static let debounce: Duration = .milliseconds(250)
 
+    /// The phone's own memory. It shows when no computer is paired (`localOnly`) or when the paired Mac does not answer.
+    @ObservationIgnored var local: LocalMemorySource?
+    @ObservationIgnored var localOnly = false
+    @ObservationIgnored private var showsLocal = false
+
     override func reload() async {
         let chip = filter, text = query
-        if let fresh = await run({ try await self.client.memory(filter: chip, query: text) }), chip == filter, text == query { list = fresh }
+        if localOnly, let local {
+            showsLocal = true
+            list = local.list(filter: chip, query: text)
+            loaded = true
+            return
+        }
+        if let fresh = await run({ try await self.client.memory(filter: chip, query: text) }), chip == filter, text == query {
+            showsLocal = false
+            list = fresh
+        } else if let local, lastError.map(RequestRetry.isTransient) ?? false, chip == filter, text == query {
+            showsLocal = true
+            list = local.list(filter: chip, query: text)
+        }
     }
 
     /// Selecting the chip that is already selected returns to All.
@@ -30,22 +47,35 @@ final class MemoryModel: SocketModel {
 
     /// Reads the page again, whether or not it is cached.
     func loadPage(_ id: String) async {
+        if showsLocal, let local {
+            if let page = local.page(id) { pages[id] = page }
+            return
+        }
         if let page = await run({ try await self.client.memoryPage(id: id) }) { pages[id] = page }
     }
 
     func pin(_ fact: RemoteMemoryFact, on page: String) async {
+        guard !showsLocal else { return }
         guard await run({ try await self.client.pinMemoryFact(id: fact.id, pinned: !fact.pinned) }) != nil else { return }
         await loadPage(page)
         await reload()
     }
 
     func forget(_ fact: RemoteMemoryFact, on page: String) async {
+        guard !showsLocal else { return }
         guard await run({ try await self.client.forgetMemoryFact(id: fact.id) }) != nil else { return }
         await loadPage(page)
         await reload()
     }
 
     func forgetPage(_ id: String) async {
+        if showsLocal, let local {
+            local.forgetPage(id)
+            pages[id] = nil
+            forgottenPages.insert(id)
+            await reload()
+            return
+        }
         guard await run({ try await self.client.forgetMemoryPage(id: id) }) != nil else { return }
         pages[id] = nil
         forgottenPages.insert(id)

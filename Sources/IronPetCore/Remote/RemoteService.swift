@@ -17,12 +17,16 @@ package struct RemotePairingCode: Equatable {
 
 /// A phone that sent a valid code and waits for the user to press Allow or Deny.
 package struct RemotePairingRequest: Equatable, Identifiable {
-    package init(id: String, deviceName: String, created: Date, kind: SyncPeerKind = .phone) {
+    package init(id: String, deviceName: String, created: Date, kind: SyncPeerKind = .phone, comparison: String? = nil) {
         self.id = id
         self.deviceName = deviceName
         self.created = created
         self.kind = kind
+        self.comparison = comparison
     }
+
+    /// Six digits the user checks against the phone's screen. Set when the phone asked to pair (issue 704), nil for a QR or link pairing.
+    package var comparison: String?
 
     package var id: String
     package var deviceName: String
@@ -49,6 +53,37 @@ package enum RemotePairResult: Equatable {
     case invalid(String)
     case unauthorized
     case limited(retryAfter: Int)
+}
+
+/// What `POST /v1/pair/ask` answers with: a phone asked to pair without a code from this Mac.
+package enum RemoteRevealResult: Equatable {
+    case revealed
+    case invalid(String)
+    case unauthorized
+    case limited(retryAfter: Int)
+}
+
+package struct RemoteAskAccepted: Equatable {
+    package var pairingID: String
+    package var secret: String
+    package var expiresIn: Int
+    package var macNonce: String
+}
+
+package enum RemoteAskResult: Equatable {
+    case accepted(RemoteAskAccepted)
+    case invalid(String)
+    /// Too many requests, or an Allow bubble is already waiting.
+    case limited(retryAfter: Int)
+}
+
+/// What typing a short code on the Mac did.
+package enum RemoteShortCodeResult: Equatable {
+    /// A waiting request had that code, and its Allow bubble shows now. The name is the phone's.
+    case matched(deviceName: String)
+    case wrong
+    /// Too many wrong codes. Typing is closed for a while.
+    case locked(retryAfter: Int)
 }
 
 package enum RemotePollResult: Equatable {
@@ -85,6 +120,11 @@ package final class RemoteService: @unchecked Sendable {
     package static let codeLifetime: TimeInterval = 300
     package static let maxWrongCodes = 5
     package static let pairAttemptsPerMinute = 5
+    /// Requests that start on a phone (issue 704). Nothing authenticates them, so each limit is small and a request lives briefly.
+    package static let asksPerMinute = 5
+    package static let askLifetime: TimeInterval = 120
+    package static let openAsks = 3
+    package static let shortCodeTriesPerMinute = 5
     package static let unauthenticatedPerMinute = 10
     package static let lockout: TimeInterval = 300
     package static let socketsPerDevice = 3
@@ -126,7 +166,9 @@ package final class RemoteService: @unchecked Sendable {
     package var forgetPeer: @Sendable (ServerEndpoint, String) async throws -> Void = { try await IronPetClient(endpoint: $0, token: $1).revokeSelf() }
 
     private struct Pending {
-        enum State { case waiting, allowed(token: String, deviceID: String), denied, delivered }
+        /// `hidden` is a request that started on a phone and shows no Allow bubble yet: it waits for the phone to reveal its nonce and, in the
+        /// fallback, for its short code to be typed on this Mac.
+        enum State { case hidden, waiting, allowed(token: String, deviceID: String), denied, delivered }
         var id: String
         var name: String
         var secretHash: String
@@ -137,6 +179,16 @@ package final class RemoteService: @unchecked Sendable {
         var peer: PeerTokenOffer?
         var created: Date
         var state: State
+        /// The six digits of a request that started on the phone.
+        var comparison: String?
+        var phoneStarted = false
+        /// SHA-256 of the phone's nonce, which it sent before it saw `macNonce`. The phone reveals the nonce afterwards.
+        var phoneCommit: String?
+        var macNonce: String?
+        var revealed = false
+        /// The fallback's short code, hashed, and whether it was typed on this Mac.
+        var codeHash: String?
+        var codeTyped = false
     }
 
     private struct Window {
@@ -158,6 +210,8 @@ package final class RemoteService: @unchecked Sendable {
     private var pending: [String: Pending] = [:]
     private var wrongCodes = 0
     private var pairWindow = Window()
+    private var askWindow = Window()
+    private var shortCodeWindow = Window()
     private var unauthWindow = Window()
     private var lockedUntil: Date?
     private var buckets: [String: Bucket] = [:]
@@ -234,6 +288,143 @@ package final class RemoteService: @unchecked Sendable {
         return .accepted(RemotePairAccepted(pairingID: id, secret: secret, expiresIn: Int(Self.codeLifetime)))
     }
 
+
+    // MARK: Pairing that starts on the phone
+
+    /// A phone asks to pair without a code from this Mac. No token or data exists before the user presses Allow, and the Allow bubble shows
+    /// six digits from this Mac's certificate and both sides' random values, so the user can tell a device in the middle.
+    ///
+    /// The digits are committed before they can be ground. The phone sends the SHA-256 of its nonce here (`nonceCommit`), this Mac answers
+    /// with its own nonce, and only then does the phone reveal its nonce (`revealPairing`). A device in the middle that relays the
+    /// exchange has to give the phone this Mac's nonce, or one of its own, before it learns the phone's nonce, so it cannot pick a nonce
+    /// that makes both screens show the same digits.
+    ///
+    /// The bubble shows after the reveal. With `shortCode` (the fallback) it also waits until the same code is typed on this Mac
+    /// (`submitShortCode`). A request nobody finishes is dropped after `askLifetime`. Only a phone asks: a Mac pairs with a link.
+    package func askPairing(deviceName: String, nodeID: String?, nonceCommit: String, shortCode: String?) -> RemoteAskResult {
+        let at = now()
+        lock.lock()
+        let allowed = askWindow.hit(at: at, limit: Self.asksPerMinute, span: 60)
+        lock.unlock()
+        guard allowed else { return .limited(retryAfter: 60) }
+        let name = Self.cleanName(deviceName)
+        guard !name.isEmpty else { return .invalid("device_name is required") }
+        guard nonceCommit.count == 64, nonceCommit.allSatisfy({ $0.isHexDigit }) else { return .invalid("nonce_commit must be a SHA-256 in hex") }
+        if let nodeID, !SyncPeerStore.isValidNodeID(nodeID) { return .invalid("node_id must be a node id") }
+        if let nodeID, nodeID == store.nodeID { return .invalid("That is this Mac's own node.") }
+        var hash: String?
+        if let shortCode {
+            guard let code = ShortPairingCode.normalize(shortCode) else { return .invalid("short_code must be \(ShortPairingCode.length) letters and digits") }
+            hash = RemoteHash.hex(code)
+        }
+        identity.ensure()
+        let macNonce = PairingComparison.nonce()
+        let id = UUID().uuidString.lowercased()
+        let secret = RemoteHash.random(32)
+        lock.lock()
+        pruneAsks(at)
+        let open = pending.values.filter { $0.phoneStarted && Self.isOpen($0.state) }
+        // One Allow bubble at a time, and a few requests in preparation, so a device on the network cannot fill the screen.
+        let bubbleWaiting = open.contains { if case .waiting = $0.state { return true } else { return false } }
+        guard open.count < Self.openAsks, !bubbleWaiting else {
+            lock.unlock()
+            return .limited(retryAfter: 30)
+        }
+        var request = Pending(id: id, name: name, secretHash: RemoteHash.hex(secret), publicKey: nil, nodeID: nodeID, kind: .phone, peer: nil, created: at,
+                              state: .hidden, comparison: nil, phoneStarted: true)
+        request.phoneCommit = nonceCommit.lowercased()
+        request.macNonce = macNonce
+        request.codeHash = hash
+        pending[id] = request
+        lock.unlock()
+        return .accepted(RemoteAskAccepted(pairingID: id, secret: secret, expiresIn: Int(Self.askLifetime), macNonce: macNonce))
+    }
+
+    /// The phone reveals the nonce it committed to. A nonce that does not match the commitment ends the request, so only one try exists.
+    package func revealPairing(id: String, secret: String, nonce: String) -> RemoteRevealResult {
+        let at = now()
+        lock.lock()
+        guard let request = pending[id], request.phoneStarted, RemoteHash.equal(request.secretHash, RemoteHash.hex(secret)) else {
+            lock.unlock()
+            if case .limited(let seconds) = failedAuthentication() { return .limited(retryAfter: seconds) }
+            return .unauthorized
+        }
+        guard case .hidden = request.state, !request.revealed, at.timeIntervalSince(request.created) < Self.askLifetime else {
+            lock.unlock()
+            return .invalid("this request is not waiting for a nonce")
+        }
+        guard PairingComparison.nonceRange.contains(nonce.count), nonce.allSatisfy({ $0.isHexDigit }),
+              let commit = request.phoneCommit, RemoteHash.equal(commit, RemoteHash.hex(nonce)), let macNonce = request.macNonce else {
+            pending[id] = nil
+            lock.unlock()
+            return .invalid("the nonce does not match its commitment")
+        }
+        var next = request
+        next.revealed = true
+        next.comparison = PairingComparison.code(fingerprint: identity.fingerprint, phoneNonce: nonce, macNonce: macNonce)
+        let shown = showIfReady(&next, at: at)
+        pending[id] = next
+        lock.unlock()
+        if shown { onPairingRequest?(RemotePairingRequest(id: next.id, deviceName: next.name, created: at, kind: .phone, comparison: next.comparison)) }
+        return .revealed
+    }
+
+    /// Moves a request that has everything it needs to the state with the Allow bubble. The lock is held.
+    private func showIfReady(_ request: inout Pending, at: Date) -> Bool {
+        guard case .hidden = request.state, request.revealed, request.codeHash == nil || request.codeTyped else { return false }
+        request.state = .waiting
+        request.created = at
+        return true
+    }
+
+    private static func isOpen(_ state: Pending.State) -> Bool {
+        switch state {
+        case .hidden, .waiting: return true
+        default: return false
+        }
+    }
+
+    /// Drops requests nobody answered. The lock is held.
+    private func pruneAsks(_ at: Date) {
+        for (id, request) in pending where request.phoneStarted && Self.isOpen(request.state) && at.timeIntervalSince(request.created) >= Self.askLifetime {
+            if case .waiting = request.state { onPairingResolved?(id) }
+            pending[id] = nil
+        }
+    }
+
+    /// The user typed a short code, or pasted the link that holds it, on this Mac. A request with that code is ready for its Allow bubble,
+    /// which shows once the phone has revealed its nonce (at once when it already has). Wrong codes are counted, and after
+    /// `shortCodeTriesPerMinute` in a minute typing is locked for the rest of it.
+    package func submitShortCode(_ input: String) -> RemoteShortCodeResult {
+        let at = now()
+        lock.lock()
+        guard shortCodeWindow.hit(at: at, limit: Self.shortCodeTriesPerMinute, span: 60) else {
+            lock.unlock()
+            return .locked(retryAfter: 60)
+        }
+        pruneAsks(at)
+        guard let code = ShortPairingCode.normalize(input) else {
+            lock.unlock()
+            return .wrong
+        }
+        let hash = RemoteHash.hex(code)
+        var matched: Pending?
+        var shown = false
+        for (id, request) in pending {
+            guard case .hidden = request.state, !request.codeTyped, let expected = request.codeHash, RemoteHash.equal(expected, hash) else { continue }
+            var next = request
+            next.codeTyped = true
+            shown = showIfReady(&next, at: at)
+            pending[id] = next
+            matched = next
+            break
+        }
+        lock.unlock()
+        guard let matched else { return .wrong }
+        if shown { onPairingRequest?(RemotePairingRequest(id: matched.id, deviceName: matched.name, created: at, kind: .phone, comparison: matched.comparison)) }
+        return .matched(deviceName: matched.name)
+    }
+
     /// The name goes into a bubble, so it is one line of printable text and at most 60 characters.
     package static func cleanName(_ raw: String) -> String {
         let printable = raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }
@@ -244,7 +435,8 @@ package final class RemoteService: @unchecked Sendable {
     package func decide(_ id: String, allow: Bool) {
         let at = now()
         lock.lock()
-        guard var request = pending[id], case .waiting = request.state, at.timeIntervalSince(request.created) < Self.codeLifetime else {
+        guard var request = pending[id], case .waiting = request.state,
+              at.timeIntervalSince(request.created) < (request.phoneStarted ? Self.askLifetime : Self.codeLifetime) else {
             lock.unlock()
             return
         }
@@ -291,9 +483,12 @@ package final class RemoteService: @unchecked Sendable {
         }
         let handedOut: (token: String, deviceID: String)?
         switch request.state {
+        case .hidden:
+            lock.unlock()
+            return at.timeIntervalSince(request.created) >= Self.askLifetime ? .expired : .pending
         case .waiting:
             lock.unlock()
-            return at.timeIntervalSince(request.created) >= Self.codeLifetime ? .expired : .pending
+            return at.timeIntervalSince(request.created) >= (request.phoneStarted ? Self.askLifetime : Self.codeLifetime) ? .expired : .pending
         case .allowed(let token, let deviceID):
             request.state = .delivered
             pending[id] = request

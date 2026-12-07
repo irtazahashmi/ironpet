@@ -6,18 +6,18 @@ import Observation
 @MainActor @Observable
 final class AppModel {
     enum Phase: Equatable {
-        /// A fresh install: the user has not yet chosen between a remote for a Mac and running on the phone.
-        case choosing
-        case standalone
+        /// No computer is paired. The tabs run on the phone's own data, and Settings pairs one at any time.
         case unpaired
         case paired(PairedDevice)
-        /// The tabs run against `demo`, a sample Mac inside the app. It lives in memory only, so a relaunch shows pairing again.
+        /// The tabs run against `demo`, a sample Mac inside the app. It lives in memory only, so a relaunch shows the phone's own tabs again.
         case demo
     }
 
     private(set) var phase: Phase
     /// The sample Mac while the demo runs.
     private(set) var demo: DemoMac?
+    /// The tab the user last chose. The phone's own tabs and a computer's tabs are two views of one app, so pairing keeps the user's place.
+    @ObservationIgnored var lastTab: AppTab = .pet
     /// A line for the pairing screen, such as why the app is back there.
     var notice: String?
     /// Set when the Mac stopped accepting this phone. The pairing screen shows it once as a sheet with the one action that fixes it.
@@ -28,64 +28,40 @@ final class AppModel {
     /// Where the event socket keeps the last event it applied. Pairing or unpairing forgets it.
     @ObservationIgnored private let resumeDefaults: UserDefaults
 
-    @ObservationIgnored let modeStore: UsageModeStore
-    /// The Macs in the Keychain, read again after each change, so the Devices sections and the standalone sync loops follow them.
+    /// The Macs in the Keychain, read again after each change, so the Devices section and the sync loops follow them.
     private(set) var pairings: PairedDevices
 
-    init(store: CredentialStore, resumeDefaults: UserDefaults = .standard, modeStore: UsageModeStore = UsageModeStore(),
+    init(store: CredentialStore, resumeDefaults: UserDefaults = .standard,
          forget: @escaping PendingForgets.Forget = { try await IronPetClient(endpoint: $0, token: $1).revokeSelf() }) {
         self.store = store
         forgets = PendingForgets(storage: store, forget: forget)
         self.resumeDefaults = resumeDefaults
-        self.modeStore = modeStore
         let all = store.loadAll()
         pairings = all
         let device = all.current
-        switch modeStore.startingMode(hasPairedDevice: device != nil) {
-        case .none: phase = .choosing
-        case .standalone: phase = .standalone
-        case .remote: phase = device.map(Phase.paired) ?? .unpaired
-        }
-        // A phone paired before the choice existed counts as a remote from now on.
-        if modeStore.mode == nil, device != nil { modeStore.mode = .remote }
+        // The first-launch choice between a remote and a phone that runs on its own is gone. Any pairing in the Keychain shows the
+        // Mac's tabs, and the phone's own data (the standalone database) is there whatever the old choice was.
+        phase = device.map(Phase.paired) ?? .unpaired
         forgets.start()
     }
 
-    var mode: UsageMode? {
-        switch phase {
-        case .choosing: return nil
-        case .standalone: return .standalone
-        case .unpaired, .paired, .demo: return .remote
-        }
-    }
-
-    /// Saves the choice and shows its first screen. Credentials, chats, memory and connections are never deleted by a switch, so going
-    /// back later finds them.
-    func choose(_ mode: UsageMode) {
-        modeStore.mode = mode
-        switch mode {
-        case .standalone: phase = .standalone
-        case .remote: phase = store.load().map(Phase.paired) ?? .unpaired
-        }
-    }
-
-    /// The Macs the standalone phone syncs its data with, one loop each. Empty in remote mode, which keeps no data and runs no sync.
+    /// The Macs the phone syncs its own data with, one loop each. The demo's sample Mac syncs nothing.
     var syncDevices: [PairedDevice] {
-        guard phase == .standalone else { return [] }
+        if phase == .demo { return [] }
         return pairings.devices
     }
 
-    /// A Mac paired from standalone Settings ("Pair a new device"). It joins the list; the Mac remote mode uses changes only when the
-    /// list was empty, or when this Mac was that one and paired again.
+    /// A Mac paired from Settings ("Pair a new device"). It joins the list. The tabs switch to it only when the list was empty.
     func addPairing(_ device: PairedDevice) throws {
         var devices = store.loadAll()
         devices.add(device, makeCurrent: devices.isEmpty)
         try store.saveAll(devices)
         pairings = devices
+        if phase == .unpaired, let current = devices.current { usePairing(current) }
     }
 
     /// Forgets one Mac on this phone: its token leaves the Keychain. Returns the pairing, so the caller can stop its loop and tell the
-    /// Mac. Removing the Mac remote mode uses makes the next one current; with none left the remote shows pairing.
+    /// Mac. Removing the Mac remote mode uses makes the next one current; with none left the phone shows its own tabs.
     @discardableResult
     func removePairing(deviceID: String) -> PairedDevice? {
         var devices = store.loadAll()
@@ -105,7 +81,7 @@ final class AppModel {
         forgets.add(device)
     }
 
-    /// Remote mode uses `deviceID` from now on (decision 7 of sync step 3: remote mode keeps one Mac, the one the user picks).
+    /// The tabs use `deviceID` from now on (decision 7 of sync step 3: the tabs show one Mac, the one the user picks).
     func use(deviceID: String) {
         var devices = store.loadAll()
         guard devices.devices.contains(where: { $0.deviceID == deviceID }), devices.current?.deviceID != deviceID else { return }
@@ -118,7 +94,7 @@ final class AppModel {
         if case .paired = phase { usePairing(devices.current) }
     }
 
-    /// Shows the tabs for another Mac, or pairing when there is none. The resume point, the chat cache and the pet's widget and Live
+    /// Shows the tabs for another Mac, or the phone's own when there is none. The resume point, the chat cache and the pet's widget and Live
     /// Activity belong to the Mac before.
     private func usePairing(_ device: PairedDevice?) {
         DefaultsResumeStore.clearAll(defaults: resumeDefaults)
@@ -166,7 +142,7 @@ final class AppModel {
     }
 
     /// Tells the Mac to forget this device, then forgets the token whatever the Mac answered. A Mac that cannot be reached is asked
-    /// again later (`forgets`). The remote moves on to the next paired Mac, or shows pairing when there is none.
+    /// again later (`forgets`). The tabs move on to the next paired Mac, or to the phone's own when there is none.
     func unpair() async {
         if let device {
             do { try await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf() } catch ClientError.unauthorized {} catch {
@@ -179,18 +155,21 @@ final class AppModel {
         usePairing(pairings.current)
     }
 
-    /// Opens the tabs with sample data, for someone without a Mac (and App Review). It reads and writes no credential, outbox, chat cache
+    /// Opens the tabs with sample data, for someone without a Mac (and App Review). Settings → Devices has the row. It reads and writes no credential, outbox, chat cache
     /// or resume point, so pairing afterwards starts exactly as it would have.
     func startDemo() {
         guard phase == .unpaired else { return }
         notice = nil
         problem = nil
         demo = DemoMac()
+        // The demo is a separate place, so it opens on the first tab, as it did when it started from the pairing screen.
+        lastTab = .pet
         phase = .demo
     }
 
     func exitDemo() {
         guard phase == .demo else { return }
+        lastTab = .pet
         phase = .unpaired
         demo?.shutdown()
         demo = nil
