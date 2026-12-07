@@ -57,6 +57,9 @@ package final class MemoryAPI {
     /// The list for a filter and a search, with the same rule on the Mac and the phone.
     package func list(filter: MemoryFilter, query: String) -> MemoryList { MemoryBrowser.list(browseRows(), filter: filter, query: query) }
 
+    /// The pages the inbox may link a name to. See `EntityMemoryStore.linkablePages`.
+    package func linkablePages() -> [MemoryEntity] { pages().linkablePages() }
+
     /// One page in full, by id or `page_` ref.
     package func detail(_ page: String) -> MemoryDetail? { pages().detail(page) }
 

@@ -13,6 +13,8 @@ struct InboxView: View {
     var review: ReviewAPI?
     let onOpenMeeting: (String) -> Void
     var onOpenChat: (String) -> Void = { _ in }
+    /// Set when a memory page's Inbox list opened an item: the item's id. The view opens it and clears this.
+    @Binding var focus: String?
 
     @State private var nav = ListNavigation<String>()
     @State private var search = ""
@@ -37,6 +39,22 @@ struct InboxView: View {
     /// The key a resolved item has: a later item can reuse the id of a resolved one, so the time is part of it.
     static func resolvedKey(_ record: ResolvedSuggestion) -> String { "resolved:\(record.id):\(record.resolved.timeIntervalSince1970)" }
 
+    init(tasks: TasksAPI, review: ReviewAPI? = nil, focus: Binding<String?> = .constant(nil), onOpenMeeting: @escaping (String) -> Void,
+         onOpenChat: @escaping (String) -> Void = { _ in }) {
+        self.tasks = tasks
+        self.review = review
+        self._focus = focus
+        self.onOpenMeeting = onOpenMeeting
+        self.onOpenChat = onOpenChat
+    }
+
+    /// Opens the item a memory page's Inbox list named, when it is still open.
+    private func openFocused() {
+        guard let id = focus else { return }
+        focus = nil
+        if let item = tasks.suggestions.first(where: { $0.id == id }) { editor = nil; nav.open(Self.openKey(item)) }
+    }
+
     var body: some View {
         ListScreen(title: IronPetSection.inbox.title, search: $search, detailOpen: isDetailOpen,
                    titleView: isDetailOpen ? nil : AnyView(header), trailing: { toolbar }) {
@@ -57,6 +75,8 @@ struct InboxView: View {
                 }
             }
         }
+        .onAppear { openFocused() }
+        .onChange(of: focus) { _, _ in openFocused() }
     }
 
     private var isDetailOpen: Bool { nav.opened != nil || editor != nil }
@@ -139,12 +159,12 @@ struct InboxView: View {
     @ViewBuilder private func detailPage(_ key: String) -> some View {
         if let item = tasks.suggestions.first(where: { Self.openKey($0) == key }) {
             ListDetailPage(section: "Inbox", onBack: { nav.close() }) {
-                InboxItemHeader(item: item, onDone: { done(item); nav.close() }, onRemove: { remove(item); nav.close() },
+                InboxItemHeader(item: item, title: tasks.mentionIndex().segments(in: item.title), onDone: { done(item); nav.close() }, onRemove: { remove(item); nav.close() },
                                 onEdit: { editor = .edit(item.id) },
                                 onOpenURL: open(_:), onOpenChat: onOpenChat, onAutomate: automation(for: item))
                 if !item.shownNotes.isEmpty {
                     CardSection(title: "Notes") {
-                        MarkdownView(text: item.shownNotes, size: 13).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                        MarkdownView(text: tasks.mentionIndex().markdown(item.shownNotes), size: 13).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 InboxSourcesSection(rows: item.sourceRows, onOpenURL: open(_:), onOpenChat: onOpenChat, onOpenMeeting: onOpenMeeting)
@@ -388,6 +408,8 @@ private struct InboxResolvedRow: View {
 /// The header card of an open item: the title, the line that says where it came from, and Done, Remove and Open.
 private struct InboxItemHeader: View {
     let item: TaskSuggestion
+    /// The title in runs, with the names of memory pages as links.
+    let title: [InboxTextSegment]
     let onDone: () -> Void
     let onRemove: () -> Void
     let onEdit: () -> Void
@@ -395,9 +417,21 @@ private struct InboxItemHeader: View {
     let onOpenChat: (String) -> Void
     var onAutomate: (() -> Void)?
 
+    /// The title with each mention a link. The words stay as written.
+    private static func linked(_ runs: [InboxTextSegment]) -> AttributedString {
+        var text = AttributedString()
+        for run in runs {
+            var piece = AttributedString(run.text)
+            if let page = run.page, let url = InboxMentionLink.url(page: page) { piece.link = url }
+            text += piece
+        }
+        return text
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(item.title).scaledFont(24, weight: .bold).textSelection(.enabled)
+            Text(Self.linked(title)).scaledFont(24, weight: .bold).textSelection(.enabled)
+                .environment(\.openURL, OpenURLAction { MemoryLinkRouter.handle($0) ? .handled : .systemAction })
             InboxOriginText(line: item.originLine, time: InboxTime.arrived(item.created), onOpenChat: onOpenChat)
             if let due = item.due, !due.isEmpty {
                 Label("Due \(due)", systemImage: "calendar").scaledFont(12).foregroundStyle(.secondary)
