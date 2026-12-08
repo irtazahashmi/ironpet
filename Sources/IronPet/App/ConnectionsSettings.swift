@@ -17,7 +17,7 @@ struct ConnectionsSettings: View {
     }
 }
 
-private struct ConnectionsBody: View {
+struct ConnectionsBody: View {
     @ObservedObject var composio: ComposioAPI
     @State private var apiKey = ""
     @State private var showKey = false
@@ -76,11 +76,11 @@ private struct ConnectionsBody: View {
     private var appsSection: some View {
         Section {
             if composio.apps.isEmpty {
-                Text(composio.loadingApps ? "Loading…" : "Nothing to show yet. Press Refresh.")
+                Text(composio.loadingApps ? "Loading…" : composio.error != nil ? "Could not load which apps are connected. Press Refresh to try again." : "Nothing to show yet. Press Refresh.")
                     .foregroundStyle(.secondary)
             }
             ForEach(composio.apps) { app in
-                LabeledContent(app.name) {
+                LabeledContent {
                     if app.connected {
                         Button(disconnecting == app.slug ? "Disconnecting…" : "Disconnect") { disconnect(app) }
                             .disabled(disconnecting != nil)
@@ -88,6 +88,9 @@ private struct ConnectionsBody: View {
                     } else {
                         Button(connecting == app.slug ? "Opening…" : "Connect") { connect(app) }.disabled(connecting != nil)
                     }
+                } label: {
+                    Text(app.name)
+                    if app.connected, let account = app.account { Text(account).font(.caption).foregroundStyle(.secondary) }
                 }
             }
         } header: {

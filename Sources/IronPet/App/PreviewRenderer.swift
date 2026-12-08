@@ -715,6 +715,7 @@ enum PreviewRenderer {
         }
         flow.next()
         renderOnboardingApps(to: dir, store: store)
+        renderConnections(to: dir)
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             render(Form { KeychainAccessRow(allow: {}) }.formStyle(.grouped).frame(width: 520).padding(8).background { ChatBackdrop() },
                    to: dir, "settings-telegram-keychain-access-\(suffix)", scheme: scheme)
@@ -836,6 +837,28 @@ enum PreviewRenderer {
             render(OnboardingView(model: downloading), to: dir, "onboarding-voice-downloading-\(suffix)", scheme: scheme)
             render(OnboardingView(model: done), to: dir, "onboarding-voice-ready-to-try-\(suffix)", scheme: scheme)
             render(OnboardingView(model: readyWhileDownloading), to: dir, "onboarding-ready-voice-downloading-\(suffix)", scheme: scheme)
+        }
+    }
+
+    /// Settings > Connections signed in with Gmail connected to an account, and when the connection lookup fails.
+    private static func renderConnections(to dir: URL) {
+        func model(_ answer: String?) -> ComposioAPI {
+            let secrets = ComposioCredentialStore(store: InMemorySecretStore())
+            secrets.save(ComposioCredential(kind: .apiKey, secret: "preview", account: "ada@example.com"))
+            let composio = ComposioAPI(store: secrets, transport: { _ in
+                guard let answer else { throw URLError(.notConnectedToInternet) }
+                let result: [String: Any] = ["content": [["type": "text", "text": answer]], "isError": false]
+                return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
+            })
+            Task { await composio.loadCredential(); await composio.refreshApps() }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            return composio
+        }
+        let connected = model(#"{"data":{"results":{"gmail":{"status":"ACTIVE","connected_account":{"email":"ada@example.com"}},"slack":{"status":"INITIATED","redirect_url":"https://connect.composio.dev/link/slack"}}}}"#)
+        let failed = model(nil)
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(ConnectionsBody(composio: connected).formStyle(.grouped).frame(width: 520, height: 640), to: dir, "connections-connected-\(suffix)", scheme: scheme)
+            render(ConnectionsBody(composio: failed).formStyle(.grouped).frame(width: 520, height: 640), to: dir, "connections-load-failed-\(suffix)", scheme: scheme)
         }
     }
 
