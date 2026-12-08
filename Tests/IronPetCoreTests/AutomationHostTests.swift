@@ -179,3 +179,95 @@ final class AutomationHostTests: XCTestCase {
         XCTAssertEqual(service.hostChoices(current: "node_gone").map(\.node), [thisNode, otherMac, "node_gone"])
     }
 }
+
+/// Step 6b: the agent picks an automation's host and knows which devices it can name.
+@MainActor
+final class AgentPicksHostTests: XCTestCase {
+    private var dir: URL!
+    private let otherMac = "node_aaaa1111bbbb2222"
+    private let phoneNode = "node_cccc3333dddd4444"
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-agent-host-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        SyncFiles.shared = nil
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func devices(this node: String) -> SessionDevices {
+        let mac = SyncPeerRecord(nodeID: otherMac, name: "Studio", kind: .mac, direction: .outbound, lastSuccess: Date())
+        let phone = SyncPeerRecord(nodeID: phoneNode, name: "iPhone", kind: .phone, direction: .inbound, lastSuccess: Date())
+        return SessionDevices(thisNode: node, thisName: "MacBook Pro", devices: [], peers: [mac, phone], tokens: [], named: [], now: Date())
+    }
+
+    private func setup() throws -> (AutomationService, AutomationStore, Database, String) {
+        let database = try Database(path: nil, migrations: AppMigrations.all)
+        SyncFiles.shared = SyncFiles(database: database)
+        let paths = AutomationPaths(file: dir.appendingPathComponent("automations.json"), directory: dir.appendingPathComponent("automations"))
+        let store = AutomationStore(paths: paths, watch: false)
+        let engine = AutomationEngine(env: AutomationEngine.Environment(now: Date.init, calendar: Calendar(identifier: .gregorian)))
+        let service = AutomationService(store: store, engine: engine, database: database)
+        let node = try XCTUnwrap(NodeIdentity.nodeID(in: database))
+        service.devices = { [self] in devices(this: node) }
+        return (service, store, database, node)
+    }
+
+    private func definition(_ id: String, host: String? = nil) -> [String: Any] {
+        var raw: [String: Any] = ["id": id, "name": "Stretch \(id)", "trigger": ["type": "interval", "minutes": 45, "clock": "wall"],
+                                  "action": ["type": "bubble", "title": "Stretch", "body": "Stand up."]]
+        raw["host"] = host
+        return raw
+    }
+
+    func testCreateWithAnotherMacHostsItThereAndThisMacDoesNotSchedule() async throws {
+        let (service, store, _, _) = try setup()
+        let result = await service.call("create", definition("water", host: otherMac), by: "agent:chat", agent: "agent_default")
+        guard case .success = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(store.automations.first?.host, otherMac)
+        XCTAssertEqual(service.engine.automations.map(\.id), [])
+    }
+
+    func testCreateWithNoHostUsesThisMac() async throws {
+        let (service, store, _, node) = try setup()
+        let result = await service.call("create", definition("water"), by: "agent:chat", agent: "agent_default")
+        guard case .success = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(store.automations.first?.host, node)
+        XCTAssertEqual(service.engine.automations.map(\.id), ["water"])
+    }
+
+    func testCreateWithAnUnknownNodeOrThePhoneNamesThePairedMacs() async throws {
+        let (service, store, _, node) = try setup()
+        for bad in ["node_deadbeef00000000", phoneNode] {
+            let result = await service.call("create", definition("water", host: bad), by: "agent:chat", agent: "agent_default")
+            guard case .failure(let error) = result else { return XCTFail("\(bad) was accepted") }
+            XCTAssertTrue(error.message.contains(otherMac) && error.message.contains("Studio") && error.message.contains(node), error.message)
+            XCTAssertFalse(error.message.contains("iPhone"))
+        }
+        XCTAssertTrue(store.automations.isEmpty)
+    }
+
+    func testTheAgentContextNamesThisDeviceAndThePairedMac() async throws {
+        let (_, _, _, node) = try setup()
+        let block = devices(this: node).agentBlock
+        XCTAssertTrue(block.contains("MacBook Pro (\(node))"), block)
+        XCTAssertTrue(block.contains("Studio (\(otherMac))"), block)
+        XCTAssertTrue(block.contains("Studio (\(otherMac)), reachable"), block)
+        XCTAssertFalse(block.contains("iPhone"), block)
+    }
+
+    func testUpdateMovesTheHostAndLogsIt() async throws {
+        let (service, store, database, node) = try setup()
+        _ = await service.call("create", definition("water"), by: "agent:chat", agent: "agent_default")
+        let result = await service.call("update", ["id": "water", "changes": ["host": otherMac]], by: "agent:chat", agent: "agent_default")
+        guard case .success = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(store.automations.first?.host, otherMac)
+        let logged = try database.read { try SyncLog.changes($0) }.filter { $0.recordType == SyncLog.automation && $0.field == "host" && $0.nodeID == node }
+        XCTAssertEqual(logged.last?.value, "\"\(otherMac)\"")
+        let bad = await service.call("update", ["id": "water", "changes": ["host": phoneNode]], by: "agent:chat", agent: "agent_default")
+        guard case .failure = bad else { return XCTFail("the phone was accepted") }
+        XCTAssertEqual(store.automations.first?.host, otherMac)
+    }
+}

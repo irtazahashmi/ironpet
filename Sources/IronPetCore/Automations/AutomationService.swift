@@ -981,6 +981,7 @@ package final class AutomationService {
             case "get": return .success(detail(try find(args)))
             case "create":
                 var args = args
+                try defaultHost(&args)
                 if let agent {
                     // The calling agent owns what it creates, unless the definition names another owner.
                     var raw = (args["automation"] as? [String: Any]) ?? args
@@ -988,7 +989,9 @@ package final class AutomationService {
                     if args["automation"] != nil { args["automation"] = raw } else { args = raw }
                 }
                 return .success(withApprovalNote(try create(args, by: by, agent: agent)))
-            case "update": return .success(withApprovalNote(try update(args, by: by, agent: agent)))
+            case "update":
+                try checkHostChange(args)
+                return .success(withApprovalNote(try update(args, by: by, agent: agent)))
             case "delete":
                 let a = try find(args)
                 try store.replace(store.automations.filter { $0.id != a.id }, agent: Self.author(by: by, agent: agent))
@@ -1143,6 +1146,31 @@ package final class AutomationService {
             choices.append(HostChoice(node: current, name: hostName(current), isThisMac: false, state: nil))
         }
         return choices
+    }
+
+    /// Why an agent may not name `host`, or nil when it is this Mac or a paired Mac. The text names the Macs it can use.
+    package func hostRefusal(_ host: String) -> String? {
+        let usable = hostChoices(current: nil)
+        if usable.contains(where: { $0.node == host }) { return nil }
+        let list = usable.map { "\($0.name) (\($0.node)\($0.isThisMac ? ", this Mac" : ""))" }.joined(separator: ", ")
+        return "\"\(host)\" is not this Mac or a Mac paired with it. Hosts you can use: \(list.isEmpty ? "none" : list)."
+    }
+
+    /// An agent's create names its host as a Mac this Mac knows. Without one the host is this Mac.
+    private func defaultHost(_ args: inout [String: Any]) throws {
+        var raw = (args["automation"] as? [String: Any]) ?? args
+        if let host = raw["host"] as? String {
+            if let refusal = hostRefusal(host) { throw AutomationError(message: refusal) }
+        } else if let node = store.node ?? devices()?.thisNode {
+            raw["host"] = node
+        } else { return }
+        if args["automation"] != nil { args["automation"] = raw } else { args = raw }
+    }
+
+    /// An update that sets the host names a Mac this Mac knows. A change that leaves the host alone is not checked.
+    private func checkHostChange(_ args: [String: Any]) throws {
+        let changes = (args["changes"] as? [String: Any]) ?? args
+        if let host = changes["host"] as? String, let refusal = hostRefusal(host) { throw AutomationError(message: refusal) }
     }
 
     package func lastRun(_ id: String) -> AutomationState.Run? { engine.state.history(id, limit: 1).last }
