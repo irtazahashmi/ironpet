@@ -259,11 +259,19 @@ final class StandaloneApplyTests: XCTestCase {
         XCTAssertEqual(list.map(\.id), ["auto_1", "auto_2"])
         XCTAssertEqual(list[0].host, mac, "an automation with no host field is hosted where it was made")
         XCTAssertFalse(list[0].runsHere)
+        XCTAssertNil(list[0].hostName, "a Mac that has not synced its name is not named")
         XCTAssertFalse(list[0].definition.contains("shell"), "no device's approvals reach the phone")
         XCTAssertTrue(list[1].runsHere)
 
         try database.apply([fromMac(SyncLog.automation, "auto_1", "", .delete, wall: 1_900_000_000_000)])
         XCTAssertEqual(try LocalAutomations(database: database).list().map(\.id), ["auto_2"])
+    }
+
+    func testTheListNamesTheDeviceThatHostsAnAutomation() throws {
+        let database = try phone()
+        try database.apply([fromMac(SyncLog.automation, "auto_1", "name", .set, #""Brief""#)])
+        XCTAssertNil(try LocalAutomations(database: database).list()[0].hostName)
+        XCTAssertEqual(try LocalAutomations(database: database).list(names: [mac: "MacBook Pro"])[0].hostName, "MacBook Pro")
     }
 
     func testAnUnavailableDatabaseRefusesABatch() throws {

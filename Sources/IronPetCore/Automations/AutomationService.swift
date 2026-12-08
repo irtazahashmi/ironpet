@@ -223,6 +223,7 @@ package final class AutomationService {
             _ = engine.state.records.refs(.auto, list.map(\.id))
             reviewApprovals()
         }
+        store.onRejected = { [weak self] id, summary, detail in self?.log(id, "skipped", summary, detail: detail) }
         store.onInvalid = { [weak self] message in
             self?.post(AutomationNotice(id: "automations-invalid", symbol: SharedSymbols.warning, tint: .warn,
                                           title: "automations.json has a problem",
@@ -1120,6 +1121,30 @@ package final class AutomationService {
         return (try? String(decoding: encoder.encode(a), as: UTF8.self)) ?? ""
     }
 
+    // MARK: Hosts
+
+    /// The devices a host can be named from. Tests and previews replace it.
+    package var devices: @MainActor () -> SessionDevices? = { ChatDevices.shared?.current() }
+
+    /// The name of the device `node`: this Mac's name for this node, a paired or synced device's own name, else "Another device".
+    package func hostName(_ node: String) -> String { devices()?.device(node).name ?? SessionDevices.unknownName }
+
+    /// What the Host picker offers: this Mac first, then the Macs paired with it. A phone cannot host. `current` is kept in the list
+    /// when it is none of those, so a picker never drops the host the automation has.
+    package func hostChoices(current: String?) -> [HostChoice] {
+        let known = devices()
+        var choices: [HostChoice] = []
+        if let node = store.node ?? known?.thisNode {
+            choices.append(HostChoice(node: node, name: known?.thisName ?? SessionDevices.unknownName, isThisMac: true, state: nil))
+        }
+        let paired = (known.map { Array($0.devices.values) } ?? []).filter { $0.kind == .mac && $0.isPaired }.sorted { $0.name < $1.name }
+        choices += paired.map { HostChoice(node: $0.node, name: $0.name, isThisMac: false, state: $0.state) }
+        if let current, !choices.contains(where: { $0.node == current }) {
+            choices.append(HostChoice(node: current, name: hostName(current), isThisMac: false, state: nil))
+        }
+        return choices
+    }
+
     package func lastRun(_ id: String) -> AutomationState.Run? { engine.state.history(id, limit: 1).last }
 
     // MARK: Descriptions
@@ -1127,6 +1152,10 @@ package final class AutomationService {
     package func summary(_ a: Automation) -> [String: Any] {
         var out: [String: Any] = ["id": a.id, "name": a.name, "enabled": a.enabled, "trigger": describe(a.trigger),
                                   "action": a.action.type, "createdBy": a.createdBy]
+        if let host = a.host {
+            out["host"] = host
+            out["hostName"] = hostName(host)
+        }
         if let owner = a.ownerAgentID { out["agentId"] = owner }
         if let ref = engine.state.records.ref(.auto, a.id) { out["ref"] = ref }
         if let next = engine.nextRun(a) { out["nextRun"] = AutomationClock.format(next) }
@@ -1204,4 +1233,14 @@ private extension Dictionary where Key == String, Value == Any {
         }
         return mapValues(quote)
     }
+}
+
+/// One entry of the Host picker.
+package struct HostChoice: Equatable, Identifiable {
+    package var node: String
+    package var name: String
+    package var isThisMac: Bool
+    /// As this Mac sees the device: nil for this Mac.
+    package var state: SyncPeerState?
+    package var id: String { node }
 }
