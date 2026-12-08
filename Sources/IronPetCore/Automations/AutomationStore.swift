@@ -48,6 +48,8 @@ package final class AutomationStore {
     package let paths: AutomationPaths
     /// Called with the problems when the file on disk is invalid.
     package var onInvalid: ((String) -> Void)?
+    /// Called with the automation's id, a one-line summary and the problems when a synced edit of it fails validation here.
+    package var onRejected: ((_ id: String, _ summary: String, _ detail: String) -> Void)?
     /// Called after the list changed, from a write or a reload.
     package var onChange: (([Automation]) -> Void)?
 
@@ -209,9 +211,14 @@ package final class AutomationStore {
             object["id"] = record.id
             object["createdBy"] = nil
             let (parsed, problems) = AutomationValidator.parseOne(object, label: "synced automation \(record.id)")
-            guard var automation = parsed, problems.isEmpty, AutomationValidator.validate(automation).isEmpty else {
-                // A new one whose fields have not all arrived yet is written when the rest of them do.
-                if index != nil { NSLog("ironpet: synced automation \(record.id) does not validate: \(problems.joined(separator: "; "))") }
+            let invalid = problems + (parsed.map { AutomationValidator.validate($0) } ?? [])
+            guard var automation = parsed, invalid.isEmpty else {
+                // A new one whose fields have not all arrived yet is written when the rest of them do. An edit of one that exists is
+                // refused, and its log says so, since nothing else tells the user why the edit did not take.
+                if index != nil {
+                    NSLog("ironpet: synced automation \(record.id) does not validate: \(invalid.joined(separator: "; "))")
+                    onRejected?(record.id, "Rejected a synced edit from \(record.lastNode ?? "another device")", invalid.joined(separator: "\n"))
+                }
                 continue
             }
             if automation.host == nil { automation.host = record.firstNode }
