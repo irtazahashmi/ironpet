@@ -579,26 +579,13 @@ private struct ImageViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var image: UIImage?
     @State private var failure: String?
-    @State private var zoom: CGFloat = 1
-    @State private var settledZoom: CGFloat = 1
-    @State private var offset = CGSize.zero
-    @State private var settledOffset = CGSize.zero
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if let image {
-                    Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-                        .scaleEffect(zoom).offset(offset)
-                        .gesture(MagnifyGesture().onChanged { zoom = max(1, settledZoom * $0.magnification) }
-                            .onEnded { _ in settledZoom = zoom; if zoom == 1 { offset = .zero; settledOffset = .zero } })
-                        .simultaneousGesture(DragGesture().onChanged { if zoom > 1 { offset = CGSize(width: settledOffset.width + $0.translation.width, height: settledOffset.height + $0.translation.height) } }
-                            .onEnded { _ in settledOffset = offset })
-                        .onTapGesture(count: 2) {
-                            withAnimation { zoom = zoom > 1 ? 1 : 2.5; settledZoom = zoom; if zoom == 1 { offset = .zero; settledOffset = .zero } }
-                        }
-                        .accessibilityLabel("Image \(name)").accessibilityIdentifier("image-viewer-picture")
+                    ZoomableImage(image: image, label: "Image \(name)").accessibilityIdentifier("image-viewer-picture")
                 } else if let failure {
                     Label(failure, systemImage: SharedSymbols.warning).foregroundStyle(.white).padding()
                         .accessibilityIdentifier("image-viewer-error")

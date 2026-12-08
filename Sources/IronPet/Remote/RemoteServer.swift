@@ -740,6 +740,11 @@ final class RemoteServer {
             let query = Self.query(request)
             return await self.filePreview(query["path"]?.first ?? "", thread: query["thread"]?.first, agentId: query["agentId"]?.first, context)
         }
+        // The entries of a folder, under the access rules of the preview.
+        router.get("/v1/files/list") { [self] request, context in
+            let query = Self.query(request)
+            return await self.folderListing(query["path"]?.first ?? "", thread: query["thread"]?.first, agentId: query["agentId"]?.first, context)
+        }
         router.get("/v1/chat/threads") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first
             return await self.chat(context, request) { try await $0.threads(agentId: agent) }
@@ -990,6 +995,22 @@ final class RemoteServer {
             var headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
             if found.truncated, let name = HTTPField.Name("X-Ironpet-Truncated") { headers[name] = "1" }
             return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+        } catch {
+            return Self.errorResponse(RemoteFailure(error))
+        }
+    }
+
+    private func folderListing(_ path: String, thread: String?, agentId: String?, _ context: RemoteContext) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do {
+            let listing = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).folderListing(path: path, thread: thread)
+            let entries: [[String: Any]] = listing.entries.map { entry in
+                var item: [String: Any] = ["name": entry.name, "kind": entry.isFolder ? "folder" : "file"]
+                if let size = entry.size { item["size"] = size }
+                if let modified = entry.modified { item["modified"] = modified.timeIntervalSince1970 }
+                return item
+            }
+            return Self.json(200, ["path": listing.path, "entries": entries])
         } catch {
             return Self.errorResponse(RemoteFailure(error))
         }

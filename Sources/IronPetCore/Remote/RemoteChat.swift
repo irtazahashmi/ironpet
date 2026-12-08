@@ -313,14 +313,24 @@ package struct RemoteChat {
     /// folders, which can be as wide as a home folder. See `ChatPreviewRoots` and `RemoteFilePreview`.
     /// A file the thread named by `thread` mentions is also allowed, by its exact path. A thread that does not exist mentions nothing.
     package func filePreview(path: String, thread: String? = nil) async throws -> FilePreview {
+        let file = try await resolvePreview(path: path, thread: thread)
+        return try await Task.detached { try RemoteFilePreview.read(file) }.value
+    }
+
+    /// The entries of a folder a reply named, under the same access rules and with the same refusals as `filePreview`.
+    package func folderListing(path: String, thread: String? = nil) async throws -> FolderListing {
+        let folder = try await resolvePreview(path: path, thread: thread)
+        return try await Task.detached { try RemoteFilePreview.list(folder) }.value
+    }
+
+    private func resolvePreview(path: String, thread: String?) async throws -> URL {
         let options = await chat.options()
         let roots = ChatPreviewRoots.compute(folder: options.folder, agentId: options.agent.id)
         var items: [ChatItem] = []
         if let thread, !thread.isEmpty {
             if await chat.status().threadID == thread { items = await chat.messages() } else { items = (try? await chat.thread(thread).items) ?? [] }
         }
-        let file = try RemoteFilePreview.resolve(path, roots: roots, mentioned: RemoteFilePreview.mentionedPaths(in: items))
-        return try await Task.detached { try RemoteFilePreview.read(file) }.value
+        return try RemoteFilePreview.resolve(path, roots: roots, mentioned: RemoteFilePreview.mentionedPaths(in: items))
     }
 
     private static var unknownMessage: RemoteFailure { RemoteFailure(status: 404, code: "not_found", message: "no message with this id") }

@@ -10,6 +10,22 @@ package struct FilePreview: Equatable {
     package var truncated: Bool
 }
 
+/// One entry of a folder the phone asked to list.
+package struct FolderEntry: Equatable {
+    package var name: String
+    package var isFolder: Bool
+    /// The size in bytes of a file, nil for a folder.
+    package var size: Int?
+    package var modified: Date?
+}
+
+/// The entries of one folder, not those of its subfolders.
+package struct FolderListing: Equatable {
+    /// The folder with `~`, `..` and symbolic links resolved.
+    package var path: String
+    package var entries: [FolderEntry]
+}
+
 /// What the phone may read through `GET /v1/files/preview`. A path is allowed inside the folders the open chat works in, or when a message of the thread the phone names mentions that exact file.
 /// The check runs on the path after `~`, `..` and symbolic links are resolved, so a link inside a folder cannot reach outside it. A mentioned folder opens nothing below it.
 /// Key and `.env` files are refused even when mentioned, because they hold secrets and no preview needs them.
@@ -21,6 +37,9 @@ package enum RemoteFilePreview {
 
     /// The most bytes of one PDF, the same limit as an image.
     package static let maxPDFBytes = RemoteUploads.maxBytes
+
+    /// The error code of a preview request for a folder.
+    package static let folderCode = "is_folder"
 
     private static let secretExtensions: Set<String> = ["pem", "key", "p12", "pfx", "keychain", "keychain-db"]
     private static let secretFolders: Set<String> = [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".ironpet", "keychains"]
@@ -57,14 +76,44 @@ package enum RemoteFilePreview {
         guard inside || mentioned.contains(where: { canonical($0).path == file.path }) else {
             throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac only previews files inside the folders its chat works in, or files the chat mentioned")
         }
-        // The Mac's volume ignores case, so `.ENV` and `ID_RSA` name the same files as `.env` and `id_rsa`.
-        let parts = file.pathComponents.map { $0.lowercased() }
-        let name = file.lastPathComponent.lowercased()
-        if name.hasPrefix(".env") || secretExtensions.contains(file.pathExtension.lowercased()) || secretNames.contains(name)
-            || parts.contains(where: secretFolders.contains) || secretPrefixes.contains(where: name.hasPrefix) {
+        if isSecret(file) {
             throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac does not send keys or .env files to the phone")
         }
         return file
+    }
+
+    /// True for a key, a `.env` file or anything inside a folder that holds secrets.
+    private static func isSecret(_ file: URL) -> Bool {
+        // The Mac's volume ignores case, so `.ENV` and `ID_RSA` name the same files as `.env` and `id_rsa`.
+        let parts = file.pathComponents.map { $0.lowercased() }
+        let name = file.lastPathComponent.lowercased()
+        return name.hasPrefix(".env") || secretExtensions.contains(file.pathExtension.lowercased()) || secretNames.contains(name)
+            || parts.contains(where: secretFolders.contains) || secretPrefixes.contains(where: name.hasPrefix)
+    }
+
+    /// The entries of the folder `folder`, which `resolve` has already allowed: folders first, then files, each group by name. Hidden entries, keys and
+    /// `.env` files are left out, so the list shows nothing that opening it would refuse for that reason. It does not look below the folder.
+    package static func list(_ folder: URL) throws -> FolderListing {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) else {
+            throw RemoteFailure(status: 404, code: "not_found", message: "there is no such folder on the Mac")
+        }
+        guard isDirectory.boolValue else { throw RemoteFailure.invalid("this is a file, not a folder") }
+        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+            throw RemoteFailure(status: 404, code: "not_found", message: "the Mac cannot read this folder")
+        }
+        var entries: [FolderEntry] = []
+        for url in urls where !isSecret(url) {
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            let isFolder = values?.isDirectory == true
+            entries.append(FolderEntry(name: url.lastPathComponent, isFolder: isFolder, size: isFolder ? nil : values?.fileSize, modified: values?.contentModificationDate))
+        }
+        entries.sort { a, b in
+            if a.isFolder != b.isFolder { return a.isFolder }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+        return FolderListing(path: folder.path, entries: entries)
     }
 
     /// Reads the preview of `file`: an image up to `maxImageBytes`, or the start of a text file.
@@ -73,7 +122,8 @@ package enum RemoteFilePreview {
         guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else {
             throw RemoteFailure(status: 404, code: "not_found", message: "there is no such file on the Mac")
         }
-        guard !isDirectory.boolValue else { throw RemoteFailure.invalid("this is a folder, not a file") }
+        // The code lets a newer phone open the folder listing instead. An older one shows the message.
+        guard !isDirectory.boolValue else { throw RemoteFailure(status: 400, code: Self.folderCode, message: "this is a folder, not a file") }
         // A pipe or device inside the folder would block the read, so only regular files are opened.
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { throw unsupported }
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
