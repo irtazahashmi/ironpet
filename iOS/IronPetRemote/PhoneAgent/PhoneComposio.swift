@@ -138,21 +138,30 @@ final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextPr
     }
 }
 
-/// Asks before an action that sends, posts, deletes or pays. The chat shows `pending` as an alert and answers it.
+/// Asks before an action that sends, posts, deletes or pays. The chat shows `pending` as a `PhoneApprovalCard` and answers it.
 @MainActor @Observable
-final class ComposioApprovalCenter: ComposioApprover {
-    struct Request: Identifiable { let id = UUID(); let title: String; let detail: String }
+final class ComposioApprovalCenter: ComposioApprover, MacToolApprover {
+    /// `runsOn` is the Mac that runs the tool, for a call to a Mac. The card shows it as "Runs on".
+    struct Request: Identifiable { let id = UUID(); let title: String; let detail: String; var runsOn: String? }
 
     private(set) var pending: Request?
     @ObservationIgnored private var continuation: CheckedContinuation<Bool, Never>?
 
     nonisolated func approve(title: String, detail: String) async -> Bool {
+        await ask(title: title, detail: detail, runsOn: nil)
+    }
+
+    nonisolated func approve(title: String, detail: String, runsOn: String) async -> Bool {
+        await ask(title: title, detail: detail, runsOn: runsOn)
+    }
+
+    private nonisolated func ask(title: String, detail: String, runsOn: String?) async -> Bool {
         await withCheckedContinuation { continuation in
             Task { @MainActor in
                 // A second request while one is open is declined, so two cards never stack.
                 guard self.continuation == nil else { continuation.resume(returning: false); return }
                 self.continuation = continuation
-                self.pending = Request(title: title, detail: detail)
+                self.pending = Request(title: title, detail: detail, runsOn: runsOn)
             }
         }
     }

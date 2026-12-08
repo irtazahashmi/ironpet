@@ -66,6 +66,7 @@ struct StandaloneChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(agent.messages) { PhoneAgentRow(message: $0) }
+                        if let pending = agent.approvals.pending { PhoneApprovalCard(request: pending, approvals: agent.approvals) }
                     }.padding(16)
                 }.defaultScrollAnchor(.bottom)
             }
@@ -128,10 +129,6 @@ struct StandaloneChatView: View {
         // A container, so the notice and the rows keep their own identifiers under this one.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("standalone-chat")
-        .alert(agent.approvals.pending?.title ?? "", isPresented: Binding(get: { agent.approvals.pending != nil }, set: { if !$0, agent.approvals.pending != nil { agent.approvals.answer(false) } })) {
-            Button("Allow") { agent.approvals.answer(true) }
-            Button("Deny", role: .cancel) { agent.approvals.answer(false) }
-        } message: { Text(agent.approvals.pending?.detail ?? "") }
     }
 
     private func send() {
@@ -194,5 +191,42 @@ struct MacSessionChatView: View {
             .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync, macChat: macChat) }
             .onDisappear { agent.sessionChats.release(session: sessionID) }
             .accessibilityIdentifier("mac-session-chat")
+    }
+}
+
+/// The question before an action that sends, posts, deletes or pays, or before a Mac runs a tool. A Mac's tool names the Mac as "Runs on".
+/// It looks like the approval card of a chat with a Mac.
+struct PhoneApprovalCard: View {
+    let request: ComposioApprovalCenter.Request
+    let approvals: ComposioApprovalCenter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(request.title, systemImage: SharedSymbols.approval).font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
+            if let runsOn = request.runsOn {
+                HStack(spacing: 4) {
+                    Text("Runs on")
+                    Image(systemName: SharedSymbols.sourceMac)
+                    Text(runsOn)
+                }
+                .font(.footnote).foregroundStyle(.secondary).accessibilityElement(children: .combine)
+                .accessibilityLabel("Runs on: \(runsOn)").accessibilityIdentifier("approval-runs-on")
+            }
+            if !request.detail.isEmpty {
+                Text(request.detail).font(.system(size: 11.5, design: .monospaced)).lineLimit(10).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            }
+            HStack {
+                Button { approvals.answer(true) } label: { Label("Allow", systemImage: SharedSymbols.allow).frame(minWidth: 70) }
+                    .buttonStyle(.borderedProminent).accessibilityIdentifier("standalone-allow")
+                Button { approvals.answer(false) } label: { Label("Deny", systemImage: SharedSymbols.deny).frame(minWidth: 70) }
+                    .buttonStyle(.bordered).accessibilityIdentifier("standalone-deny")
+            }
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.orange.opacity(0.5)))
+        .accessibilityElement(children: .contain).accessibilityIdentifier("standalone-approval")
     }
 }
