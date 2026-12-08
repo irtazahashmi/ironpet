@@ -1,5 +1,6 @@
 import AppKit
 import enum IronPetKit.SharedSymbols
+import enum IronPetKit.SyncPeerState
 import IronPetCore
 import SwiftUI
 
@@ -108,6 +109,10 @@ struct AutomationList: View {
                         .controlSize(.small)
                         .padding(.horizontal, 14).padding(.bottom, 10)
                     }
+                    if let name = status?.hostName {
+                        Divider()
+                        SummaryRow(label: "Host", symbol: SharedSymbols.sourceMac) { value(name) }
+                    }
                     Divider()
                     SummaryRow(label: "Runs", symbol: "play") { value(a.action.type == "prompt" ? "A prompt for the pet" : a.action.type) }
                     Divider()
@@ -163,7 +168,7 @@ struct AutomationList: View {
             VStack(alignment: .leading, spacing: 2) {
                 Group {
                     Text(a.name).scaledFont(13)
-                    Text(subtitle(a)).scaledFont(.caption).foregroundStyle(.secondary)
+                    (Text(subtitle(a)) + hostText(a)).scaledFont(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -249,6 +254,12 @@ struct AutomationList: View {
         return text
     }
 
+    /// " · <laptop symbol> MacBook Pro": the device that runs the automation, on every row.
+    private func hostText(_ a: Automation) -> Text {
+        guard let name = (try? api.status(a.id))?.hostName else { return Text("") }
+        return Text(" · \(Image(systemName: SharedSymbols.sourceMac)) \(name)")
+    }
+
     private static let relative: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .short
@@ -289,18 +300,31 @@ private struct ReviewSheet: View {
     }
 }
 
-private struct EditSheet: View {
+/// Internal so the preview renderer can build it.
+struct EditSheet: View {
     let api: AutomationsAPI
     let automation: Automation
     let done: () -> Void
     @State private var text = ""
     @State private var error: String?
+    @State private var host = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Edit \(automation.name)").scaledFont(.headline)
             Text("The automation as JSON. Fields are described in automations.schema.json next to automations.json.")
                 .scaledFont(.caption).foregroundStyle(.secondary)
+            let choices = (try? api.hostChoices(for: automation.id)) ?? []
+            if !choices.isEmpty {
+                Picker("Host", selection: $host) {
+                    ForEach(choices) { choice in
+                        Text(choice.label).tag(choice.node)
+                    }
+                }
+                .fixedSize()
+                .accessibilityIdentifier("automation-host-picker")
+                .onChange(of: host) { node in text = AutomationsAPI.settingHost(node, in: text) }
+            }
             TextEditor(text: $text)
                 .scaledFont(.caption, design: .monospaced)
                 .frame(minHeight: 260)
@@ -316,7 +340,21 @@ private struct EditSheet: View {
         }
         .padding(16)
         .frame(width: 460)
-        .onAppear { text = (try? api.definition(automation.id)) ?? "" }
+        .onAppear {
+            text = (try? api.definition(automation.id)) ?? ""
+            host = automation.host ?? ""
+        }
+    }
+}
+
+extension HostChoice {
+    /// "MacBook Pro" for this Mac, "agent-test, unreachable since 09:12" for a paired Mac that is not reachable.
+    var label: String {
+        switch state {
+        case .reachable?, nil: return name
+        case .unreachable(let since?)?: return "\(name), unreachable since \(PairedDevices.moment(since, now: Date()))"
+        case .unreachable(nil)?: return "\(name), not reached yet"
+        }
     }
 }
 

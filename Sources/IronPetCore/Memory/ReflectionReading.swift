@@ -4,6 +4,7 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
+import IronPetKit
 
 /// Why a background agent gave no answer.
 package struct ReflectionError: Error, Equatable {
@@ -74,6 +75,29 @@ package enum ReflectionReading {
     package static func freshCaptures(_ captures: [StoredCapture], after last: String?) -> [StoredCapture] {
         let last = Int64(last ?? "") ?? 0
         return captures.filter { $0.id > last }
+    }
+
+    /// The cursor row of the last screen text another device logged that a job read. The number is a row of the change log.
+    package static let remoteScreenKey = "screen:remote"
+
+    /// The screen text other devices logged, newest first, each as a capture whose id is its row in the change log. Empty until a
+    /// device syncs its screen text. A capture with no text is never logged.
+    package static func remoteCaptures(_ database: Database, limit: Int = 200) -> [StoredCapture] {
+        (try? database.read { db -> [StoredCapture] in
+            guard let own = NodeIdentity.nodeID(db) else { return [] }
+            let rows = try db.rows("""
+                SELECT rowid, value FROM sync_changes WHERE record_type = ? AND node_id <> ? AND op = 'append' AND value <> 'null'
+                ORDER BY rowid DESC LIMIT ?
+                """, [SyncLog.screen, own, limit])
+            return rows.compactMap { row -> StoredCapture? in
+                guard let id = row[0] as? Int64, let json = row[1] as? String else { return nil }
+                let fields = SyncLog.object(json)
+                guard let text = fields["text"] as? String, !text.isEmpty else { return nil }
+                return StoredCapture(id: id, at: Date(timeIntervalSince1970: fields["at"] as? Double ?? 0), app: fields["app"] as? String ?? "",
+                                     appName: fields["app_name"] as? String ?? "", window: fields["title"] as? String ?? "",
+                                     url: fields["url"] as? String, trigger: fields["trigger"] as? String ?? "", text: text)
+            }
+        }) ?? []
     }
 
     /// The newest captures that fit in `maxInput` characters, oldest first. `fresh` is newest first.

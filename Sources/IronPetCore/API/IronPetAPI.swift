@@ -131,6 +131,8 @@ package final class IronPetAPI {
     package private(set) var memory: MemoryAPI?
     /// The change log exchange with a paired phone. Set once the app has opened its database. Remote routes only: not in `session.hello`.
     package private(set) var sync: SyncAPI?
+    /// Which Mac runs the background jobs. Set by the app with the database.
+    package private(set) var jobHost: JobHostAPI?
     /// The sync loops to the Macs this Mac paired to. Set by the app after `attach(sync:)`.
     package private(set) var syncClients: SyncClients?
     package let pet: PetAPI
@@ -268,6 +270,15 @@ package final class IronPetAPI {
         applySyncedFiles()
     }
 
+    /// The job host is a synced setting, so the app attaches it with the database.
+    package func attach(jobHost database: Database, thisName: @escaping () -> String) {
+        jobHost = JobHostAPI(database: database, thisName: thisName)
+    }
+
+    /// Whether this Mac runs the background jobs (inbox scan and review, memory digest, journal, writing style learning). True until
+    /// the app has attached the job host, so a host without sync runs them.
+    package var runsJobs: Bool { jobHost?.runsJobs ?? true }
+
     /// Starts the loops to the Macs this Mac paired to. A pull that brought new changes reloads the stores as a push does.
     /// The chat windows read the devices that run their sessions, and chat with a reachable Mac through these clients (sync step 4c).
     /// `deviceName` is this Mac's name as paired devices see it.
@@ -282,7 +293,7 @@ package final class IronPetAPI {
 
     /// Changes from another node were applied: the stores read their tables again.
     private func syncedChanges() {
-        tasks.reload()
+        automations.syncedInboxItemsArrived(tasks.reloadSynced())
         notifications.reload()
         agentRecords?.registry.changes.send()
         applySyncedFiles()

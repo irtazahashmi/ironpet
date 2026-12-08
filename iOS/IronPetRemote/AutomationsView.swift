@@ -269,7 +269,7 @@ struct LocalAutomationsView: View {
                 ForEach(items, id: \.id) { item in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name)
-                        Text([item.enabled ? "On" : "Paused", item.runsHere ? "Runs on this phone" : "Runs on another device"].joined(separator: ", "))
+                        Text([item.enabled ? "On" : "Paused", item.runsHere ? "Runs on this phone" : "Runs on \(item.hostName ?? "Another device")"].joined(separator: ", "))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)

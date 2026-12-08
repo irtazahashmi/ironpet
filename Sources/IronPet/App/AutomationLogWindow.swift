@@ -55,6 +55,16 @@ final class AutomationLogModel: ObservableObject {
 
     func name(_ id: String) -> String { automations.first { $0.id == id }?.name ?? id }
 
+    /// The devices this Mac knows. Tests replace it.
+    var devices: () -> SessionDevices? = { ChatDevices.shared?.current() }
+
+    /// "Ran on <device>" for a line another Mac wrote. Nil for this Mac's own lines.
+    func ranOn(_ entry: AutomationLogEntry) -> String? {
+        guard let node = entry.node else { return nil }
+        guard let devices = devices() else { return "Ran on \(SessionDevices.unknownName)" }
+        return devices.ranOn(node: node)
+    }
+
     func reload() {
         guard let api else { return }
         logs = api.logs(AutomationLogRequest(automation: filter, onlyProblems: onlyProblems))
@@ -115,6 +125,7 @@ struct AutomationLogView: View {
                                 Text(entry.date, format: .dateTime.month().day().hour().minute().second()).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
                             Text(entry.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            if let ranOn = model.ranOn(entry) { Text(ranOn).font(.caption2).foregroundStyle(.secondary) }
                         }
                     }
                     .tag(entry.id)
@@ -136,6 +147,7 @@ struct AutomationLogView: View {
                             Text(model.name(entry.automation)).font(.headline)
                             Text(entry.date.formatted(date: .abbreviated, time: .standard) + (entry.duration > 0 ? " · \(String(format: "%.2f", entry.duration)) s" : ""))
                                 .font(.caption).foregroundStyle(.secondary)
+                            if let ranOn = model.ranOn(entry) { Text(ranOn).font(.caption).foregroundStyle(.secondary) }
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)

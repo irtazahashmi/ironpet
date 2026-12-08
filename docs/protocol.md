@@ -580,6 +580,12 @@ Not on the RPC wire. Served by `POST /v1/sync/changes` and `POST /v1/sync/push`,
 - A change is `id` (`<node_id>:<sequence>`), `record_type`, `record_id`, `field`, `op` (`set`, `append`, `delete`), `entry`, `value` (JSON text), `version`, `node_id` and `agent_id`.
 - The `chats` stream carries `chat_thread`, `chat_current` and `device` changes (`device/<node>`: the device's own `name` and `kind`), and `records` every other type that is exchanged. A push with a change of the other stream fails with `invalid`. Meeting and screen text changes are not exchanged yet: they are left out of pages and vectors, and refused in a push.
 
+### `jobhost`
+
+`JobHostAPI` says which Mac runs the background jobs (inbox scan, inbox review, memory digest, journal and writing style learning). `hostNode` is the host's node id, `runsJobs` whether this Mac is the host, `choices()` the Macs this Mac knows as `JobHostChoice` (`node`, `name`, `isThisMac`, `isHost`), and `setHost(_:)` records a new host. The host is the synced setting `setting/job_host`, field `node`, where the later write wins. Until a Mac records one, it is the Mac with the lowest node id. It exists once the host attaches its database.
+
+Not on the wire. Settings → Devices on the Mac reads and changes it, and the other Macs take the choice through the change log.
+
 ### `chatsessions`
 
 `ChatSessionsAPI.list(limit:)` returns every chat session on the Mac, its own threads and those synced from paired devices, as `ChatSessionSummary`: `id`, `title`, `owner` (the node id of the device that runs it), `is_local` and `updated`. `current()` returns the chat each device has open, per agent, as `CurrentChatSession`: `node`, `agent` and `session`. The standalone phone answers the same from `LocalChatStore.sessions` and `currentSessions`.

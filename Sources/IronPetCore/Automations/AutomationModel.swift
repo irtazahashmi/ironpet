@@ -455,6 +455,11 @@ package enum AutomationValidator {
         return errors
     }
 
+    /// Why `host` is not a node id, or nil when it is one.
+    package static func hostProblem(_ host: String) -> String? {
+        host.range(of: #"^node_[A-Za-z0-9]+$"#, options: .regularExpression) == nil ? "host must be a node id such as node_0123456789abcdef" : nil
+    }
+
     /// Problems with one automation.
     package static func validate(_ a: Automation, now: Date = Date(), isNew: Bool = false) -> [String] {
         var errors: [String] = []
@@ -465,6 +470,7 @@ package enum AutomationValidator {
         errors += validate(trigger: a.trigger, now: now, isNew: isNew)
         errors += validate(action: a.action, trigger: a.trigger)
         errors += validate(presentation: a.presentation)
+        if let host = a.host, let problem = hostProblem(host) { errors.append(problem) }
         if let until = a.until {
             if !untilValues.contains(until) { errors.append("until must be one of \(untilValues.joined(separator: ", "))") }
             else if a.trigger.type == "script" { errors.append("until does not apply to a script trigger. Return done: true from the script to delete the automation") }

@@ -827,6 +827,14 @@ package final class TaskStore {
         }
     }
 
+    /// Reloads after changes from another device and returns the items that were not here before.
+    @discardableResult
+    package func reloadSynced() -> [TaskSuggestion] {
+        let known = Set(suggestions.map(\.id))
+        reload()
+        return suggestions.filter { !known.contains($0.id) }
+    }
+
     package func reload() {
         prune()
         do {

@@ -1173,6 +1173,7 @@ package final class ChatSession {
         let buildPreamble: (() -> String?)? = agentSessionID == nil ? {
             var built = Self.preambleBuilder(workspace, prompt)
             if let handoff, let notes = built { built = SessionHandoff.insert(handoff, into: notes) }
+            if let devices = ChatDevices.shared?.current() { built = [built, devices.agentBlock].compactMap { $0 }.joined(separator: "\n\n") }
             return Self.withInstructions(self.instructions, built)
         } : nil
         var preamble: String?

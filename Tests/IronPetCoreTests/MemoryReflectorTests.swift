@@ -73,6 +73,36 @@ final class MemoryReflectorTests: XCTestCase {
         store.claims(of: entity).map(\.text)
     }
 
+    // MARK: Chats of other devices
+
+    private func phoneChat(_ id: String, _ items: [ChatSession.Item]) {
+        threads[id] = ChatThread(id: id, title: "t", workspace: workspace.path, updatedAt: clock, items: items, agent: "claude", owner: "node_phone")
+    }
+
+    func testTheHostDigestReadsAChatSyncedFromAnotherDevice() async {
+        reflector.isLocal = { $0.owner == nil }
+        reflector.runsJobs = { true }
+        phoneChat("p1", [.init(kind: .user("Written before this Mac became host")), .init(kind: .assistant("Noted."))])
+        await digest()
+        XCTAssertEqual(prompts.count, 0, "the history from before this Mac became the host is not read")
+        phoneChat("p1", threads["p1"]!.items + [.init(kind: .user("I switched to bun"))])
+        clock = clock.addingTimeInterval(7200)
+        await digest()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("User: I switched to bun"))
+        XCTAssertFalse(prompts[0].contains("Written before this Mac"))
+    }
+
+    func testADigestOnAMacThatIsNotTheHostReadsNothingFromAnotherDevice() async {
+        reflector.isLocal = { $0.owner == nil }
+        reflector.runsJobs = { false }
+        phoneChat("p1", [.init(kind: .user("I switched to bun"))])
+        await digest()
+        reflector.tick()
+        await waitIdle()
+        XCTAssertEqual(prompts, [])
+    }
+
     // MARK: Chats
 
     func testTheDigestReadsUnreadChatsAndSavesTheNotes() async {
@@ -115,6 +145,21 @@ final class MemoryReflectorTests: XCTestCase {
         await digest()
         XCTAssertEqual(prompts.count, 2)
         XCTAssertTrue(prompts[1].contains("I use zsh"), "the messages are read again")
+    }
+
+    /// Job host (#753): a tick on a Mac that is not the job host runs no digest, and the host's tick does.
+    func testATickOnANonHostMacRunsNoDigest() async {
+        chat("t1", [.init(kind: .user("I use zsh"))])
+        reflector.runsJobs = { false }
+        reflector.tick()
+        clock += 2 * 3600
+        reflector.tick()
+        await waitIdle()
+        XCTAssertTrue(prompts.isEmpty, "no runner started")
+        reflector.runsJobs = { true }
+        reflector.tick()
+        await waitIdle()
+        XCTAssertEqual(prompts.count, 1, "the host's tick runs the digest")
     }
 
     func testTheDigestRunsOnlyWhenTheDigestIntervalHasPassed() async {

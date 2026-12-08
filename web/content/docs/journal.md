@@ -26,6 +26,8 @@ The **Timeline** row in the sidebar lists your days, newest first. Each card sho
 - A finished entry for an earlier day is never changed by new captures. Only the regenerate button rewrites it.
 - A day with nothing in it gets no entry.
 
+With several Macs paired, only the [job host](/docs/iphone/#job-host) writes entries.
+
 ## Privacy
 
 Everything stays on this Mac. Screen text comes from stored captures, and the journal screens them again with the capture rules: apps on the never-capture list or the built-in password manager list, private browser windows, denied hosts and unsafe addresses are left out, including captures taken before you added an app to the list. Secrets are redacted before text goes to the agent.
