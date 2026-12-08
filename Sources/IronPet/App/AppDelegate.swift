@@ -104,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var syncReview: (() -> Void)?
     private var desktop: DesktopService?
     private var desktopApprovals: DesktopApprovals?
+    /// The tools of the other devices, offered to this Mac's agent through MCP.
+    private var deviceTools: DeviceTools?
     /// Nil until the database is open, a moment after launch.
     private var jobs: JobService?
     private lazy var assistant = makeAssistantContext()
@@ -526,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.showMemorySection = { [weak self] in self?.pet.showWindow(.memory) }
         setUpScreenCapture(database)
         setUpDesktopControl()
+        setUpDeviceTools()
         setUpMemory(database)
         setUpJournal(database)
         setUpInboxScan(tasks)
@@ -980,11 +983,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func setUpDesktopControl() {
         guard let capture else { return }
         let approvals = DesktopApprovals(present: { [weak self] request, decide in
-            self?.announcer.automation(AutomationNotice(
-                id: Self.desktopApprovalID(request), symbol: SharedSymbols.approval, tint: .warn, title: request.title,
-                subtitle: "An agent wants to act on your Mac.", body: request.detail,
-                buttons: [.init(title: "Approve", primary: true) { decide(true) }, .init(title: "Reject", destructive: true) { decide(false) }],
-                systemNotification: true, macOnly: true))
+            self?.announcer.automation(Self.desktopApprovalNotice(request, decide: decide))
         }, dismiss: { [weak self] request in self?.announcer.bubbles.dismiss(Self.desktopApprovalID(request)) })
         desktopApprovals = approvals
         var dependencies = DesktopService.Dependencies(privacy: capture.privacy)
@@ -1007,6 +1006,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []
         }
+    }
+
+    /// Offers the tools of the paired Macs and of the phones with an open tool channel to this Mac's agent. A call that needs approval
+    /// shows the desktop approval bubble with "Runs on: <device>".
+    private func setUpDeviceTools() {
+        let tools = DeviceTools(asker: { ThreadStore.localNode }, approver: { [weak self] title, detail, runsOn in
+            await self?.desktopApprovals?.ask(DesktopApproval(title: title, detail: detail, runsOn: runsOn)) ?? false
+        }, targets: { [weak self] in
+            guard let self, let api = self.api else { return [] }
+            var targets: [DeviceToolTarget] = []
+            if let clients = api.syncClients {
+                for peer in clients.peers.all() where peer.kind == .mac {
+                    guard let client = clients.client(for: peer.nodeID) else { continue }
+                    targets.append(DeviceToolTarget(id: peer.nodeID, name: peer.name, remote: MacDeviceRemote(client: client, pairedName: peer.name)))
+                }
+            }
+            if let channels = self.remote?.server?.phoneTools {
+                for device in channels.reachable {
+                    targets.append(DeviceToolTarget(id: device.id, name: device.name, remote: PhoneDeviceRemote(channels: channels, device: device)))
+                }
+            }
+            return targets
+        })
+        deviceTools = tools
+        ChatSession.deviceRanNode = { [weak tools] name in tools?.ranNode(forToolNamed: name) }
+    }
+
+    /// The approval bubble for an action an agent wants to take. An action that runs on another device says "Runs on: <device>".
+    static func desktopApprovalNotice(_ request: DesktopApproval, decide: @escaping (Bool) -> Void) -> AutomationNotice {
+        AutomationNotice(
+            id: desktopApprovalID(request), symbol: SharedSymbols.approval, tint: .warn, title: request.title,
+            subtitle: request.runsOn.map { "Runs on: \($0)" } ?? "An agent wants to act on your Mac.", body: request.detail,
+            buttons: [.init(title: "Approve", primary: true) { decide(true) }, .init(title: "Reject", destructive: true) { decide(false) }],
+            systemNotification: true, macOnly: true)
     }
 
     private static func desktopApprovalID(_ request: DesktopApproval) -> String { "desktop-approval:\(request.id.uuidString)" }
@@ -1619,7 +1652,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             MCPEndpoint.route(request, automations: { self?.api?.automations }, tasks: { self?.api?.tasks }, screen: { self?.api?.screen },
                               desktop: { self?.api?.desktop }, memory: { self?.api?.memory }, assistant: { self?.api?.assistant },
                               notifications: { self?.api?.notifications }, records: { self?.api?.records }, agentRecords: { self?.api?.agentRecords },
-                              chat: { self?.api?.chat }, dashboards: { self?.api?.dashboards }, journal: { self?.api?.journal }, respond: respond)
+                              chat: { self?.api?.chat }, dashboards: { self?.api?.dashboards }, journal: { self?.api?.journal },
+                              devices: { self?.deviceTools }, respond: respond)
         }
         try server.start()
         self.server = server
