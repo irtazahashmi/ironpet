@@ -35,7 +35,7 @@ final class RecordResolverTests: XCTestCase {
     /// A database that already ran the newest migration on main (550) must still get the ref table when this build opens it.
     func testADatabaseAlreadyAtFiveFiftyGetsTheRefTable() async throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("refs-\(UUID().uuidString).db")
-        defer { try? FileManager.default.removeItem(at: path) }
+        defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path.path + suffix) } }
         let old = Database.open(path: path, migrations: AppMigrations.all.filter { $0.version <= 550 })
         XCTAssertNil(old.error)
         let upgraded = Database.open(path: path, migrations: AppMigrations.all)

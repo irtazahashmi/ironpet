@@ -11,6 +11,7 @@ import Combine
 final class AutomationChangeSignalTests: XCTestCase {
     private func makeStore(_ list: [Automation] = []) -> AutomationStore {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-auto-signal-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let paths = AutomationPaths(file: dir.appendingPathComponent("automations.json"), directory: dir.appendingPathComponent("automations"))
         return AutomationStore(paths: paths, defaults: { list }, watch: false)
     }

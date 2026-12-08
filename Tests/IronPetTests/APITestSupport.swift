@@ -17,6 +17,7 @@ enum APITestSupport {
         let tasks = TaskStore(database: database ?? memoryDatabase(), now: now)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-api-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        APITempFolders.shared.track(dir)
         let paths = AutomationPaths(file: dir.appendingPathComponent("automations.json"), directory: dir.appendingPathComponent("automations"))
         let store = AutomationStore(paths: paths, defaults: { automations }, watch: false)
         let service = AutomationService(store: store, engine: AutomationEngine(env: clock.environment))
@@ -30,11 +31,39 @@ enum APITestSupport {
                                  petAssets: petAssets ?? MacPetAssets(library: dir.appendingPathComponent("pets"), bundled: nil,
                                                                       backgrounds: dir.appendingPathComponent("backgrounds")),
                                  files: files ?? FolderFileIntake(directory: dir.appendingPathComponent("attachments")),
-                                 usage: usage ?? UsageStore(database: memoryDatabase()), agents: agents),
+                                 usage: usage ?? UsageStore(database: memoryDatabase()), agents: agents,
+                                 dashboards: DashboardStore(paths: DashboardPaths(root: dir.appendingPathComponent("dashboards")), watch: false)),
                           events: events)
     }
 
     static func memoryDatabase() -> Database {
         Database.open(path: nil, migrations: AppMigrations.all).database
+    }
+}
+
+/// Removes the `ironpet-api-*` folders `makeAPI` creates once the test that asked for them finishes, pass or fail.
+/// XCTest calls `testCaseDidFinish` after teardown, so the API objects are done with the folder by then.
+final class APITempFolders: NSObject, XCTestObservation, @unchecked Sendable {
+    static let shared = APITempFolders()
+    private let lock = NSLock()
+    private var folders: [URL] = []
+    private var registered = false
+
+    func track(_ folder: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        if !registered {
+            registered = true
+            XCTestObservationCenter.shared.addTestObserver(self)
+        }
+        folders.append(folder)
+    }
+
+    func testCaseDidFinish(_ testCase: XCTestCase) {
+        lock.lock()
+        let done = folders
+        folders = []
+        lock.unlock()
+        for folder in done { try? FileManager.default.removeItem(at: folder) }
     }
 }

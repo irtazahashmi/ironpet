@@ -2,10 +2,15 @@ import Foundation
 import Testing
 @testable import IronPetCore
 
-@Suite struct ChatPreviewRootsTests {
+@Suite final class ChatPreviewRootsTests {
+    private var made: [URL] = []
+
+    deinit { for url in made { try? FileManager.default.removeItem(at: url) } }
+
     private func temp(_ name: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("roots-\(name)-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        made.append(url)
         return url.resolvingSymlinksInPath()
     }
 
