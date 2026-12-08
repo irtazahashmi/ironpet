@@ -19,6 +19,12 @@ An item has a title, optional notes (shown as the description), a due date and l
 
 An item you add this way is in a group called You. A title that is already in the Inbox is refused, as it is for agents.
 
+## Links to memory pages
+
+A name in an item's title or notes that is the name or an alias of a memory page is a link on the Mac. Project, person, organisation and topic pages are linked, and so is your own page. Click the name on the item's page to open that page in Memory. Only whole words match, ignoring case and accents. A name that fits two pages, such as two people called Anna, stays plain text, and so does a name with no page. The Inbox never creates or edits a memory page, and it does not change the words of an item.
+
+A memory page lists the open items that name it under **Inbox**. An item leaves that list when you mark it done, remove it or it is resolved, or when an edit drops the name. A renamed page keeps its links, a merged page's links go to the page it was merged into, and a deleted page's names become plain text.
+
 **Edit** on an item's page opens the same form for any open item, including one a meeting, an automation or an agent added. The item keeps its sources, and its history gets a note by `user` that names the fields you changed, such as "Changed the title and labels." A meeting's due date written as words, such as "Friday", stays until you pick a date or clear it. Items you have marked done or that were resolved can't be edited.
 
 The **Labels** menu next to **Add task** shows only the items with one label. It appears once an item has a label.
@@ -33,7 +39,7 @@ Items resolved today are listed at the end with the reason and the time. Their p
 
 ### Meetings
 
-After a meeting summary, the action items marked `owner: Me` are added to the Inbox, and one bubble without buttons says how many.
+After a meeting summary, the Inbox scan adds the action items marked `owner: Me` to the Inbox, and one bubble without buttons says how many. The scan reads only those items, so the summary text of other people's items goes nowhere. It runs when the summary finishes, and follows **Add from meetings** in Settings → Inbox (`tasks.meetingSuggestions`, on by default). An item already in the Inbox with the same title gets the meeting as another source instead of a second copy.
 
 - Items owned by someone else stay in the summary.
 - Items without an owner, or already in the Inbox, are skipped.
@@ -44,20 +50,36 @@ See [Meetings](/docs/meetings/).
 
 ### Chats and the screen
 
-The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Read screen text** on, it also reads the text of new screen captures, so a commitment typed in a chat app gets in. Text you only read, such as a website, an article, docs or someone else's demo, adds nothing.
+The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Add from the screen** on, it reads the text of new screen captures, so a commitment typed in a chat app gets in. Text you only read, such as a website, an article, docs or someone else's demo, adds nothing.
 
-It's off by default. Under Settings → Inbox (`tasks.inboxScan`) you set:
+Each source has its own switch under Settings → Inbox, and chats and the screen are off by default. The scan can add an item or add information to an open item, such as a link, a due date, a note or a source. It never marks an item done. You set:
 
 | Setting | Key | Default |
 | --- | --- | --- |
+| Whether it reads chats (Add from chats) | `tasks.inboxScan` | Off |
+| Whether it reads meetings (Add from meetings) | `tasks.meetingSuggestions` | On |
 | How often it runs | `tasks.inboxScanMinutes` | 30 minutes (5 to 1440) |
-| Whether it reads screen text | `tasks.inboxScanScreen` | Off. Needs [screen capture](/docs/screen/). |
+| Whether it reads screen text (Add from the screen) | `tasks.inboxScanScreen` | Off. Needs [screen capture](/docs/screen/). |
 | Whether its bubble shows | `tasks.inboxScanBubbles` | On. Off skips only the bubble. |
 
 - A run sends only the text since the last run: a chat's text to that chat's own agent, and screen text to the current chat's agent. The agent gets no tools and every permission is refused.
-- The scan also keeps open items current. When a later message gives an item's missing link, due date or notes, the item gets that field. When a later message says an item is done ("merged it"), the item leaves the list under Resolved today, with the scan as resolver and a reason that names the message. When it is in doubt, it leaves the item open.
+- The scan compares what it finds with the open items by meaning. It adds a new item, adds information to an open item (a link or due date the item lacks, a note, or the place it read as a new source), or leaves the finding out because an open item already covers it. The scan only takes things in. It never marks an item done.
 - An item already in the Inbox isn't added again, and one you removed or marked done doesn't come back.
 - Apps on the screen capture skip list and secure fields are never read.
+
+### Checking items at their source
+
+The Inbox review looks at what each open item is about and keeps the list true. For each item it finds the subject (the link, then a PR or issue number, a ticket key, a mail thread, a sender, an event name or an ironpet job) and reads that source with the accounts and tools your agent already has: `gh` (github.com and GitHub Enterprise hosts), `acli` for Jira, `gws` for Gmail and Google Calendar, and ironpet's own jobs and automations.
+
+- A settled item leaves the list under Resolved, with the evidence as the reason ("PR #418 merged 2026-12-06 14:02") and "Inbox review" as resolver. A merged PR settles review, merge and fix-CI items. A reply from you after the mail settles "reply to" items. A passed event settles "attend" and "prepare for" items, not follow-ups.
+- An open item gets a note that starts with `Review <date and time>:` and says the current state in one line. A run that finds the same state adds no second note. The review also fills a missing link or due date.
+- Open items about the same subject are merged. The one you edited stays (else the one with a link, else the oldest) and gets a note naming the other, which is resolved as merged.
+- A source it can't reach (VPN off, login expired) never settles anything. The chat notice names it once per run. Items older than 14 days with no link are listed as "Still needed?".
+- When a run resolved, merged or flagged something, one notice in the main chat lists each item under Resolved, Merged and Still needed? with its link. A run that only added notes posts nothing.
+
+It skips items added in the last hour and items labelled `keep`. It checks an item that was never reviewed or was last reviewed more than 6 hours ago, and GitHub items every run. **Review all now** in Settings → Inbox checks every open item.
+
+It's off by default. Settings: `tasks.inboxReview` (on or off) and `tasks.inboxReviewMinutes` (60 minutes, 15 to 1440). The review never comments, replies, merges, labels, moves a ticket or starts an agent, and never uses Done or Remove.
 
 ### Watchers
 
@@ -121,6 +143,8 @@ See [Automations](/docs/automations/).
 The iPhone's Inbox tab shows the same list, with each item's due date and labels under its title. The **+** button in the top right corner opens the same form as the Mac's **Add task**: a title (required, so **Save** stays disabled while it is empty), a description, a due date that can be set, changed and cleared, and labels. Typing in the label field suggests the labels already in use. Swiping a row left offers **Edit** next to **Remove**, and an item's page has an **Edit** button. Any open item can be edited, with its sources staying as they are. A row of chips above the list shows only the items with one label, and appears once an item has a label.
 
 The form saves through the Mac, so it needs the Mac to be reachable and up to date. A Mac that is too old to take it makes the form say so, and the form stays open. The phone's agent lists an item with its edited title, description, due date and labels.
+
+A name in an item's title or notes that is a memory page shows as a link on the iPhone too, and a tap opens that page. A memory page lists the open items that name it under **Inbox**, and a tap opens the item. The Mac finds the names, so a Mac that is too old to send them shows plain text and no list.
 
 Labels sync with the other fields of an item, and a Mac or phone that doesn't know labels yet ignores the field. When the Mac runs an older version that doesn't serve the Inbox, the tab is empty instead of showing an error. See [iPhone](/docs/iphone/).
 

@@ -254,7 +254,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
 
@@ -314,8 +314,15 @@ jobs:
       - name: Build the core
         run: swift build --target IronPetCore
 
+      # On Linux SwiftPM passes every test that matches --filter to the test binary as one argument. All
+      # IronPetCoreTests ids came to about 133 KB, over the kernel's 128 KB limit for a single argument
+      # (posix_spawn "Argument list too long"). Four runs by first letter of the class name keep each under 50 KB.
+      # The ranges cover every first character, so a new test class lands in one of them.
       - name: Core tests
-        run: swift test --filter IronPetCoreTests
+        run: |
+          for letters in '[A-Ba-b]' '[C-Lc-l]' '[M-Rm-r]' '[^A-Ra-r]'; do
+            swift test --filter "^IronPetCoreTests\\.${letters}"
+          done
 
   # Branch protection requires a check named "build". Skipped Mac and iOS jobs count as OK for docs-only PRs.
   build:

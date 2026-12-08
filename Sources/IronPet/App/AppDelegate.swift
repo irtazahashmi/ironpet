@@ -67,6 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // A database write waits for capture's writes, so it stays off the main thread.
             Task.detached(priority: .utility) { store.recordReplyDraft(draft) }
         }
+        dependencies.recordRun = { [weak self] run in
+            guard let self, let store = self.capture?.store else { return }
+            // The agent took a while: capture may have been paused, the screen locked or the app excluded since the checks ran.
+            let enabled = self.config.config.screenCapture.enabled, privacy = self.replyDraftPrivacy()
+            Task.detached(priority: .utility) { store.keepReplyRun(run, captureEnabled: enabled, privacy: privacy) }
+        }
         let controller = ReplyDraftController(privacy: { [weak self] in self?.replyDraftPrivacy() ?? CapturePrivacy() }, dependencies: dependencies)
         replyDraftOverlay = ReplyDraftOverlay(controller: controller)
         return controller
@@ -115,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Ghost's memory: the background reflection pass and the search index. Nil until the database is open.
     private var memory: MemoryReflector?
     private var inboxScanner: InboxScanner?
+    private var inboxReviewer: InboxReviewer?
     /// Nil until the database is open, a moment after launch.
     private var activity: ActivityLog?
     private var remote: RemoteController?
@@ -331,8 +338,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         meetings.regenerator.onReplaced = { [weak self] replaced in
             self?.memorySawMeeting(replaced.folder, agent: replaced.agent)
             self?.meetings.reload()
-            // Only items the old summary did not have: the user may have skipped the others.
-            self?.offerTasks(ActionItems.newSuggestions(old: replaced.previousSummary, new: replaced.summary), meeting: replaced.folder)
+            // The scan files each item once. One the user skipped or removed does not come back.
+            self?.suggestTasks(fromSummary: replaced.summary, meeting: replaced.folder, agent: replaced.agent)
         }
         meeting.regenerateSummaryOf = { [weak self] folder in
             guard let self, let record = MeetingLibrary.record(folder) else { return false }
@@ -420,6 +427,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Before the engine and the away checks: they read the idle time from this client's session.
         registerLocalClient()
         let store = AutomationStore()
+        // After the store has copied `mail-calendar.md` into a kept automation.
+        PromptStore.removeUnknown()
         HeartbeatRemoval.runOnce(store: store)
         let engine = AutomationEngine(env: .init(
             now: { [weak self] in Date().addingTimeInterval(self?.testClockOffset ?? 0) },
@@ -534,6 +543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpInboxScan(tasks)
         setUpJobs(database, tasks: tasks)
         setUpReview(database, tasks: tasks, service: service)
+        setUpInboxReview(database, tasks: tasks)
         service.notifications = notificationStore
         service.latestThread = { ThreadStore.latest(automation: $0)?.id }
         service.notice = { [weak self] notice in
@@ -894,9 +904,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         scanner.config = { [config] in config.config.tasks }
         scanner.captures = { [weak self] in self?.capture?.store.recent(limit: 200) ?? [] }
         scanner.digestAgent = { [weak self] in self?.chat.agent.id }
-        scanner.added = { [weak self] added in
+        scanner.added = { [weak self] added, job in
             guard let self else { return }
-            offerSuggestions(added, bubble: config.config.tasks.inboxScanBubbles)
+            // A meeting's items follow the meeting's bubble switch, the others the scan's.
+            offerSuggestions(added, bubble: job.isMeeting ? config.config.tasks.meetingSuggestionBubbles : config.config.tasks.inboxScanBubbles)
         }
         scanner.seedIfNeeded()
         inboxScanner = scanner
@@ -905,6 +916,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         })
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak scanner] in scanner?.tick() }
+        }
+    }
+
+    /// The inbox review: every `tasks.inboxReviewMinutes` an agent checks the open items at their source, and ironpet resolves, notes and
+    /// merges from its answer. Nothing runs while `tasks.inboxReview` is off, except "Review all now".
+    private func setUpInboxReview(_ database: Database, tasks: TaskStore) {
+        let reviewer = InboxReviewer(store: tasks, reviews: ReviewStore(database: database), spawner: platform.processes)
+        reviewer.automatic = !TestControl.isEnabled
+        reviewer.config = { [config] in config.config.tasks }
+        reviewer.agent = { [weak self] in self?.chat.agent.id }
+        reviewer.facts = { [weak self] in
+            let jobs = (self?.jobs?.jobs ?? []).prefix(30).map { "job \($0.id): \($0.title) (\($0.state.rawValue))" }
+            let automations = (self?.automations?.store.automations ?? []).prefix(30).map { "automation \($0.id): \($0.name) (\($0.enabled ? "on" : "off"))" }
+            return jobs + automations
+        }
+        // A report, not a question: it shows in the chat and starts no turn.
+        reviewer.post = { [weak self] text in
+            self?.chat.postSystemNotice(kind: "inbox-review", text: text, title: "Inbox review", triggersTurn: false)
+        }
+        inboxReviewer = reviewer
+        settingsModel.reviewInboxNow = { [weak reviewer] in reviewer?.reviewAllNow() }
+        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak reviewer] _ in
+            MainActor.assumeIsolated { reviewer?.tick() }
+        })
+        if !TestControl.isEnabled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 150) { [weak reviewer] in reviewer?.tick() }
         }
     }
 
@@ -1290,7 +1327,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             for name in names { screen += store.search(name, limit: 2).map(\.snippet) }
         }
         return ReplyDraft.contextBlock(me: memory.draftRecall(naming: conversation, bytes: 1_500,
-                                                                    ownNames: ReplyDraft.userNames(fullName: NSFullUserName(), configured: config.config.replyDraft.myNames)),
+                                                                    ownNames: ReplyDraft.userNames(fullName: NSFullUserName(), configured: config.config.replyDraft.myNames,
+                                                                                                   identity: api?.memory?.userIdentity() ?? UserIdentity())),
                                        people: memory.recall(.people, project: nil, bytes: 2_000, naming: conversation),
                                        tasks: Array(tasks), screen: Array(screen.prefix(4)))
     }
@@ -1811,15 +1849,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     ///
     /// The picker is a small window. Once recording starts, the status lives in a pet bubble. The user can hide that
     /// bubble, and the pet then shows a Recording button that brings it back.
-    /// Offers the action items from a meeting summary as tasks: the user's own, and the ones they wait on from others. The
-    /// text stays data: it is stored as suggestions and shown, never sent to an agent.
-    private func suggestTasks(fromSummary text: String, meeting: URL) {
-        offerTasks(ActionItems.suggestions(text), meeting: meeting)
-    }
-
-    private func offerTasks(_ items: [(title: String, due: String?, waitingOn: String?)], meeting: URL) {
-        guard config.config.tasks.meetingSuggestions, let tasks = taskStore, !items.isEmpty else { return }
-        offerSuggestions(tasks.suggest(items, meeting: meeting))
+    /// Hands a meeting summary to the inbox scan, the only code that adds items to the Inbox. The summary marks the owner of each
+    /// action item, and the scan files the user's own. It runs with the scheduled scan off. The reader is the agent that wrote the summary.
+    private func suggestTasks(fromSummary text: String, meeting: URL, agent: String? = nil) {
+        guard let scanner = inboxScanner else { return }
+        let reader = agent ?? config.config.meetings.summaryAgent
+        if TestControl.isEnabled {
+            Task { _ = await scanner.scanNow(.meeting(folder: meeting, summary: text, agent: reader)) }
+        } else {
+            scanner.scanMeeting(folder: meeting, summary: text, agent: reader)
+        }
     }
 
     /// One info bubble for suggestions that just arrived, from a meeting, a watcher or screen capture. They wait in the Inbox

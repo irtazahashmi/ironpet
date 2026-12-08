@@ -249,15 +249,18 @@ public struct RemoteApproval: Codable, Equatable, Hashable, Identifiable, Sendab
     /// The agent that is asking, and its name. Nil from a Mac from before several agents, and for a request that belongs to no chat.
     public var agentId: String?
     public var agentName: String?
+    /// The device that runs the tool, for a call to a tool of another device. Nil for a tool of the device that asks.
+    public var runsOn: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, detail
         case agentId = "agent_id"
         case agentName = "agent_name"
+        case runsOn = "runs_on"
     }
 
-    public init(id: String, title: String, detail: String = "", agentId: String? = nil, agentName: String? = nil) {
-        self.id = id; self.title = title; self.detail = detail; self.agentId = agentId; self.agentName = agentName
+    public init(id: String, title: String, detail: String = "", agentId: String? = nil, agentName: String? = nil, runsOn: String? = nil) {
+        self.id = id; self.title = title; self.detail = detail; self.agentId = agentId; self.agentName = agentName; self.runsOn = runsOn
     }
 }
 

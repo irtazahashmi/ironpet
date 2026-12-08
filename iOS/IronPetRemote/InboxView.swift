@@ -14,14 +14,22 @@ private enum InboxFormTarget: Identifiable {
     }
 }
 
+/// A screen pushed on the Inbox tab: an item, or the memory page one of its names links to.
+private enum InboxStop: Hashable {
+    case item(String)
+    case page(String)
+}
+
 /// The Inbox tab: the Mac's open items in one group for each place they came from, newest first. A row has the Done circle, the title,
 /// when it arrived and, for an item with a link, an Open button. Swiping a row offers Edit and Remove. Tapping it opens the item page.
 /// The plus button adds a task, and the chips above the list filter by one label.
 struct InboxView: View {
     let model: InboxModel
+    /// Opens the memory page a name in an item links to. Nil where the phone has no memory model to show one.
+    var memory: MemoryModel?
     var onShowChat: () -> Void = {}
 
-    @State private var path: [String] = []
+    @State fileprivate var path: [InboxStop] = []
     @State private var form: InboxFormTarget?
 
     var body: some View {
@@ -31,7 +39,7 @@ struct InboxView: View {
                     ForEach(RemoteSuggestion.groups(model.shownItems), id: \.kind) { group in
                         Section {
                             ForEach(group.items) { item in
-                                InboxRow(item: item, model: model, onShow: { path.append(item.id) }, onEdit: { form = .edit(item) })
+                                InboxRow(item: item, model: model, onShow: { path.append(.item(item.id)) }, onEdit: { form = .edit(item) })
                             }
                         } header: {
                             InboxGroupTitle(symbol: group.symbol, title: group.title, count: group.items.count)
@@ -59,7 +67,14 @@ struct InboxView: View {
                 }
             }
             .sheet(item: $form) { target in InboxFormSheet(target: target, model: model) }
-            .navigationDestination(for: String.self) { id in InboxItemPage(id: id, model: model, onShowChat: onShowChat) }
+            .navigationDestination(for: InboxStop.self) { stop in
+                switch stop {
+                case .item(let id): InboxItemPage(id: id, model: model, onShowChat: onShowChat)
+                case .page(let ref): if let memory { MemoryPageView(model: memory, id: ref) }
+                }
+            }
+            .onChange(of: model.focusItem) { openFocusedItem() }
+            .onAppear { openFocusedItem() }
             .themedScreen()
             .fullPageLoadError(model)
             .alert("Could not update the Inbox", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
@@ -68,7 +83,23 @@ struct InboxView: View {
                 Text(model.errorMessage ?? "")
             }
         }
+        // A tap on a name in an item opens that memory page. On the stack, so a pushed page inherits it.
+        .environment(\.openURL, OpenURLAction { url in
+            guard memory != nil, let ref = MemoryMentionLink.page(from: url) else { return .systemAction }
+            path.append(.page(ref))
+            return .handled
+        })
         .task { model.start() }
+    }
+}
+
+extension InboxView {
+    /// Pushes the item a memory page asked for. The item may not be in the list yet when the tab was never shown, so it is pushed by id
+    /// and its page closes itself if the item is gone.
+    fileprivate func openFocusedItem() {
+        guard let id = model.focusItem else { return }
+        model.focusItem = nil
+        path.append(.item(id))
     }
 }
 
@@ -124,7 +155,7 @@ struct InboxRow: View {
             .accessibilityLabel("Done")
             .accessibilityIdentifier("done-\(item.id)")
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).lineLimit(2)
+                Text(item.linkedTitle).lineLimit(2)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
                 if !item.labels.isEmpty {
                     Label(item.labels.joined(separator: ", "), systemImage: "tag").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -171,7 +202,7 @@ struct InboxItemPage: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header(item)
                     if !item.shownNotes.isEmpty {
-                        section("Notes") { Text(item.shownNotes).frame(maxWidth: .infinity, alignment: .leading).padding(16) }
+                        section("Notes") { Text(item.linkedNotes).frame(maxWidth: .infinity, alignment: .leading).padding(16) }
                     }
                     sources(item)
                 }
@@ -193,7 +224,7 @@ struct InboxItemPage: View {
 
     private func header(_ item: RemoteSuggestion) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(item.title).font(.title2.weight(.bold)).textSelection(.enabled)
+            Text(item.linkedTitle).font(.title2.weight(.bold)).textSelection(.enabled)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: item.originLine.symbol).font(.footnote).accessibilityHidden(true)
                 Text(InboxChatLink.text(item.originLine, time: item.created.formatted(.dateTime.day().month(.abbreviated).hour().minute())))

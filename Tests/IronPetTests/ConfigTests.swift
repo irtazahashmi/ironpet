@@ -252,6 +252,20 @@ final class ConfigTests: XCTestCase {
         XCTAssertTrue(Config().tasks.meetingSuggestions)
     }
 
+    /// S12: the "Add from meetings" switch is the old meeting suggestions setting. The other two switches keep their state.
+    func testAddFromMeetingsKeepsTheOldMeetingSuggestionsStateAndTheOtherSwitchesStay() throws {
+        try write(#"{"tasks":{"inboxScan":true,"inboxScanScreen":false}}"#)
+        var tasks = Config.load(from: file).config.tasks
+        XCTAssertTrue(tasks.meetingSuggestions, "a file from before the switch has meetings on")
+        XCTAssertTrue(tasks.inboxScan)
+        XCTAssertFalse(tasks.inboxScanScreen)
+        try write(#"{"tasks":{"meetingSuggestions":false,"inboxScan":false,"inboxScanScreen":true}}"#)
+        tasks = Config.load(from: file).config.tasks
+        XCTAssertFalse(tasks.meetingSuggestions)
+        XCTAssertFalse(tasks.inboxScan)
+        XCTAssertTrue(tasks.inboxScanScreen)
+    }
+
     func testMeetingSuggestionBubblesAreOnByDefaultAndForAnOldFile() throws {
         XCTAssertTrue(Config().tasks.meetingSuggestionBubbles)
         try write(#"{"tasks":{"meetingSuggestions":false}}"#)
@@ -278,6 +292,21 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(set.inboxScanMinutes, 60)
         XCTAssertTrue(set.inboxScanScreen)
         XCTAssertFalse(set.inboxScanBubbles)
+    }
+
+    func testTheInboxReviewIsOffByDefaultHourlyAndClamped() throws {
+        XCTAssertFalse(Config().tasks.inboxReview)
+        XCTAssertEqual(Config().tasks.inboxReviewMinutes, 60)
+        try write(#"{"tasks":{"inboxScan":true}}"#)
+        XCTAssertFalse(Config.load(from: file).config.tasks.inboxReview, "an old file leaves the review off")
+        try write(#"{"tasks":{"inboxReview":true,"inboxReviewMinutes":120}}"#)
+        let set = Config.load(from: file).config.tasks
+        XCTAssertTrue(set.inboxReview)
+        XCTAssertEqual(set.inboxReviewMinutes, 120)
+        try write(#"{"tasks":{"inboxReviewMinutes":1}}"#)
+        XCTAssertEqual(Config.load(from: file).config.tasks.inboxReviewMinutes, 15)
+        try write(#"{"tasks":{"inboxReviewMinutes":99999}}"#)
+        XCTAssertEqual(Config.load(from: file).config.tasks.inboxReviewMinutes, 1_440)
     }
 
     func testTheInboxScanIntervalIsClamped() throws {

@@ -631,11 +631,11 @@ package final class TaskStore {
     /// later message cannot overwrite what the user or another source wrote. A url fills the item's first source too, so the page is
     /// listed as a source. Returns the item, or nil when it is not in the inbox.
     @discardableResult
-    package func fill(_ suggestionID: String, url: URL?, due: String?, notes: String?, by agentID: AgentID = .default) -> TaskSuggestion? {
+    package func fill(_ suggestionID: String, url: URL?, due: String?, notes: String?, replaceDue: Bool = false, by agentID: AgentID = .default) -> TaskSuggestion? {
         guard var item = suggestions.first(where: { $0.id == suggestionID }) else { return nil }
         let before = item
         if item.url == nil, let url { item.url = url }
-        if item.due == nil, let due { item.due = due }
+        if let due, item.due == nil || replaceDue { item.due = due }
         if item.notes.isEmpty, let notes, !notes.isEmpty { item.notes = notes }
         if let url = item.url, let index = item.sources.indices.first, item.sources[index].url == nil { item.sources[index].url = url }
         guard item != before else { return item }

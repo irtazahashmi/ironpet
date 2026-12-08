@@ -167,6 +167,15 @@ package final class EntityMemoryStore: MemoryStore {
         }
     }
 
+    /// The pages the Memory section lists: one with a valid fact, or a page that was mentioned and is not a stub. The inbox links names
+    /// to these. It is one read of the entities and one of the pages that hold a fact, so it stays cheap with hundreds of pages.
+    package func linkablePages() -> [MemoryEntity] {
+        (try? database.read { db in
+            let withFacts = Set(try db.rows("SELECT DISTINCT entity FROM memory_claims WHERE invalid_at IS NULL").compactMap { $0[0] as? String })
+            return try Self.entityRows(db).filter { withFacts.contains($0.id) || (!$0.sources.isEmpty && !$0.isStub) }
+        }) ?? []
+    }
+
     /// Every entity's record, for the matcher.
     private func records() -> [EntityRecord] {
         ((try? database.read { try Self.entityRows($0) }) ?? []).map(\.record)

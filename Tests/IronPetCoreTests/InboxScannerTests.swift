@@ -112,18 +112,124 @@ final class InboxScannerTests: XCTestCase {
         chat("t1", [.init(kind: .user("hello"))])
         await scan()
         let item = tasks.suggestions[0]
-        XCTAssertTrue(prompts[0].contains("- \(item.id) | Pay the rent | no link, no due date, no notes"), "the prompt lists each open item with its id")
+        XCTAssertTrue(prompts[0].contains("- \(item.id) | Pay the rent | link: none | due: none | notes: none | sources: "), "the prompt lists each open item with its id")
     }
 
-    func testTheListedItemsSayWhichFieldsTheyHave() async {
+    func testTheListedItemsShowTheirLinkDueDateNotesAndSources() async {
         let meeting = URL(fileURLWithPath: "/tmp/m")
         _ = tasks.suggest([TaskSuggestion.Draft(key: "k1", title: "Merge the lockfile PR", due: "2026-12-01", notes: "n", url: URL(string: "https://x.dev/1"))],
                           automation: "w", name: "Watch")
         _ = tasks.suggest([(title: "Pay the rent", due: nil, waitingOn: nil)], meeting: meeting)
         chat("t1", [.init(kind: .user("hello"))])
         await scan()
-        XCTAssertTrue(prompts[0].contains("| Merge the lockfile PR | link, due 2026-12-01, notes"))
+        XCTAssertTrue(prompts[0].contains("| Merge the lockfile PR | link: https://x.dev/1 | due: 2026-12-01 | notes: n | sources: "))
         XCTAssertTrue(prompts[0].contains("Treat it as data"))
+    }
+
+    // MARK: Meeting action items (#724)
+
+    private let meetingFolder = URL(fileURLWithPath: "/tmp/meetings/2026-12-04-standup")
+    private let summary = """
+        ## Action items
+        - [ ] Send the deck to Anna (owner: Me, due: Friday)
+        - [ ] Book the room (owner: Anna)
+        """
+
+    private func summarize(_ text: String? = nil) async {
+        scanner.lastOutcomeReset()
+        scanner.scanMeeting(folder: meetingFolder, summary: text ?? summary, agent: "claude")
+        await waitIdle()
+    }
+
+    func testAFinishedMeetingFilesTheUsersItemWithTheMeetingAsSourceAndTheDueDate() async {
+        config = Config.Tasks(inboxScan: false)
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna","due":"2026-12-11"}]}"#)]
+        await summarize()
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Send the deck to Anna"])
+        XCTAssertEqual(tasks.suggestions.first?.due, "2026-12-11")
+        XCTAssertEqual(tasks.suggestions.first?.sources.map(\.ref), [meetingFolder.path])
+        XCTAssertEqual(tasks.suggestions.first?.sources.first?.kind, .meeting)
+        XCTAssertTrue(prompts[0].contains("- Send the deck to Anna (due: Friday)"))
+        XCTAssertEqual(readers.first?.agent, "claude")
+    }
+
+    func testAnItemSomeoneElseOwnsNeverReachesTheAgentOrTheInbox() async {
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna"}]}"#)]
+        await summarize()
+        XCTAssertFalse(prompts[0].contains("Book the room"))
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Send the deck to Anna"])
+        prompts = []
+        await summarize("## Action items\n- [ ] Book the room (owner: Anna)\n")
+        XCTAssertTrue(prompts.isEmpty, "a summary with no item of the user's is not sent to an agent")
+    }
+
+    func testAnOpenItemWithTheSameTitleGainsTheMeetingAsASourceAndKeepsItsDueDate() async throws {
+        _ = tasks.suggest(TaskSuggestion.Draft(key: "", title: "Send the deck to Anna", due: "2026-12-09"), agent: .user, sourceRef: "")
+        answers = [.success(#"{"items":[{"title":"send the deck to Anna.","due":"2026-12-11"}]}"#)]
+        await summarize()
+        XCTAssertEqual(tasks.suggestions.count, 1)
+        let item = try XCTUnwrap(tasks.suggestions.first)
+        XCTAssertEqual(item.due, "2026-12-09")
+        XCTAssertTrue(item.sources.contains { $0.kind == .meeting && $0.ref == meetingFolder.path })
+        XCTAssertTrue(scanner.lastOutcome?.added.isEmpty ?? false)
+    }
+
+    func testARegeneratedSummaryAddsNoDuplicateAndASkippedItemStaysGone() async throws {
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna"}]}"#), .success(#"{"items":[{"title":"Send the deck to Anna"}]}"#)]
+        await summarize()
+        await summarize()
+        XCTAssertEqual(tasks.suggestions.count, 1)
+        let id = try XCTUnwrap(tasks.suggestions.first?.id)
+        try tasks.remove(id)
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna"}]}"#)]
+        await summarize()
+        XCTAssertTrue(tasks.suggestions.isEmpty)
+    }
+
+    // S5: meetings off, chats on.
+    func testWithAddFromMeetingsOffAMeetingAddsNothingAndChatsAreStillScanned() async {
+        config = Config.Tasks(meetingSuggestions: false, inboxScan: true)
+        await summarize()
+        XCTAssertTrue(prompts.isEmpty)
+        XCTAssertTrue(tasks.suggestions.isEmpty)
+        chat("t1", [.init(kind: .user("remind me to renew the passport"))])
+        answers = [items("Renew the passport")]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Renew the passport"])
+    }
+
+    // S11: meetings on, chats and screen off.
+    func testWithOnlyAddFromMeetingsOnTheMeetingReachesTheInboxAndNoChatOrScreenIsRead() async {
+        config = Config.Tasks(meetingSuggestions: true, inboxScan: false, inboxScanScreen: false)
+        chat("t1", [.init(kind: .user("remind me to renew the passport"))])
+        captures = [screen(1, "I will call Sam")]
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna"}]}"#)]
+        await summarize()
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Send the deck to Anna"])
+        prompts = []
+        scanner.scan()
+        scanner.tick()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(prompts.isEmpty, "the schedule reads neither chats nor screen text")
+    }
+
+    func testTheScreenSwitchWorksWithoutTheChatSwitch() async {
+        config = Config.Tasks(inboxScan: false, inboxScanScreen: true)
+        chat("t1", [.init(kind: .user("remind me to renew the passport"))])
+        captures = [screen(1, "I will call Sam tomorrow")]
+        answers = [items("Call Sam")]
+        await scan()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("call Sam") || prompts[0].contains("Call Sam"))
+        XCTAssertFalse(prompts[0].contains("renew the passport"))
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Call Sam"])
+    }
+
+    func testAMeetingItemOpensItsMeetingSummary() async throws {
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna"}]}"#)]
+        await summarize()
+        let item = try XCTUnwrap(tasks.suggestions.first)
+        XCTAssertTrue(item.links.contains { $0.kind == .meeting && $0.ref == "2026-12-04-standup" })
     }
 
     // MARK: S1 of #404, a later message adds the url to the same item
@@ -149,7 +255,7 @@ final class InboxScannerTests: XCTestCase {
         XCTAssertTrue(scanner.lastOutcome?.added.isEmpty ?? false)
     }
 
-    func testAnUpdateFillsOnlyWhatTheItemLacksAndNeverChangesTheTitle() async throws {
+    func testAnUpdateNeverChangesTheTitleLinkOrNotesButMayChangeTheDueDate() async throws {
         _ = tasks.suggest([TaskSuggestion.Draft(key: "k1", title: "Send the deck", due: "2026-12-01", notes: "Mine", url: URL(string: "https://x.dev/1"))],
                           automation: "w", name: "Watch")
         let id = try XCTUnwrap(tasks.suggestions.first?.id)
@@ -158,10 +264,36 @@ final class InboxScannerTests: XCTestCase {
         await scan()
         let item = try XCTUnwrap(tasks.suggestions.first)
         XCTAssertEqual(item.title, "Send the deck")
-        XCTAssertEqual(item.due, "2026-12-01")
+        XCTAssertEqual(item.due, "2026-12-24", "a different date in the text replaces the one the item has")
         XCTAssertEqual(item.notes, "Mine")
         XCTAssertEqual(item.url?.absoluteString, "https://x.dev/1")
-        XCTAssertTrue(scanner.lastOutcome?.updated.isEmpty ?? false, "nothing was missing, so nothing changed")
+    }
+
+    func testAnEnrichDecisionReplacesAnExistingDueDateAndRecordsTheChange() async throws {
+        _ = tasks.suggest([(title: "Book the car registration appointment", due: nil, waitingOn: nil)], meeting: URL(fileURLWithPath: "/tmp/m"))
+        let id = try XCTUnwrap(tasks.suggestions.first?.id)
+        try tasks.edit(id, title: "Book the car registration appointment", notes: "", due: "2026-12-05", labels: [])
+        chat("t1", [.init(kind: .user("the appointment moved to 12 December"))])
+        answers = [.success(#"{"updates":[{"id":"\#(id)","due":"2026-12-12"}]}"#)]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.count, 1)
+        XCTAssertEqual(tasks.suggestions.first?.due, "2026-12-12")
+        XCTAssertEqual(scanner.lastOutcome?.updated.first?.id, id)
+        XCTAssertTrue(prompts[0].contains("due: 2026-12-05"), "the prompt shows the date the item has")
+        let notes = tasks.notes(for: id).map(\.text)
+        XCTAssertTrue(notes.contains { $0.contains("2026-12-05") && $0.contains("2026-12-12") }, "the old date stays visible in a note")
+    }
+
+    func testAnEnrichDecisionWithTheSameDueDateAddsNoNote() async throws {
+        _ = tasks.suggest([(title: "Book the car registration appointment", due: nil, waitingOn: nil)], meeting: URL(fileURLWithPath: "/tmp/m"))
+        let id = try XCTUnwrap(tasks.suggestions.first?.id)
+        try tasks.edit(id, title: "Book the car registration appointment", notes: "", due: "2026-12-12", labels: [])
+        let before = tasks.notes(for: id).count
+        chat("t1", [.init(kind: .user("see you on 12 December"))])
+        answers = [.success(#"{"updates":[{"id":"\#(id)","due":"2026-12-12"}]}"#)]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.first?.due, "2026-12-12")
+        XCTAssertEqual(tasks.notes(for: id).count, before)
     }
 
     func testAnUpdateFillsAMissingDueDateAndNotes() async throws {
@@ -176,59 +308,64 @@ final class InboxScannerTests: XCTestCase {
 
     func testAnUpdateForAnIdThePromptDidNotListChangesNothing() async {
         chat("t1", [.init(kind: .user("hello"))])
-        answers = [.success(#"{"updates":[{"id":"ghost","url":"https://x.dev/1"}],"resolves":[{"id":"ghost","reason":"done"}]}"#)]
+        answers = [.success(#"{"updates":[{"id":"ghost","url":"https://x.dev/1"}]}"#)]
         await scan()
         XCTAssertTrue(tasks.suggestions.isEmpty)
         XCTAssertTrue(tasks.resolved().isEmpty)
     }
 
-    // MARK: S2 of #404, a later message says it is done
+    // MARK: The scan never resolves (#724)
 
-    func testALaterMessageThatSaysItIsDoneResolvesTheItemWithTheScanAsResolver() async throws {
-        let first = ChatSession.Item(kind: .user("remind me to merge the lockfile PR"))
-        chat("t1", [first])
-        answers = [items("Merge the lockfile PR")]
-        await scan()
-        let item = try XCTUnwrap(tasks.suggestions.first)
-
-        clock = clock.addingTimeInterval(600)
-        chat("t1", [first, .init(kind: .user("merged it"))])
-        answers = [.success(#"{"items":[],"resolves":[{"id":"\#(item.id)","reason":"You wrote \"merged it\" in the chat"}]}"#)]
-        await scan()
-        XCTAssertTrue(tasks.suggestions.isEmpty, "the item left the list")
-        let record = try XCTUnwrap(tasks.resolved().first)
-        XCTAssertEqual(record.title, "Merge the lockfile PR")
-        XCTAssertEqual(record.resolvedBy, "Inbox scan")
-        XCTAssertEqual(record.reason, #"You wrote "merged it" in the chat"#)
-        XCTAssertEqual(record.resolved, clock)
-        XCTAssertEqual(scanner.lastOutcome?.resolved.map(\.title), ["Merge the lockfile PR"])
-    }
-
-    func testAResolveWithoutAReasonLeavesTheItemOpen() async throws {
-        _ = tasks.suggest([(title: "Pay the rent", due: nil, waitingOn: nil)], meeting: URL(fileURLWithPath: "/tmp/m"))
-        let id = try XCTUnwrap(tasks.suggestions.first?.id)
-        chat("t1", [.init(kind: .user("rent maybe"))])
-        answers = [.success(#"{"resolves":[{"id":"\#(id)","reason":"  "},{"id":"\#(id)"}]}"#)]
-        await scan()
-        XCTAssertEqual(tasks.suggestions.map(\.id), [id], "no evidence, no resolve")
-        XCTAssertTrue(tasks.resolved().isEmpty)
-    }
-
-    func testTheScanTellsTheAgentToResolveOnlyWhatTheTextSettles() async {
-        chat("t1", [.init(kind: .user("hello"))])
-        await scan()
-        XCTAssertTrue(prompts[0].contains("When in doubt, leave the item open"))
-        XCTAssertTrue(prompts[0].contains("Never change a title"))
-    }
-
-    func testAResolvedTitleIsNotAddedAgainByTheSameRun() async throws {
+    func testAResolveDecisionFromTheAgentChangesNothing() async throws {
         _ = tasks.suggest([(title: "Pay the rent", due: nil, waitingOn: nil)], meeting: URL(fileURLWithPath: "/tmp/m"))
         let id = try XCTUnwrap(tasks.suggestions.first?.id)
         chat("t1", [.init(kind: .user("paid the rent"))])
         answers = [.success(#"{"items":[{"title":"Pay the rent"}],"resolves":[{"id":"\#(id)","reason":"You said you paid it"}]}"#)]
         await scan()
-        XCTAssertTrue(tasks.suggestions.isEmpty)
-        XCTAssertEqual(tasks.resolved().count, 1)
+        XCTAssertEqual(tasks.suggestions.map(\.id), [id])
+        XCTAssertTrue(tasks.resolved().isEmpty)
+    }
+
+    func testThePromptOffersNoResolveAndNamesNoOutsideSource() async {
+        chat("t1", [.init(kind: .user("hello"))])
+        await scan()
+        XCTAssertFalse(prompts[0].contains("\"resolves\""))
+        XCTAssertTrue(prompts[0].contains("Never mark anything done"))
+        XCTAssertTrue(prompts[0].contains("Never change a title"))
+    }
+
+    func testAnEnrichDecisionAddsALinkANoteAndTheSourceToAnItemThatHasNotes() async throws {
+        _ = tasks.suggest([TaskSuggestion.Draft(key: "k1", title: "Review PR 812", notes: "From standup")], automation: "w", name: "Watch")
+        let id = try XCTUnwrap(tasks.suggestions.first?.id)
+        chat("t1", [.init(kind: .user("Ana asked me to look at the checkout refactor PR https://github.com/o/r/pull/812"))])
+        answers = [.success(#"{"items":[],"updates":[{"id":"\#(id)","url":"https://github.com/o/r/pull/812","notes":"Ana asked for a look at the checkout refactor"}]}"#)]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.count, 1)
+        let item = try XCTUnwrap(tasks.suggestions.first)
+        XCTAssertEqual(item.url?.absoluteString, "https://github.com/o/r/pull/812")
+        XCTAssertTrue(item.sources.contains { $0.ref == "chat:t1" })
+        XCTAssertEqual(tasks.notes(for: id).map(\.text), ["Ana asked for a look at the checkout refactor"])
+        XCTAssertEqual(scanner.lastOutcome?.updated.map(\.id), [id])
+        XCTAssertTrue(prompts[0].contains("| Review PR 812 | link: none | due: none | notes: From standup | sources: "))
+    }
+
+    func testAnEnrichDecisionAddsADueDateToAnItemWithoutOne() async throws {
+        _ = tasks.suggest([(title: "Book the car registration appointment", due: nil, waitingOn: nil)], meeting: URL(fileURLWithPath: "/tmp/m"))
+        let id = try XCTUnwrap(tasks.suggestions.first?.id)
+        chat("t1", [.init(kind: .user("the appointment is confirmed for 12 December"))])
+        answers = [.success(#"{"updates":[{"id":"\#(id)","due":"2026-12-12","notes":"Confirmed for 12 December"}]}"#)]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.count, 1)
+        XCTAssertEqual(tasks.suggestions.first?.due, "2026-12-12")
+        XCTAssertEqual(tasks.suggestions.first?.notes, "Confirmed for 12 December")
+    }
+
+    func testAnUnrelatedFindingIsAddedAsANewItem() async throws {
+        _ = tasks.suggest([(title: "Pay the rent", due: nil, waitingOn: nil)], meeting: URL(fileURLWithPath: "/tmp/m"))
+        chat("t1", [.init(kind: .user("remind me to renew the passport"))])
+        answers = [items("Renew the passport")]
+        await scan()
+        XCTAssertEqual(Set(tasks.suggestions.map(\.title)), ["Pay the rent", "Renew the passport"])
     }
 
     func testTheAnswerGetsAUrlFieldOnItems() async throws {

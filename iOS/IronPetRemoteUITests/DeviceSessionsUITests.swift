@@ -16,11 +16,14 @@ final class DeviceSessionsUITests: XCTestCase {
         add(attachment)
     }
 
+    /// Opens the Chats list from the menu of the screen that shows: the shared chat screen of a phone session, or the read-only view of
+    /// another device's session.
     private func openChats(_ app: XCUIApplication) {
-        let menu = element(app, "standalone-menu")
-        XCTAssertTrue(menu.appears(timeout: 15))
-        menu.tap()
-        let chats = element(app, "standalone-history-button")
+        let shared = element(app, "chat-more-button"), readOnly = element(app, "standalone-menu")
+        XCTAssertTrue(shared.appears(timeout: 15) || readOnly.appears(timeout: 1))
+        let onShared = shared.exists
+        (onShared ? shared : readOnly).tap()
+        let chats = element(app, onShared ? "threads-button" : "standalone-history-button")
         XCTAssertTrue(chats.becomesHittable(timeout: 5))
         chats.tap()
         XCTAssertTrue(element(app, "standalone-history").appears(timeout: 5))
@@ -53,7 +56,7 @@ final class DeviceSessionsUITests: XCTestCase {
 
         element(app, "session-new-chat").tap()
         XCTAssertTrue(element(app, "session-notice").vanishes(timeout: 5))
-        XCTAssertTrue(element(app, "standalone-send").appears(timeout: 5), "New chat starts a phone session")
+        XCTAssertTrue(app.textViews["chat-input"].appears(timeout: 5), "New chat starts a phone session in the shared chat screen")
     }
 
     /// Scenario 1 of the brief: a session of a reachable Mac opens as a chat with that Mac. A message goes into the session by id and the

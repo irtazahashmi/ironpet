@@ -49,6 +49,8 @@ final class SettingsModel: ObservableObject {
     var updates: UpdateController?
     /// Opens the execution log window, for one automation or all of them.
     var showLogs: (String?) -> Void = { _ in }
+    /// Settings → Inbox → "Review all now": starts an inbox review of every open item.
+    var reviewInboxNow: () -> Void = {}
     /// Sends what the user wants to the chat, for the agent to create the automation.
     var createWithAgent: (String) -> Void = { _ in }
     /// Shortcut config strings that failed to register (taken by another app or invalid).
@@ -859,14 +861,12 @@ private struct MeetingSettings: View {
                 }
             }
             Section {
-                Toggle("Add meeting action items to the Inbox", isOn: Binding(
-                    get: { store.config.tasks.meetingSuggestions }, set: { on in store.update { $0.tasks.meetingSuggestions = on } }))
-                Toggle("Show bubbles", isOn: Binding(
+                Toggle("Show bubbles for meeting action items", isOn: Binding(
                     get: { store.config.tasks.meetingSuggestionBubbles },
                     set: { on in store.update { $0.tasks.meetingSuggestionBubbles = on } }))
                     .disabled(!store.config.tasks.meetingSuggestions)
             } footer: {
-                Text("After a summary, \(store.config.pet.name) offers the items marked as yours as Inbox items. You mark each one done or remove it.")
+                Text("Whether the action items marked as yours reach the Inbox is set in Settings → Inbox, under Add from meetings.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

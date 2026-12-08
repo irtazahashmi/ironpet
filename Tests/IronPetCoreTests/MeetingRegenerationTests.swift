@@ -315,13 +315,6 @@ final class MeetingRegenerationTests: XCTestCase {
         XCTAssertEqual(ActionItems.carryChecked(from: "## Action items\nNone.\n", into: new), new)
     }
 
-    func testOnlyNewItemsAreOfferedAsTasksAgain() async {
-        let new = "## Action items\n- [ ] Send the deck (owner: Me)\n- [ ] Book the room (owner: Me)\n- [ ] Ask Sam (owner: Sam)\n- [ ] Fix the build (owner: Joonas)\n"
-        let offered = ActionItems.newSuggestions(old: oldSummary, new: new)
-        XCTAssertEqual(offered.map(\.title), ["Book the room"])
-        XCTAssertEqual(ActionItems.newSuggestions(old: nil, new: new).map(\.title), ["Send the deck", "Book the room"])
-    }
-
     func testASuggestionThatComesBackIsNotAddedTwice() async {
         let store = TaskStore(database: Database.open(path: nil, migrations: TaskStore.migrations).database)
         let meeting = folder!

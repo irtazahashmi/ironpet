@@ -95,6 +95,11 @@ package final class CaptureStore: @unchecked Sendable {
                                              sent_text TEXT, sent REAL);
             CREATE INDEX capture_reply_draft_by_app ON capture_reply_draft(app, written);
             """),
+        .init(638, "capture: the latest reply hotkey runs with their prompt and the agent's answer", sql: """
+            CREATE TABLE capture_reply_run(id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, app_name TEXT NOT NULL, title TEXT NOT NULL,
+                                           at REAL NOT NULL, prompt TEXT NOT NULL, answer TEXT, draft TEXT, outcome TEXT NOT NULL, detail TEXT);
+            CREATE INDEX capture_reply_run_by_time ON capture_reply_run(at);
+            """),
     ]
 
     /// What a read of the stored text may return per call. A tool result this large is already more than an agent should read at once.
@@ -314,6 +319,7 @@ package final class CaptureStore: @unchecked Sendable {
             try db.execute("DELETE FROM capture_window WHERE last_seen < ? AND id NOT IN (SELECT window_id FROM capture)", [cutoff])
             try db.execute("DELETE FROM capture_draft WHERE window_id NOT IN (SELECT id FROM capture_window)")
             try db.execute("DELETE FROM capture_reply_draft WHERE COALESCE(sent, written) < ?", [cutoff])
+            try db.execute("DELETE FROM capture_reply_run WHERE at < ?", [cutoff])
             // A draft that no send paired within the pair window never will.
             try db.execute("DELETE FROM capture_reply_draft WHERE sent IS NULL AND written < ?", [now.timeIntervalSince1970 - Self.replyDraftPairWindow])
             if removed > 0 {
@@ -338,6 +344,7 @@ package final class CaptureStore: @unchecked Sendable {
             try db.execute("DELETE FROM capture_block_seen")
             try db.execute("DELETE FROM capture_draft")
             try db.execute("DELETE FROM capture_reply_draft")
+            try db.execute("DELETE FROM capture_reply_run")
             try db.execute("INSERT INTO capture_fts(capture_fts) VALUES('rebuild')")
             try SyncLog.forgetScreenText(db)
         }

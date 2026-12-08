@@ -245,6 +245,7 @@ package final class IronPetAPI {
     package func attach(capture control: CaptureControl) {
         screen = ScreenAPI(control: control)
         writingStyle.sentScopes = { [weak control] in control?.sentScopes() ?? [] }
+        writingStyle.replyRuns = { [weak control] in control?.replyRuns() ?? [] }
     }
 
     package func attach(journal api: JournalAPI) { journal = api }
@@ -325,7 +326,9 @@ package final class IronPetAPI {
     }
 
     package func attach(memory services: @escaping () -> MemoryMCP.Services?) {
-        memory = MemoryAPI(services: services)
-        MemoryAPI.live = memory
+        let api = MemoryAPI(services: services)
+        memory = api
+        MemoryAPI.live = api
+        tasks.linkablePages = { [weak api] in api?.linkablePages() ?? [] }
     }
 }

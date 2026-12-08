@@ -330,14 +330,15 @@ enum PreviewRenderer {
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(ScreenSettings(model: settingsModel).frame(width: 560, height: 900).panel(), to: dir, "settings-screen" + suffix, scheme: scheme)
         }
-        // Settings → Inbox: the scan on, with screen text on and with the scan off.
+        // Settings → Inbox: the scan and the review on, with screen text on, and with both off.
         for (name, scanOn) in [("settings-inbox", true), ("settings-inbox-off", false)] {
             var inbox = screenOn
             inbox.tasks.inboxScan = scanOn
             inbox.tasks.inboxScanScreen = scanOn
+            inbox.tasks.inboxReview = scanOn
             ConfigStore.shared.usePreview(inbox)
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
-                render(InboxSettings(model: settingsModel).frame(width: 560, height: 360).panel(), to: dir, name + suffix, scheme: scheme)
+                render(InboxSettings(model: settingsModel).frame(width: 560, height: 640).panel(), to: dir, name + suffix, scheme: scheme)
             }
         }
         // Settings → Devices with a QR code on screen, a phone and a Mac that paired to this Mac (one reachable, one not), and a Mac
@@ -407,6 +408,13 @@ enum PreviewRenderer {
         let writingStyle = sampleWritingStyle(file: writingFolder.appendingPathComponent("writing-style.json"))
         settingsModel.writingStyle = writingStyle
         let slackScope = WritingRuleScope.app(bundleId: "com.tinyspeck.slackmacgap")
+        let runs = sampleReplyRuns()
+        writingStyle.replyRuns = { runs }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(Form { RecentDraftsSection(runs: runs, inspected: .constant(nil)) }.formStyle(.grouped).frame(width: 560, height: 420).panel(),
+                   to: dir, "settings-writing-recent-drafts" + suffix, scheme: scheme)
+            render(RecentDraftDetails(run: runs[0]) {}.panel(), to: dir, "settings-writing-draft-details" + suffix, scheme: scheme)
+        }
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(WritingStyleSettingsBody(api: writingStyle).frame(width: 560, height: 640).panel(), to: dir, "settings-writing" + suffix, scheme: scheme)
             render(WritingStyleSettingsBody(api: writingStyle, filter: slackScope).frame(width: 560, height: 480).panel(),
@@ -569,6 +577,32 @@ enum PreviewRenderer {
             setup.loadPreview(state, offer: offer)
             render(BuiltinAgentCard(session: model, setup: setup).padding(16).frame(width: 520).panel(), to: dir, "builtin-agent-\(name)")
         }
+    }
+
+    /// Made-up reply hotkey runs: a written draft, a no-reply and a failure.
+    private static func sampleReplyRuns() -> [StoredReplyRun] {
+        let now = Date()
+        let prompt = """
+            Write the reply the user would send to the last message in the conversation below.
+
+            Who is who: the user is Alex. If the last message is the user's own, do not answer it.
+
+            Conversation in Slack, window "Ana (DM)":
+            Ana: Can you send the slides tomorrow?
+            Alex: Sure, will do.
+            Ana: Great, thanks! Anything I should know before the call?
+
+            Answer with the reply only, or NO_REPLY when there is nothing to answer.
+            """
+        return [
+            StoredReplyRun(id: 3, app: "com.tinyspeck.slackmacgap", appName: "Slack", title: "Ana (DM)", at: now.addingTimeInterval(-120),
+                           prompt: prompt, answer: "Just the budget numbers on slide 4. I'll flag them in the call.",
+                           draft: "Just the budget numbers on slide 4. I'll flag them in the call.", outcome: .written, detail: nil),
+            StoredReplyRun(id: 2, app: "com.apple.mail", appName: "Mail", title: "Invoice 2214", at: now.addingTimeInterval(-3_600),
+                           prompt: prompt, answer: ReplyDraft.noReplyMarker, draft: nil, outcome: .noReply, detail: nil),
+            StoredReplyRun(id: 1, app: "com.tinyspeck.slackmacgap", appName: "Slack", title: "#design", at: now.addingTimeInterval(-90_000),
+                           prompt: prompt, answer: nil, draft: nil, outcome: .error, detail: "the agent did not answer in time"),
+        ]
     }
 
     /// Made-up writing rules over a temp file, with two apps and a website in the scope picker.
@@ -1419,7 +1453,7 @@ enum PreviewRenderer {
         }
         clock = Date()
         if let done = store.suggestions.first(where: { $0.title.hasPrefix("Answer the permission") }) {
-            _ = try? store.resolve(done.id, reason: "The agent got past the prompt: its fix PR merged and closed the issue (checked with gh)", by: InboxScanner.resolverName)
+            _ = try? store.resolve(done.id, reason: "The agent got past the prompt: its fix PR merged and closed the issue (checked with gh)", by: "Inbox review")
         }
         return TasksAPI(store: store)
     }

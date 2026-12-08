@@ -19,6 +19,8 @@ struct ChatView: View {
     var showChats: (() -> Void)?
     /// The sessions that run on this phone, listed under the Mac's. Nil when the phone has none to offer (the demo).
     var phoneSessions: PhoneSessionsHooks?
+    /// Opens Settings from the notice, for a chat whose notice says Settings has what it lacks (the phone agent's key and model).
+    var openSettings: (() -> Void)?
     @State private var showThreads = false
     @State private var showSettings = false
     @State private var showFiles = false
@@ -66,9 +68,12 @@ struct ChatView: View {
                     .glassBottomBar {
                         VStack(spacing: 6) {
                             if let notice = model.snapshot?.notice {
-                                Label(notice, systemImage: "desktopcomputer").font(.footnote)
+                                Label(notice, systemImage: openSettings == nil ? "desktopcomputer" : SharedSymbols.sourceIPhone).font(.footnote)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.vertical, 6)
                                     .background(.thinMaterial).accessibilityIdentifier("chat-notice")
+                                if let openSettings {
+                                    Button("Open Settings", action: openSettings).font(.footnote).accessibilityIdentifier("standalone-open-settings")
+                                }
                             }
                             if let voice { VoiceNotice(voice: voice) }
                             BackgroundCapsuleRow(model: model)
@@ -111,7 +116,7 @@ struct ChatView: View {
                         Button { find.open() } label: { Label("Find in chat", systemImage: SharedSymbols.find) }
                             .accessibilityIdentifier("chat-find-button")
                         // In a session that is not the Mac's open chat, the settings would change that other chat.
-                        if model.sessionID == nil || model.sessionOpen {
+                        if model.hasSettings, model.sessionID == nil || model.sessionOpen {
                             Button { showSettings = true } label: { Label("Chat settings", systemImage: SharedSymbols.chatOptions) }
                                 .accessibilityIdentifier("chat-settings-button")
                         }
@@ -655,6 +660,15 @@ private struct ApprovalCard: View {
         VStack(alignment: .leading, spacing: 8) {
             if let agentName { Text(agentName).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("approval-agent-\(approval.id)") }
             Label(approval.title, systemImage: SharedSymbols.approval).font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
+            if let runsOn = approval.runsOn {
+                HStack(spacing: 4) {
+                    Text("Runs on")
+                    Image(systemName: SharedSymbols.sourceMac)
+                    Text(runsOn)
+                }
+                .font(.footnote).foregroundStyle(.secondary).accessibilityElement(children: .combine)
+                .accessibilityLabel("Runs on: \(runsOn)").accessibilityIdentifier("approval-runs-on")
+            }
             if !approval.detail.isEmpty {
                 Text(approval.detail).font(.system(size: 11.5, design: .monospaced)).lineLimit(10).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
@@ -883,17 +897,21 @@ private struct Composer: View {
     private var composer: some View {
         GlassGroup {
             HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    // The picker is presented from ChatView. A PhotosPicker inside the menu is removed when the menu closes.
-                    Button { showPhotos = true } label: { Label("Photo", systemImage: SharedSymbols.photo) }
-                        .accessibilityIdentifier("attach-photo")
-                    Button { showFiles = true } label: { Label("File", systemImage: SharedSymbols.file) }
-                    if CameraAccess.current.isAvailable() {
-                        Button(action: takePhoto) { Label("Take Photo", systemImage: SharedSymbols.camera) }
-                            .accessibilityIdentifier("attach-take-photo")
-                    }
-                } label: { Image(systemName: SharedSymbols.attach).glassCircle() }
-                    .accessibilityLabel("Attach").accessibilityIdentifier("attach-button")
+                if model.canAttach {
+                    Menu {
+                        // The picker is presented from ChatView. A PhotosPicker inside the menu is removed when the menu closes.
+                        Button { showPhotos = true } label: { Label("Photo", systemImage: SharedSymbols.photo) }
+                            .accessibilityIdentifier("attach-photo")
+                        if model.canAttachFiles {
+                            Button { showFiles = true } label: { Label("File", systemImage: SharedSymbols.file) }
+                        }
+                        if CameraAccess.current.isAvailable() {
+                            Button(action: takePhoto) { Label("Take Photo", systemImage: SharedSymbols.camera) }
+                                .accessibilityIdentifier("attach-take-photo")
+                        }
+                    } label: { Image(systemName: SharedSymbols.attach).glassCircle() }
+                        .accessibilityLabel("Attach").accessibilityIdentifier("attach-button")
+                }
                 field
                 if let voice {
                     MicButton(voice: voice)

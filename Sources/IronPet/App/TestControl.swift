@@ -515,6 +515,7 @@ final class TestControl {
         return Self.encode([
             "ok": true,
             "reflect": ConfigStore.shared.config.memory.reflect,
+            "learnFromMeetings": ConfigStore.shared.config.memory.learnFromMeetings,
             "running": memory.running != nil || !memory.queue.isEmpty,
             "queued": memory.queue.count,
             "lastOutcome": outcome,
@@ -629,11 +630,8 @@ final class TestControl {
         }
         let meeting = URL(fileURLWithPath: path)
         let before = Set(store.suggestions.map(\.id))
-        if let onMeetingSummaryText {
-            onMeetingSummaryText(summary, meeting)
-        } else {
-            store.suggest(ActionItems.suggestions(summary), meeting: meeting)
-        }
+        // The meeting summary never writes to the inbox itself. The app hands the text to the inbox scan.
+        if let onMeetingSummaryText { onMeetingSummaryText(summary, meeting) }
         return Self.encode([
             "ok": true,
             "appPath": onMeetingSummaryText != nil,

@@ -61,7 +61,7 @@ When the transcript is final, ironpet runs the summary agent and model from Sett
 
 The summary agent only gets the meeting folder and can't change anything: ironpet refuses every permission request from it, and writes `summary.md` itself.
 
-Action items marked `owner: Me` go to the [Inbox](/docs/inbox/#meetings), and one bubble says how many. Items owned by someone else stay in the summary.
+The [Inbox scan](/docs/inbox/#meetings) adds the action items marked `owner: Me` to the Inbox, and one bubble says how many. It sends those items to the summary agent to write the Inbox titles. Items owned by someone else stay in the summary.
 
 ## Past meetings
 
@@ -105,7 +105,7 @@ Nothing in the folder changes until the whole run has succeeded. The files it re
 While it runs, the row and the page header show "Transcribing chunk 2 of 5", then "Summarising". One meeting is rebuilt at a time. The button is disabled, with the reason in its tooltip, while that meeting is recording or summarising, and when its audio is gone.
 
 - A ticked action item (`- [x]`) stays ticked in the new summary when its text matches, ignoring case, spacing and a closing full stop.
-- Inbox items are only added for action items the old summary didn't have.
+- The Inbox scan reads the new summary again and adds no copy of an item it filed before. An item you removed stays removed.
 - A name you typed for a voice that isn't in the voice store isn't kept, because the new transcript is built from the voice store and the audio.
 
 ## Room meetings from your calendar

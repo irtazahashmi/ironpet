@@ -116,19 +116,21 @@ struct MemorySettingsBody: View {
     private var learningSection: some View {
         Section {
             Toggle("Learn from chats", isOn: Binding(get: { config.reflect }, set: { on in store.update { $0.memory.reflect = on } }))
-                .help("A chat goes to its own pet, a meeting summary to the summary harness and an automation's answer to the pet that ran it. It only answers: no tools, a scratch folder, every permission refused. Summaries and automation answers can only add notes about people. Notes with keys or passwords are never saved.")
+                .help("Reads your chats with \(petName) and the answers of automations. A chat goes to its own pet and an automation's answer to the pet that ran it. It only answers: no tools, a scratch folder, every permission refused. Automation answers can only add notes about people and the things discussed, never about you. Notes with keys or passwords are never saved.")
+            Toggle("Learn from meetings", isOn: Binding(get: { config.learnFromMeetings }, set: { on in store.update { $0.memory.learnFromMeetings = on } }))
+                .help("Reads each meeting summary, with the harness that wrote it. Summaries can only add notes about people and the things discussed, never about you. A summary written while this is off is never read.")
             Picker("Harness", selection: Binding(get: { config.reflectAgent ?? "" }, set: setAgent)) {
                 Text("Same as the chat (recommended)").tag("")
                 ForEach(agents) { agent in Text(agent.name).tag(agent.id) }
             }
-            .disabled(!config.reflect)
+            .disabled(!learns)
             if let agent = config.reflectAgent {
                 Picker("Model", selection: Binding(get: { config.reflectModel ?? "" },
                                                    set: { id in store.update { $0.memory.reflectModel = id.isEmpty ? nil : id } })) {
                     Text(Config.Memory.cheapModels[agent].map { "Cheapest (\($0))" } ?? "Default").tag("")
                     ForEach(modelChoices, id: \.id) { Text($0.name).tag($0.id) }
                 }
-                .disabled(!config.reflect)
+                .disabled(!learns)
             } else {
                 LabeledContent("Model") { Text("Haiku for Claude Code, each harness's default for the others").foregroundStyle(.secondary) }
             }
@@ -141,22 +143,25 @@ struct MemorySettingsBody: View {
                 let d = config.digestMinutes
                 store.update { $0.memory.digestMinutes = max(Config.Memory.digestMinutesRange.lowerBound, d > 60 ? d - 60 : d - 15) }
             }
-            .help("Once an hour, Ghost reads what is new in chats, meeting summaries and the Inbox, and merges any page that has grown too long.")
-            .disabled(!config.reflect)
+            .help("Once an hour, \(petName) reads what is new in each source that is on, and merges any page that has grown too long.")
+            .disabled(!learns)
             Toggle("Learn from the screen", isOn: Binding(get: { config.learnFromScreen }, set: { on in store.update { $0.memory.learnFromScreen = on } }))
-                .disabled(!config.reflect || (!store.config.screenCapture.enabled && !config.learnFromScreen))
-                .help("Also reads the text of the screen captures that screen capture saves, with the same harness as the chats. Off by default.")
-            if config.reflect, let error = memory.lastError {
+                .disabled(!store.config.screenCapture.enabled && !config.learnFromScreen)
+                .help("Reads the text of the screen captures that screen capture saves, with the same harness as the chats. Needs screen capture on. Off by default.")
+            if learns, let error = memory.lastError {
                 Label("The last pass failed: \(error)", systemImage: SharedSymbols.warning)
                     .font(.caption).foregroundStyle(.orange).textSelection(.enabled)
             }
         } header: {
             Text("Learning")
         } footer: {
-Text("Once an hour, \(petName) sends what is new to the pet that already had it, which names the facts worth keeping. Each pass uses that pet's quota and shows as Memory in the Usage tab.")
+            Text("Chats covers your chats and automation answers, meetings the meeting summaries, and the screen the text of screen captures. Once an hour, \(petName) sends what is new from each source that is on to the pet that already had it, which names the facts worth keeping. Each pass uses that pet's quota and shows as Memory in the Usage tab.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
+
+    /// Any of the three switches is on, so the harness, model and interval apply.
+    private var learns: Bool { config.learnsAnything }
 
     /// "" is Same as the chat. A model id from one agent means nothing to another, so a change clears it.
     private func setAgent(_ agent: String) {

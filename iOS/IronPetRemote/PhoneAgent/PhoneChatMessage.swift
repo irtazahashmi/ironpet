@@ -1,3 +1,4 @@
+import IronPetKit
 import SwiftUI
 import IronPetKit
 
@@ -10,6 +11,10 @@ struct PhoneChatMessage: Identifiable, Equatable {
     var text: String
     /// For a tool line: the tool, the device and agent that asked for it and the device that ran it. Kept so a save writes it back.
     var run: ToolRun?
+    /// Photos the user attached, kept in memory for the turn that sends them. A line read back from the store has none here and
+    /// `photoCount` says how many the store holds.
+    var photos: [AgentImage] = []
+    var photoCount = 0
 
     /// `mac` is the Mac that runs the tool, for a tool of a Mac. The row names the tool and the Mac.
     static func toolLabel(_ name: String, mac: String? = nil) -> String {

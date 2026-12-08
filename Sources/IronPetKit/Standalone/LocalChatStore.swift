@@ -12,10 +12,20 @@ public struct StoredChatMessage: Codable, Equatable, Sendable {
     /// For a tool line: the tool, the device and agent that asked for it and the device that ran it. Nil for other lines and for
     /// tool lines saved before it existed.
     public var run: ToolRun?
+    /// Photos the user attached on this phone, to hand to the store when the line is saved. The store keeps them apart and a read does not
+    /// fill this in: it sets `photoCount`, and `LocalChatStore.photos(of:)` has the bytes.
+    public var photos: [AgentImage] = []
+    /// How many photos the store holds for this line.
+    public var photoCount = 0
 
-    public init(id: String = UUID().uuidString, role: Role, text: String, image: SyncedImage? = nil, run: ToolRun? = nil) {
+    public init(id: String = UUID().uuidString, role: Role, text: String, image: SyncedImage? = nil, run: ToolRun? = nil,
+                photos: [AgentImage] = [], photoCount: Int? = nil) {
         self.id = id; self.role = role; self.text = text; self.image = image; self.run = run
+        self.photos = photos
+        self.photoCount = photoCount ?? photos.count
     }
+
+    private enum CodingKeys: String, CodingKey { case id, role, text, image, run }
 
     /// Lines saved before they had an id get one when they are read.
     public init(from decoder: Decoder) throws {
@@ -123,6 +133,27 @@ public final class LocalChatStore: @unchecked Sendable {
         read("read a chat's agent", nil) { db in try SyncLog.chat(db, id)?.text("agent_id") }
     }
 
+    /// What the model sees on the next turn: `StoredConversation.turns` with the photos of each user line put back.
+    public func turns(of conversation: StoredConversation) -> [AgentTurn] {
+        conversation.messages.compactMap { message in
+            switch message.role {
+            case .user: return .user(message.text, images: message.photoCount > 0 ? photos(of: message.id) : [])
+            case .assistant: return message.text.isEmpty ? nil : .assistant(text: message.text, calls: [])
+            case .tool, .error: return nil
+            }
+        }
+    }
+
+    /// The photos kept for the line `messageID`, in the order they were attached.
+    public func photos(of messageID: String) -> [AgentImage] {
+        read("read a chat's photos", []) { db in
+            try db.rows("SELECT media_type, data FROM standalone_photos WHERE message = ? ORDER BY position", [messageID]).compactMap { row in
+                guard let type = row[0] as? String, let text = row[1] as? String, let data = Data(base64Encoded: text) else { return nil }
+                return AgentImage(mediaType: type, data: data)
+            }
+        }
+    }
+
     /// The conversation that is open: the phone's last one, or nil when there is none yet.
     public func current() -> StoredConversation? { conversations().last }
 
@@ -185,6 +216,16 @@ public final class LocalChatStore: @unchecked Sendable {
                                                                          image: (row[4] as? String).flatMap(SyncedImage.init(reference:)),
                                                                          run: (row[5] as? String).flatMap(ToolRun.init(json:))))
         }
+        var photoCounts: [String: Int] = [:]
+        for row in try db.rows("""
+            SELECT message, COUNT(*) FROM standalone_photos
+            WHERE conversation IN (SELECT id FROM standalone_conversations \(condition)) GROUP BY message
+            """, args) {
+            if let message = row[0] as? String, let count = row[1] as? Int64 { photoCounts[message] = Int(count) }
+        }
+        for key in messages.keys {
+            for index in messages[key]!.indices { messages[key]![index].photoCount = photoCounts[messages[key]![index].id] ?? 0 }
+        }
         return try db.rows("SELECT id, updated, owner, title FROM standalone_conversations \(condition) ORDER BY saved", args).compactMap { row in
             guard let id = row[0] as? String, let updated = row[1] as? Double else { return nil }
             return StoredConversation(id: id, updated: Date(timeIntervalSince1970: updated), messages: messages[id] ?? [],
@@ -209,6 +250,11 @@ public final class LocalChatStore: @unchecked Sendable {
         for (position, message) in conversation.messages.enumerated() {
             try db.execute("INSERT INTO standalone_messages(conversation, position, id, role, text, run) VALUES(?, ?, ?, ?, ?, ?)",
                            [conversation.id, position, message.id, message.role.rawValue, message.text, message.run?.json])
+            // A photo never changes once attached, so a line that is saved again keeps the rows it has.
+            for (index, photo) in message.photos.enumerated() {
+                try db.execute("INSERT OR IGNORE INTO standalone_photos(conversation, message, position, media_type, data) VALUES(?, ?, ?, ?, ?)",
+                               [conversation.id, message.id, index, photo.mediaType, photo.data.base64EncodedString()])
+            }
         }
         try SyncLog.log(db, snapshot(conversation, owner: node), agent: .default)
     }
@@ -216,6 +262,7 @@ public final class LocalChatStore: @unchecked Sendable {
     private static func remove(_ id: String, _ db: Database.Connection) throws {
         guard try StandaloneDatabase.exists(db, "standalone_conversations", id) else { return }
         try db.execute("DELETE FROM standalone_messages WHERE conversation = ?", [id])
+        try db.execute("DELETE FROM standalone_photos WHERE conversation = ?", [id])
         try db.execute("DELETE FROM standalone_conversations WHERE id = ?", [id])
         try SyncLog.logDelete(db, SyncLog.chatThread, id, agent: .default)
     }

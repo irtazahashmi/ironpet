@@ -83,6 +83,7 @@
           },
           "memory" : {
             "digestMinutes" : 60,
+            "learnFromMeetings" : true,
             "learnFromScreen" : false,
             "maxClaimsPerEntity" : 30,
             "noteMaxLength" : 240,
@@ -168,6 +169,8 @@
             "voice" : "am_puck"
           },
           "tasks" : {
+            "inboxReview" : false,
+            "inboxReviewMinutes" : 60,
             "inboxScan" : false,
             "inboxScanBubbles" : true,
             "inboxScanMinutes" : 30,
@@ -296,6 +299,7 @@
           },
           "memory" : {
             "digestMinutes" : 60,
+            "learnFromMeetings" : true,
             "learnFromScreen" : false,
             "maxClaimsPerEntity" : 30,
             "noteMaxLength" : 240,
@@ -381,6 +385,8 @@
             "voice" : "am_puck"
           },
           "tasks" : {
+            "inboxReview" : false,
+            "inboxReviewMinutes" : 60,
             "inboxScan" : false,
             "inboxScanBubbles" : true,
             "inboxScanMinutes" : 30,
@@ -506,6 +512,7 @@
           },
           "memory" : {
             "digestMinutes" : 60,
+            "learnFromMeetings" : true,
             "learnFromScreen" : false,
             "maxClaimsPerEntity" : 30,
             "noteMaxLength" : 240,
@@ -591,6 +598,8 @@
             "voice" : "am_puck"
           },
           "tasks" : {
+            "inboxReview" : false,
+            "inboxReviewMinutes" : 60,
             "inboxScan" : false,
             "inboxScanBubbles" : true,
             "inboxScanMinutes" : 30,

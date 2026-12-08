@@ -3,6 +3,19 @@ import IronPetCore
 import IronPetKit
 import SwiftUI
 
+/// Where a click on a mention link goes: the window opens that page in the Memory section. Set by the window while it exists.
+@MainActor
+enum MemoryLinkRouter {
+    static var open: ((String) -> Void)?
+
+    /// Opens the page a mention link names. False when `url` is not a mention link.
+    static func handle(_ url: URL) -> Bool {
+        guard let page = InboxMentionLink.page(from: url) else { return false }
+        open?(page)
+        return true
+    }
+}
+
 /// What the Memory section shows and does: the page list with its chip and search, the stack of open pages and the detail of the
 /// page on top. The rules (matching, grouping, forgetting) live in `MemoryBrowser` and `EntityMemoryStore`; this keeps the state.
 @MainActor
@@ -29,6 +42,11 @@ final class MemorySectionModel: ObservableObject {
     @Published var isEditing = false
     /// The user's name, aliases and email addresses, which the About me page shows and lets the user correct.
     @Published private(set) var user = UserIdentity()
+
+    /// The open inbox items that name a page, from the Inbox. The window sets it; without it a page shows no Inbox list.
+    var inboxItems: @MainActor (String) -> [TaskSuggestion] = { _ in [] }
+    /// Opens an inbox item in the Inbox section.
+    var openInboxItem: @MainActor (String) -> Void = { _ in }
 
     static let debounce: Duration = .milliseconds(250)
     /// The window's model. Tests and `--render-previews` set up its state; the section reads the live memory.
@@ -632,6 +650,7 @@ private struct MemoryDetailView: View {
                 if !detail.possibleDuplicates.isEmpty, !bannerDismissed { banner }
                 factsSection
                 if !detail.earlier.isEmpty { earlierSection }
+                inboxSection
                 if !detail.linkGroups.isEmpty { linksSection }
             }
             .padding(.horizontal, ListScreenMetrics.gutter + 4)
@@ -1023,6 +1042,35 @@ private struct MemoryDetailView: View {
     }
 
     // MARK: Links
+
+    /// The open inbox items that name this page. Done, removed and resolved items are not listed.
+    @ViewBuilder private var inboxSection: some View {
+        let items = model.inboxItems(detail.entity.id)
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                sectionTitle("Inbox", count: items.count)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { Divider().padding(.horizontal, 14) }
+                        Button { model.openInboxItem(item.id) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: SharedSymbols.tasks).frame(width: 18)
+                                Text(item.title).scaledFont(13.5).lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(TaskTime.relative(item.created)).scaledFont(.caption).foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").scaledFont(10).foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Inbox item: \(item.title)")
+                    }
+                }
+                .cardMaterial()
+            }
+        }
+    }
 
     private var linksSection: some View {
         VStack(alignment: .leading, spacing: 6) {

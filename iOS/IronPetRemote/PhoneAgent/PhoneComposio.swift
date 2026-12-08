@@ -138,7 +138,7 @@ final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextPr
     }
 }
 
-/// Asks before an action that sends, posts, deletes or pays. The chat shows `pending` as a `PhoneApprovalCard` and answers it.
+/// Asks before an action that sends, posts, deletes or pays. The phone's chat shows `pending` as an approval card (`PhoneChatServer` hands it to the shared chat screen as a `RemoteApproval`) and answers it.
 @MainActor @Observable
 final class ComposioApprovalCenter: ComposioApprover, MacToolApprover {
     /// `runsOn` is the Mac that runs the tool, for a call to a Mac. The card shows it as "Runs on".

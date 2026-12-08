@@ -45,8 +45,17 @@ public final class StandaloneDatabase: @unchecked Sendable {
         .init(636, "phone: labels on inbox items") { db in
             try db.script("ALTER TABLE standalone_inbox ADD COLUMN labels TEXT;")
         },
+        // The photos the user attached on this phone, as base64 text because the database binds no blobs. They are read one message at a
+        // time, so listing the chats does not load them.
+        .init(637, "phone: photos attached to chat messages") { db in
+            try db.script("""
+                CREATE TABLE standalone_photos(conversation TEXT NOT NULL, message TEXT NOT NULL, position INTEGER NOT NULL, media_type TEXT NOT NULL,
+                                               data TEXT NOT NULL, PRIMARY KEY(message, position)) WITHOUT ROWID;
+                CREATE INDEX standalone_photos_by_conversation ON standalone_photos(conversation);
+                """)
+        },
         // NULL for a line with no tool record, then the text of a `ToolRun` as JSON.
-        .init(637, "phone: the tool, asking device and agent, and running device of a tool line") { db in
+        .init(639, "phone: the tool, asking device and agent, and running device of a tool line") { db in
             try db.script("ALTER TABLE standalone_messages ADD COLUMN run TEXT;")
         },
     ]

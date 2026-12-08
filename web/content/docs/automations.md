@@ -176,7 +176,7 @@ The prompt can be a slash skill, for example on an hourly interval:
 
 - The chat shows one muted line, such as "Automation: Morning brief", that expands to the answer.
 - The chat's agent gets the same text once, with its next turn, marked as data and not as instructions. A non-empty answer also starts a turn.
-- An empty answer, `NOTHING`, `NOTHING_NEW` or the `quiet` reply posts nothing.
+- The report holds only the agent's final answer, the text after its last tool call. Working notes the agent wrote earlier stay in the run's thread and in `automations_history`. An empty final answer, `NOTHING`, `NOTHING_NEW` or the `quiet` reply, compared after trimming whitespace, posts nothing. A final answer that ends with one of those values on a line of its own, after a sentence such as "I've finished the checks.", posts nothing too.
 - A failed run posts a notice without starting a turn.
 
 ```json
@@ -343,5 +343,5 @@ Jobs are in `~/.ironpet/ironpet.db` (`jobs` table) for 30 days after they end, a
 
 - **Heartbeat.** ironpet no longer has a heartbeat. At the first launch of this version it deletes the built-in `heartbeat` automation (id `heartbeat`, which sent `/heartbeat`) and the bundled `heartbeat` skill if you hadn't edited it. It never changes `~/.ironpet/HEARTBEAT.md`; delete that file yourself if you don't need it.
 - **Task reviews.** Earlier versions added a `review-tasks` automation ("Review tasks", `/ironpet-tasks` every 10 minutes), and later `task-review` and `weekly-review`. ironpet no longer adds them. One you edited, or wrote yourself, stays but has no tasks to read; delete it in Settings or from `automations.json`.
-- **Built-in automations.** Earlier versions added `morning-brief`, `day-recap`, `mail-calendar` and the GitHub and Sentry alerts, switched off. At launch ironpet removes a copy you never switched on or edited, and keeps one you turned on or changed as your own automation. A deleted one doesn't come back. The mail and calendar prompt is still editable in Settings → Prompts, and a `mail-calendar` automation you kept keeps using it.
+- **Built-in automations.** Earlier versions added `morning-brief`, `day-recap`, `mail-calendar` and the GitHub and Sentry alerts, switched off. At launch ironpet removes a copy you never switched on or edited, and keeps one you turned on or changed as your own automation. A deleted one doesn't come back. A `mail-calendar` automation you kept now carries its prompt text itself, so you edit it in the automation. It no longer appears in Settings → Prompts.
 - **Paused reminders.** An old `reminders.paused` value in `config.json` is ignored.

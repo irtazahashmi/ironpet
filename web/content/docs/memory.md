@@ -19,11 +19,13 @@ Once, after updating, your pet moves notes it had filed under a repo to the page
 
 ## How it learns
 
-Once an hour (`memory.digestMinutes`, 60 by default), ironpet reads what is new since the last pass and sends it to the agent that already had it:
+Once an hour (`memory.digestMinutes`, 60 by default), ironpet reads what is new since the last pass and sends it to the agent that already had it. Each source has its own switch in Settings → Memory → Learning:
 
-- each chat's new messages go to that chat's agent,
-- a meeting summary written since the last pass goes to the summary agent,
-- when **Learn from the screen** is on (`memory.learnFromScreen`, off by default), the text of new screen captures goes to the learning agent too.
+- with **Learn from chats** on (`memory.reflect`, on by default), each chat's new messages go to that chat's agent, and an automation's answer goes to the agent that ran it,
+- with **Learn from meetings** on (`memory.learnFromMeetings`, on by default), a meeting summary written since the last pass goes to the summary agent,
+- with **Learn from the screen** on (`memory.learnFromScreen`, off by default, needs screen capture on), the text of new screen captures goes to the learning agent too.
+
+Merging long pages and the one-time re-sort run while any of the three is on.
 
 Screen text and merges go to the chat's agent, since it already reaches captures through its tools. If you pick an agent in Settings → Memory → Agent, they go only when that is the chat's agent. Automation answers are read when they arrive, by the agent that ran them. Telegram chats count as chats.
 
@@ -41,7 +43,7 @@ The agent answers only with the claims it would save, the people, organizations,
 - **Other people's words.** Meeting summaries, screen text and automation answers hold what other people said or wrote, or what was on screen, so they never see your own page (**About me**), add facts to it or merge a page into it. They can only add your own name and addresses, and screen text can link a family member to **About me**. They can replace an existing fact on another page only when they give both a reason and an exact quote from the text as evidence.
 - **Repeats.** An automation answer that is its quiet reply, or the same as last time, is skipped.
 
-Turn learning off with **Learn from chats** in Settings → Memory (`memory.reflect`). What is said while it's off, or to an agent other than the one you picked, is never read later.
+Turn off each source with its switch in Settings → Memory. A meeting summarised while **Learn from meetings** is off, or text that went to an agent other than the one you picked, is never read later, also after you turn the switch back on. When you update from a version with one switch, **Learn from meetings** takes the value **Learn from chats** had.
 
 ## In chat
 
@@ -108,7 +110,7 @@ Project notes from a chat that named no project wait for it instead of landing o
 
 ## Settings → Memory
 
-- The learning switch (**Learn from chats**), the agent and model it uses, how often it learns (every N minutes) and whether it reads the screen.
+- The three learning switches (**Learn from chats**, **Learn from meetings**, **Learn from the screen**), and the agent, model and interval (every N minutes) they use. The agent, model and interval are greyed out while all three switches are off.
 - A button that opens the Memory section.
 - **Export to Markdown** writes a copy of every page to `~/.ironpet/memory-export/` and opens it. Nothing reads that copy back.
 - **Forget Everything…** deletes the claims, links, their index, the old note files and the Markdown copies after you confirm, and blanks the facts in the change log. A paired phone that already received those changes keeps their text until it applies the deletes. Chats and meetings stay.

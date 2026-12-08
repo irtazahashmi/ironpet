@@ -52,7 +52,8 @@ package struct RemoteMemory {
                 RemoteMemoryLinkGroup(title: group.title, links: group.items.map {
                     RemoteMemoryLink(id: $0.ref, name: $0.name, type: $0.type.rawValue, typeLabel: $0.relation ?? $0.type.label, mentions: $0.count, lastSeen: $0.lastSeen)
                 })
-            }, updated: detail.updated, firstSeen: detail.firstSeen))
+            }, updated: detail.updated, firstSeen: detail.firstSeen,
+            inbox: api.tasks.items(mentioning: detail.entity.ref).map { RemoteMemoryInboxItem(id: $0.id, title: $0.title) }))
     }
 
     package func pin(_ ref: String, pinned: Bool) throws -> [String: Any] {

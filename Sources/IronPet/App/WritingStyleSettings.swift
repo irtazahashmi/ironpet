@@ -9,17 +9,25 @@ final class WritingStyleSettingsModel: ObservableObject {
     private let api: WritingStyleAPI
     private var token: ChangeToken?
     @Published private(set) var rules: [WritingRule] = []
-    /// The apps and websites with rules or with sent messages, for the filter and for Add rule.
+    /// The apps and websites with rules or with sent messages, for Add rule. The filter uses `filterChoices`.
     @Published private(set) var choices: [WritingScopeOption] = []
     @Published var query = ""
     /// Nil shows every rule.
     @Published var filter: WritingRuleScope?
     @Published private(set) var message: String?
+    /// The latest reply hotkey runs, newest first. Empty with screen capture off.
+    @Published private(set) var runs: [StoredReplyRun] = []
 
     init(api: WritingStyleAPI) {
         self.api = api
         reload()
         token = api.changes.observe { [weak self] in self?.reload() }
+    }
+
+    /// The apps and websites the filter lists: those with a rule, enabled or not, and the filtered one until the user picks another.
+    var filterChoices: [WritingScopeOption] {
+        let ruled = Set(rules.map(\.scope))
+        return choices.filter { ruled.contains($0.scope) || $0.scope == filter }
     }
 
     /// The rules the search and filter leave, in the order the list shows them.
@@ -31,6 +39,7 @@ final class WritingStyleSettingsModel: ObservableObject {
     func reload() {
         let previous = choices
         rules = api.list()
+        runs = api.recentDrafts()
         choices = api.scopeChoices()
         // The filtered app's last rule may have gone. Keep it in the list, with the name it had, until the user picks another.
         if let filter, filter != .all, !choices.contains(where: { $0.scope == filter }) {
@@ -96,6 +105,7 @@ struct WritingStyleSettings: View {
 struct WritingStyleSettingsBody: View {
     @StateObject private var state: WritingStyleSettingsModel
     @State private var adding = false
+    @State private var inspected: StoredReplyRun?
 
     init(api: WritingStyleAPI, query: String = "", filter: WritingRuleScope? = nil) {
         // Built inside the autoclosure, so a redraw of Settings does not read the rules again for a model it throws away.
@@ -122,8 +132,8 @@ struct WritingStyleSettingsBody: View {
                     Picker("App or website", selection: $state.filter) {
                         Text("Every app and website").tag(WritingRuleScope?.none)
                         Text("All apps only").tag(WritingRuleScope?.some(.all))
-                        if !state.choices.isEmpty { Divider() }
-                        ForEach(state.choices) { option in Text(option.name).tag(WritingRuleScope?.some(option.scope)) }
+                        if !state.filterChoices.isEmpty { Divider() }
+                        ForEach(state.filterChoices) { option in Text(option.name).tag(WritingRuleScope?.some(option.scope)) }
                     }
                     .labelsHidden()
                     .fixedSize()
@@ -149,9 +159,11 @@ struct WritingStyleSettingsBody: View {
                     Button("Add Rule…") { state.clearMessage(); adding = true }
                 }
             }
+            RecentDraftsSection(runs: state.runs, inspected: $inspected)
         }
         .formStyle(.grouped)
         .onAppear { state.reload() }
+        .sheet(item: $inspected) { run in RecentDraftDetails(run: run) { inspected = nil } }
         // A refusal shown in the sheet would otherwise stay under the list after Cancel.
         .sheet(isPresented: $adding, onDismiss: { state.clearMessage() }) {
             AddWritingRuleSheet(state: state, initialScope: state.filter ?? .all)
@@ -309,5 +321,104 @@ private struct AddWritingRuleSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+}
+
+/// One kept run: the app, when it ran, and the draft or how it ended. Opens the details.
+struct RecentDraftsSection: View {
+    let runs: [StoredReplyRun]
+    @Binding var inspected: StoredReplyRun?
+
+    var body: some View {
+        Section {
+            if runs.isEmpty {
+                Text("No drafts kept. With screen capture on, each run of the reply shortcut shows up here.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(runs) { run in
+                RecentDraftRow(run: run) { inspected = run }
+            }
+        } header: {
+            Text("Recent drafts")
+        } footer: {
+            Text("The latest \(WritingStyleAPI.recentDraftLimit) runs, with the prompt ironpet sent and the agent's answer. They are stored on this Mac with the screen capture data, and follow its retention and Delete all.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct RecentDraftRow: View {
+    let run: StoredReplyRun
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(summary)
+                        .lineLimit(2)
+                        .foregroundStyle(run.outcome == .written ? .primary : .secondary)
+                    Text("\(run.appName) · \(run.at.formatted(.relative(presentation: .named)))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(run.appName), \(summary)")
+        .accessibilityHint("Shows the prompt and the answer")
+    }
+
+    private var summary: String {
+        switch run.outcome {
+        case .written: run.draft ?? "Draft written"
+        case .noReply: "No reply needed"
+        case .error: run.detail.map { "Failed: \($0)" } ?? "Failed"
+        }
+    }
+}
+
+/// The full prompt ironpet sent and the agent's raw answer for one run.
+struct RecentDraftDetails: View {
+    let run: StoredReplyRun
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(run.appName) · \(run.at.formatted(date: .abbreviated, time: .shortened))")
+                .font(.headline)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    block("Prompt", run.prompt)
+                    block("Answer", run.answer ?? run.detail ?? "The agent gave no answer.")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Spacer()
+                Button("Done", action: done).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520, height: 520)
+    }
+
+    private func block(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(text)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+        }
     }
 }

@@ -155,4 +155,50 @@ final class PromptStoreTests: XCTestCase {
         XCTAssertEqual(Prompts.render(id: "automation-prompt", ["name": "Morning brief", "prompt": "Check it."]),
                        "This is an automated run of \"Morning brief\" from ironpet. Answer in under 600 characters, as plain text for a small notification.\n\nCheck it.")
     }
+
+    // MARK: Prompts the app no longer has
+
+    private func put(_ path: String, _ text: String) throws {
+        let url = directory.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    // S2
+    func testAnUneditedFileOfAnUnknownPromptIsRemovedWithItsDefaultsCopy() throws {
+        for old in ["front-desk", "memory-tidier", "task-instructions", "task-scan", "task-review", "screen-review", "mail-calendar"] {
+            try put("\(old).md", "old \(old)")
+            try put(".defaults/\(old).md", "old \(old)")
+        }
+        PromptStore.removeUnknown()
+        for old in ["front-desk", "memory-tidier", "task-instructions", "task-scan", "task-review", "screen-review", "mail-calendar"] {
+            XCTAssertNil(fileText("\(old).md"), old)
+            XCTAssertNil(fileText(".defaults/\(old).md"), old)
+        }
+    }
+
+    // S3
+    func testAnEditedFileOfAnUnknownPromptStays() throws {
+        try put("front-desk.md", "my text")
+        try put(".defaults/front-desk.md", "shipped text")
+        try put("gone.md", "no defaults copy")
+        PromptStore.removeUnknown()
+        XCTAssertEqual(fileText("front-desk.md"), "my text")
+        XCTAssertEqual(fileText(".defaults/front-desk.md"), "shipped text")
+        XCTAssertEqual(fileText("gone.md"), "no defaults copy")
+    }
+
+    // S4
+    func testPromptsTheAppUsesAreUntouched() throws {
+        _ = PromptStore.text(id)
+        PromptStore.save("memory-merge", text: "my merge text")
+        let before = (fileText("\(id).md"), fileText(".defaults/\(id).md"), fileText("memory-merge.md"), fileText(".defaults/memory-merge.md"))
+        PromptStore.removeUnknown()
+        let after = (fileText("\(id).md"), fileText(".defaults/\(id).md"), fileText("memory-merge.md"), fileText(".defaults/memory-merge.md"))
+        XCTAssertEqual(before.0, after.0)
+        XCTAssertEqual(before.1, after.1)
+        XCTAssertEqual(before.2, after.2)
+        XCTAssertEqual(before.3, after.3)
+        XCTAssertEqual(after.2, "my merge text")
+    }
 }
