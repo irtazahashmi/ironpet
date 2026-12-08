@@ -127,15 +127,18 @@ package enum ReflectionReading {
     }
 }
 
-/// Runs one prompt on an agent that may only answer: no MCP servers, a scratch folder, every permission request refused.
+/// Runs one prompt on an agent in a scratch folder. By default it may only answer: no MCP servers, every permission request refused.
+/// With `chatTools` it gets the chat's MCP servers, except ironpet's own.
 package enum ReflectionAgent {
     /// `scratch` is the folder under `~/.ironpet/scratch`, `feature` the Usage row the turn counts under, `refusal` the reason shown
     /// to the agent when it asks for a permission, and `settings` where the user picks the agent (for the error text). `decide`, when
-    /// given, answers a permission request instead of the blanket refusal: the inbox review uses it to allow read-only commands.
+    /// given, answers a permission request instead of the blanket refusal: the inbox review uses it to refuse what its permission mode still asks about.
+    /// `chatTools` gives the run the chat's MCP servers, minus ironpet's own, so it cannot write to the inbox or to memory. `mode` is the permission mode to start in (the chat's pick),
+    /// or nil for the agent's own default.
     @MainActor
     package static func run(prompt: String, reader: ReflectionReader, spawner: ProcessSpawner, scratch: String, feature: UsageFeature,
                             refusal: String, settings: String, timeout: TimeInterval,
-                            decide: (@Sendable (ACPToolCall) -> ApprovalDecision)? = nil,
+                            decide: (@Sendable (ACPToolCall) -> ApprovalDecision)? = nil, chatTools: Bool = false, mode: String? = nil,
                             programs: [String: String] = Config.load().config.chat.agentPrograms, path: String = LoginShell.path) async -> Result<String, ReflectionError> {
         guard let agent = AgentCatalog.agent(id: reader.agent) else {
             return .failure(ReflectionError("the agent \"\(reader.agent)\" is not available. Pick another in Settings → \(settings)."))
@@ -146,7 +149,11 @@ package enum ReflectionAgent {
         let workspace = Paths.root.appendingPathComponent("scratch/\(scratch)")
         try? FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
         let backend = ACPBackend(agent: agent, spawner: spawner)
-        backend.restricted = true
+        backend.restricted = !chatTools
+        if chatTools {
+            backend.excludedMCPServers = ["ironpet"]
+            backend.preferredMode = mode
+        }
         backend.usageFeature = feature
         backend.onPermission = { call, respond in respond(decide?(call) ?? .deny(refusal)) }
         let turn = ACPTurn(prompt: prompt, preamble: nil, workspace: workspace, resume: nil, model: reader.model, images: [], files: [])

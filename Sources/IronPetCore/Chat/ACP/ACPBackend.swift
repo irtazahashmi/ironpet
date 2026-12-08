@@ -635,10 +635,15 @@ package final class ACPBackend {
 
     // MARK: Sessions
 
+    /// Names of MCP servers this backend's sessions leave out, though the chat has them. The inbox review drops `ironpet`, so its
+    /// agent cannot write to the inbox or to memory.
+    package var excludedMCPServers: Set<String> = []
+
     /// The MCP servers this backend's sessions get: all of ironpet's for the chat, none for a restricted run.
     package var sessionMCPServers: [JSON] {
         guard !restricted else { return [] }
         let servers = Self.supported(mcpServers ?? Self.defaultMCPServers(), by: capabilities)
+            .filter { !excludedMCPServers.contains($0["name"] as? String ?? "") }
         guard let mcpCaller else { return servers }
         return servers.map { server in
             guard server["name"] as? String == "ironpet" else { return server }

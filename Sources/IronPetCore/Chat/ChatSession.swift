@@ -302,7 +302,14 @@ package final class ChatSession {
         didSet { publish(.chatState, id: "options") }
     }
 
-    private static func modeKey(_ agent: ACPAgent) -> String { "chatMode.\(agent.id)" }
+    private static func modeKey(_ agent: ACPAgent) -> String { modeKey(agentID: agent.id) }
+    private nonisolated static func modeKey(agentID: String) -> String { "chatMode.\(agentID)" }
+
+    /// The mode the user picked in the chat for an agent, by its catalog id. Nil when there is no pick. The inbox review starts its
+    /// session in this mode.
+    package nonisolated static func pickedMode(agentID: String, defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: modeKey(agentID: agentID))
+    }
 
     /// The mode the user picked for the current agent, kept across new chats, saved threads and restarts. Nil means the agent's own
     /// default, which is the mode the user set up in that agent (Claude Code reads `permissions.defaultMode`).

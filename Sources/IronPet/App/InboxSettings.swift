@@ -54,7 +54,7 @@ struct InboxSettings: View {
                 Button("Review all now") { model.reviewInboxNow() }
                     .help("Checks every open item now, except items added in the last hour and items labelled keep.")
             } footer: {
-                Text("An agent looks at each item's pull request, ticket, mail thread or calendar event with read-only commands of your own accounts (gh, acli, gws). It resolves an item only with evidence it read, adds a dated note with the current state, and merges items about the same thing. It never comments, replies, merges or changes anything outside ironpet. Items added in the last hour and items labelled keep are skipped. Each run sends item titles and notes to your chat's agent. Off by default.")
+                Text("An agent looks at each item's pull request, ticket, mail thread or calendar event with the same tools as the chat: your MCP servers and command-line tools such as gh, acli, gws and hc. It runs in the permission mode you picked for the agent in the chat, and a request that mode still asks about is refused. It resolves an item only with evidence it read, adds a dated note with the current state, and merges items about the same thing. The prompt tells it to only read, never to comment, reply, merge or change anything outside ironpet. Items added in the last hour and items labelled keep are skipped. Each run sends item titles and notes to your chat's agent. Off by default.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
