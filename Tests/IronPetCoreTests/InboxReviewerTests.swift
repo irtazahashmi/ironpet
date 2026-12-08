@@ -336,46 +336,31 @@ final class InboxReviewerTests: XCTestCase {
 
     // MARK: What the agent may run
 
-    func testOnlySingleReadOnlyCommandsAreAllowed() {
-        for command in [
-            "gh pr view https://github.com/acme/app/pull/1 --json state,mergedAt",
-            "gh pr checks 12 -R acme/app",
-            "gh issue view https://github.ol.epicgames.net/org/repo/issues/4 --json state",
-            "gh run view 123 -R acme/app --json status,conclusion",
-            "acli jira workitem view ABC-12 --fields summary,status",
-            #"gws gmail users threads get --params '{"userId":"me","id":"abc","format":"metadata"}'"#,
-            "gws calendar +agenda",
-            "fabrik get item_1 --json",
-        ] { XCTAssertTrue(InboxReviewer.isReadOnly(command), command) }
-        for command in [
-            "gh pr merge 1",
-            "gh pr view 1; gh pr merge 1",
-            "gh pr view 1 && gh pr merge 1",
-            "gh pr view 1 | sh",
-            "gh pr view $(whoami)",
-            "gh pr view `whoami`",
-            "gh pr view 1 > out.txt",
-            "gh pr view 1\ngh pr merge 1",
-            "gh pr view 1 --web",
-            "gh api -X POST repos/acme/app/issues/1/comments",
-            "gh pr viewer 1",
-            "gh pr comment 1 --body hi",
-            "acli jira workitem transition ABC-1",
-            "gws gmail users messages send",
-            "git push", "rm -rf /", "curl https://example.com", "",
-        ] { XCTAssertFalse(InboxReviewer.isReadOnly(command), command) }
+    func testTheReviewStartsInTheModePickedInTheChat() {
+        let defaults = UserDefaults(suiteName: "inbox-review-mode-\(UUID().uuidString)")!
+        XCTAssertNil(InboxReviewer.permissionMode(agent: "claude", defaults: defaults))
+        defaults.set("auto", forKey: "chatMode.claude")
+        XCTAssertEqual(InboxReviewer.permissionMode(agent: "claude", defaults: defaults), "auto")
+        XCTAssertNil(InboxReviewer.permissionMode(agent: "cursor", defaults: defaults))
+        // With a pick the session switches to it, and with none it stays in the agent's own mode.
+        XCTAssertEqual(ACPBackend.startMode(current: "default", available: ["default", "auto"], preferred: "auto"), "auto")
+        XCTAssertNil(ACPBackend.startMode(current: "default", available: ["default", "auto"], preferred: nil))
     }
 
-    func testThePermissionDecisionAllowsReadsAndRefusesEverythingElse() {
-        func decision(_ kind: String, _ command: String? = nil) -> ApprovalDecision {
-            InboxReviewer.decide(ACPToolCall(kind: kind, rawInput: command.map { ["command": $0] }))
+    func testARequestTheModeStillSendsIsRefusedAndReadsAreAllowed() {
+        func call(_ kind: String, _ command: String? = nil) -> ACPToolCall {
+            ACPToolCall(kind: kind, rawInput: command.map { ["command": $0] })
         }
-        XCTAssertTrue(decision("execute", "gh pr view 1").allow)
-        XCTAssertFalse(decision("execute", "gh pr merge 1").allow)
-        XCTAssertFalse(decision("edit").allow)
-        XCTAssertFalse(decision("delete").allow)
-        XCTAssertFalse(decision("fetch").allow)
-        XCTAssertFalse(decision("other").allow)
+        // No list of commands: a request to run any command is refused, since nobody can answer it.
+        for command in ["GH_HOST=github.acme.com gh pr view 1 --json state", "hc read t14q", "gh pr merge 1"] {
+            XCTAssertFalse(InboxReviewer.decide(call("execute", command)).allow, command)
+        }
+        for kind in ["read", "search", "think", "fetch"] { XCTAssertTrue(InboxReviewer.decide(call(kind)).allow, kind) }
+        for kind in ["edit", "delete", "other"] { XCTAssertFalse(InboxReviewer.decide(call(kind)).allow, kind) }
+        let read = ACPToolCall(title: "mcp__sentry__search_issues", kind: "other", rawInput: [:])
+        let write = ACPToolCall(title: "mcp__sentry__delete_issue", kind: "other", rawInput: [:])
+        XCTAssertTrue(InboxReviewer.decide(read).allow)
+        XCTAssertFalse(InboxReviewer.decide(write).allow)
     }
 
     // MARK: Prompt and parsing
