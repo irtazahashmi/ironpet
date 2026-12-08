@@ -69,7 +69,7 @@ Each source has its own switch under Settings → Inbox, and chats and the scree
 
 ### Checking items at their source
 
-The Inbox review looks at what each open item is about and keeps the list true. For each item it finds the subject (the link, then a PR or issue number, a ticket key, a mail thread, a sender, an event name or an ironpet job) and reads that source with the accounts and tools your agent already has: `gh` (github.com and GitHub Enterprise hosts), `acli` for Jira, `gws` for Gmail and Google Calendar, and ironpet's own jobs and automations.
+The Inbox review looks at what each open item is about and keeps the list true. For each item it finds the subject (the link, then a PR or issue number, a ticket key, a mail thread, a sender, an event name or an ironpet job) and reads that source with the same tools your chat agent has: its MCP servers and command-line tools such as `gh` (github.com and GitHub Enterprise hosts), `acli` for Jira, `gws` for Gmail and Google Calendar, and `hc` for agent terminals, plus ironpet's own jobs and automations. The review runs in the permission mode you picked for that agent in the chat, or the agent's own default mode when you picked none. A request that mode still asks about is refused, because nobody is there to answer, so an agent in a mode that asks about every command can't run `gh` or `hc` there. The review has no access to ironpet's own inbox and memory tools.
 
 - A settled item leaves the list under Resolved, with the evidence as the reason ("PR #418 merged 2026-12-06 14:02") and "Inbox review" as resolver. A merged PR settles review, merge and fix-CI items. A reply from you after the mail settles "reply to" items. A passed event settles "attend" and "prepare for" items, not follow-ups.
 - An open item gets a note that starts with `Review <date and time>:` and says the current state in one line. A run that finds the same state adds no second note. The review also fills a missing link or due date.
@@ -79,7 +79,7 @@ The Inbox review looks at what each open item is about and keeps the list true. 
 
 It skips items added in the last hour and items labelled `keep`. It checks an item that was never reviewed or was last reviewed more than 6 hours ago, and GitHub items every run. **Review all now** in Settings → Inbox checks every open item.
 
-It's off by default. Settings: `tasks.inboxReview` (on or off) and `tasks.inboxReviewMinutes` (60 minutes, 15 to 1440). The review never comments, replies, merges, labels, moves a ticket or starts an agent, and never uses Done or Remove.
+It's off by default. Settings: `tasks.inboxReview` (on or off) and `tasks.inboxReviewMinutes` (60 minutes, 15 to 1440). The review's prompt tells it to only read: it never comments, replies, merges, labels, moves a ticket or starts an agent, and never uses Done or Remove. The inbox changes only through the answer that ironpet applies.
 
 ### Watchers
 

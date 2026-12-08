@@ -212,6 +212,15 @@ final class MemoryMCPTests: XCTestCase {
         XCTAssertTrue(backend.sessionMCPServers.isEmpty)
     }
 
+    func testAnExcludedMCPServerIsLeftOutOfASession() {
+        let saved = ACPBackend.defaultMCPServers
+        defer { ACPBackend.defaultMCPServers = saved }
+        ACPBackend.defaultMCPServers = { [["name": "ironpet", "command": "/x"], ["name": "other", "command": "/y"]] }
+        let backend = ACPBackend(agent: AgentCatalog.agent(id: "claude")!, spawner: POSIXProcessSpawner())
+        backend.excludedMCPServers = ["ironpet"]
+        XCTAssertEqual(backend.sessionMCPServers.map { $0["name"] as? String }, ["other"])
+    }
+
     func testAnAutomationSessionMayNotEditFilesInTheOldMemoryFolder() {
         let memoryEdit = ACPToolCall(id: "1", title: "Edit", kind: "edit", paths: [LegacyMemoryFiles.directory.appendingPathComponent("me.md").path])
         XCTAssertFalse(AutomationSession.decision(for: memoryEdit).allow)
