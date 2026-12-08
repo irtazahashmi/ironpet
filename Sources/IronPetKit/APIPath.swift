@@ -135,4 +135,9 @@ public enum APIPath {
     public static let syncPush = "/v1/sync/push"
     /// PUT a `PeerTokenOffer`: a Mac that paired to this one gives it a token for itself (sync step 4, decision 4).
     public static let syncPeerToken = "/v1/sync/peer-token"
+    /// A meeting's compressed audio, by the meeting's `meeting_` id (sync step 7c). GET `?offset=&length=` reads a slice and names the file's
+    /// size in `X-IronPet-Audio-Total`; PUT `?offset=&total=` with the raw slice as the body sends one.
+    public static func syncMeetingAudio(_ ref: String) -> String { "/v1/sync/meetings/\(ref)/audio" }
+    /// GET what the device holds of a meeting's audio: `{"have", "complete"}`.
+    public static func syncMeetingAudioState(_ ref: String) -> String { "/v1/sync/meetings/\(ref)/audio/state" }
 }

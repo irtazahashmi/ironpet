@@ -272,9 +272,13 @@ package final class IronPetAPI {
     /// The chat windows read the devices that run their sessions, and chat with a reachable Mac through these clients (sync step 4c).
     /// `deviceName` is this Mac's name as paired devices see it.
     package func attach(syncClients secrets: any SecretStore, database: Database,
-                        deviceName: @escaping @MainActor () -> String = { ProcessInfo.processInfo.hostName }) {
+                        deviceName: @escaping @MainActor () -> String = { ProcessInfo.processInfo.hostName },
+                        audioEncoder: (any MeetingAudioEncoding)? = nil) {
         syncClients?.stop()
         let clients = SyncClients(database: database, secrets: secrets, reload: { [weak self] in self?.syncedChanges() })
+        // The audio of meetings follows their records, in a pass of each loop that runs after the records synced.
+        meetings.audio.encoder = audioEncoder
+        clients.audio = MeetingAudioSync(storage: meetings.audio)
         syncClients = clients
         ChatDevices.shared = ChatDevices(database: database, clients: clients, thisName: deviceName)
         clients.start()

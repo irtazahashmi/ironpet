@@ -3,7 +3,7 @@ import IronPetKit
 @testable import IronPetCore
 
 /// Sync step 7a (#762): meeting records, transcripts and summaries reach every device with the device that recorded them, and the audio
-/// stays where it was recorded. Two Macs and a standalone phone exchange their change logs the way the sync loops do, and each writes
+/// follows in its own pass (`MeetingAudioSyncTests`). Two Macs and a standalone phone exchange their change logs the way the sync loops do, and each writes
 /// what it receives into its own store.
 @MainActor
 final class SyncMeetingsTests: XCTestCase {
