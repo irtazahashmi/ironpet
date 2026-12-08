@@ -743,6 +743,8 @@ package final class RemoteService: @unchecked Sendable {
     /// The kind of the event socket, `/v1/events`. The voice socket has its own kind, so it does not use up a device's event sockets.
     package static let eventsSocket = "events"
     package static let voiceSocket = "voice"
+    /// The phone's tool channel, `/v1/phone-tools`, has its own kind too.
+    package static let toolSocket = "tools"
 
     /// Registers an open socket, or returns nil when the device already has three of this `kind`. `close` ends the socket.
     package func openSocket(device: String, kind: String = RemoteService.eventsSocket, close: @escaping @Sendable () -> Void) -> UUID? {
