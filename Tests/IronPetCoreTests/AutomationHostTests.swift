@@ -46,7 +46,7 @@ final class AutomationHostTests: XCTestCase {
 
     // MARK: Validator
 
-    func testAHostMustBeANodeId() {
+    func testAHostMustBeANodeId() async {
         XCTAssertEqual(AutomationValidator.validate(automation("tea", host: otherMac)), [])
         XCTAssertEqual(AutomationValidator.validate(automation("tea", host: nil)), [])
         for bad in ["MacBook Pro", "", "node_", "node_ab cd", "device_1234"] {
@@ -56,7 +56,7 @@ final class AutomationHostTests: XCTestCase {
 
     // MARK: S2, the host moves
 
-    func testPickingAnotherMacStopsThisMacScheduling() throws {
+    func testPickingAnotherMacStopsThisMacScheduling() async throws {
         let mac = try fresh()
         SyncFiles.shared = SyncFiles(database: mac)
         let store = AutomationStore(paths: paths(), watch: false)
@@ -77,14 +77,14 @@ final class AutomationHostTests: XCTestCase {
         XCTAssertEqual(store.automations.first?.host, otherMac)
     }
 
-    func testThePickerWritesTheHostIntoTheEditedJson() throws {
+    func testThePickerWritesTheHostIntoTheEditedJson() async throws {
         let json = AutomationsAPI.settingHost(otherMac, in: #"{"id":"water","host":"node_old"}"#)
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         XCTAssertEqual(object["host"] as? String, otherMac)
         XCTAssertEqual(AutomationsAPI.settingHost(otherMac, in: "not json"), "not json")
     }
 
-    func testAnEditWithAHostThatIsNotANodeIsRefusedBeforeSaving() throws {
+    func testAnEditWithAHostThatIsNotANodeIsRefusedBeforeSaving() async throws {
         let mac = try fresh()
         SyncFiles.shared = SyncFiles(database: mac)
         let store = AutomationStore(paths: paths(), watch: false)
@@ -98,7 +98,7 @@ final class AutomationHostTests: XCTestCase {
 
     // MARK: S3, an old file
 
-    func testAFileFromBeforeHostsGetsThisMacAsHostAndKeepsItsNextRun() throws {
+    func testAFileFromBeforeHostsGetsThisMacAsHostAndKeepsItsNextRun() async throws {
         let mac = try fresh()
         let file = paths()
         try FileManager.default.createDirectory(at: file.file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -120,7 +120,7 @@ final class AutomationHostTests: XCTestCase {
 
     // MARK: S4, a rejected synced edit
 
-    func testASyncedEditThatFailsValidationIsWrittenToTheAutomationsLog() throws {
+    func testASyncedEditThatFailsValidationIsWrittenToTheAutomationsLog() async throws {
         let mac = try fresh()
         SyncFiles.shared = SyncFiles(database: mac)
         let store = AutomationStore(paths: paths(), watch: false)
@@ -143,7 +143,7 @@ final class AutomationHostTests: XCTestCase {
 
     // MARK: Names and choices
 
-    func testAHostIsNamedByItsDevice() throws {
+    func testAHostIsNamedByItsDevice() async throws {
         let mac = try fresh()
         SyncFiles.shared = SyncFiles(database: mac)
         let store = AutomationStore(paths: paths(), watch: false)
@@ -161,7 +161,7 @@ final class AutomationHostTests: XCTestCase {
         XCTAssertEqual(service.summary(store.automations[0])["hostName"] as? String, "agent-test")
     }
 
-    func testThePickerOffersThisMacAndThePairedMacsAndNoPhone() throws {
+    func testThePickerOffersThisMacAndThePairedMacsAndNoPhone() async throws {
         let mac = try fresh()
         SyncFiles.shared = SyncFiles(database: mac)
         let store = AutomationStore(paths: paths(), watch: false)
