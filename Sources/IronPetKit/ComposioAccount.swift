@@ -113,8 +113,10 @@ public final class ComposioAccount {
             let tokens = try await oauth.exchange(code: code, verifier: verifier, clientID: clientID, redirect: redirect, endpoints: endpoints, now: now())
             guard attempt == signInAttempt else { return }
             let saved = ComposioCredential(kind: .signIn, secret: tokens.access, refreshToken: tokens.refresh, expiresAt: tokens.expiresAt,
-                                           clientID: clientID, tokenEndpoint: endpoints.token)
-            guard store.save(saved) else { throw ComposioOAuth.Failure(message: "IronPet could not save the sign-in to the Keychain.") }
+                                           clientID: clientID, tokenEndpoint: endpoints.token, account: ComposioCredential.email(inToken: tokens.access))
+            guard store.save(saved), store.load()?.secret == saved.secret else {
+                throw ComposioOAuth.Failure(message: "IronPet could not save the sign-in to the Keychain.")
+            }
             touched = true
             credential = saved
             state = Self.state(for: saved)
@@ -141,7 +143,7 @@ public final class ComposioAccount {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let saved = ComposioCredential(kind: .apiKey, secret: trimmed)
-        guard store.save(saved) else {
+        guard store.save(saved), store.load()?.secret == saved.secret else {
             error = "IronPet could not save the API key to the Keychain."
             return
         }
@@ -233,12 +235,25 @@ public final class ComposioAccount {
         loadingApps = true
         defer { loadingApps = false }
         do {
-            let text = try await client.call("COMPOSIO_MANAGE_CONNECTIONS", ["toolkits": ComposioMCPClient.catalog.map(\.slug), "reinitiate_all": false])
-            apps = ComposioMCPClient.apps(in: text, requested: ComposioMCPClient.catalog)
+            let text = try await client.call("COMPOSIO_MANAGE_CONNECTIONS", ["action": "list", "toolkits": ComposioMCPClient.catalog.map(\.slug)])
+            let found = try ComposioMCPClient.connections(in: text, requested: ComposioMCPClient.catalog)
+            apps = found.apps
             error = nil
+            adoptAccount(found.account ?? ComposioCredential.email(inToken: credential?.secret ?? ""))
         } catch {
+            // A list from before the failure may be stale, and an empty list reads as "could not load" in Settings.
+            apps = []
             self.error = error.localizedDescription
         }
+    }
+
+    /// Keeps the account label Composio reported, when the credential has none yet.
+    private func adoptAccount(_ label: String?) {
+        guard var current = credential, current.account == nil, let label, !label.isEmpty else { return }
+        current.account = label
+        guard store.save(current) else { return }
+        credential = current
+        state = Self.state(for: current)
     }
 
     /// The address where the user approves `app`'s connection. Throws Composio's own error, such as the monthly limit.

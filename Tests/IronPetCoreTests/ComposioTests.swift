@@ -17,9 +17,9 @@ final class ComposioTests: XCTestCase {
     private var clock = Date(timeIntervalSince1970: 1_000_000)
 
     /// Answers like Composio's authorization server.
-    private func api(expiresIn: Int = 3600, refreshRotates: Bool = true) -> ComposioAPI {
+    private func api(expiresIn: Int = 3600, refreshRotates: Bool = true, accessToken: String = "access-1", using store: ComposioCredentialStore? = nil) -> ComposioAPI {
         let log = log
-        return ComposioAPI(store: store, transport: { request in
+        return ComposioAPI(store: store ?? self.store, transport: { request in
             log.add(request)
             let path = request.url?.path ?? ""
             func reply(_ object: [String: Any], _ status: Int = 200) -> (Data, Int) { ((try? JSONSerialization.data(withJSONObject: object)) ?? Data(), status) }
@@ -34,7 +34,7 @@ final class ComposioTests: XCTestCase {
                 if fields["grant_type"] == "refresh_token" {
                     return reply(["access_token": "access-2", "expires_in": expiresIn] .merging(refreshRotates ? ["refresh_token": "refresh-2"] : [:]) { $1 })
                 }
-                return reply(["access_token": "access-1", "refresh_token": "refresh-1", "expires_in": expiresIn])
+                return reply(["access_token": accessToken, "refresh_token": "refresh-1", "expires_in": expiresIn])
             default: return reply(["error": "not found"], 404)
             }
         }, now: { [unowned self] in clock })
@@ -327,6 +327,159 @@ final class ComposioTests: XCTestCase {
         XCTAssertEqual(composio.error, "Monthly tool call limit reached")
     }
 
+    // MARK: Connected state and account name (#774)
+
+    private func jwt(_ claims: [String: Any]) -> String {
+        let payload = (try? JSONSerialization.data(withJSONObject: claims)) ?? Data()
+        let body = payload.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return "e30.\(body).sig"
+    }
+
+    /// A Composio MCP server that answers every tool call with `text`, or with a transport error when `text` is nil.
+    private func answering(_ text: String?, credential: ComposioCredential = ComposioCredential(kind: .apiKey, secret: "ck")) -> ComposioAPI {
+        store.save(credential)
+        return ComposioAPI(store: store, transport: { request in
+            if text == nil { throw URLError(.notConnectedToInternet) }
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+            var result: [String: Any] = [:]
+            if body["method"] as? String == "tools/call" { result = ["content": [["type": "text", "text": text ?? ""]], "isError": false] }
+            return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
+        })
+    }
+
+    func testTheAccountRowShowsTheEmailInTheSignInToken() async throws {
+        let token = jwt(["email": "ada@example.com", "sub": "u1"])
+        XCTAssertEqual(ComposioCredential.email(inToken: token), "ada@example.com")
+        XCTAssertNil(ComposioCredential.email(inToken: "access-1"))
+        let composio = answering(#"{"data":{"results":{"gmail":{"status":"ACTIVE"}}}}"#,
+                                 credential: ComposioCredential(kind: .signIn, secret: token, expiresAt: Date().addingTimeInterval(3600)))
+        await composio.loadCredential()
+        await composio.refreshApps()
+        XCTAssertEqual(composio.state, .signedIn(account: "ada@example.com"), "a credential saved before the fix gets its label on the next refresh")
+        XCTAssertEqual(store.load()?.account, "ada@example.com")
+    }
+
+    func testTheAccountRowShowsTheNameTheAnswerReports() async {
+        let composio = answering(#"{"data":{"current_user_info":{"email":"bob@example.com"},"results":{"gmail":{"status":"ACTIVE"}}}}"#)
+        await composio.refreshApps()
+        XCTAssertEqual(composio.state, .signedIn(account: "bob@example.com"))
+    }
+
+    func testGmailActiveInAnyKnownShapeIsConnectedWithItsAccount() throws {
+        let shapes = [
+            #"{"data":{"results":{"gmail":{"status":"ACTIVE","connected_account":{"email":"ada@example.com"}}}}}"#,
+            #"{"results":{"gmail":{"has_active_connection":true,"redirect_url":null,"current_user_info":{"email":"ada@example.com"}}}}"#,
+            #"{"data":{"results":[{"toolkit":"gmail","connected_accounts":[{"id":"ca_1","status":"ACTIVE","alias":"ada@example.com"}]}]}}"#,
+            #"{"data":{"data":{"results":[{"toolkit":{"slug":"Gmail"},"status":"active","word_id":"ada@example.com"}]}}}"#,
+        ]
+        for text in shapes {
+            let found = try ComposioMCPClient.connections(in: text, requested: ComposioMCPClient.catalog)
+            let gmail = try XCTUnwrap(found.apps.first { $0.slug == "gmail" }, text)
+            XCTAssertTrue(gmail.connected, text)
+            XCTAssertEqual(gmail.account, "ada@example.com", text)
+            XCTAssertNil(gmail.connectURL, text)
+        }
+    }
+
+    func testAnAppThatIsAbsentOrNotActiveStaysNotConnected() throws {
+        let text = #"{"data":{"results":{"gmail":{"status":"ACTIVE"},"slack":{"status":"INITIATED","redirect_url":"https://connect.composio.dev/link/lk_s"},"github":{"status":"EXPIRED"},"notion":{"has_active_connection":false}}}}"#
+        let found = try ComposioMCPClient.connections(in: text, requested: ComposioMCPClient.catalog)
+        XCTAssertEqual(found.apps.filter(\.connected).map(\.slug), ["gmail"])
+        XCTAssertEqual(found.apps.first { $0.slug == "slack" }?.connectURL?.absoluteString, "https://connect.composio.dev/link/lk_s")
+        XCTAssertEqual(found.apps.count, ComposioMCPClient.catalog.count)
+    }
+
+    func testRefreshAfterConnectingInTheBrowserShowsTheAppConnected() async {
+        let before = answering(#"{"data":{"results":{"gmail":{"status":"INITIATED","redirect_url":"https://connect.composio.dev/link/lk_g"}}}}"#)
+        await before.refreshApps()
+        XCTAssertEqual(before.apps.first { $0.slug == "gmail" }?.connected, false)
+        let after = answering(#"{"data":{"results":{"gmail":{"status":"ACTIVE"}}}}"#)
+        await after.refreshApps()
+        XCTAssertEqual(after.apps.first { $0.slug == "gmail" }?.connected, true)
+    }
+
+    func testAnAnswerWithNoKnownAppsIsAnErrorNotEveryAppNotConnected() async {
+        for text in [#"{"data":{"message":"ok"}}"#, "not json", #"{"successful":false,"error":"x"}"#] {
+            let composio = answering(text)
+            await composio.refreshApps()
+            XCTAssertTrue(composio.apps.isEmpty, text)
+            XCTAssertEqual(composio.error, "IronPet could not read which apps are connected. Press Refresh to try again.", text)
+        }
+    }
+
+    func testAFailingTransportShowsAnErrorAndClearsTheOldList() async {
+        let composio = answering(nil)
+        await composio.refreshApps()
+        XCTAssertTrue(composio.apps.isEmpty)
+        XCTAssertNotNil(composio.error)
+    }
+
+    /// The shape of a real answer: the top-level status stays "initiated" with a link, and `accounts` lists the accounts with their own status.
+    private static let realShape = #"{"successful":true,"data":{"results":{"gmail":{"toolkit":"gmail","status":"initiated","redirect_url":"https://connect.composio.dev/link/lk_x","accounts":[{"id":"ca_1","status":"active","is_default":true,"account_type":"x"},{"id":"ca_2","status":"initiated","is_default":false}]},"googlecalendar":{"toolkit":"googlecalendar","status":"initiated","redirect_url":"https://connect.composio.dev/link/lk_y","accounts":[{"id":"ca_3","status":"initializing"}]}}}}"#
+
+    func testAnAppWithAnActiveAccountIsConnectedWhateverItsTopLevelStatusSays() throws {
+        let found = try ComposioMCPClient.connections(in: Self.realShape, requested: ComposioMCPClient.catalog)
+        XCTAssertEqual(found.apps.filter(\.connected).map(\.slug), ["gmail"])
+        XCTAssertNil(found.apps.first { $0.slug == "gmail" }?.connectURL)
+        XCTAssertNotNil(found.apps.first { $0.slug == "googlecalendar" }?.connectURL, "an account that is only initializing is not connected")
+    }
+
+    func testAListAnswerWithNoResultsMeansNothingIsConnected() throws {
+        let found = try ComposioMCPClient.connections(in: #"{"successful":true,"data":{"results":{}}}"#, requested: ComposioMCPClient.catalog)
+        XCTAssertEqual(found.apps.count, ComposioMCPClient.catalog.count)
+        XCTAssertTrue(found.apps.allSatisfy { !$0.connected })
+    }
+
+    func testRefreshOnlyListsAndNeverInitiatesConnections() async throws {
+        store.save(ComposioCredential(kind: .apiKey, secret: "ck"))
+        let sent = RequestLog()
+        let composio = ComposioAPI(store: store, transport: { request in
+            sent.add(request)
+            let result: [String: Any] = ["content": [["type": "text", "text": ComposioTests.realShape]], "isError": false]
+            return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
+        })
+        await composio.refreshApps()
+        let call = try XCTUnwrap(sent.items.compactMap { try? JSONSerialization.jsonObject(with: $0.httpBody ?? Data()) as? [String: Any] }
+            .first { $0["method"] as? String == "tools/call" })
+        let params = try XCTUnwrap(call["params"] as? [String: Any])
+        XCTAssertEqual(params["name"] as? String, "COMPOSIO_MANAGE_CONNECTIONS")
+        let arguments = try XCTUnwrap(params["arguments"] as? [String: Any])
+        XCTAssertEqual(arguments["action"] as? String, "list")
+        XCTAssertNil(arguments["reinitiate_all"])
+        XCTAssertEqual(composio.apps.first { $0.slug == "gmail" }?.connected, true)
+    }
+
+    // MARK: S6
+
+    func testSigningInSavesTheCredentialWithItsAccount() async throws {
+        let composio = api(accessToken: jwt(["email": "ada@example.com"]))
+        await composio.signIn(browser: approvingBrowser())
+        XCTAssertEqual(composio.state, .signedIn(account: "ada@example.com"))
+        let saved = try XCTUnwrap(store.load(), "the credential is in the store")
+        XCTAssertEqual(saved.account, "ada@example.com")
+        let reopened = ComposioAPI(store: store, transport: { _ in (Data(), 404) })
+        await reopened.loadCredential()
+        XCTAssertEqual(reopened.state, .signedIn(account: "ada@example.com"))
+    }
+
+    /// A store that says it saved and keeps nothing, like a Keychain that dropped the write.
+    private struct ForgetfulSecrets: SecretStore {
+        func get(service: String, account: String) throws -> Data? { nil }
+        func set(_ value: Data, service: String, account: String) throws {}
+        func delete(service: String, account: String) throws {}
+    }
+
+    func testSettingsNeverShowsSignedInWhenNothingWasSaved() async {
+        let composio = api(using: ComposioCredentialStore(store: ForgetfulSecrets()))
+        await composio.signIn(browser: approvingBrowser())
+        XCTAssertEqual(composio.state, .signedOut)
+        XCTAssertNotNil(composio.error)
+        let key = ComposioAPI(store: ComposioCredentialStore(store: ForgetfulSecrets()), transport: { _ in (Data(), 404) })
+        key.saveAPIKey("ck")
+        XCTAssertEqual(key.state, .signedOut)
+        XCTAssertNotNil(key.error)
+    }
+
     // MARK: Disconnect
 
     /// Answers the REST calls like Composio: Gmail has one active account `ca_1`. `deleteStatus` is what DELETE answers.
@@ -371,7 +524,7 @@ final class ComposioTests: XCTestCase {
     }
 
     func testSignedInUsersCannotDisconnectInTheAppAndNothingIsSent() async {
-        store.save(ComposioCredential(kind: .signIn, secret: "token", refreshToken: "r", expiresAt: clock.addingTimeInterval(3600)))
+        store.save(ComposioCredential(kind: .signIn, secret: "token", refreshToken: "r", expiresAt: Date().addingTimeInterval(3600)))
         let composio = ComposioAPI(store: store, transport: { [log] request in log.add(request); return (Data(), 200) })
         XCTAssertFalse(composio.canDisconnectInApp, "Settings opens platform.composio.dev for this credential")
         do { try await composio.disconnect("gmail"); XCTFail("should throw") } catch {}
