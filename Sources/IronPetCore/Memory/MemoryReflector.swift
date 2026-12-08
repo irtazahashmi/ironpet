@@ -90,6 +90,8 @@ package final class MemoryReflector {
     package static let seededKey = "catch-up:seeded"
     /// The cursor row of the last screen capture a digest read.
     static let screenKey = "screen"
+    /// The cursor row that says this Mac took the job host's place and started the other devices' text from its end ("1"), or lost it ("0").
+    static let hostedKey = "host:remote"
 
     package let store: EntityMemoryStore
     package let index: MemoryIndex
@@ -97,7 +99,12 @@ package final class MemoryReflector {
     package var config: () -> Config.Memory = { ConfigStore.shared.config.memory }
     package var now: () -> Date = Date.init
     package var threads: (String) -> ChatThread? = ThreadStore.load
-    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0, localOnly: true) }
+    /// Every thread of this Mac and the other devices. The digest reads the other devices' only while this Mac is the job host.
+    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0) }
+    /// Whether this Mac runs a thread, as opposed to a thread synced from another device.
+    package var isLocal: (ChatThread) -> Bool = ThreadStore.isLocal
+    /// The screen text other devices logged, newest first. Read only while this Mac is the job host.
+    package var remoteCaptures: () -> [StoredCapture] = { [] }
     /// Newest first, as `CaptureStore.recent` returns them.
     package var captures: () -> [StoredCapture] = { [] }
     /// The chat's agent, which reads screen text and merges when `memory.reflectAgent` is not set.
@@ -137,7 +144,10 @@ package final class MemoryReflector {
 
     /// Runs the digest when `memory.digestMinutes` have passed since the last one, or when none has run yet. The app calls it every minute.
     package func tick() {
-        guard automatic, runsJobs() else { return }
+        guard automatic else { return }
+        guard runsJobs() else { leaveHost(); return }
+        // Mark the other devices' text as read even while learning is off, so turning it on later does not read their history.
+        takeOverHost()
         if let lastDigest, now().timeIntervalSince(lastDigest) < Double(config().digestMinutes) * 60 { return }
         digest()
     }
@@ -149,8 +159,10 @@ package final class MemoryReflector {
         if !config.learnFromMeetings { pendingMeetings = [] }
         guard automatic, config.learnsAnything else { return }
         lastDigest = now()
+        let host = runsJobs()
+        if host { takeOverHost() }
         if config.reflect {
-            for thread in recentThreads() where !thread.isAutomationRun && thread.job == nil && config.reader(for: thread.agent) != nil {
+            for thread in recentThreads() where !thread.isAutomationRun && thread.job == nil && (host || isLocal(thread)) && config.reader(for: thread.agent) != nil {
                 if !unread(in: thread).isEmpty { enqueue(.thread(thread.id)) }
             }
         }
@@ -159,7 +171,7 @@ package final class MemoryReflector {
         // Screen text and merges go to the chat's agent: it already reads the captures through its tools. Under a picked
         // agent they go only when that is the chat's agent, since `reader(for:)` skips other text.
         guard let agent = digestReaderAgent(), config.reader(for: agent) != nil else { return }
-        if config.learnFromScreen, !freshCaptures().isEmpty { enqueue(.screen(agent: agent)) }
+        if config.learnFromScreen, hasFreshCaptures(remote: host) { enqueue(.screen(agent: agent)) }
         for entity in store.entities() where store.claims(of: entity.id).count > config.maxClaimsPerEntity {
             enqueue(.merge(entity: entity.id, agent: agent))
         }
@@ -168,6 +180,22 @@ package final class MemoryReflector {
             if MemoryResort.candidates(in: store).isEmpty { store.index.setCursor(MemoryResort.doneKey, item: "1", at: now()) }
             else { enqueue(.resort(agent: agent)) }
         }
+    }
+
+    /// The first digest after this Mac became the job host: the other devices' chats and screen text start at their current end, so the
+    /// digest does not read what they wrote before. Their text from then on is read.
+    private func takeOverHost() {
+        guard index.cursor(Self.hostedKey)?.item != "1" else { return }
+        for thread in recentThreads() where !isLocal(thread) {
+            if let last = thread.items.last { index.setCursor(thread.id, item: last.id.uuidString, at: now()) }
+        }
+        if let newest = remoteCaptures().first { index.setCursor(ReflectionReading.remoteScreenKey, item: String(newest.id), at: now()) }
+        index.setCursor(Self.hostedKey, item: "1", at: now())
+    }
+
+    /// Records that this Mac is not the job host, so becoming it again starts the other devices' text from its end again.
+    private func leaveHost() {
+        if index.cursor(Self.hostedKey)?.item == "1" { index.setCursor(Self.hostedKey, item: "0", at: now()) }
     }
 
     /// A meeting summary was written. It is read by the next digest, by the agent that wrote it. While "Learn from meetings" is off
@@ -191,7 +219,7 @@ package final class MemoryReflector {
     /// whether or not learning is on, since it only writes cursors, and before any trigger can fire.
     package func seedIfNeeded() {
         guard index.cursor(Self.seededKey) == nil else { return }
-        for thread in recentThreads() {
+        for thread in recentThreads() where isLocal(thread) {
             if let last = thread.items.last, index.cursor(thread.id) == nil { index.setCursor(thread.id, item: last.id.uuidString, at: now()) }
         }
         index.setCursor(Self.seededKey, item: "1", at: now())
@@ -261,9 +289,15 @@ package final class MemoryReflector {
         ReflectionReading.transcript(messages, petName: petName(), maxInput: Self.maxInput)
     }
 
-    /// The screen captures newer than the last digest read, newest first.
-    private func freshCaptures() -> [StoredCapture] {
-        ReflectionReading.freshCaptures(captures(), after: index.cursor(Self.screenKey)?.item)
+    /// The screen captures newer than the last digest read, newest first, from this Mac and, with `remote`, from other devices.
+    private func freshSources(remote: Bool) -> (local: [StoredCapture], remote: [StoredCapture]) {
+        (ReflectionReading.freshCaptures(captures(), after: index.cursor(Self.screenKey)?.item),
+         remote ? ReflectionReading.freshCaptures(remoteCaptures(), after: index.cursor(ReflectionReading.remoteScreenKey)?.item) : [])
+    }
+
+    private func hasFreshCaptures(remote: Bool) -> Bool {
+        let sources = freshSources(remote: remote)
+        return !sources.local.isEmpty || !sources.remote.isEmpty
     }
 
     private static func stamp(_ text: String) -> String { ReflectionReading.stamp(text) }
@@ -287,7 +321,8 @@ package final class MemoryReflector {
     private func input(for job: Job) -> Input? {
         switch job {
         case .thread(let id):
-            guard let thread = threads(id), !thread.isAutomationRun, thread.job == nil else { return nil }
+            // A thread of another device queued while this Mac was the host is dropped once it is not.
+            guard let thread = threads(id), !thread.isAutomationRun, thread.job == nil, runsJobs() || isLocal(thread) else { return nil }
             let messages = unread(in: thread)
             guard !messages.isEmpty, let last = thread.items.last else { return nil }
             return Input(text: transcript(messages), kind: "a chat between the user and \(petName())", source: "chat:" + id.prefix(8), changeSource: "chat:" + id.prefix(8) + "/" + last.id.uuidString,
@@ -307,11 +342,14 @@ package final class MemoryReflector {
         case .screen(let agent):
             // A job queued before the switch was turned off must not read the screen after it.
             guard config().learnFromScreen else { return nil }
-            let fresh = freshCaptures()
+            let sources = freshSources(remote: runsJobs())
+            let fresh = (sources.local + sources.remote).sorted { $0.at > $1.at }
             guard let newest = fresh.first else { return nil }
-            // The newest captures that fit, oldest first. The cursor moves past all of them, so older ones are not read later.
+            let cursors = [sources.local.first.map { (key: Self.screenKey, item: String($0.id)) },
+                           sources.remote.first.map { (key: ReflectionReading.remoteScreenKey, item: String($0.id)) }].compactMap { $0 }
+            // The newest captures that fit, oldest first. The cursors move past all of them, so older ones are not read later.
             return Input(text: ReflectionReading.screenText(fresh, maxInput: Self.maxInput), kind: "the text on the user's screen, as captured while they worked",
-                         source: "screen", changeSource: "screen:\(newest.id)", agent: agent, project: nil, outside: true, cursors: [(key: Self.screenKey, item: String(newest.id))])
+                         source: "screen", changeSource: "screen:\(newest.id)", agent: agent, project: nil, outside: true, cursors: cursors)
         case .merge, .resort:
             return nil
         }

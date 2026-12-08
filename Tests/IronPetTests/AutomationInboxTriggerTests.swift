@@ -103,4 +103,35 @@ final class AutomationInboxTriggerTests: AutomationTestCase {
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(commands, [])
     }
+
+    private func synced(_ id: String, origin: TaskSuggestion.Origin, created: Date = Date().addingTimeInterval(60)) -> TaskSuggestion {
+        TaskSuggestion(id: id, title: "Item \(id)", origin: origin, created: created)
+    }
+
+    func testASyncedItemFiresOnceAndNeverWhenAnAutomationFiledIt() async throws {
+        let rig = rig(inboxAutomation())
+        rig.service.syncedInboxItemsArrived([synced("a", origin: .automation(id: "other-mac-watcher", name: "Watcher"))])
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(commands, [], "an item another Mac's automation filed ends the chain")
+        let fromPhone = synced("b", origin: .automation(id: "agent:chat", name: "agent"))
+        rig.service.syncedInboxItemsArrived([fromPhone])
+        await until("run for the phone's item") { self.commands.count == 1 }
+        rig.service.syncedInboxItemsArrived([fromPhone])
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(commands.count, 1, "the same item id fires once")
+    }
+
+    func testAnExistingDevicesFirstSyncFiresNothingForOldItemsAndANewItemFiresOnce() async throws {
+        let rig = rig(inboxAutomation())
+        let agent = TaskSuggestion.Origin.automation(id: "agent:chat", name: "agent")
+        let old = (1...5).map { synced("old\($0)", origin: agent, created: Date().addingTimeInterval(-86_400)) }
+        rig.service.syncedInboxItemsArrived(old)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(commands, [], "items the device filed before this Mac ran the automation fire nothing")
+        rig.service.syncedInboxItemsArrived([synced("new", origin: agent)])
+        await until("run for the new item") { self.commands.count == 1 }
+        rig.service.syncedInboxItemsArrived([synced("new", origin: agent)])
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(commands.count, 1)
+    }
 }

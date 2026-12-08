@@ -72,6 +72,10 @@ package final class TasksAPI {
 
     /// Reads the inbox again, after sync wrote its tables.
     package func reload() { store.reload() }
+
+    /// Reloads after changes from another device and returns the items that arrived.
+    @discardableResult
+    package func reloadSynced() -> [TaskSuggestion] { store.reloadSynced() }
     private var forwarding: [ChangeToken] = []
 
     package init(store: TaskStore) {

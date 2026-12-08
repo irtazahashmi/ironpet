@@ -198,6 +198,18 @@ package final class AutomationService {
     }
 
     private var pending: [String: AutomationEngine.Fire] = [:]
+    /// Synced inbox items an `inbox` automation already saw, so an item that is applied twice fires once.
+    private var firedSyncedItems: Set<String> = []
+    /// When this Mac began running each automation, in this session. A synced item fires an automation only if the item was created after.
+    private var armedAt: [String: Date] = [:]
+
+    /// Records when each automation that runs here began to, and forgets the ones that no longer run here, so an automation that comes
+    /// back to this Mac (a host change) is armed again from that moment.
+    private func arm(_ running: [Automation], now: Date = Date()) {
+        let ids = Set(running.map(\.id))
+        armedAt = armedAt.filter { ids.contains($0.key) }
+        for id in ids where armedAt[id] == nil { armedAt[id] = now }
+    }
     private var announced: [String: String] = [:]
     private var running: Set<String> = []
     private var invalidShown: String?
@@ -209,6 +221,7 @@ package final class AutomationService {
         engine.state = AutomationState(database: database ?? Database.open(path: store.paths.database, migrations: AppMigrations.all).database)
         // An automation hosted on another device is listed here and runs there only.
         engine.set(store.runningHere)
+        arm(store.runningHere)
         // Automations are in a file, not the database, so their refs are made here: old ids then resolve through `get` from the start.
         _ = engine.state.records.refs(.auto, store.automations.map(\.id))
         engine.onFire = { [weak self] fire in self?.handle(fire) }
@@ -219,7 +232,9 @@ package final class AutomationService {
         engine.onDone = { [weak self] automation in self?.deleteAfterRun(automation, reason: "the script returned done") }
         store.onChange = { [weak self] list in
             guard let self else { return }
-            engine.set(list.filter { $0.runs(on: self.store.node) })
+            let running = list.filter { $0.runs(on: self.store.node) }
+            engine.set(running)
+            arm(running)
             _ = engine.state.records.refs(.auto, list.map(\.id))
             reviewApprovals()
         }
@@ -1226,11 +1241,30 @@ package final class AutomationService {
 
     /// Runs the `inbox` automations for items that were just added to the inbox.
     package func inboxItemsAdded(_ items: [TaskSuggestion]) {
-        engine.inboxItemsArrived(items.map { item in
-            var values = TaskJSON.json(item)
-            if case .automation(let id, _) = item.origin { values["origin_id"] = id }
-            return values
+        engine.inboxItemsArrived(items.map(inboxValues))
+    }
+
+    /// Inbox items another device filed. The `inbox` automations that run on this Mac fire for each once. An item an automation filed
+    /// fires nothing, so two automations on different Macs cannot keep filing items for each other. An item an agent or a meeting
+    /// filed does fire.
+    package func syncedInboxItemsArrived(_ items: [TaskSuggestion]) {
+        let fresh = items.filter { item in
+            if case .automation(let id, _) = item.origin, !id.hasPrefix("agent:") { return false }
+            return firedSyncedItems.insert(item.id).inserted
+        }
+        guard !fresh.isEmpty else { return }
+        let created = Dictionary(fresh.map { ($0.id, $0.created) }, uniquingKeysWith: { first, _ in first })
+        // An item the device filed before this Mac ran the automation is old: pairing a device must not start a run for each of them.
+        engine.inboxItemsArrived(fresh.map(inboxValues), eligible: { [weak self] automation, item in
+            guard let armed = self?.armedAt[automation.id], let at = (item["id"] as? String).flatMap({ created[$0] }) else { return false }
+            return at > armed
         })
+    }
+
+    private func inboxValues(_ item: TaskSuggestion) -> [String: Any] {
+        var values = TaskJSON.json(item)
+        if case .automation(let id, _) = item.origin { values["origin_id"] = id }
+        return values
     }
 
     package func describe(_ t: Automation.Trigger) -> String {
