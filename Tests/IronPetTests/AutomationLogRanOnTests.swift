@@ -10,7 +10,7 @@ final class AutomationLogRanOnTests: XCTestCase {
         AutomationLogEntry(id: 1, automation: "watch-ci", date: Date(), duration: 1, outcome: "ok", summary: "Polled", detail: "", node: node)
     }
 
-    func testALineFromAnotherMacReadsRanOnItsName() {
+    func testALineFromAnotherMacReadsRanOnItsName() async {
         let model = AutomationLogModel()
         model.devices = {
             SessionDevices(thisNode: "node-a", thisName: "MacBook Pro", devices: [], peers: [], tokens: [],

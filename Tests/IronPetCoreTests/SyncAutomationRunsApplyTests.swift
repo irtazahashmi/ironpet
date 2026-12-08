@@ -26,7 +26,7 @@ final class SyncAutomationRunsApplyTests: XCTestCase {
         return (a, b, state, try automationChanges(b))
     }
 
-    func testARunFromAnotherMacShowsInHistoryWithItsNodeAndIsNotLoggedAgain() throws {
+    func testARunFromAnotherMacShowsInHistoryWithItsNodeAndIsNotLoggedAgain() async throws {
         let (a, b, _, batch) = try rig()
         try a.write { try SyncLog.apply($0, batch) }
 
@@ -40,7 +40,7 @@ final class SyncAutomationRunsApplyTests: XCTestCase {
         XCTAssertEqual(try count(a, "SELECT COUNT(*) FROM sync_dirty"), 0)
     }
 
-    func testTheIncomingRunKeepsItsRef() throws {
+    func testTheIncomingRunKeepsItsRef() async throws {
         let (a, b, _, batch) = try rig()
         try a.write { try SyncLog.apply($0, batch) }
         let ref = try XCTUnwrap(batch.first { $0.field == "runs" }?.entry)
@@ -49,7 +49,7 @@ final class SyncAutomationRunsApplyTests: XCTestCase {
         _ = b
     }
 
-    func testApplyingTheSameRunTwiceKeepsOne() throws {
+    func testApplyingTheSameRunTwiceKeepsOne() async throws {
         let (a, _, _, batch) = try rig()
         try a.write { try SyncLog.apply($0, batch) }
         try a.write { try SyncLog.apply($0, batch) }
@@ -57,7 +57,7 @@ final class SyncAutomationRunsApplyTests: XCTestCase {
         XCTAssertEqual(try count(a, "SELECT COUNT(*) FROM automation_logs"), 1)
     }
 
-    func testTheRowReadsRanOnTheOtherMac() throws {
+    func testTheRowReadsRanOnTheOtherMac() async throws {
         let named = SessionDevices(thisNode: "node-a", thisName: "MacBook Pro", devices: [], peers: [], tokens: [],
                                    named: [SyncedDevice(node: "node-b", name: "Mac mini", kind: .mac)], now: Date())
         XCTAssertEqual(named.ranOn(node: "node-b"), "Ran on Mac mini")
