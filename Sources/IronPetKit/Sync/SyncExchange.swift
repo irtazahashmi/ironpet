@@ -79,12 +79,12 @@ public struct SyncPushResult: Codable, Equatable, Sendable {
 /// The wire exchange of the change log between two nodes. Each side tells the other what it has as a `SyncVector`, and gets back the
 /// changes it lacks, in pages. The Mac (`SyncAPI`) and the standalone iPhone read their own `sync_changes` through the same functions.
 ///
-/// Each `SyncStream` has its own vector and pages: a vector counts only the rows of its stream. Meetings and screen text are not
-/// exchanged yet (sync step 7). Their rows are left out of every page and vector, so a vector only counts what can be sent and two
-/// nodes that have exchanged everything hold the same vectors.
+/// Each `SyncStream` has its own vector and pages: a vector counts only the rows of its stream. Screen text is not exchanged yet (sync
+/// step 7). Its rows are left out of every page and vector, so a vector only counts what can be sent and two nodes that have exchanged
+/// everything hold the same vectors.
 package enum SyncExchange {
     /// The record types whose changes are not exchanged yet.
-    package static let unsentTypes: Set<String> = [SyncLog.meeting, SyncLog.screen]
+    package static let unsentTypes: Set<String> = [SyncLog.screen]
     /// The record types of the `chats` stream. Every other type that is sent is in `records`.
     package static let chatTypes: Set<String> = [SyncLog.chatThread, SyncLog.chatCurrent, SyncLog.device]
 

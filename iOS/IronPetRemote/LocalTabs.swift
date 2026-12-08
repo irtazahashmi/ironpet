@@ -196,7 +196,7 @@ struct LocalMoreView: View {
                 case .needsComputer(let title):
                     NeedsComputerView(title: title, detail: "\(title) come from a computer. Pair one in Settings.", open: pairComputer, ownsStack: false)
                 case .automations: LocalAutomationsScreen(model: automations)
-                case .meetings: StandaloneMeetingsView(agent: phone.agent)
+                case .meetings: StandaloneMeetingsView(agent: phone.agent, sync: phone.sync)
                 case .memory: MemoryView(model: memory)
                 case .settings: PhoneOwnSettingsView(app: model, agent: phone.agent, sync: phone.sync)
                 }

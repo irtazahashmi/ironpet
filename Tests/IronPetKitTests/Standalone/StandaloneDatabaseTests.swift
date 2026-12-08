@@ -90,7 +90,12 @@ final class StandaloneDatabaseTests: XCTestCase {
         XCTAssertEqual(chats.map(\.id), ["conv-0", "conv-1"], "newest last, as the file had them")
         XCTAssertEqual(chats[1].messages.map(\.text), ["conversation 1 line 0", "conversation 1 line 1", "conversation 1 line 2"])
         XCTAssertEqual(chats[1].updated, Date(timeIntervalSinceReferenceDate: 800_000_001))
-        XCTAssertEqual(LocalMeetingStore(database: database).meetings(), [meeting])
+        var imported = try XCTUnwrap(LocalMeetingStore(database: database).meetings().first)
+        XCTAssertEqual(imported.recorder, node, "a meeting from before sync is this phone's")
+        XCTAssertEqual(imported.ref.map { $0.hasPrefix("meeting_") }, true)
+        imported.recorder = nil
+        imported.ref = nil
+        XCTAssertEqual(imported, meeting)
         let items = try await LocalInboxRemote(database: database).items()
         XCTAssertEqual(items, [InboxEntry(id: "phone-1", title: "Call Anna", due: "2026-12-07", notes: "about Oslo")])
         let page = try await LocalMemory(database: database).page("page-1")
@@ -100,7 +105,8 @@ final class StandaloneDatabaseTests: XCTestCase {
         XCTAssertTrue(changes.allSatisfy { $0.nodeID == node && $0.id.hasPrefix(node + ":") }, "every baseline is the phone's")
         let records = Set(changes.map { "\($0.recordType)/\($0.recordID)" })
         XCTAssertEqual(records, ["memory_entity/topic:anna", "memory_entity/topic:about me: work", "inbox_item/phone-1", "inbox_item/phone-2",
-                                 "chat_thread/conv-0", "chat_thread/conv-1", "meeting/rec-1", "chat_current/\(node)"],
+                                 "chat_thread/conv-0", "chat_thread/conv-1", "meeting/\(try XCTUnwrap(LocalMeetingStore(database: database).meetings().first?.ref))",
+                                 "chat_current/\(node)"],
                        "pages are logged in the Mac's memory model, and the chat open after the import as the phone's current one")
         XCTAssertEqual(changes.filter { $0.recordType == "chat_thread" && $0.op == .append }.count, 6, "one append per line")
         XCTAssertEqual(changes.filter { $0.recordID == "phone-2" }.map(\.op).last, .delete, "a done item is off the list, as on the Mac")
@@ -297,8 +303,10 @@ final class StandaloneDatabaseTests: XCTestCase {
         store.save(meeting)
 
         let changes = try database.changes()
-        XCTAssertTrue(changes.allSatisfy { $0.recordType == "meeting" && $0.recordID == "rec-1" && $0.op == .set })
-        XCTAssertEqual(changes.map(\.field), ["started_at", "duration", "transcript", "summary", "summary"])
+        let ref = try XCTUnwrap(store.meetings().first?.ref)
+        XCTAssertTrue(changes.allSatisfy { $0.recordType == "meeting" && $0.recordID == ref && $0.op == .set })
+        XCTAssertEqual(changes.map(\.field), ["recorder", "started_at", "duration", "title", "transcript", "summary", "summary"])
+        XCTAssertEqual(changes.first?.value, SyncLog.json(try XCTUnwrap(database.nodeID)), "the recording device is this phone")
         XCTAssertEqual(changes.first { $0.field == "transcript" }?.value, SyncLog.json(meeting.transcript))
         XCTAssertEqual(changes.last?.value, #""Ship on Friday.""#)
         XCTAssertFalse(changes.contains { $0.value.contains("0.123456") }, "a voice is never logged")

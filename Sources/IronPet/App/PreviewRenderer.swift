@@ -144,6 +144,11 @@ enum PreviewRenderer {
         let chat = ChatSession(restore: false)
         chat.loadPreview(.done)
         let meetingLibrary = MeetingLibrary(root: sampleMeetings())
+        // Each meeting shows the device that recorded it (sync step 7): the newest came from the iPhone, the other was recorded here.
+        meetingLibrary.deviceLabels = { _ in
+            ["2026-11-16-0930": ChatDeviceLabel(name: "iPhone", symbol: SharedSymbols.sourceIPhone),
+             "2026-11-13-1400": ChatDeviceLabel(name: "MacBook Pro", symbol: SharedSymbols.sourceMac)]
+        }
         meetingLibrary.reload()
         let meetings = MeetingsAPI(recorder: MeetingController(), library: meetingLibrary)
         func list(_ sessions: SessionStore, tasks: TasksAPI, on section: IronPetSection? = nil, height: CGFloat = 560) -> some View {

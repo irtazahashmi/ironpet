@@ -293,6 +293,7 @@ package final class IronPetAPI {
     private func applySyncedFiles() {
         automations.applySynced()
         dashboards.store.applySynced()
+        meetings.applySynced()
         ThreadStore.scheduleSynced { [weak self] changed in
             guard let self else { return }
             for agent in chats.runningAgents {

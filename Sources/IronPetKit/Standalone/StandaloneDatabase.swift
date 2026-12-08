@@ -58,6 +58,21 @@ public final class StandaloneDatabase: @unchecked Sendable {
         .init(639, "phone: the tool, asking device and agent, and running device of a tool line") { db in
             try db.script("ALTER TABLE standalone_messages ADD COLUMN run TEXT;")
         },
+        // `ref` is the id the change log knows a meeting by, the same on every device (the row's id is the recording's). `recorder` is the
+        // node id of the device that recorded it, `transcript` the text of one another device recorded (it has no lines here). Meetings the
+        // phone already has are its own, and are logged again, under their new ref, so the log holds the recorder.
+        .init(640, "phone: the device that recorded each meeting, its title and the transcript of a synced one") { db in
+            try db.script("""
+                ALTER TABLE standalone_meetings ADD COLUMN recorder TEXT;
+                ALTER TABLE standalone_meetings ADD COLUMN title TEXT;
+                ALTER TABLE standalone_meetings ADD COLUMN transcript TEXT;
+                ALTER TABLE standalone_meetings ADD COLUMN ref TEXT;
+                UPDATE standalone_meetings SET recorder = (SELECT node_id FROM node_identity WHERE id = 1),
+                                               ref = 'meeting_' || lower(hex(randomblob(6)));
+                CREATE UNIQUE INDEX standalone_meetings_by_ref ON standalone_meetings(ref);
+                """)
+            try LocalMeetingStore.logAll(db)
+        },
     ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the

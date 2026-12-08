@@ -108,6 +108,14 @@ While it runs, the row and the page header show "Transcribing chunk 2 of 5", the
 - The Inbox scan reads the new summary again and adds no copy of an item it filed before. An item you removed stays removed.
 - A name you typed for a voice that isn't in the voice store isn't kept, because the new transcript is built from the voice store and the audio.
 
+## Meetings on several devices
+
+A meeting you record on one of your paired devices shows on the others with its title, transcript and summary. Each meeting in the Transcripts list and on the iPhone's Meetings screen has an icon and the name of the device that recorded it, such as MacBook Pro or iPhone.
+
+The audio does not travel. A meeting from another device has no recording on this one, so **Regenerate** with the audio is not available for it, and nothing is transcribed or summarised again: the transcript and summary are the ones the recording device made. Rename a meeting on any device and the new title reaches the others. Delete it on one device and it is deleted on all of them, even if another device renamed it first. On a Mac the deleted meeting's folder goes to the Trash.
+
+A meeting that existed before you paired shows the device you recorded it on. To sync, pair the devices as [Several devices](/docs/iphone/#several-devices) describes.
+
 ## Room meetings from your calendar
 
 With **Suggest recording room meetings** on (Settings → Meetings), your pet reads your calendar on this Mac every 30 seconds. From 5 minutes before an event starts until 5 minutes after, an event that has a location and no call link gets one bubble: "Record in the room" or "Not now". "Record in the room" starts a room meeting named after the event, the same as choosing Room in the picker and pressing Start. Nothing starts without that press.
