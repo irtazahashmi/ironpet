@@ -129,6 +129,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var brief: TodayAPI?
     /// The inbox store, for the meeting suggestions and the test endpoints. Everything else uses `api.tasks`.
     private var taskStore: TaskStore?
+    /// The named voices, shared by the meeting recorder and the regenerator, and kept in step with the change log (`voiceSync`).
+    private var voiceStore: VoiceStore?
+    private var voiceSync: SyncVoices?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
@@ -222,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         chat.speech.voiceKey = voiceKey
         let keyCache = MeetingController.KeyCache(voiceKey: voiceKey)
         let voiceStore = VoiceStore(url: VoiceStore.defaultURL, key: { [secrets = platform.secrets] in VoiceStoreKey(store: secrets).load() })
+        self.voiceStore = voiceStore
         for owner in [meeting] {
             owner.spawner = platform.processes
             owner.keyCache = keyCache
@@ -456,6 +460,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
+        // Named voices sync to the paired devices. The log holds each voiceprint sealed under the voice store's key.
+        if let voiceStore { voiceSync = SyncVoices(database: database, store: voiceStore) }
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
         // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)

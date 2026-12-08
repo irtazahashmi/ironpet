@@ -48,6 +48,8 @@ package final class Database {
     /// One SQLite connection. Only used inside `read` and `write` closures.
     package final class Connection {
         fileprivate var handle: OpaquePointer?
+        /// The voice sync of the database this connection belongs to. It holds the key that seals voiceprints in the change log.
+        package var voices: SyncVoices?
 
         /// `uri` opens `path` as an SQLite URI (`file:...?immutable=1`).
         fileprivate init(path: String, readOnly: Bool, uri: Bool = false) throws {
@@ -169,6 +171,16 @@ package final class Database {
         guard let connection else { return nil }
         return try? body(connection)
     }
+
+    /// The voice sync that seals and applies voiceprints for this database. Set once at launch, before any change is applied.
+    package private(set) var voices: SyncVoices? {
+        didSet {
+            writer.voices = voices
+            reader?.voices = voices
+        }
+    }
+
+    package func attach(voices: SyncVoices) { self.voices = voices }
 
     /// The version the schema is at.
     package var schemaVersion: Int { (try? read { Self.version($0) }) ?? 0 }
