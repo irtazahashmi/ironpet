@@ -1440,7 +1440,11 @@ enum PreviewRenderer {
             let tone = (0..<WAV.sampleRate).map { Int16($0 / 20 % 2 == 0 ? 6000 : -6000) }
             try? WAV.encode(tone).write(to: root.appendingPathComponent(first.0).appendingPathComponent("mic-001.wav"))
             // The compressed file a device keeps for playback (sync step 7c): a made-up minute and a half of a rising tone.
-            let speech = (0..<WAV.sampleRate * 95).map { Int16(sin(Double($0) * 2 * .pi * (180 + Double($0 % 16_000) / 80) / 16_000) * 6000) }
+            let speech: [Int16] = (0..<WAV.sampleRate * 95).map { index in
+                let frequency: Double = 180 + Double(index % 16_000) / 80
+                let phase: Double = Double(index) * 2 * Double.pi * frequency / 16_000
+                return Int16(sin(phase) * 6000)
+            }
             let wav = root.appendingPathComponent("preview-audio.wav")
             try? WAV.encode(speech).write(to: wav)
             try? AACMeetingAudio().encode(groups: [[wav]], to: root.appendingPathComponent(first.0).appendingPathComponent(MacMeetingAudio.fileName))

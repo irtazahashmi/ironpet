@@ -139,7 +139,11 @@ struct SessionsPreview: View {
         }
         agent.meetings.save(synced("synced-1", ref: arrived, title: "Release planning", summary: "Ship on Friday.", ago: 3600))
         agent.meetings.save(synced("synced-2", ref: waiting, title: "Design review", summary: "Keep Settings in its own window.", ago: 90_000))
-        let speech = (0..<WAV.sampleRate * 95).map { Int16(sin(Double($0) * 2 * .pi * (180 + Double($0 % 16_000) / 80) / 16_000) * 6000) }
+        let speech: [Int16] = (0..<WAV.sampleRate * 95).map { index in
+            let frequency: Double = 180 + Double(index % 16_000) / 80
+            let phase: Double = Double(index) * 2 * Double.pi * frequency / 16_000
+            return Int16(sin(phase) * 6000)
+        }
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("preview-meeting-\(UUID().uuidString).wav")
         try? WAV.encode(speech).write(to: wav)
         try? FileManager.default.createDirectory(at: agent.meetingAudio.url(ref: arrived).deletingLastPathComponent(), withIntermediateDirectories: true)
