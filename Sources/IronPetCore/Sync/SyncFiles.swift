@@ -31,6 +31,7 @@ package final class SyncFiles: @unchecked Sendable {
     private let lock = NSLock()
     private var meetingsPending = false
     private var threadsPending = false
+    private var meetingFilesPending = false
     private var cachedNode: String?
 
     package init(database: Database) {
@@ -75,8 +76,12 @@ package final class SyncFiles: @unchecked Sendable {
 
     /// Keeps the stamp of a thread file of another device, without logging it.
     private func remember(path: String, id: String, stamp: String) {
-        _ = write("a synced thread") { db in
-            try Self.remember(db, path: path, type: SyncLog.chatThread, id: id, stamp: stamp)
+        remember(path: path, type: SyncLog.chatThread, id: id, stamp: stamp)
+    }
+
+    private func remember(path: String, type: String, id: String, stamp: String) {
+        _ = write("a synced \(type)") { db in
+            try Self.remember(db, path: path, type: type, id: id, stamp: stamp)
         }
     }
 
@@ -89,8 +94,10 @@ package final class SyncFiles: @unchecked Sendable {
 
     // MARK: Meetings
 
-    /// Logs a meeting's title, transcript and summary as they are on disk now, under the meeting's `meeting_` ref. A missing file is
-    /// `null`. Rewriting a file with the same text logs nothing. A folder that is not a meeting is skipped.
+    /// Logs a meeting as it is on disk now, under the meeting's `meeting_` ref. A meeting this Mac recorded is logged with its
+    /// `recorder` (this Mac's node), start, length, title, transcript and summary; a missing file is `null`. A meeting another device
+    /// recorded (sync wrote its folder) is logged with its title only, the one thing this Mac can change in it. Rewriting a file with the
+    /// same text logs nothing. A folder that is not a meeting is skipped.
     package func meeting(_ folder: URL) {
         let stamp = Self.meetingStamp(folder)
         guard let record = meetingSnapshot(folder) else { return }
@@ -101,13 +108,38 @@ package final class SyncFiles: @unchecked Sendable {
         guard MeetingLibrary.date(folderName: folder.lastPathComponent) != nil,
               (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
               let ref = MeetingIdentity.ref(folder: folder, records: RecordRefs(database: database)) else { return nil }
-        var fields: [(String, Database.Value)] = [("folder", folder.lastPathComponent)]
+        var texts: [String: Database.Value] = [:]
         for (field, file) in Self.meetingFiles {
             var text = try? String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
             if field == "title" { text = text?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            fields.append((field, text))
+            texts[field] = text
         }
+        // A meeting keeps the recorder it was first logged with. The first log of a meeting with none is by the Mac that recorded it.
+        let node = nodeID
+        let recorder = meetingRecorders()[ref] ?? node
+        guard let recorder, recorder == node, let started = MeetingLibrary.date(folderName: folder.lastPathComponent) else {
+            return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [("title", texts["title"] ?? nil)])
+        }
+        var fields: [(String, Database.Value)] = [("recorder", recorder), ("started_at", started.timeIntervalSince1970)]
+        if let duration = MeetingDuration.of(folder: folder) { fields.append(("duration", duration)) }
+        for (field, _) in Self.meetingFiles { fields.append((field, texts[field] ?? nil)) }
         return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
+    }
+
+    /// The node that recorded each logged meeting, by the meeting's ref.
+    package func meetingRecorders() -> [String: String] {
+        let rows = (try? database.read {
+            try $0.rows("SELECT record_id, value FROM sync_versions WHERE record_type = ? AND field = 'recorder'", [SyncLog.meeting])
+        }) ?? []
+        return Dictionary(rows.compactMap { row -> (String, String)? in
+            guard let ref = row[0] as? String, let value = row[1] as? String, let node = SyncLog.value(value) as? String else { return nil }
+            return (ref, node)
+        }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Keeps the stamp of a meeting folder sync wrote, so the catch-up does not read it as a change made here.
+    package func keep(meeting folder: URL, id: String) {
+        remember(path: Self.key(folder), type: SyncLog.meeting, id: id, stamp: Self.meetingStamp(folder))
     }
 
     // MARK: Automations
@@ -206,7 +238,7 @@ package final class SyncFiles: @unchecked Sendable {
         """
 
     /// The record types whose merged values go into files here.
-    static let fileTypes: Set<String> = [SyncLog.automation, SyncLog.dashboard, SyncLog.chatThread]
+    static let fileTypes: Set<String> = [SyncLog.automation, SyncLog.dashboard, SyncLog.chatThread, SyncLog.meeting]
 
     /// Marks the automations and dashboards a merge touched, inside its transaction, so their files take the merged values after it,
     /// also when the app quits first. Does nothing before migration 615 (the replay of 614 runs before it).
@@ -247,23 +279,30 @@ package final class SyncFiles: @unchecked Sendable {
     /// The records of `type` that wait for their file, with their merged fields. Empty when the database has no such table.
     package func pending(_ type: String) -> [Merged] {
         (try? database.read { db -> [Merged] in
-            let ids = try db.rows("SELECT record_id FROM sync_files_pending WHERE record_type = ? ORDER BY record_id", [type]).compactMap { $0[0] as? String }
-            return try ids.map { id in
-                var fields: [String: String] = [:]
-                var tombstone: FieldVersion?
-                for row in try db.rows("SELECT field, value, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
-                    guard let field = row[0] as? String, let value = row[1] as? String else { continue }
-                    if field.isEmpty { tombstone = (row[2] as? String).flatMap(FieldVersion.init) } else { fields[field] = value }
-                }
-                let nodes = try db.rows("SELECT node_id, version FROM sync_changes WHERE record_type = ? AND record_id = ?", [type, id])
-                    .compactMap { row -> (String, FieldVersion)? in
-                        guard let node = row[0] as? String, let version = (row[1] as? String).flatMap(FieldVersion.init) else { return nil }
-                        return (node, version)
-                    }
-                return Merged(id: id, fields: fields, deleted: SyncLog.deleted(type, tombstone: tombstone) { _ in nil },
-                              firstNode: nodes.min { $0.1 < $1.1 }?.0, lastNode: nodes.max { $0.1 < $1.1 }?.0)
-            }
+            try db.rows("SELECT record_id FROM sync_files_pending WHERE record_type = ? ORDER BY record_id", [type])
+                .compactMap { $0[0] as? String }.map { try Self.merged(db, type, $0) }
         }) ?? []
+    }
+
+    /// One record's merged state, whether or not it waits for its file. Nil when the database cannot be read.
+    package func merged(_ type: String, _ id: String) -> Merged? {
+        try? database.read { try Self.merged($0, type, id) }
+    }
+
+    private static func merged(_ db: Database.Connection, _ type: String, _ id: String) throws -> Merged {
+        var fields: [String: String] = [:]
+        var tombstone: FieldVersion?
+        for row in try db.rows("SELECT field, value, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
+            guard let field = row[0] as? String, let value = row[1] as? String else { continue }
+            if field.isEmpty { tombstone = (row[2] as? String).flatMap(FieldVersion.init) } else { fields[field] = value }
+        }
+        let nodes = try db.rows("SELECT node_id, version FROM sync_changes WHERE record_type = ? AND record_id = ?", [type, id])
+            .compactMap { row -> (String, FieldVersion)? in
+                guard let node = row[0] as? String, let version = (row[1] as? String).flatMap(FieldVersion.init) else { return nil }
+                return (node, version)
+            }
+        return Merged(id: id, fields: fields, deleted: SyncLog.deleted(type, tombstone: tombstone) { _ in nil },
+                      firstNode: nodes.min { $0.1 < $1.1 }?.0, lastNode: nodes.max { $0.1 < $1.1 }?.0)
     }
 
     /// Drops the marks of records whose file took their merged values.
@@ -411,6 +450,22 @@ package final class SyncFiles: @unchecked Sendable {
         }
     }
 
+    /// Runs `work` on the log's queue, for the meetings another node changed (`SyncedMeetings.schedule`). A call made while one waits to
+    /// run is dropped, since the waiting one reads the newest state.
+    package func scheduleMeetingFiles(_ work: @escaping @Sendable () -> Void) {
+        lock.lock()
+        let start = !meetingFilesPending
+        meetingFilesPending = true
+        lock.unlock()
+        guard start else { return }
+        queue.async { [self] in
+            lock.lock()
+            meetingFilesPending = false
+            lock.unlock()
+            work()
+        }
+    }
+
     /// Waits for the scheduled work. For tests.
     package func wait() { queue.sync {} }
 
@@ -500,8 +555,9 @@ package final class SyncFiles: @unchecked Sendable {
         return "\((attributes[.size] as? NSNumber)?.int64Value ?? 0):\(modified.timeIntervalSince1970)"
     }
 
-    /// The stamps of a meeting's text files.
+    /// The stamps of a meeting's text files, with the version of the fields logged. Raising the
+    /// version makes the catch-up log every meeting again, which gave meetings the `recorder`, `started_at` and `duration` fields.
     static func meetingStamp(_ folder: URL) -> String {
-        meetingFiles.map { stamp(folder.appendingPathComponent($0.file)) }.joined(separator: "|")
+        (["v2"] + meetingFiles.map { stamp(folder.appendingPathComponent($0.file)) }).joined(separator: "|")
     }
 }

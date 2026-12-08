@@ -53,8 +53,15 @@ final class StandaloneMeetingsModel {
     var needsModel: Bool { !agent.speech.transcriptionReady && (waiting > 0 || recorder.isRecording) }
 }
 
+/// The device that recorded a meeting, as the phone's chat history shows the device of a session. This phone for a meeting it recorded.
+func meetingDevice(_ meeting: LocalMeeting, _ devices: PhoneSessionDevices?) -> RemoteDeviceLabel? {
+    devices.map { $0.device(meeting.recorder).label }
+}
+
 struct StandaloneMeetingsView: View {
     let agent: StandaloneAgentModel
+    let sync: StandaloneSync
+    @State private var devices: PhoneSessionDevices?
     private var model: StandaloneMeetingsModel { agent.meetingsModel }
 
     var body: some View {
@@ -79,10 +86,14 @@ struct StandaloneMeetingsView: View {
                 }
                 ForEach(model.meetings) { meeting in
                     NavigationLink {
-                        StandaloneMeetingDetail(model: model, meetingID: meeting.id)
+                        StandaloneMeetingDetail(model: model, meetingID: meeting.id, devices: devices)
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(meeting.startedAt.formatted(date: .abbreviated, time: .shortened))
+                            Text(meeting.title ?? meeting.startedAt.formatted(date: .abbreviated, time: .shortened))
+                            if meeting.title != nil {
+                                Text(meeting.startedAt.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            if let device = meetingDevice(meeting, devices) { SessionCaption(device: device, parts: []) }
                             Text(meeting.summary.map { String($0.prefix(90)) } ?? meeting.summaryError ?? "").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                         }
                     }
@@ -93,7 +104,8 @@ struct StandaloneMeetingsView: View {
         .navigationTitle("Meetings")
         .navigationBarTitleDisplayMode(.inline)
         .themedScreen()
-        .onAppear { model.reload(); model.process() }
+        .onAppear { model.reload(); model.process(); devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current) }
+        .onChange(of: sync.revision) { model.reload(); devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current) }
         .accessibilityIdentifier("standalone-meetings")
     }
 
@@ -111,6 +123,7 @@ struct StandaloneMeetingsView: View {
 struct StandaloneMeetingDetail: View {
     let model: StandaloneMeetingsModel
     let meetingID: String
+    var devices: PhoneSessionDevices?
     @State private var naming: LocalMeeting.Speaker?
     @State private var name = ""
 
@@ -124,6 +137,14 @@ struct StandaloneMeetingDetail: View {
     var body: some View {
         List {
             if let meeting {
+                if let title = meeting.title {
+                    Section { Text(title).font(.headline).accessibilityIdentifier("meeting-title") }
+                }
+                if let device = meetingDevice(meeting, devices) {
+                    Section("Recorded on") {
+                        Label(device.name, systemImage: device.symbol).accessibilityIdentifier("meeting-device-\(device.name)")
+                    }
+                }
                 Section("Summary") {
                     Text(meeting.summary ?? meeting.summaryError ?? "No summary.").accessibilityIdentifier("meeting-summary")
                 }
@@ -136,11 +157,17 @@ struct StandaloneMeetingDetail: View {
                         }
                     }
                 }
-                Section("Transcript") {
-                    ForEach(Array(meeting.lines.enumerated()), id: \.offset) { _, line in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(line.speaker), \(Self.clock(line.start))").font(.caption).foregroundStyle(.secondary)
-                            Text(line.text)
+                if meeting.lines.isEmpty, let text = meeting.syncedTranscript {
+                    // A meeting another device recorded has its transcript as text, and no audio here to play.
+                    Section("Transcript") { Text(text).accessibilityIdentifier("meeting-synced-transcript") }
+                }
+                if !meeting.lines.isEmpty {
+                    Section("Transcript") {
+                        ForEach(Array(meeting.lines.enumerated()), id: \.offset) { _, line in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(line.speaker), \(Self.clock(line.start))").font(.caption).foregroundStyle(.secondary)
+                                Text(line.text)
+                            }
                         }
                     }
                 }

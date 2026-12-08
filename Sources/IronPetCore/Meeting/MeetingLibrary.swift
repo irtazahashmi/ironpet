@@ -29,6 +29,8 @@ package struct MeetingRecord: Identifiable, Equatable {
     package var isRoom = false
     /// The title the user accepted or typed, from `title.txt`. Nil until then.
     package var title: String? = nil
+    /// The device that recorded the meeting. Nil until the library reads the devices, and in a library with no change log.
+    package var device: ChatDeviceLabel? = nil
 
     package var id: String { folder.lastPathComponent }
     package var transcriptURL: URL { folder.appendingPathComponent("transcript.md") }
@@ -53,7 +55,10 @@ package final class MeetingLibrary {
     package let regenerator = MeetingRegenerator()
     /// Called with the folder after a meeting went to the Trash, so its text leaves the memory index.
     package var onDeleted: ((URL) -> Void)?
-    private let root: URL
+    package let root: URL
+    /// Names the device that recorded each meeting, by meeting id (the folder's name). The default reads the recorders from the change log
+    /// and the names from the devices; a preview or a test sets its own.
+    package var deviceLabels: @MainActor ([MeetingRecord]) -> [String: ChatDeviceLabel] = MeetingLibrary.loggedDevices
     /// Turns an audio file into a meeting in this library.
     package lazy var importer = MeetingImporter(library: self, root: root)
 
@@ -84,10 +89,36 @@ package final class MeetingLibrary {
     package func reload() {
         isLoaded = true
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        meetings = folders.compactMap(Self.record).sorted { ($0.date, $0.id) > ($1.date, $1.id) }
+        let records = folders.compactMap(Self.record).sorted { ($0.date, $0.id) > ($1.date, $1.id) }
+        let labels = deviceLabels(records)
+        meetings = records.map { record in
+            var record = record
+            record.device = labels[record.id]
+            return record
+        }
         // A reload follows a summary, a rename or a regenerate, so the change log catches up here, off the main thread. The end of a
         // recording schedules its own catch-up.
         SyncFiles.shared?.scheduleMeetings(root)
+    }
+
+    /// Meetings of other devices were written or removed on disk (`SyncedMeetings`). A removed folder leaves the memory index, as a
+    /// meeting deleted here does.
+    package func syncedChanges(_ result: SyncedMeetings.Result) {
+        for folder in result.removed { onDeleted?(folder) }
+        reload()
+    }
+
+    /// The device that recorded each meeting: the node the change log names, or this Mac for a meeting the log does not name yet.
+    package static func loggedDevices(_ records: [MeetingRecord]) -> [String: ChatDeviceLabel] {
+        guard let log = SyncFiles.shared, let devices = ChatDevices.shared?.current() else { return [:] }
+        let recorders = log.meetingRecorders()
+        var labels: [String: ChatDeviceLabel] = [:]
+        for record in records {
+            let ref = MeetingIdentity.storedRef(folder: record.folder)
+            let device = devices.device(ref.flatMap { recorders[$0] })
+            labels[record.id] = ChatDeviceLabel(name: device.name, symbol: device.symbol)
+        }
+        return labels
     }
 
     /// Writes `new` over `old` in the saved meetings that have a line from that speaker. The caller names the folder

@@ -41,15 +41,27 @@ public struct LocalMeeting: Codable, Equatable, Identifiable, Sendable {
     public var summary: String?
     /// Why there is no summary, in words for the screen.
     public var summaryError: String?
+    /// The node id of the device that recorded it. Nil until the store saves the meeting, which sets this phone's node.
+    public var recorder: String?
+    /// The id the change log knows it by, `meeting_` and 12 hex digits, the same on every device. The store assigns it on the first save.
+    /// `id` stays the recording's id.
+    public var ref: String?
+    /// The name the user gave it, on any device. Nil until then, and the screen shows the date.
+    public var title: String?
+    /// `transcript.md` of a meeting another device recorded, as that device logged it. Such a meeting has no `lines` or `speakers` here.
+    public var syncedTranscript: String?
 
-    public init(id: String, startedAt: Date, duration: TimeInterval, lines: [Line], speakers: [Speaker], summary: String? = nil, summaryError: String? = nil) {
+    public init(id: String, startedAt: Date, duration: TimeInterval, lines: [Line], speakers: [Speaker], summary: String? = nil, summaryError: String? = nil,
+                recorder: String? = nil, ref: String? = nil, title: String? = nil, syncedTranscript: String? = nil) {
         self.id = id; self.startedAt = startedAt; self.duration = duration; self.lines = lines; self.speakers = speakers
         self.summary = summary; self.summaryError = summaryError
+        self.recorder = recorder; self.ref = ref; self.title = title; self.syncedTranscript = syncedTranscript
     }
 
     /// `transcript.md` as the Mac writes it.
     public var transcript: String {
-        MeetingTranscript.render(startedAt: startedAt, appName: "iPhone", lines: lines.map {
+        if let syncedTranscript { return syncedTranscript }
+        return MeetingTranscript.render(startedAt: startedAt, appName: "iPhone", lines: lines.map {
             MeetingLine(track: .room, start: $0.start, text: $0.text, speakerId: $0.speakerID, speaker: $0.speaker)
         })
     }
@@ -57,18 +69,22 @@ public struct LocalMeeting: Codable, Equatable, Identifiable, Sendable {
 
 /// The meetings of a standalone phone, newest first, in `StandaloneDatabase`.
 ///
-/// Each meeting is a `meeting` record in the change log, as on the Mac: the transcript (`transcript.md` as the Mac writes it) and the
-/// summary are text fields, with the start and the length. The speakers' voices and the recording are kept on the phone and never logged.
+/// Each meeting is a `meeting` record in the change log, as on the Mac: the recording device's node id, the start and the length, the
+/// title, and the transcript (`transcript.md` as the Mac writes it) and the summary as text. The speakers' voices and the recording are
+/// kept on the phone and never logged. A meeting another device recorded is stored from the log and never logged back, except a title
+/// this phone gives it.
 // @unchecked Sendable: the only state is the `Database`, which runs every write on its own serial queue.
 public final class LocalMeetingStore: @unchecked Sendable {
     private let database: Database
 
     public init(database: StandaloneDatabase) { self.database = database.database }
 
+    private static let columns = "id, started_at, duration, lines, speakers, summary, summary_error, recorder, title, transcript, ref"
+
     public func meetings() -> [LocalMeeting] {
         do {
             return try database.read { db in
-                try db.rows("SELECT id, started_at, duration, lines, speakers, summary, summary_error FROM standalone_meetings ORDER BY started_at DESC")
+                try db.rows("SELECT \(Self.columns) FROM standalone_meetings ORDER BY started_at DESC")
                     .compactMap(Self.meeting)
             }
         } catch {
@@ -90,9 +106,19 @@ public final class LocalMeetingStore: @unchecked Sendable {
 
     public func delete(id: String) {
         perform("delete a meeting") { db in
-            guard try StandaloneDatabase.exists(db, "standalone_meetings", id) else { return }
+            guard let row = try db.rows("SELECT ref FROM standalone_meetings WHERE id = ?", [id]).first else { return }
             try db.execute("DELETE FROM standalone_meetings WHERE id = ?", [id])
-            try SyncLog.logDelete(db, SyncLog.meeting, id, agent: .default)
+            try SyncLog.logDelete(db, SyncLog.meeting, (row[0] as? String) ?? id, agent: .default)
+        }
+    }
+
+    /// Gives a meeting a title, or clears it with nil or blank text, whichever device recorded it. Only the title is logged.
+    public func rename(id: String, title: String?) {
+        let title = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        perform("rename a meeting") { db in
+            guard let row = try db.rows("SELECT ref FROM standalone_meetings WHERE id = ?", [id]).first, let ref = row[0] as? String else { return }
+            try db.execute("UPDATE standalone_meetings SET title = ? WHERE id = ?", [title, id])
+            try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [("title", title)]), agent: .default)
         }
     }
 
@@ -100,7 +126,7 @@ public final class LocalMeetingStore: @unchecked Sendable {
     func update(id: String, _ change: (inout LocalMeeting) -> Void) -> LocalMeeting? {
         var updated: LocalMeeting?
         perform("update a meeting") { db in
-            guard let row = try db.rows("SELECT id, started_at, duration, lines, speakers, summary, summary_error FROM standalone_meetings WHERE id = ?", [id]).first,
+            guard let row = try db.rows("SELECT \(Self.columns) FROM standalone_meetings WHERE id = ?", [id]).first,
                   var meeting = Self.meeting(row) else { return }
             change(&meeting)
             try Self.write(meeting, db)
@@ -120,34 +146,65 @@ public final class LocalMeetingStore: @unchecked Sendable {
         }
     }
 
+    /// Saves the meeting. One this phone recorded is logged with all its fields; one another device recorded is kept as the log has it and
+    /// is not logged, because the log already holds it.
     static func write(_ meeting: LocalMeeting, _ db: Database.Connection) throws {
         let encoder = JSONEncoder()
         guard let lines = String(data: try encoder.encode(meeting.lines), encoding: .utf8),
               let speakers = String(data: try encoder.encode(meeting.speakers), encoding: .utf8) else { return }
+        let node = NodeIdentity.nodeID(db)
+        let recorder = meeting.recorder ?? node
+        let ref = try meeting.ref ?? (db.rows("SELECT ref FROM standalone_meetings WHERE id = ?", [meeting.id]).first?.first as? String) ?? newRef()
         try db.execute("""
-            INSERT INTO standalone_meetings(id, started_at, duration, lines, speakers, summary, summary_error) VALUES(?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO standalone_meetings(id, started_at, duration, lines, speakers, summary, summary_error, recorder, title, transcript, ref)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET started_at = excluded.started_at, duration = excluded.duration, lines = excluded.lines,
-                speakers = excluded.speakers, summary = excluded.summary, summary_error = excluded.summary_error
-            """, [meeting.id, meeting.startedAt.timeIntervalSince1970, meeting.duration, lines, speakers, meeting.summary, meeting.summaryError])
-        try SyncLog.log(db, snapshot(meeting), agent: .default)
+                speakers = excluded.speakers, summary = excluded.summary, summary_error = excluded.summary_error, recorder = excluded.recorder,
+                title = excluded.title, transcript = excluded.transcript, ref = excluded.ref
+            """, [meeting.id, meeting.startedAt.timeIntervalSince1970, meeting.duration, lines, speakers, meeting.summary, meeting.summaryError,
+                  recorder, meeting.title, meeting.syncedTranscript, ref])
+        guard let recorder, recorder == node else { return }
+        try SyncLog.log(db, snapshot(meeting, ref: ref, recorder: recorder), agent: .default)
+    }
+
+    /// A new `meeting_` id, as the Mac makes them (`RecordID`): 12 random hex digits, so two devices never make the same one.
+    static func newRef() -> String {
+        "meeting_" + (0..<6).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+    }
+
+    /// Logs every meeting again, under its `ref`, so the log has the fields of this version (migration 640). Before this version a
+    /// meeting was logged under its recording id, which no other device could match with its own meeting: that record is deleted.
+    static func logAll(_ db: Database.Connection) throws {
+        for row in try db.rows("SELECT \(columns) FROM standalone_meetings") {
+            if let id = row[0] as? String, try !db.rows("SELECT 1 FROM sync_changes WHERE record_type = ? AND record_id = ? LIMIT 1", [SyncLog.meeting, id]).isEmpty {
+                try SyncLog.logDelete(db, SyncLog.meeting, id, agent: .default)
+            }
+            guard let meeting = meeting(row), let ref = meeting.ref, let recorder = meeting.recorder, recorder == NodeIdentity.nodeID(db) else { continue }
+            try SyncLog.log(db, snapshot(meeting, ref: ref, recorder: recorder), agent: .default)
+        }
     }
 
     /// `summary_error` is a message for this phone's screen and is not logged.
-    static func snapshot(_ meeting: LocalMeeting) -> SyncLog.Snapshot {
-        SyncLog.Snapshot(type: SyncLog.meeting, id: meeting.id, fields: [
-            ("started_at", meeting.startedAt.timeIntervalSince1970), ("duration", meeting.duration),
-            ("transcript", meeting.transcript), ("summary", meeting.summary),
+    static func snapshot(_ meeting: LocalMeeting, ref: String, recorder: String) -> SyncLog.Snapshot {
+        SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [
+            ("recorder", recorder), ("started_at", meeting.startedAt.timeIntervalSince1970), ("duration", meeting.duration),
+            ("title", meeting.title), ("transcript", meeting.transcript), ("summary", meeting.summary),
         ])
     }
 
-    private static func meeting(_ row: [Database.Value]) -> LocalMeeting? {
+    static func meeting(_ row: [Database.Value]) -> LocalMeeting? {
         let decoder = JSONDecoder()
         guard let id = row[0] as? String, let started = row[1] as? Double, let duration = row[2] as? Double,
               let lines = (row[3] as? String).flatMap({ try? decoder.decode([LocalMeeting.Line].self, from: Data($0.utf8)) }),
               let speakers = (row[4] as? String).flatMap({ try? decoder.decode([LocalMeeting.Speaker].self, from: Data($0.utf8)) }) else { return nil }
         return LocalMeeting(id: id, startedAt: Date(timeIntervalSince1970: started), duration: duration, lines: lines, speakers: speakers,
-                            summary: row[5] as? String, summaryError: row[6] as? String)
+                            summary: row[5] as? String, summaryError: row[6] as? String, recorder: row[7] as? String, ref: row[10] as? String,
+                            title: row[8] as? String, syncedTranscript: row[9] as? String)
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
 /// Turns the chunks of a recording into a meeting with speaker labels and a summary, all on the phone. It is the transport of

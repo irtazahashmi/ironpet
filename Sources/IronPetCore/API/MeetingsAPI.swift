@@ -7,8 +7,9 @@ import Combine
 /// A meeting as a client that cannot read the Mac's folders sees it.
 package struct MeetingInfo: Codable, Equatable, Identifiable {
     package init(id: String, date: Date, preview: String, hasSummary: Bool, hasTranscript: Bool, hasAudio: Bool, active: Bool, ref: String? = nil,
-                         room: Bool? = nil, title: String? = nil) {
+                         room: Bool? = nil, title: String? = nil, device: ChatDeviceLabel? = nil) {
         self.id = id
+        self.device = device
         self.title = title
         self.ref = ref
         self.date = date
@@ -36,6 +37,8 @@ package struct MeetingInfo: Codable, Equatable, Identifiable {
     package var room: Bool?
     /// The title the user accepted or typed. Absent until then, and the list shows the date.
     package var title: String?
+    /// The device that recorded the meeting. Absent from a Mac that does not sync meetings.
+    package var device: ChatDeviceLabel?
 }
 
 package enum MeetingText: String, Codable {
@@ -173,6 +176,11 @@ package final class MeetingsAPI {
 
     package func reload() { library.reload() }
 
+    /// Writes the meetings other devices recorded into their folders, off the main thread, and reloads the list afterwards.
+    package func applySynced() {
+        SyncedMeetings.schedule(root: library.root) { [weak library] result in library?.syncedChanges(result) }
+    }
+
     package func list() -> [MeetingInfo] {
         library.loadIfNeeded()
         let active = activeFolder
@@ -180,7 +188,7 @@ package final class MeetingsAPI {
             MeetingInfo(id: meeting.id, date: meeting.date, preview: meeting.preview, hasSummary: meeting.hasSummary,
                         hasTranscript: meeting.hasTranscript, hasAudio: meeting.hasAudio, active: meeting.folder == active,
                         ref: records.flatMap { MeetingIdentity.ref(folder: meeting.folder, records: $0) },
-                        room: meeting.isRoom ? true : nil, title: meeting.title)
+                        room: meeting.isRoom ? true : nil, title: meeting.title, device: meeting.device)
         }
     }
 

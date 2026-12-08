@@ -150,6 +150,89 @@ final class StandaloneMeetingTests: XCTestCase {
         let meeting = try XCTUnwrap(secondStore.meetings().first { $0.id != earlier.id })
         XCTAssertEqual(meeting.lines.map(\.speaker), ["Speaker 1", "Dana"], "the voice that was named is labelled with the stored name")
     }
+
+    // MARK: Meetings from other devices (#762)
+
+    private final class CountingTranscriber: SpeechTranscribing, @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var calls: Int { lock.lock(); defer { lock.unlock() }; return count }
+        func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+            lock.lock(); count += 1; lock.unlock()
+            return []
+        }
+    }
+
+    private func otherDevice() throws -> (database: StandaloneDatabase, store: LocalMeetingStore) {
+        let folder = directory.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let database = StandaloneDatabase(directory: folder)
+        return (database, LocalMeetingStore(database: database))
+    }
+
+    /// S4: a meeting that arrives by sync is stored, and the phone makes no transcript and no summary for it.
+    func testAMeetingFromAnotherDeviceIsStoredAndNeverTranscribedOrSummarised() async throws {
+        let (sender, senderStore) = try otherDevice()
+        senderStore.save(LocalMeeting(id: "rec-9", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 90,
+                                      lines: [.init(start: 0, speakerID: nil, speaker: "Room", text: "Ship on Friday.")], speakers: [], summary: "Ship Friday."))
+        let transport = ScriptedTransport([summaryReply])
+        let transcriber = CountingTranscriber()
+        let database = StandaloneDatabase(directory: directory)
+        let store = LocalMeetingStore(database: database)
+        let processor = LocalMeetingProcessor(directory: directory.appendingPathComponent("work"), meetings: store, transcriber: transcriber, diarizer: nil,
+                                              makeSummarizer: { MeetingSummarizer(transport: transport, keys: Keys(), routing: ModelRouting(chat: AgentConfig(provider: .anthropic, model: "m"))) })
+        let queue = MeetingRecordingQueue(folder: directory.appendingPathComponent("queue"))
+
+        XCTAssertGreaterThan(try database.apply(try sender.changes()), 0)
+        _ = await queue.drain(using: processor)
+
+        let meeting = try XCTUnwrap(store.meetings().first)
+        XCTAssertEqual(meeting.recorder, sender.nodeID)
+        XCTAssertEqual(meeting.summary, "Ship Friday.")
+        XCTAssertEqual(meeting.transcript, senderStore.meetings().first?.transcript)
+        XCTAssertTrue(meeting.lines.isEmpty && meeting.speakers.isEmpty, "stored as text, with no lines to label")
+        XCTAssertEqual(queue.pending.count, 0, "nothing waits to be processed")
+        XCTAssertEqual(transcriber.calls, 0, "no transcription ran")
+        XCTAssertEqual(transport.requests.count, 0, "no summary was requested")
+    }
+
+    /// Meetings sync both ways without echo: the phone's own meeting keeps its lines when another device renames it, and a delete on
+    /// another device removes it.
+    func testAnotherDeviceRenamesAndDeletesAMeetingThePhoneRecorded() throws {
+        let (other, otherStore) = try otherDevice()
+        let database = StandaloneDatabase(directory: directory)
+        let store = LocalMeetingStore(database: database)
+        store.save(LocalMeeting(id: "rec-1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 60,
+                                lines: [.init(start: 0, speakerID: nil, speaker: "Room", text: "Hello.")], speakers: []))
+        let own = try XCTUnwrap(store.meetings().first)
+        try other.apply(try database.changes())
+        XCTAssertEqual(otherStore.meetings().first?.id, own.ref, "another device keys it by the shared ref")
+
+        otherStore.rename(id: try XCTUnwrap(own.ref), title: "Friday release")
+        try database.apply(try other.changes())
+        let renamed = try XCTUnwrap(store.meetings().first)
+        XCTAssertEqual(renamed.title, "Friday release")
+        XCTAssertEqual(renamed.lines.map(\.text), ["Hello."], "its own lines stay")
+        XCTAssertEqual(renamed.recorder, database.nodeID)
+        XCTAssertEqual(try database.changes().filter { $0.nodeID == database.nodeID && $0.field == "title" }.count, 1, "the title is not logged back")
+
+        otherStore.delete(id: try XCTUnwrap(own.ref))
+        try database.apply(try other.changes())
+        XCTAssertEqual(store.meetings(), [])
+    }
+
+    func testRenamingAMeetingOnThePhoneLogsOnlyTheTitle() throws {
+        let database = StandaloneDatabase(directory: directory)
+        let store = LocalMeetingStore(database: database)
+        store.save(LocalMeeting(id: "rec-1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 60,
+                                lines: [.init(start: 0, speakerID: nil, speaker: "Room", text: "Hello.")], speakers: []))
+        let before = try database.changes().count
+        store.rename(id: "rec-1", title: "  Planning  ")
+        XCTAssertEqual(store.meetings().first?.title, "Planning")
+        XCTAssertEqual(try database.changes().dropFirst(before).map(\.field), ["title"])
+        store.rename(id: "rec-1", title: "  ")
+        XCTAssertNil(store.meetings().first?.title, "a blank title clears it")
+    }
 }
 
 final class LocalChatStoreTests: XCTestCase {

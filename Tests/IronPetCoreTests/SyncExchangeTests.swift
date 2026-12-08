@@ -128,9 +128,9 @@ final class SyncExchangeTests: XCTestCase {
         XCTAssertEqual(second.changes.first?.id, Change.id(node: macNode, sequence: 3))
     }
 
-    // MARK: Scenario 3: chats, meetings and screen text stay home
+    // MARK: Scenario 3: screen text stays home, and chats are in their own stream
 
-    func testChatMeetingAndScreenRowsAreNotSentOrCounted() async throws {
+    func testScreenRowsAreNotSentOrCountedAndMeetingRowsAre() async throws {
         let mac = try macDatabase()
         try log(mac, 3)
         let sentVector = try vector(mac)
@@ -142,8 +142,10 @@ final class SyncExchangeTests: XCTestCase {
         let page = try page(mac, since: [:], limit: 1000)
         XCTAssertFalse(page.more)
         XCTAssertTrue(page.changes.allSatisfy { !SyncExchange.unsentTypes.contains($0.recordType) })
-        XCTAssertEqual(try vector(mac), sentVector, "the vector ignores rows that are not sent")
-        XCTAssertEqual(page.vector, sentVector)
+        XCTAssertEqual(SyncExchange.unsentTypes, [SyncLog.screen], "meetings are exchanged since sync step 7a")
+        XCTAssertEqual(page.changes.filter { $0.recordType == SyncLog.meeting }.count, 2)
+        XCTAssertNotEqual(try vector(mac), sentVector, "the vector counts the meeting rows")
+        XCTAssertEqual(page.vector, try vector(mac))
     }
 
     private func database(_ database: Database, countOf types: [String]) throws -> Int {
@@ -197,7 +199,7 @@ final class SyncExchangeTests: XCTestCase {
                    agentID: change.agentID)
         }
         refused(SyncPush(since: [:], changes: changes.reversed()), "out of order")
-        refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.meeting)]), "not exchanged")
+        refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.screen)]), "not exchanged")
         refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.chatThread)]), "in the chats stream")
         refused(SyncPush(since: [:], changes: [edit(changes[0], id: "\(own):1", node: own)]), "change of this node")
         refused(SyncPush(since: [:], changes: [edit(changes[0], id: "nonsense")]), "not a change id")

@@ -3,7 +3,7 @@ import Foundation
 extension StandaloneDatabase {
     /// Applies a batch of changes from another device with the Mac's merge engine (`SyncLog.merge`): the log takes every new change and
     /// the winning versions, and the phone's tables take the merged values of the inbox, memory pages and facts, automations, and the
-    /// chat sessions of other devices. Nothing written here is logged again as a change of the phone. Meetings and screen text are
+    /// chat sessions and meetings of other devices. Nothing written here is logged again as a change of the phone. Screen text is
     /// merged into the log only, and so are the record types the phone does not keep (notifications, agents, memory links, dashboards)
     /// and the current sessions, which `LocalChatStore.currentSessions` reads from the log.
     ///
@@ -31,7 +31,7 @@ private struct StandaloneTables {
 
     /// Pages before the facts on them. A deleted page comes after the facts, so a fact that moved off it is moved before the delete
     /// forgets what is left on the page.
-    private static let order = [SyncLog.inboxItem, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.automation, SyncLog.chatThread]
+    private static let order = [SyncLog.inboxItem, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.automation, SyncLog.chatThread, SyncLog.meeting]
 
     mutating func write() throws {
         let rank = Dictionary(uniqueKeysWithValues: Self.order.enumerated().map { ($1, $0) })
@@ -45,6 +45,7 @@ private struct StandaloneTables {
             case SyncLog.memoryClaim: try memoryClaim(record.id)
             case SyncLog.automation: try automation(record.id)
             case SyncLog.chatThread: try chat(record.id)
+            case SyncLog.meeting: try meeting(record.id)
             default: break
             }
         }
@@ -236,6 +237,47 @@ private struct StandaloneTables {
             INSERT INTO standalone_automations(id, name, enabled, host, definition) VALUES(?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET name = excluded.name, enabled = excluded.enabled, host = excluded.host, definition = excluded.definition
             """, [id, name, enabled, host, definition])
+    }
+}
+
+// MARK: Meetings
+
+extension StandaloneTables {
+    /// A meeting another device recorded is stored with the transcript that device logged and no lines or speakers, and nothing is
+    /// processed for it: no recording of it exists here. A meeting this phone recorded keeps its own lines and takes only a title from
+    /// the log. A deleted meeting goes, whichever device recorded it. The merge makes a delete final, so a rename logged before it
+    /// does not bring the meeting back.
+    fileprivate func meeting(_ ref: String) throws {
+        let record = try merged(SyncLog.meeting, ref)
+        if SyncLog.deleted(SyncLog.meeting, tombstone: record.tombstone, field: { record.versions[$0] }) {
+            try db.execute("DELETE FROM standalone_meetings WHERE ref = ?", [ref])
+            return
+        }
+        let values = record.values
+        if let stored = try db.rows("SELECT recorder FROM standalone_meetings WHERE ref = ?", [ref]).first {
+            let columns = (stored[0] as? String) == node ? ["title"] : ["recorder", "started_at", "duration", "title", "transcript", "summary"]
+            let present = columns.filter { values.keys.contains($0) && (($0 != "started_at" && $0 != "duration") || Self.number(values[$0] ?? nil) != nil) }
+            guard !present.isEmpty else { return }
+            try db.execute("UPDATE standalone_meetings SET \(present.map { "\($0) = ?" }.joined(separator: ", ")) WHERE ref = ?",
+                           present.map { Self.meetingValue($0, values[$0] ?? nil) } + [ref])
+        } else if let started = Self.number(values["started_at"] ?? nil), let recorder = Self.text(values["recorder"] ?? nil) {
+            try db.execute("""
+                INSERT INTO standalone_meetings(id, ref, started_at, duration, lines, speakers, summary, recorder, title, transcript) VALUES(?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?)
+                """, [ref, ref, started, Self.number(values["duration"] ?? nil) ?? 0, Self.text(values["summary"] ?? nil), recorder,
+                      Self.text(values["title"] ?? nil), Self.text(values["transcript"] ?? nil)])
+        }
+    }
+
+    private static func number(_ value: Database.Value) -> Double? {
+        switch value {
+        case let v as Double: return v
+        case let v as Int64: return Double(v)
+        default: return nil
+        }
+    }
+
+    private static func meetingValue(_ field: String, _ value: Database.Value) -> Database.Value {
+        field == "started_at" || field == "duration" ? number(value) : text(value)
     }
 }
 
