@@ -115,6 +115,19 @@ On a phone that runs on its own, **Chats** in the chat menu starts with **New ch
 
 A Mac keeps the token of each Mac it paired to, and the token each Mac that paired to it gave it, in the Keychain (`ironpet.sync-peer`). After an update, macOS may ask again before ironpet reads them. ironpet then starts without the prompt, and the Devices page shows **Keychain access needed** with **Allow Keychain access**. Until you press it, the Mac does not sync with the Macs it paired to, and can't chat in the sessions of a Mac that paired to it. Press it and answer the macOS prompt to start again. A Mac that paired to this one also offers a new token at its next sync when this Mac can't read the old one. If macOS lets ironpet replace the old item without asking, chatting in that Mac's sessions works again before you press the button; otherwise it works once you press it.
 
+## Tools across devices
+
+An agent on one device can use the tools of the devices paired with it. The tool names start with the device's name in lowercase, for example `studio__files_read` for a Mac called Studio or `ada_s_iphone__calendar_events` for a phone. The description of each starts with "Runs on <device>." Two devices with the same name get a number.
+
+- **The phone's agent uses a Mac.** When a request starts, the phone asks each paired Mac for its tools and gives the ones that answered to the model. The Mac's tools include the file tool, which reads a text file only inside the folders the Mac's chat works in, and the memory, inbox, automation and Desktop control tools. Turn on **Phone agent** in **More → Settings** to use this.
+- **The Mac's agent uses other devices.** The Mac's agent sees the tools of each paired Mac and of each phone with its app open. This works in chats you start, and not in background jobs.
+- **The device that runs a tool decides.** A Mac applies its own rules to a call from another device as it does to its own agent: a file outside its folders is refused, Desktop control off refuses desktop tools, and the refusal comes back in the Mac's words. The Mac's auto-approve settings do not apply to calls from other devices. A phone runs a call under its own iOS permissions, and actions that send, post, delete or pay still ask on the phone.
+- **Approval names the device.** A call that needs approval shows a card on the phone, or a bubble on the Mac, with "Runs on" and the name of the device that will run it. The tool runs only after you tap **Allow**. **Deny**, no answer in 2 minutes, or a device that goes off runs nothing.
+- **A device that is off.** A Mac that does not answer within 4 seconds has no tools in that request, and the agent tells you it is not reachable. A phone has tools only while its app is open, because iOS closes the connection when the app goes to the background. A call to a device that dropped fails at once. Nothing is queued, so it never runs later when the device comes back. Ask again once it is on.
+- **Which device ran it.** A tool step that ran on another device says "Ran on <device name>" in the chat. See [Chats from your other devices](/docs/chat/#chats-from-your-other-devices).
+
+A paired device is trusted like you at the keyboard for these tools, so revoke a device you no longer trust. [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md) lists what each direction can do.
+
 ## Network and security
 
 | Setting | Key | Notes |
