@@ -293,7 +293,7 @@ package final class IronPetAPI {
 
     /// Changes from another node were applied: the stores read their tables again.
     private func syncedChanges() {
-        tasks.reload()
+        automations.syncedInboxItemsArrived(tasks.reloadSynced())
         notifications.reload()
         agentRecords?.registry.changes.send()
         applySyncedFiles()

@@ -186,6 +186,9 @@ package final class AutomationsAPI {
     // MARK: Reading
 
     package var automations: [Automation] { service.store.automations }
+
+    /// Inbox items another device filed arrived by sync. The `inbox` automations that run on this Mac fire for them.
+    package func syncedInboxItemsArrived(_ items: [TaskSuggestion]) { service.syncedInboxItemsArrived(items) }
     /// Why the file could not be read, when it could not.
     package var error: String? { service.store.error }
     /// The file the automations are saved in.

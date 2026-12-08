@@ -541,7 +541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpDeviceTools()
         setUpMemory(database)
         setUpJournal(database)
-        setUpInboxScan(tasks)
+        setUpInboxScan(database, tasks: tasks)
         setUpJobs(database, tasks: tasks)
         setUpReview(database, tasks: tasks, service: service)
         setUpInboxReview(database, tasks: tasks)
@@ -805,6 +805,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let reflector = MemoryReflector(store: store, index: store.index, spawner: platform.processes)
         reflector.automatic = !TestControl.isEnabled
         reflector.runsJobs = jobGate
+        reflector.remoteCaptures = { ReflectionReading.remoteCaptures(database) }
         reflector.onChange = { [weak self] in self?.settingsModel.memory?.reload() }
         reflector.seedIfNeeded()
         reflector.captures = { [weak self] in self?.capture?.store.recent(limit: 200) ?? [] }
@@ -901,10 +902,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The Inbox scan: every `tasks.inboxScanMinutes` it reads the new chat messages and, when asked, the new screen text, and files what the
     /// user committed to. It reads nothing while `tasks.inboxScan` is off.
-    private func setUpInboxScan(_ tasks: TaskStore) {
+    private func setUpInboxScan(_ database: Database, tasks: TaskStore) {
         let scanner = InboxScanner(store: tasks, spawner: platform.processes)
         scanner.automatic = !TestControl.isEnabled
         scanner.runsJobs = jobGate
+        scanner.remoteCaptures = { ReflectionReading.remoteCaptures(database) }
         scanner.config = { [config] in config.config.tasks }
         scanner.captures = { [weak self] in self?.capture?.store.recent(limit: 200) ?? [] }
         scanner.digestAgent = { [weak self] in self?.chat.agent.id }

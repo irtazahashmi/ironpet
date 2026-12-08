@@ -57,6 +57,73 @@ final class InboxScannerTests: XCTestCase {
         StoredCapture(id: id, at: clock, app: "com.tinyspeck.slackmacgap", appName: "Slack", window: "general", trigger: "typingPause", text: text)
     }
 
+    // MARK: Chats of other devices
+
+    private func phoneChat(_ id: String, _ items: [ChatSession.Item]) {
+        threads[id] = ChatThread(id: id, title: "t", workspace: "/tmp", updatedAt: clock, items: items, agent: "claude", owner: "node_phone")
+    }
+
+    func testTheHostScansAChatSyncedFromAnotherDevice() async {
+        scanner.isLocal = { $0.owner == nil }
+        scanner.runsJobs = { true }
+        let before = ChatSession.Item(kind: .user("Older message"))
+        phoneChat("p1", [before])
+        await scan()
+        XCTAssertEqual(prompts, [], "the first scan as host starts the phone's chat at its end")
+        phoneChat("p1", [before, .init(kind: .user("Remind me to send the invoice")), .init(kind: .assistant("Will do."))])
+        await scan()
+        XCTAssertEqual(prompts.count, 1)
+        guard let prompt = prompts.first else { return }
+        XCTAssertTrue(prompt.contains("User: Remind me to send the invoice"))
+        XCTAssertFalse(prompt.contains("Older message"))
+    }
+
+    func testAMacThatIsNotTheHostReadsNothingFromAnotherDevice() async {
+        scanner.isLocal = { $0.owner == nil }
+        scanner.runsJobs = { false }
+        phoneChat("p1", [.init(kind: .user("Remind me to send the invoice"))])
+        await scan()
+        XCTAssertEqual(prompts, [])
+        scanner.tick()
+        XCTAssertEqual(prompts, [])
+    }
+
+    func testAMacThatBecomesTheHostStartsAnotherDevicesChatsAtTheirEnd() async {
+        scanner.isLocal = { $0.owner == nil }
+        var host = true
+        scanner.runsJobs = { host }
+        phoneChat("p1", [.init(kind: .user("written before it became host"))])
+        await scan()
+        XCTAssertEqual(prompts, [], "what the phone wrote before this Mac became the host is not read")
+        phoneChat("p1", threads["p1"]!.items + [.init(kind: .user("written after"))])
+        await scan()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("written after"))
+        XCTAssertFalse(prompts[0].contains("written before"))
+        // Losing the host role and getting it back starts at the end again.
+        host = false
+        scanner.tick()
+        phoneChat("p1", threads["p1"]!.items + [.init(kind: .user("written while away"))])
+        host = true
+        await scan()
+        XCTAssertEqual(prompts.count, 1, "text written while another Mac was the host is not read")
+    }
+
+    func testTheHostReadsScreenTextOtherDevicesLoggedAfterItBecameHost() async {
+        scanner.runsJobs = { true }
+        config.inboxScanScreen = true
+        var remote = [screen(5, "old on the other Mac")]
+        scanner.remoteCaptures = { remote }
+        await scan()
+        XCTAssertEqual(prompts, [])
+        remote.insert(screen(6, "new on the other Mac"), at: 0)
+        await scan()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("new on the other Mac"))
+        XCTAssertFalse(prompts[0].contains("old on the other Mac"))
+        XCTAssertEqual(tasks.scanCursor(ReflectionReading.remoteScreenKey)?.item, "6")
+    }
+
     // MARK: S1
 
     func testAChatCommitmentReachesTheInboxAfterTheNextScan() async {
