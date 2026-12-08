@@ -92,7 +92,7 @@ final class SyncMeetingsTests: XCTestCase {
 
     // MARK: S1, a Mac meeting on the phone
 
-    func testAMacMeetingShowsOnThePhoneWithItsTextAndTheMacAsRecordingDevice() throws {
+    func testAMacMeetingShowsOnThePhoneWithItsTextAndTheMacAsRecordingDevice() async throws {
         let a = try mac("a")
         let folder = try record(on: a, title: "Friday release")
         let phone = phone()
@@ -112,7 +112,7 @@ final class SyncMeetingsTests: XCTestCase {
 
     // MARK: S2, a phone meeting on the Mac
 
-    func testAPhoneMeetingShowsOnTheMacWithItsTextAndNoAudio() throws {
+    func testAPhoneMeetingShowsOnTheMacWithItsTextAndNoAudio() async throws {
         let a = try mac("a")
         let phone = phone()
         let store = LocalMeetingStore(database: phone)
@@ -143,7 +143,7 @@ final class SyncMeetingsTests: XCTestCase {
 
     // MARK: S3, a rename and a delete
 
-    func testADeleteOnOneDeviceBeatsAnEarlierRenameOnAnother() throws {
+    func testADeleteOnOneDeviceBeatsAnEarlierRenameOnAnother() async throws {
         let a = try mac("a"), b = try mac("b")
         let phone = phone()
         let folderA = try record(on: a)
@@ -170,7 +170,7 @@ final class SyncMeetingsTests: XCTestCase {
         XCTAssertEqual(store.meetings(), [], "the phone ends without it, and the rename did not bring it back")
     }
 
-    func testARenameThatArrivesAfterTheDeleteDoesNotBringTheMeetingBack() throws {
+    func testARenameThatArrivesAfterTheDeleteDoesNotBringTheMeetingBack() async throws {
         let a = try mac("a")
         let phone = phone()
         let folder = try record(on: a)
@@ -193,7 +193,7 @@ final class SyncMeetingsTests: XCTestCase {
 
     // MARK: S4, nothing is processed
 
-    func testAMeetingFromSyncIsNeverTranscribedOrSummarisedOnTheMac() throws {
+    func testAMeetingFromSyncIsNeverTranscribedOrSummarisedOnTheMac() async throws {
         let a = try mac("a"), b = try mac("b")
         try record(on: a)
         try sync(a, to: b)
@@ -210,7 +210,7 @@ final class SyncMeetingsTests: XCTestCase {
 
     // MARK: S5, two Macs
 
-    func testAMeetingRecordedOnOneMacShowsOnTheOtherWithTheFirstMacAsRecordingDevice() throws {
+    func testAMeetingRecordedOnOneMacShowsOnTheOtherWithTheFirstMacAsRecordingDevice() async throws {
         let a = try mac("a"), b = try mac("b")
         // Each Mac logs its own name, as `ChatDevices` does, so the other can name it.
         _ = ChatDevices(database: a.database, clients: nil, thisName: { "Studio Mac" })
@@ -239,7 +239,7 @@ final class SyncMeetingsTests: XCTestCase {
 
     /// A meeting logged before this version has none of the new fields. The first catch-up logs the recording device, the start and the
     /// length, as this Mac's.
-    func testAMeetingLoggedBeforeThisVersionGetsThisMacAsRecorderOnTheNextCatchUp() throws {
+    func testAMeetingLoggedBeforeThisVersionGetsThisMacAsRecorderOnTheNextCatchUp() async throws {
         let a = try mac("a")
         let folder = a.root.appendingPathComponent("2026-12-01-1030", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -257,7 +257,7 @@ final class SyncMeetingsTests: XCTestCase {
         XCTAssertEqual(a.log.meetingRecorders().values.first, a.node)
     }
 
-    func testTheLengthOfAMeetingWithNoAudioComesFromItsTranscript() {
+    func testTheLengthOfAMeetingWithNoAudioComesFromItsTranscript() async {
         XCTAssertEqual(MeetingDuration.fromTranscript(Self.transcript), 100)
         XCTAssertNil(MeetingDuration.fromTranscript("no header\n"))
     }
