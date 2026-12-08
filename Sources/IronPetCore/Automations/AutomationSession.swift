@@ -130,6 +130,7 @@ package enum AutomationSession {
         var transcript = TranscriptRecorder()
         // The answer is the text after the last tool call. Earlier text is working notes, kept in the thread only.
         var toolSinceText = false
+        var startedTools: Set<String> = []
         let task = Task { @MainActor in
             await run?(turn) { event in
                 transcript.record(event)
@@ -138,7 +139,15 @@ package enum AutomationSession {
                 case .assistant(let chunk):
                     if toolSinceText { state.answer = ""; toolSinceText = false }
                     state.answer += chunk
-                case .toolStarted: toolSinceText = !state.answer.isEmpty
+                case .toolStarted(let id, _):
+                    startedTools.insert(id)
+                    toolSinceText = toolSinceText || !state.answer.isEmpty
+                // A call the run never saw start, reported first by an update, a finish or a subagent's call, still ends the working
+                // notes. A late update of a call that started earlier does not, or it would wipe a final answer already written.
+                case .toolUpdated(let id, _), .toolFinished(let id, _):
+                    if startedTools.insert(id).inserted { toolSinceText = toolSinceText || !state.answer.isEmpty }
+                case .subagentTool(let parent, _, _, _):
+                    if startedTools.insert(parent).inserted { toolSinceText = toolSinceText || !state.answer.isEmpty }
                 case .finished(let error):
                     // A run that ends on a tool call has no text after it, so it has no answer.
                     if toolSinceText { state.answer = ""; toolSinceText = false }

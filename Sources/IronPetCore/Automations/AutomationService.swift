@@ -143,6 +143,16 @@ package final class AutomationService {
     package var forkSource: (_ automation: Automation) -> String? = { _ in nil }
     /// Posts a system notice to the main chat: kind, title (the visible line), text (what the agent reads), whether it starts a turn.
     package var postNotice: ((_ kind: String, _ title: String, _ text: String, _ triggersTurn: Bool) -> Void)?
+    /// True when the answer is a quiet value, or ends with one on a line of its own after a sentence such as
+    /// "I've finished the checks.". A quiet value elsewhere in a real answer does not count.
+    nonisolated static func isQuiet(_ trimmed: String, _ values: [String]) -> Bool {
+        values.contains { value in
+            guard trimmed.hasSuffix(value) else { return false }
+            let before = trimmed.dropLast(value.count)
+            return before.isEmpty || before.last?.isNewline == true
+        }
+    }
+
     /// Puts a message into the chat the user is looking at, as a queued message that runs with the chat's tools. Returns
     /// false when the chat took nothing. Without it (tests, no chat), a `prompt` action runs in the background.
     package var sendToChat: ((_ automationID: String, _ message: String) -> Bool)?
@@ -475,7 +485,7 @@ package final class AutomationService {
                 case .success(let answer):
                     let trimmed = (transformAnswer?(a, answer) ?? answer).trimmingCharacters(in: .whitespacesAndNewlines)
                     // The reply that means nothing happened: no bubble or notice, but the run and its thread stay recorded.
-                    if a.action.quietReplies.contains(trimmed) || (toChat && trimmed.isEmpty) {
+                    if Self.isQuiet(trimmed, a.action.quietReplies) || (toChat && trimmed.isEmpty) {
                         record(a.id, "ok", "no changes")
                         afterRun(a)
                     } else if toChat {

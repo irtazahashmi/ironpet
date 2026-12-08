@@ -106,6 +106,23 @@ final class AutomationSessionTests: AutomationTestCase {
         XCTAssertEqual(turns.last?.resume, "s2")
     }
 
+    // A background call that finishes after the final answer must not wipe the answer.
+    func testALateToolFinishAfterTheFinalAnswerKeepsTheAnswer() async {
+        let (rig, posted) = report({ _, emit in
+            emit(.session("m1"))
+            emit(.assistant("Checking."))
+            emit(.toolStarted(id: "a", summary: "Run gh"))
+            emit(.toolStarted(id: "b", summary: "Run jira"))
+            emit(.toolFinished(id: "a", ok: true))
+            emit(.assistant("Resolved: PR 412 merged"))
+            emit(.toolFinished(id: "b", ok: true))
+            emit(.finished(error: nil))
+        })
+        await until("notice") { !posted().isEmpty }
+        XCTAssertEqual(posted(), ["Resolved: PR 412 merged"])
+        _ = rig
+    }
+
     // S4
     func testToolListsAndModelReachTheAgentAndNoModelForcesNothing() async {
         _ = await run(job(allowed: ["Bash(gh:*)"], denied: ["WebFetch", "Bash(rm:*)"], model: "haiku"))
@@ -290,5 +307,98 @@ final class AutomationSessionTests: AutomationTestCase {
             await until("no changes for '\(final)'") { rig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
             XCTAssertEqual(posted(), [], final)
         }
+    }
+
+    // The real ACP agent reports a call as a `tool_call`, then `tool_call_update`s. Text before it is a working note even when
+    // only the update or the finish reaches the run.
+    private func updatesOnly(_ final: String) -> AutomationSession.TurnRunner {
+        { turn, emit in
+            emit(.session("m1"))
+            emit(.assistant("Checking the inbox items against GitHub and Jira."))
+            emit(.toolUpdated(id: "a", summary: "Run gh"))
+            emit(.toolFinished(id: "a", ok: true))
+            emit(.assistant(final))
+            emit(.finished(error: nil))
+        }
+    }
+
+    private func report(_ runner: @escaping AutomationSession.TurnRunner) -> (Rig, chat: () -> [String]) {
+        let rig = makeRig([{ var a = job(); a.action.report = "chat"; return a }()])
+        var posted: [String] = []
+        rig.service.postNotice = { _, _, text, _ in posted.append(text) }
+        rig.service.runSession = { [unowned self] a, prompt, _ in await AutomationSession.run(a, prompt: prompt, workspace: dir, spawner: UnsupportedProcessSpawner(), turnRunner: runner) }
+        run(rig, minutes: 60)
+        return (rig, { posted })
+    }
+
+    // S1
+    func testNotesBeforeAToolThatOnlyReportsAnUpdateAreNotPosted() async {
+        let (rig, posted) = report(updatesOnly("I've finished the checks.\n\nNOTHING_NEW"))
+        await until("no changes") { rig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
+        XCTAssertEqual(posted(), [])
+        let (other, otherPosted) = report(updatesOnly("Resolved: PR 412 merged"))
+        await until("notice") { !otherPosted().isEmpty }
+        XCTAssertEqual(otherPosted(), ["Resolved: PR 412 merged"])
+        _ = other
+    }
+
+    // S4
+    func testAnAnswerEndingInTheQuietValueAfterASentencePostsNothing() async {
+        let (rig, posted) = multiTurnRig(report: "chat", final: "I've finished the checks.\n\nNOTHING_NEW")
+        await until("no changes") { rig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
+        XCTAssertEqual(posted(), [])
+    }
+
+    func testAQuietWordInsideARealAnswerStillPosts() {
+        XCTAssertFalse(AutomationService.isQuiet("Nothing changed, but PR 3 failed NOTHING_NEW", ["NOTHING_NEW"]))
+        XCTAssertFalse(AutomationService.isQuiet("NOTHING_NEW and one more thing", ["NOTHING_NEW"]))
+        XCTAssertTrue(AutomationService.isQuiet("Done.\nNOTHING", ["NOTHING"]))
+    }
+
+    // S3
+    func testQuietRunKeepsTheWorkingNotesInItsThreadAndRecordsNoChanges() async {
+        let (rig, posted) = multiTurnRig(report: "chat", final: "I've finished the checks.\n\nNOTHING_NEW")
+        await until("no changes") { rig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
+        XCTAssertEqual(posted(), [])
+        let thread = ThreadStore.latest(automation: "mail")
+        XCTAssertNotNil(thread)
+        let text = thread?.items.map { "\($0.kind)" }.joined(separator: "\n") ?? ""
+        XCTAssertTrue(text.contains("Checking the items now."))
+        XCTAssertTrue(text.contains("Looking at the second item."))
+        XCTAssertTrue(text.contains("NOTHING_NEW"))
+    }
+
+    // A call that reaches the run only as a subagent's call still ends the working notes before it.
+    func testNotesBeforeASubagentCallAreNotPosted() async {
+        let runner: AutomationSession.TurnRunner = { turn, emit in
+            emit(.session("m1"))
+            emit(.assistant("Checking the inbox items against GitHub and Jira."))
+            emit(.subagentTool(parent: "task-1", id: "c", summary: "Run gh", ok: nil))
+            emit(.subagentTool(parent: "task-1", id: "c", summary: "Run gh", ok: true))
+            emit(.assistant("I've finished the checks.\n\nResolved: PR 412 merged"))
+            emit(.finished(error: nil))
+        }
+        let (rig, posted) = report(runner)
+        await until("notice") { !posted().isEmpty }
+        XCTAssertEqual(posted(), ["I've finished the checks.\n\nResolved: PR 412 merged"])
+        _ = rig
+    }
+
+    // The real 01:30 Inbox review run: its saved thread holds only tool rows, then one assistant item written after the last
+    // tool. Both sentences reached the run after every tool call, with no tool event between them.
+    func testBothSentencesArrivingAfterEveryToolStillPostNothingWhenTheRunEndsInTheQuietValue() async {
+        let runner: AutomationSession.TurnRunner = { turn, emit in
+            emit(.session("m1"))
+            for id in ["a", "b", "c"] {
+                emit(.toolStarted(id: id, summary: "mcp__ironpet__inbox_get"))
+                emit(.toolFinished(id: id, ok: true))
+            }
+            emit(.assistant("Checking the inbox items against GitHub, Jira and Gmail, and writing notes for the ones whose state changed. "))
+            emit(.assistant("I've finished the checks.\n\nNOTHING_NEW"))
+            emit(.finished(error: nil))
+        }
+        let (rig, posted) = report(runner)
+        await until("no changes") { rig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
+        XCTAssertEqual(posted(), [])
     }
 }
