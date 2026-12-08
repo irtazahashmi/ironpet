@@ -48,7 +48,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 
 - **Agent configs**, only for the agents you chose to watch, with the originals backed up as `*.ironpet-backup`. See [Agents](/docs/agents/#how-watching-works).
 - **Keychain items** for tokens and keys you save: `ironpet.sentry`, `ironpet.telegram`, `ironpet.voice`, `ironpet.composio`, `ironpet.voiceprints` for speaker recognition, `ironpet.sync-peer` with one token per paired Mac (both Macs of a pair keep one for the other), and `ironpet.sync-peer.forget` with the requests to forget this Mac that a removed Mac has not answered yet.
-- **Voiceprints**, when speaker recognition is on, encrypted in `~/Library/Application Support/IronPet/voices.enc`.
+- **Voiceprints**, when speaker recognition is on, encrypted in `~/Library/Application Support/IronPet/voices.enc`. They sync to your paired devices and nowhere else. The sync log in `ironpet.db` holds each one only encrypted under the same Keychain key.
 - **The login item**, if you left Launch at login on.
 - **App preferences** (`dev.ironpet.app`), which hold the chat that was open when the app quit, your unsent draft, and the mode you picked for each agent.
 

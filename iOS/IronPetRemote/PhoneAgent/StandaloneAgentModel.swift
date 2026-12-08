@@ -91,6 +91,8 @@ final class StandaloneAgentModel {
     @ObservationIgnored let speech: SpeechModelsModel
     /// The phone's node id and its chats, meetings, memory and inbox, with their change log.
     @ObservationIgnored let database: StandaloneDatabase
+    /// The phone's named voices, kept in step with the change log so they sync to the paired Macs.
+    @ObservationIgnored let voices: StandaloneVoices
     @ObservationIgnored let chats: LocalChatStore
     /// The chats with Mac sessions, kept while a message in one of them still waits to be sent.
     @ObservationIgnored let sessionChats = SessionChats()
@@ -147,6 +149,8 @@ final class StandaloneAgentModel {
         self.directory = directory
         self.speech = speech ?? SpeechModelsModel()
         database = StandaloneDatabase(directory: directory)
+        // Before the first sync, so voices that arrive from a Mac are stored.
+        voices = StandaloneVoices(database: database, url: directory.appendingPathComponent("standalone-voices.enc"), key: { VoiceKeychain.key() })
         chats = LocalChatStore(database: database)
         meetings = LocalMeetingStore(database: database)
         recordings = MeetingRecordingQueue(folder: directory.appendingPathComponent("standalone-recordings", isDirectory: true))
@@ -345,8 +349,7 @@ final class StandaloneAgentModel {
             directory: directory.appendingPathComponent("standalone-meeting-work", isDirectory: true), meetings: meetings,
             transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
             makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
-            voicesURL: directory.appendingPathComponent("standalone-voices.enc"), voiceKey: { VoiceKeychain.key() },
-            language: { settings.voice.dictationLanguage })
+            voices: voices, language: { settings.voice.dictationLanguage })
     }
 
     /// The tools of the phone agent. The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.

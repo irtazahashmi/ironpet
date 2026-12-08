@@ -75,7 +75,7 @@ public struct LocalMeeting: Codable, Equatable, Identifiable, Sendable {
 /// this phone gives it.
 // @unchecked Sendable: the only state is the `Database`, which runs every write on its own serial queue.
 public final class LocalMeetingStore: @unchecked Sendable {
-    private let database: Database
+    package let database: Database
 
     public init(database: StandaloneDatabase) { self.database = database.database }
 
@@ -207,6 +207,23 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
+/// The named voices of the standalone phone: its encrypted voice store, kept in step with the change log so the voices sync to the
+/// phone's paired Macs and come from them. Make one when the app starts, before the first sync, and give it to the meeting processor.
+public final class StandaloneVoices: @unchecked Sendable {
+    package let store: VoiceStore
+    package let sync: SyncVoices
+
+    /// `key` returns the 32 bytes that encrypt the stored voices, or nil when the Keychain refuses.
+    public convenience init(database: StandaloneDatabase, url: URL, key: @escaping @Sendable () -> Data?) {
+        self.init(database: database.database, url: url, key: key)
+    }
+
+    init(database: Database, url: URL, key: @escaping @Sendable () -> Data?) {
+        store = VoiceStore(url: url, key: { key().map { SymmetricKey(data: $0) } })
+        sync = SyncVoices(database: database, store: store)
+    }
+}
+
 /// Turns the chunks of a recording into a meeting with speaker labels and a summary, all on the phone. It is the transport of
 /// `MeetingRecordingQueue`, so the queue's retry and its record of what is done work as they do for a Mac: a chunk is confirmed once its
 /// text is on disk, and the recording completes when every chunk has one.
@@ -223,20 +240,29 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     private let diarizer: (any SpeakerDiarizing)?
     private let makeSummarizer: @Sendable () -> MeetingSummarizer?
     private let voices: VoiceStore?
+    private let voiceSync: SyncVoices?
     private let language: @Sendable () -> DictationLanguage
 
     /// `voiceKey` returns the 32 bytes that encrypt the stored voices, or nil when the Keychain refuses. Without a key no voice is
     /// stored or matched, and the meeting still gets its labels.
     public init(directory: URL, meetings: LocalMeetingStore, transcriber: any SpeechTranscribing, diarizer: (any SpeakerDiarizing)?,
                 makeSummarizer: @escaping @Sendable () -> MeetingSummarizer?, voicesURL: URL? = nil,
-                voiceKey: (@Sendable () -> Data?)? = nil, language: @escaping @Sendable () -> DictationLanguage = { .automatic }) {
+                voiceKey: (@Sendable () -> Data?)? = nil, voices sharedVoices: StandaloneVoices? = nil,
+                language: @escaping @Sendable () -> DictationLanguage = { .automatic }) {
         work = directory
         self.meetings = meetings
         self.transcriber = transcriber
         self.diarizer = diarizer
         self.makeSummarizer = makeSummarizer
         self.language = language
-        voices = voicesURL.flatMap { url in voiceKey.map { key in VoiceStore(url: url, key: { key().map { SymmetricKey(data: $0) } }) } }
+        if let sharedVoices {
+            voices = sharedVoices.store
+            voiceSync = sharedVoices.sync
+        } else {
+            let own = voicesURL.flatMap { url in voiceKey.map { key in StandaloneVoices(database: meetings.database, url: url, key: key) } }
+            voices = own?.store
+            voiceSync = own?.sync
+        }
     }
 
     public func sendRecordingChunk(id: String, index: Int, data: Data) async throws {
@@ -307,13 +333,16 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     public func rename(meeting id: String, speaker: Int, to name: String) -> LocalMeeting? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
+        var voice: LocalMeeting.Speaker?
         let updated = meetings.update(id: id) { meeting in
             guard let index = meeting.speakers.firstIndex(where: { $0.id == speaker }) else { return }
             meeting.speakers[index].name = name
             for line in meeting.lines.indices where meeting.lines[line].speakerID == speaker { meeting.lines[line].speaker = name }
-            let voice = meeting.speakers[index]
-            voices?.enroll(name: name, embedding: voice.centroid, seconds: voice.seconds)
+            voice = meeting.speakers[index]
         }
+        // After the update: the voice store logs its change for sync with a database write of its own, which cannot run inside the
+        // meeting's write.
+        if let voice { voices?.enroll(name: name, embedding: voice.centroid, seconds: voice.seconds) }
         return updated
     }
 

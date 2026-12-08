@@ -942,7 +942,7 @@ private struct MeetingSettings: View {
 }
 
 /// The "Recognise speakers in meetings" section: the toggle, the one-time model download and the stored voices.
-private struct SpeakerSettings: View {
+struct SpeakerSettings: View {
     let meetings: MeetingsAPI?
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var models = SpeakerModels.shared
@@ -983,7 +983,7 @@ private struct SpeakerSettings: View {
                     Button("Forget all voices", role: .destructive) { meetings?.forgetAllVoices(); reload() }
                 }
         } footer: {
-            Text("Splits the other side of a call into speakers. After a meeting ironpet asks who each unnamed voice is, and recognises named voices in later meetings. Voiceprints are biometric data. They are stored only on this Mac, encrypted with a key in your Keychain, and nothing is sent anywhere. The people recognised have not consented, so tell them. Turning this on downloads about 21 MB of models once.")
+            Text("Splits the other side of a call into speakers. After a meeting ironpet asks who each unnamed voice is, and recognises named voices in later meetings. Voiceprints are biometric data. Each device keeps them in its own encrypted store, with a key in its Keychain. Named voices sync to the devices you have paired with this Mac and nowhere else, and forgetting a voice forgets it on those devices too. The people recognised have not consented, so tell them. Turning this on downloads about 21 MB of models once.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear(perform: reload)

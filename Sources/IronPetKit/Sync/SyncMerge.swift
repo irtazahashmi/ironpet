@@ -264,19 +264,23 @@ extension SyncLog {
                 INSERT\(replay ? " OR IGNORE" : "") INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [change.id, change.nodeID, sequence, change.recordType, change.recordID, change.field, change.op.rawValue, change.entry,
-                      change.value, change.version.description, change.agentID, Double(change.version.wallMs) / 1000])
+                      try db.sealed(change.recordType, change.field, change.value), change.version.description, change.agentID,
+                      Double(change.version.wallMs) / 1000])
         }
         for (key, stored) in outcome.writes {
             try db.execute("""
                 INSERT INTO sync_versions(record_type, record_id, field, version, value) VALUES(?, ?, ?, ?, ?)
                 ON CONFLICT(record_type, record_id, field) DO UPDATE SET version = excluded.version, value = excluded.value
-                """, [key.type, key.id, key.field, stored.version.description, stored.value])
+                """, [key.type, key.id, key.field, stored.version.description, try db.sealed(key.type, key.field, stored.value)])
         }
         guard !outcome.recorded.isEmpty else { return outcome }
         // A change of this node that the log lost (a restored database) comes back with its sequence, and the next local change must
         // not reuse it.
         try db.execute("UPDATE sync_clock SET version = ?, sequence = MAX(sequence, ?) WHERE id = 1",
                        [outcome.clock.last?.description, ownSequence])
+        // Voices are kept in an encrypted file, not in a table, so the merge writes them here, after the clock: a voice two devices
+        // named the same is merged into one, and that is logged as this node's change.
+        if !replay { try db.voices?.apply(db, outcome.records.filter { $0.type == voice }.map(\.id)) }
         return outcome
     }
 

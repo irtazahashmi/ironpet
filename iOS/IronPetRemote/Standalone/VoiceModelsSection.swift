@@ -9,11 +9,18 @@ struct VoiceModelRows: View {
 
     var body: some View {
         ForEach(SpeechModelKind.allCases, id: \.self) { kind in
-            Section(Self.title(kind)) {
+            Section {
                 ForEach(SpeechModelCatalog.models(of: kind)) { model in row(model) }
+            } header: {
+                Text(Self.title(kind))
+            } footer: {
+                if kind == .speakers { Text(Self.voicesNotice).accessibilityIdentifier("voice-sync-notice") }
             }
         }
     }
+
+    /// Where named voices go. The Mac settings say the same.
+    static let voicesNotice = "Voiceprints are biometric data. This phone keeps them encrypted with a key in its Keychain. Voices you name sync to the Macs you have paired and nowhere else, and forgetting a voice forgets it on those Macs too."
 
     private static func title(_ kind: SpeechModelKind) -> String {
         switch kind {

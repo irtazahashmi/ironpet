@@ -172,7 +172,9 @@ These numbers are in `SpeakerThresholds` (`Meeting/SpeakerMatcher.swift`) and co
 
 The voice store keeps, per named person, one centroid of 256 numbers, their name, their seconds of speech and the number of meetings they were in. No audio is stored. It lives in `~/Library/Application Support/IronPet/voices.enc`, AES-GCM encrypted with a key in the Keychain item `ironpet.voiceprints`. A voice is added only when you name it and it has 10 seconds of speech or more.
 
-- **Forget this voice** and **Forget all voices** in Settings delete entries at once.
+Named voices sync to the devices you have paired, and nowhere else. A meeting your iPhone transcribes recognises the people your Mac has learned, and the other way round. Each device keeps the voices in its own encrypted store, and the sync log holds a voiceprint only encrypted under that device's key. If you named the same person on both devices, the two voices become one, with the speech of both. A voice made with another speaker model is ignored by the device it reaches. See [iPhone](/docs/iphone/).
+
+- **Forget this voice** and **Forget all voices** in Settings delete entries at once, and on your paired devices the next time they sync.
 - **Rename** in Settings changes a voice's name for later meetings, and rewrites it in the transcript labels and summaries of the past meetings where that voice spoke. A meeting where the name only appears in spoken text is left alone.
 
 Voiceprints are biometric data about people who haven't consented, so tell them.

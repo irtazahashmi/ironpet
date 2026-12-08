@@ -169,7 +169,7 @@ package enum SyncExchange {
         for row in rows.prefix(limit) {
             guard let sequence = row[10] as? Int64, let node = row[8] as? String else { continue }
             // A row that does not read back is passed over, not asked for again: a page of only such rows must still move the vector.
-            guard let change = SyncLog.change(row) else {
+            guard let change = try SyncLog.change(row, db: db) else {
                 vector[node] = max(vector[node] ?? 0, sequence)
                 continue
             }
