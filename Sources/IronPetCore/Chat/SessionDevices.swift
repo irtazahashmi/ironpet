@@ -95,6 +95,23 @@ package struct SessionDevices: Equatable, Sendable {
         return devices[owner] ?? SessionDevice(node: owner, name: Self.unknownName, kind: .unknown)
     }
 
+    /// A short block for the agent's first turn: the device it runs on and the paired Macs it can name as an automation's host.
+    package var agentBlock: String {
+        var lines = ["<devices>", "You run on \(thisName)\(thisNode.map { " (\($0))" } ?? "")."]
+        let macs = devices.values.filter { $0.kind == .mac && $0.isPaired }.sorted { $0.name < $1.name }
+        if macs.isEmpty {
+            lines.append("No other Mac is paired.")
+        } else {
+            lines.append("Paired Macs (pass the node id as host to automations_create or automations_update):")
+            for mac in macs {
+                let reachable: Bool = { if case .reachable = mac.state { return true } else { return false } }()
+                lines.append("- \(mac.name) (\(mac.node)), \(reachable ? "reachable" : "not reachable")")
+            }
+        }
+        lines.append("</devices>")
+        return lines.joined(separator: "\n")
+    }
+
     /// "Ran on <device name>" for a tool row that ran on a device other than the one that runs its session (`owner`, nil for this Mac).
     /// Nil for a row that ran on the session's own device and for one that does not say where it ran.
     package func ranOn(_ run: ToolRun?, sessionOwner owner: String?) -> String? {
