@@ -532,6 +532,22 @@ final class InboxScannerTests: XCTestCase {
         XCTAssertTrue(tasks.suggestions.isEmpty)
     }
 
+    /// Job host (#753): a tick on a Mac that is not the job host runs no scan, and the host's tick does.
+    func testATickOnANonHostMacRunsNoScan() async {
+        chat("t1", [.init(kind: .user("remind me to renew the passport"))])
+        answers = [items("Renew the passport")]
+        scanner.runsJobs = { false }
+        scanner.tick()
+        clock = clock.addingTimeInterval(24 * 3600)
+        scanner.tick()
+        await waitIdle()
+        XCTAssertTrue(prompts.isEmpty, "no runner started")
+        scanner.runsJobs = { true }
+        scanner.tick()
+        await waitIdle()
+        XCTAssertEqual(prompts.count, 1, "the host's tick scans")
+    }
+
     func testTickScansOnlyAfterTheInterval() async {
         config.inboxScanMinutes = 30
         chat("t1", [.init(kind: .user("one"))])

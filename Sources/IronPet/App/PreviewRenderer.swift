@@ -360,12 +360,16 @@ enum PreviewRenderer {
             try? service.store.peers.recordSuccess(SyncPeerRecord(nodeID: "node_preview_air", name: "MacBook Air", kind: .mac, direction: .outbound,
                                                                   deviceID: "preview-air", endpoint: URL(string: "https://192.168.68.60:47833")),
                                                    at: now.addingTimeInterval(-40))
+            // The job host picker: this Mac and the Mac it paired to, with the Mac this one paired to as the host.
+            let jobHost = JobHostAPI(database: database, thisName: { "Studio Mac" })
+            if let air = jobHost.choices().first(where: { $0.node == "node_preview_air" }) { jobHost.setHost(air.node) }
             let controller = RemoteController(preview: service, settings: SettingsAPI.live, bubbles: BubbleStore(), status: .listening(port: Config.Remote.defaultPort),
-                                            interfaces: [.init(name: "en0", ip: "192.168.68.51"), .init(name: "utun5", ip: "100.96.0.2"), .init(name: "bridge100", ip: "192.168.64.1")])
+                                            interfaces: [.init(name: "en0", ip: "192.168.68.51"), .init(name: "utun5", ip: "100.96.0.2"), .init(name: "bridge100", ip: "192.168.64.1")],
+                                            jobHost: jobHost)
             controller.startPairing()
             settingsModel.remote = controller
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
-                render(RemoteSettings(model: settingsModel).frame(width: 560, height: 1040).panel(), to: dir, "settings-devices" + suffix, scheme: scheme)
+                render(RemoteSettings(model: settingsModel).frame(width: 560, height: 1240).panel(), to: dir, "settings-devices" + suffix, scheme: scheme)
             }
             // Pair with another Mac: waiting for Allow, and a refusal.
             let link = "ironpet://pair?u=https://192.168.68.60:47833&c=KX7P-29QD&f=3f9a"

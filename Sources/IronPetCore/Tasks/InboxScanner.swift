@@ -65,6 +65,9 @@ package final class InboxScanner {
     package var petName: () -> String = { ConfigStore.shared.config.pet.name }
     /// Off in test mode, where only `scanNow` runs a scan.
     package var automatic = true
+    /// Whether this Mac runs the background jobs (`JobHost`). The app sets it from `IronPetAPI.runsJobs`. A tick on a Mac that is not the
+    /// job host starts nothing. The manual runs are not gated.
+    package var runsJobs: () -> Bool = { true }
     /// Called with the items a run added and the job that found them, for the bubble and the notification.
     package var added: (([TaskSuggestion], Job) -> Void)?
     /// Called after a run added items or failed.
@@ -92,7 +95,7 @@ package final class InboxScanner {
     /// The app calls it every minute.
     package func tick() {
         let config = config()
-        guard automatic, config.inboxScan || config.inboxScanScreen else { return }
+        guard automatic, runsJobs(), config.inboxScan || config.inboxScanScreen else { return }
         let minutes = max(config.inboxScanMinutes, Config.Tasks.inboxScanMinutesRange.lowerBound)
         if let lastScan, now().timeIntervalSince(lastScan) < Double(minutes) * 60 { return }
         scan()
