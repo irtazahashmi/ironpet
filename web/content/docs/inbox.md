@@ -52,7 +52,7 @@ See [Meetings](/docs/meetings/).
 
 The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Add from the screen** on, it reads the text of new screen captures, so a commitment typed in a chat app gets in. Text you only read, such as a website, an article, docs or someone else's demo, adds nothing.
 
-Each source has its own switch under Settings → Inbox, and chats and the screen are off by default. The scan can add an item or add information to an open item, such as a link, a due date, a note or a source. It never marks an item done. You set:
+With several Macs paired, the scan and the review run on the [job host](/docs/iphone/#job-host) only. It also reads the chats you had on your other devices, from the moment it became the host. Each source has its own switch under Settings → Inbox, and chats and the screen are off by default. The scan can add an item or add information to an open item, such as a link, a due date, a note or a source. It never marks an item done. You set:
 
 | Setting | Key | Default |
 | --- | --- | --- |

@@ -57,6 +57,19 @@ Secrets don't belong in `automations.json`. Use `$ENV_VAR` references instead.
 
 Each automation has a `host`, the id of the device that runs it (`node_…`). ironpet fills it in with this Mac's id for an automation that has none, so you can leave it out when you add one by hand. An automation synced from another device keeps that device as its host and does not run on this Mac. The list shows each automation's host by name, and the Edit sheet has a Host picker with this Mac and the Macs paired with it. Pick another Mac and this Mac stops running the automation. A phone cannot host one. `host` must be a node id: an edit that sets anything else is refused, and a synced edit that fails the same check is not applied and is noted in the automation's log. When an agent creates an automation it can pass `host`, and without one the host is the Mac the agent runs on. The agent is told which Mac it runs on and which Macs are paired, and a `host` that is neither is refused with the list of Macs it can use. `automations_update` can change the host the same way.
 
+## Where an automation runs
+
+An automation runs on its host and nowhere else. With two Macs paired, the host is the one Mac that fires the trigger, so a reminder shows once and a watcher polls once. Every other device lists the automation with its host and does not run it.
+
+- **A new automation** is hosted on the device that made it. An agent can name another paired Mac as host, and without one it uses the Mac it runs on. An automation from before hosts existed gets the Mac it was on as its host when you update, with its schedule unchanged.
+- **Changing the host.** In ironpet window → Automations, open the row's menu, press Edit and pick a Mac under **Host**. The change reaches the other Macs with their next sync. The old host stops at once, and the new host runs the automation from its next trigger.
+- **Editing on another Mac.** You can edit an automation on any Mac. The edit syncs to the host, which runs the edited version from then on. The Mac you edit on checks the edit first. If the host still refuses it, the host writes the reason to the automation's log.
+- **Runs and results.** Each run and log line syncs to every Mac. The log shows a line another Mac wrote as "Ran on <Mac>", so you see what the host did without going to it.
+- **A host that is off.** The automation does not run until its host is back, and no other device runs it in the meantime. A run that was missed is not made up, except for a `daily` automation with `catchUpMinutes`. Change the host to another Mac if the first one stays off.
+- **On the iPhone.** A phone that runs on its own lists the automations of your Macs read-only, each with "Runs on <Mac>". It does not run, edit or host one.
+
+The background jobs, the inbox scan and review, the memory digest, the journal and the writing style learning, have a host of their own. See [Job host](/docs/iphone/#job-host).
+
 ## Triggers
 
 - `interval`: every N minutes, on `active` keyboard time or the `wall` clock.
