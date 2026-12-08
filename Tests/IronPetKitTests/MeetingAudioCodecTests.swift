@@ -14,9 +14,10 @@ final class MeetingAudioCodecTests: XCTestCase {
 
     /// Chunks of a call: `mic-NNN.wav` and `them-NNN.wav` for each number, 30 seconds each, as `TrackRecorder` writes them.
     private func writeCall(chunks: Int, seconds: Double = 30) throws {
+        let chunk = AudioFixture.wav(seconds: seconds) // made once, not per file: 30 seconds of tone is 480,000 sines
         for index in 0..<chunks {
-            try AudioFixture.wav(seconds: seconds).write(to: dir.appendingPathComponent(String(format: "mic-%03d.wav", index)))
-            try AudioFixture.wav(seconds: seconds).write(to: dir.appendingPathComponent(String(format: "them-%03d.wav", index)))
+            try chunk.write(to: dir.appendingPathComponent(String(format: "mic-%03d.wav", index)))
+            try chunk.write(to: dir.appendingPathComponent(String(format: "them-%03d.wav", index)))
         }
     }
 

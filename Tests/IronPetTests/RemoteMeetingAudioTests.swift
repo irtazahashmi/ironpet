@@ -8,6 +8,9 @@ private enum AudioFixture {
     static func wav(seconds: Double) -> Data {
         WAV.encode((0..<Int(seconds * 16_000)).map { Int16(sin(Double($0) * 2 * .pi * ($0 < Int(seconds * 8_000) ? 220.0 : 330.0) / 16_000) * 8_000) })
     }
+
+    /// One chunk of a recording, made once: every test writes the same 30 seconds many times, and the tone costs 480,000 sines to make.
+    static let chunk: Data = wav(seconds: 30)
 }
 
 /// A connection that drops after a number of slices, in front of the real client.
@@ -43,8 +46,9 @@ final class RemoteMeetingAudioTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var client: IronPetClient!
     private let ref = "meeting_0123456789ab"
-    /// Ten minutes of a call, 38 MB of WAV, a sixth of an hour. The compressed form is about 2.4 MB, five slices.
-    private let chunks = 20
+    /// Six minutes of a call, 23 MB of WAV, a tenth of an hour. The compressed form is about 1.4 MB, nearly three slices.
+    private let chunks = 12
+    private var seconds: Double { Double(chunks * 30) }
 
     override func setUp() async throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("remote-audio-\(UUID().uuidString)", isDirectory: true)
@@ -73,8 +77,8 @@ final class RemoteMeetingAudioTests: XCTestCase {
 
     private func writeCall(in folder: URL) throws {
         for index in 0..<chunks {
-            try AudioFixture.wav(seconds: 30).write(to: folder.appendingPathComponent(String(format: "mic-%03d.wav", index)))
-            try AudioFixture.wav(seconds: 30).write(to: folder.appendingPathComponent(String(format: "them-%03d.wav", index)))
+            try AudioFixture.chunk.write(to: folder.appendingPathComponent(String(format: "mic-%03d.wav", index)))
+            try AudioFixture.chunk.write(to: folder.appendingPathComponent(String(format: "them-%03d.wav", index)))
         }
     }
 
@@ -87,7 +91,7 @@ final class RemoteMeetingAudioTests: XCTestCase {
 
     /// A meeting the phone knows from the records, recorded on `recorder`.
     private func syncedMeeting(_ store: LocalMeetingStore, recorder: String) {
-        store.save(LocalMeeting(id: "synced-1", startedAt: Date(timeIntervalSince1970: 1_780_000_000), duration: 600, lines: [], speakers: [],
+        store.save(LocalMeeting(id: "synced-1", startedAt: Date(timeIntervalSince1970: 1_780_000_000), duration: seconds, lines: [], speakers: [],
                                 recorder: recorder, ref: ref, syncedTranscript: "# Meeting"))
     }
 
@@ -108,7 +112,7 @@ final class RemoteMeetingAudioTests: XCTestCase {
         XCTAssertGreaterThan(report.bytesReceived, Int64(MeetingAudioSync.sliceBytes) * 2, "a transfer of several slices")
         XCTAssertTrue(audio.wanted().isEmpty)
         let samples = try AACMeetingAudio.decode(audio.url(ref: ref))
-        XCTAssertEqual(Double(samples.count), 600 * 16_000, accuracy: 0.02 * 600 * 16_000)
+        XCTAssertEqual(Double(samples.count), seconds * 16_000, accuracy: 0.02 * seconds * 16_000)
         XCTAssertEqual(try Data(contentsOf: mac.appendingPathComponent("audio.m4a")), try Data(contentsOf: audio.url(ref: ref)), "the Mac keeps the file it made")
         XCTAssertEqual(try MeetingAudioChunks.groups(in: mac).count, chunks, "the WAV chunks stay on the recording Mac")
     }
@@ -145,10 +149,10 @@ final class RemoteMeetingAudioTests: XCTestCase {
         var chunkFiles: [URL] = []
         for index in 0..<chunks {
             let url = recording.appendingPathComponent(String(format: "chunk-%06d.wav", index))
-            try AudioFixture.wav(seconds: 30).write(to: url)
+            try AudioFixture.chunk.write(to: url)
             chunkFiles.append(url)
         }
-        store.save(LocalMeeting(id: "phone-1", startedAt: Date(timeIntervalSince1970: 1_780_000_000), duration: 600, lines: [], speakers: [], ref: ref))
+        store.save(LocalMeeting(id: "phone-1", startedAt: Date(timeIntervalSince1970: 1_780_000_000), duration: seconds, lines: [], speakers: [], ref: ref))
         let phoneNode = try XCTUnwrap(database.nodeID)
         XCTAssertEqual(store.meetings().first?.recorder, phoneNode)
         try audio.keep(ref: ref, chunks: chunkFiles, using: AACMeetingAudio())
@@ -171,7 +175,7 @@ final class RemoteMeetingAudioTests: XCTestCase {
         let record = try XCTUnwrap(h.api.meetings.meetings.first)
         XCTAssertTrue(record.hasCompressedAudio)
         XCTAssertEqual(h.api.meetings.audioState(record), .ready, "the Mac's player has a file to play")
-        XCTAssertEqual(try AACMeetingAudio.decode(record.audioURL).count / 16_000, 600, accuracy: 12)
+        XCTAssertEqual(try AACMeetingAudio.decode(record.audioURL).count / 16_000, Int(seconds), accuracy: 12)
     }
 
     /// S3: a meeting recorded elsewhere whose audio has not come shows that, with the device's name.
