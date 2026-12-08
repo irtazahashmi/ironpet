@@ -30,7 +30,11 @@ final class LaunchArgumentsTests: XCTestCase {
 }
 
 final class SingleInstanceTests: XCTestCase {
-    private func lockURL() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-lock-\(UUID().uuidString)/instance.lock") }
+    private func lockURL() -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-lock-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory.appendingPathComponent("instance.lock")
+    }
 
     func testSecondAcquireSeesTheFirstPid() {
         let url = lockURL()

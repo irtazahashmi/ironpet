@@ -1955,7 +1955,7 @@ final class AlertRestoreTests: XCTestCase {
 
     func testMigrationFromTheOldSchemaBlanksHashesWithoutPayload() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-alerts-\(UUID().uuidString).db")
-        defer { try? FileManager.default.removeItem(at: file) }
+        defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: file.path + suffix) } }
         var old: Database? = try Database(path: file, migrations: Array(AutomationState.migrations.filter { $0.version <= 4 }))
         try old?.write { try $0.execute("INSERT INTO automation_alerts(automation, alert, hash) VALUES('ci', '1', 'h')") }
         old = nil
@@ -1974,8 +1974,9 @@ final class AlertRestoreTests: XCTestCase {
 final class DashboardActionTests: AutomationTestCase {
     func testADashboardActionPostsAndFailsOnceTheDashboardIsGone() throws {
         let rig = makeRig([bubble("feed", minutes: 5)])
-        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: FileManager.default.temporaryDirectory
-            .appendingPathComponent("ironpet-dash-action-\(UUID().uuidString)")), watch: false))
+        let dashboardRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-dash-action-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dashboardRoot) }
+        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: dashboardRoot), watch: false))
         rig.service.dashboards = api
         _ = try api.create(CreateDashboardRequest(id: "board", title: "Board", script: "export default function () { return Column([]); }"))
         let automation = try XCTUnwrap(rig.store.automations.first)
