@@ -33,7 +33,7 @@ final class MeetingAudioPlayer {
             playing = false
             timer?.invalidate()
         } else {
-            try? AVAudioSession.sharedInstance().setActive(true)
+            // `play()` activates the session; only MicSession.swift calls `setActive` (MicRecoveryTests checks that).
             guard player.play() else { failed = true; return }
             playing = true
             timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
