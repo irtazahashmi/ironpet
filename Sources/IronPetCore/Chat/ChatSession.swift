@@ -1,8 +1,12 @@
 import Foundation
+import IronPetKit
 
 /// One quick-chat thread with the pet, driven over ACP by whichever coding agent the user picked.
 @MainActor
 package final class ChatSession {
+    /// The node id of the other device that runs the tool with this name, nil for a tool of this Mac. The app sets it from `DeviceTools`.
+    package static var deviceRanNode: ((String) -> String?)?
+
     /// Fires before any observed property changes, as `@Published` did. The Mac `ObservableObject` conformance forwards it to SwiftUI.
     package let changes = ChangeSignal()
 
@@ -18,9 +22,11 @@ package final class ChatSession {
             selection: FrontSelection? = nil,
             meta: [ItemMeta]? = nil,
             metaSent: Bool? = nil,
-            sender: ChatSender? = nil
+            sender: ChatSender? = nil,
+            run: ToolRun? = nil
         ) {
             self.sender = sender
+            self.run = run
             self.id = id
             self.kind = kind
             self.date = date
@@ -51,6 +57,9 @@ package final class ChatSession {
         package var origin: String?
         /// The paired device that sent a user message, with its kind and name. Nil for a message typed here and for other clients.
         package var sender: ChatSender?
+        /// For a tool step: the tool, the device and agent that asked for it and the device that ran it. Nil for other items and for
+        /// tool steps saved before it existed.
+        package var run: ToolRun?
         /// The earlier message this one answers, when the user used Reply.
         package var reply: Reply?
         /// Text selected in another app that went with this user message. Older saved threads lack it.
@@ -1903,10 +1912,13 @@ package final class ChatSession {
                 backgroundReply = isRunning ? nil : item.id
                 items.append(item)
             }
-        case .toolStarted(let id, let summary):
+        case .toolStarted(let id, let summary, let name):
             if isRunning { activity = Self.presentTense(summary) }
             splitReply = nil
-            let item = Item(kind: .tool(summary, ok: nil))
+            // A tool of another device (`macbook_pro__files_read`) ran there. Every other tool runs on this Mac.
+            let node = ThreadStore.localNode
+            let ran = name.flatMap { Self.deviceRanNode?($0) } ?? node
+            let item = Item(kind: .tool(summary, ok: nil), run: ToolRun(name: name, askedNode: node, askedAgent: ownerAgentID, ranNode: ran))
             toolBase[id] = summary
             toolItems[id] = item.id
             toolStarts[id] = backgroundClock()

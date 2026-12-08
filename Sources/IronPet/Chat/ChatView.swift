@@ -874,7 +874,7 @@ struct ChatView: View {
     private func groupView(_ group: TranscriptGroup, highlights: [UUID: ChatFind.RowHighlight]) -> some View {
         switch group {
         case .tools(let items):
-            ToolSteps(items: items, finds: items.compactMap { item in highlights[item.id].map { (item.id, $0) } })
+            ToolSteps(items: items, finds: items.compactMap { item in highlights[item.id].map { (item.id, $0) } }, ranOn: session.toolRanOn)
         case .item(let item):
             switch item.kind {
             case .user(let text):
@@ -1695,12 +1695,14 @@ private struct ToolSteps: View {
     let items: [ChatItem]
     /// Highlights for the steps that hold a match, by item id.
     var finds: [(UUID, ChatFind.RowHighlight)] = []
+    /// "Ran on <device name>" for a step that ran on another device than the session's own. Nil for the others.
+    var ranOn: (ChatItem) -> String? = { _ in nil }
     @State private var expanded = false
     @Environment(\.textScale) private var textScale
 
-    private var steps: [(id: UUID, summary: String, ok: Bool?)] {
+    private var steps: [(id: UUID, summary: String, ok: Bool?, ranOn: String?)] {
         items.compactMap { item in
-            if case .tool(let summary, let ok) = item.kind { return (item.id, summary, ok) }
+            if case .tool(let summary, let ok) = item.kind { return (item.id, summary, ok, ranOn(item)) }
             return nil
         }
     }
@@ -1718,6 +1720,9 @@ private struct ToolSteps: View {
                         .lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled)
                     Spacer(minLength: 0)
+                    if let label = step.ranOn {
+                        Text(label).lineLimit(1).foregroundStyle(.tertiary)
+                    }
                 }
                 .scaledFont(11.5)
                 .foregroundStyle(.secondary)
@@ -1736,7 +1741,7 @@ private struct ToolSteps: View {
         }
     }
 
-    private func stepText(_ step: (id: UUID, summary: String, ok: Bool?)) -> Text {
+    private func stepText(_ step: (id: UUID, summary: String, ok: Bool?, ranOn: String?)) -> Text {
         guard let find = finds.first(where: { $0.0 == step.id })?.1 else { return Text(LocalizedStringKey(step.summary)) }
         return ChatFind.text(ChatMarkdown.inlineWithPathLinks(step.summary), segment: 0, find: find)
     }

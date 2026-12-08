@@ -86,6 +86,88 @@ public struct RemoteChatSender: Codable, Equatable, Hashable, Sendable {
     public var isMac: Bool { kind == "mac" }
 }
 
+/// Which tool a tool row ran, who asked for it and where it ran. Every field is optional: rows saved before this existed have none,
+/// and an older device drops the whole value and still shows the row. Keys are snake_case, as on the wire and in a saved thread.
+public struct ToolRun: Codable, Equatable, Hashable, Sendable {
+    /// The agent's own name for the tool, for example `Bash`.
+    public var name: String?
+    /// The node id of the device whose agent asked for the call.
+    public var askedNode: String?
+    /// The id of the agent that asked, as `AgentID` has it.
+    public var askedAgent: String?
+    /// The node id of the device that ran the call.
+    public var ranNode: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case askedNode = "asked_node"
+        case askedAgent = "asked_agent"
+        case ranNode = "ran_node"
+    }
+
+    /// The id of the agent a device attributes its own calls to until the agent list exists, for a device outside this package.
+    public static let defaultAgent = AgentID.default.rawValue
+
+    public init(name: String? = nil, askedNode: String? = nil, askedAgent: String? = nil, ranNode: String? = nil) {
+        self.name = name; self.askedNode = askedNode; self.askedAgent = askedAgent; self.ranNode = ranNode
+    }
+
+    /// The value as a JSON object with its set fields, as a saved Mac chat item holds it. Nil when no field is set.
+    public var object: [String: String]? {
+        var object: [String: String] = [:]
+        if let name { object["name"] = name }
+        if let askedNode { object["asked_node"] = askedNode }
+        if let askedAgent { object["asked_agent"] = askedAgent }
+        if let ranNode { object["ran_node"] = ranNode }
+        return object.isEmpty ? nil : object
+    }
+
+    /// The value as JSON text for a database column. Nil when no field is set.
+    public var json: String? {
+        guard let object, let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Reads the JSON text of a column or a saved item's `run` value. Nil when it is not an object.
+    public init?(json: String) {
+        guard let data = json.data(using: .utf8), let run = try? JSONDecoder().decode(ToolRun.self, from: data) else { return nil }
+        self = run
+    }
+
+    /// Reads the `run` value of a saved Mac chat item, already parsed. Nil when it is not an object.
+    public init?(object: Any?) {
+        guard let object = object as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: object),
+              let run = try? JSONDecoder().decode(ToolRun.self, from: data) else { return nil }
+        self = run
+    }
+
+    /// The node that ran the call when it is not the device that runs the session (`owner`, nil for a session with no owner on record).
+    /// Nil when the call ran on the session's own device or when the row does not say.
+    public func remoteNode(sessionOwner owner: String?) -> String? {
+        guard let ranNode, ranNode != owner else { return nil }
+        return ranNode
+    }
+}
+
+/// The names a session view needs to say where a tool row ran: the node that runs the session and every device's name by node id.
+/// Nil where a view has no session to compare with, so a direct chat with a Mac shows no label.
+public struct RanOnLabels: Equatable, Sendable {
+    public var sessionOwner: String?
+    public var names: [String: String]
+    /// What a node with no name here is called.
+    public var unknownName: String
+
+    public init(sessionOwner: String?, names: [String: String], unknownName: String = "Another device") {
+        self.sessionOwner = sessionOwner; self.names = names; self.unknownName = unknownName
+    }
+
+    /// "Ran on <device name>" for a row that ran on a device other than the session's own. Nil for any other row.
+    public func label(_ run: ToolRun?) -> String? {
+        guard let node = run?.remoteNode(sessionOwner: sessionOwner) else { return nil }
+        return "Ran on \(names[node] ?? unknownName)"
+    }
+}
+
 public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String
     /// `user`, `assistant`, `tool`, `error`, `screenshot` or `form` today. The Mac may add more.
@@ -106,17 +188,19 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
     public var isImage: Bool?
     public var skipped: Bool?
     public var lines: [RemoteFormLine]?
+    /// The tool, asking node and agent, and running node of a tool row. Nil from an older Mac and for old rows.
+    public var run: ToolRun?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, date, order, origin, sender, reply, selection, text, ok, skipped, lines
+        case id, kind, date, order, origin, sender, reply, selection, text, ok, skipped, lines, run
         case fileName = "file_name"
         case isImage = "is_image"
     }
 
     public init(id: String, kind: String, date: Date? = nil, order: Int64? = nil, origin: String? = nil, reply: RemoteChatReply? = nil, selection: RemoteChatSelection? = nil, text: String? = nil,
                 ok: Bool? = nil, fileName: String? = nil, isImage: Bool? = nil, skipped: Bool? = nil, lines: [RemoteFormLine]? = nil,
-                sender: RemoteChatSender? = nil) {
-        self.sender = sender
+                sender: RemoteChatSender? = nil, run: ToolRun? = nil) {
+        self.sender = sender; self.run = run
         self.id = id; self.kind = kind; self.date = date; self.order = order; self.origin = origin; self.reply = reply; self.selection = selection; self.text = text; self.ok = ok
         self.fileName = fileName; self.isImage = isImage; self.skipped = skipped; self.lines = lines
     }
@@ -138,6 +222,7 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
         isImage = try c.decodeIfPresent(Bool.self, forKey: .isImage)
         skipped = try c.decodeIfPresent(Bool.self, forKey: .skipped)
         lines = try? c.decodeIfPresent([RemoteFormLine].self, forKey: .lines)
+        run = try? c.decodeIfPresent(ToolRun.self, forKey: .run)
     }
 
     public var row: RemoteChatRow {
@@ -164,15 +249,18 @@ public struct RemoteApproval: Codable, Equatable, Hashable, Identifiable, Sendab
     /// The agent that is asking, and its name. Nil from a Mac from before several agents, and for a request that belongs to no chat.
     public var agentId: String?
     public var agentName: String?
+    /// The device that runs the tool, for a call to a tool of another device. Nil for a tool of the device that asks.
+    public var runsOn: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, detail
         case agentId = "agent_id"
         case agentName = "agent_name"
+        case runsOn = "runs_on"
     }
 
-    public init(id: String, title: String, detail: String = "", agentId: String? = nil, agentName: String? = nil) {
-        self.id = id; self.title = title; self.detail = detail; self.agentId = agentId; self.agentName = agentName
+    public init(id: String, title: String, detail: String = "", agentId: String? = nil, agentName: String? = nil, runsOn: String? = nil) {
+        self.id = id; self.title = title; self.detail = detail; self.agentId = agentId; self.agentName = agentName; self.runsOn = runsOn
     }
 }
 

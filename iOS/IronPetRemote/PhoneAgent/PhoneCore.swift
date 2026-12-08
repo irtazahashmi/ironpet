@@ -9,6 +9,8 @@ final class PhoneCore {
     let agent: StandaloneAgentModel
     let sync: StandaloneSync
     let voice: VoiceModel
+    /// The tool channels to the paired Macs. A Mac can list and call the phone's tools only while one is open, which is while the app is in front.
+    let toolLinks: PhoneToolLinks
 
     init(model: AppModel, agent: StandaloneAgentModel? = nil) {
         if agent == nil {
@@ -18,10 +20,17 @@ final class PhoneCore {
         }
         let agent = agent ?? StandaloneAgentModel()
         self.agent = agent
+        agent.macDevices = { [weak model] in model?.syncDevices ?? [] }
         sync = StandaloneSync(model: model, database: agent.database, applied: { [weak agent] in
             agent?.refreshInboxCount()
             agent?.refreshSyncedSession()
         })
+        // The tools are read at each request, so a Composio sign-in or a new calendar permission shows at once. The calls run as the phone's own agent runs them.
+        let nodeID = agent.database.nodeID
+        toolLinks = PhoneToolLinks(host: PhoneToolHost(tools: { [weak agent] in await agent?.makeTools() ?? [] })) { device in
+            IronPetClient(endpoint: device.endpoint, token: device.token, node: nodeID).openToolChannel()
+        }
+        toolLinks.follow(model.syncDevices)
         // The same voice code the tabs of a computer run, with a socket that runs the speech models on this phone.
         voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })

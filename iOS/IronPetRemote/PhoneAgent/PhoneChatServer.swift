@@ -166,7 +166,7 @@ final class PhoneChatServer {
                 }
                 return shots + [RemoteChatItem(id: id, kind: "user", date: date, origin: "ios", text: message.text, sender: sender)]
             case .assistant: return [RemoteChatItem(id: id, kind: "assistant", date: date, text: message.text)]
-            case .tool: return [RemoteChatItem(id: id, kind: "tool", date: date, text: message.text, ok: true)]
+            case .tool: return [RemoteChatItem(id: id, kind: "tool", date: date, text: message.text, ok: true, run: message.run)]
             case .error: return [RemoteChatItem(id: id, kind: "error", date: date, text: message.text)]
             }
         }
@@ -188,7 +188,7 @@ final class PhoneChatServer {
             threadID: Self.threadID, title: title(of: all), state: agent.isRunning ? "running" : "idle", running: agent.isRunning,
             activity: agent.isRunning ? "Working" : nil, folderLabel: deviceName(), agent: RemoteChatAgent(id: "phone", name: "Phone agent"),
             runStarted: agent.isRunning ? runStarted : nil, items: all,
-            approvals: agent.approvals.pending.map { [RemoteApproval(id: $0.id.uuidString.lowercased(), title: $0.title, detail: $0.detail)] } ?? [])
+            approvals: agent.approvals.pending.map { [RemoteApproval(id: $0.id.uuidString.lowercased(), title: $0.title, detail: $0.detail, runsOn: $0.runsOn)] } ?? [])
         if !agent.canChat { page.notice = "This phone's agent needs an API key and a model. Add them in Settings." }
         guard let limit else { return page }
         let end = before.map { id in all.firstIndex { $0.id == id } ?? 0 } ?? all.count

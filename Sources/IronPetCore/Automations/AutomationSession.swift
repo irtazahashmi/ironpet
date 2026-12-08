@@ -139,7 +139,7 @@ package enum AutomationSession {
                 case .assistant(let chunk):
                     if toolSinceText { state.answer = ""; toolSinceText = false }
                     state.answer += chunk
-                case .toolStarted(let id, _):
+                case .toolStarted(let id, _, _):
                     startedTools.insert(id)
                     toolSinceText = toolSinceText || !state.answer.isEmpty
                 // A call the run never saw start, reported first by an update, a finish or a subagent's call, still ends the working

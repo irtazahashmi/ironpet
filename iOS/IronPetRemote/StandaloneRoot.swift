@@ -53,6 +53,8 @@ struct PhoneSessionChatView: View {
                 voice.hasEarlierMessages = { chat.hasEarlierMessages }
                 chat.isVoiceMode = { voice.voiceModeOn }
                 avatar = StandalonePet.bundled().first { $0.id == agent.settings.petID }?.face
+                // A tool line that ran on a Mac says so, as in a session of a computer.
+                chat.ranOnLabels = sync.sessionDevices(thisDevice: PhoneDeviceName().current).ranOnLabels(sessionOwner: nil)
                 agent.speech.refresh()
                 chat.start()
             }
@@ -85,7 +87,7 @@ struct SyncedSessionView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(session.messages.enumerated()), id: \.offset) { _, message in
-                        SyncedSessionRow(message: message, device: device)
+                        SyncedSessionRow(message: message, device: device, ranOn: devices.ranOnLabels(sessionOwner: session.owner))
                     }
                 }.padding(16)
             }.defaultScrollAnchor(.bottom)
@@ -122,6 +124,8 @@ struct SyncedSessionView: View {
 struct SyncedSessionRow: View {
     let message: StoredChatMessage
     let device: PhoneSessionDevice
+    /// Says where a tool line ran when it was not on the device that runs the session.
+    var ranOn: RanOnLabels?
 
     var body: some View {
         if message.image != nil {
@@ -131,7 +135,8 @@ struct SyncedSessionRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("synced-image-placeholder")
         } else {
-            PhoneAgentRow(message: PhoneChatMessage(role: Self.role(message.role), text: message.text))
+            PhoneAgentRow(message: PhoneChatMessage(role: Self.role(message.role), text: message.text, run: message.run),
+                          ranOn: ranOn?.label(message.run))
         }
     }
 
@@ -157,7 +162,9 @@ struct MacSessionChatView: View {
         self.macChat = macChat
         sessionID = session.id
         // The chat outlives this screen while a message in it waits for the Mac, and comes back when the session is opened again.
-        _model = State(initialValue: agent.sessionChats.model(session: session.id, pairing: pairing, agentID: agent.chats.agentID(of: session.id), device: device))
+        let model = agent.sessionChats.model(session: session.id, pairing: pairing, agentID: agent.chats.agentID(of: session.id), device: device)
+        model.ranOnLabels = sync.sessionDevices(thisDevice: PhoneDeviceName().current).ranOnLabels(sessionOwner: session.owner)
+        _model = State(initialValue: model)
     }
 
     var body: some View {

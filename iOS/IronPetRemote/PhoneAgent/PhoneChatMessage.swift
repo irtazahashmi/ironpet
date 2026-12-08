@@ -1,5 +1,6 @@
 import IronPetKit
 import SwiftUI
+import IronPetKit
 
 /// One line of a conversation with the agent on this phone.
 struct PhoneChatMessage: Identifiable, Equatable {
@@ -8,12 +9,16 @@ struct PhoneChatMessage: Identifiable, Equatable {
     var id = UUID()
     var role: Role
     var text: String
+    /// For a tool line: the tool, the device and agent that asked for it and the device that ran it. Kept so a save writes it back.
+    var run: ToolRun?
     /// Photos the user attached, kept in memory for the turn that sends them. A line read back from the store has none here and
     /// `photoCount` says how many the store holds.
     var photos: [AgentImage] = []
     var photoCount = 0
 
-    static func toolLabel(_ name: String) -> String {
+    /// `mac` is the Mac that runs the tool, for a tool of a Mac. The row names the tool and the Mac.
+    static func toolLabel(_ name: String, mac: String? = nil) -> String {
+        if let mac { return "\(name) on \(mac)" }
         switch name {
         case "inbox_add": return "Adding to the inbox"
         case "inbox_list": return "Reading the inbox"
@@ -33,6 +38,8 @@ struct PhoneChatMessage: Identifiable, Equatable {
 
 struct PhoneAgentRow: View {
     let message: PhoneChatMessage
+    /// "Ran on <device name>" for a tool line that ran on another device than the one that runs the session.
+    var ranOn: String?
 
     var body: some View {
         switch message.role {
@@ -42,7 +49,13 @@ struct PhoneAgentRow: View {
             Text((try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(message.text))
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .tool:
-            Label(message.text, systemImage: "wrench.and.screwdriver").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Label(message.text, systemImage: "wrench.and.screwdriver")
+                if let ranOn {
+                    Text(ranOn).padding(.leading, 22).foregroundStyle(.tertiary).accessibilityIdentifier("tool-ran-on")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
         case .error:
             Text(message.text).font(.callout).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
         }

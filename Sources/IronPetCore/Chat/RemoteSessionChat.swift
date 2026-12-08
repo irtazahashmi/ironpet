@@ -206,6 +206,7 @@ package final class RemoteSessionChat {
         var item = ChatItem(id: UUID(uuidString: remote.id) ?? UUID(), kind: kind, date: remote.date, origin: remote.origin,
                             sender: remote.sender.map { ChatSender(device: $0.deviceID, kind: $0.kind, name: $0.name) })
         item.order = remote.order
+        item.run = remote.run
         if let reply = remote.reply, let id = UUID(uuidString: reply.itemID) {
             item.reply = ChatReply(itemID: id, sender: reply.sender, text: reply.text, selection: reply.selection,
                                    fromUser: reply.fromUser)

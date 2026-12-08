@@ -25,6 +25,8 @@ public enum APIPath {
     public static let events = "/v1/events"
     /// The voice socket: audio from the phone, transcripts and spoken replies from the Mac.
     public static let voice = "/v1/voice"
+    /// `GET` as a WebSocket: the phone opens the tool channel, and the Mac lists and calls the phone's tools over it.
+    public static let phoneTools = "/v1/phone-tools"
     public static let pet = "/v1/pet"
     public static func trick(_ name: String) -> String { "/v1/pet/tricks/\(name)" }
     public static let bubbles = "/v1/bubbles"
@@ -116,6 +118,10 @@ public enum APIPath {
     public static func screenCapture(_ id: Int) -> String { "/v1/screen/captures/\(id)" }
     public static let screenSearch = "/v1/screen/search"
     public static let screenPause = "/v1/screen/pause"
+    /// `GET`: the tools a Mac serves. `POST toolsCall`: runs one. `POST toolApproval(id)`: answers the approval a call raised.
+    public static let tools = "/v1/tools"
+    public static let toolsCall = "/v1/tools/call"
+    public static func toolApproval(_ id: String) -> String { "/v1/tools/approvals/\(id)" }
 
     public static let settings = "/v1/settings"
     public static let settingsPets = "/v1/settings/pets"

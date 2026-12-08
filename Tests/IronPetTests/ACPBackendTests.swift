@@ -342,7 +342,7 @@ final class ACPBackendTests: XCTestCase {
         XCTAssertEqual(subagent.map { $0.2 }, [nil, true], "the update without _meta still finds its parent")
         let inline = events.compactMap { event -> String? in
             switch event {
-            case .toolStarted(let id, _), .toolFinished(let id, _): return id
+            case .toolStarted(let id, _, _), .toolFinished(let id, _): return id
             default: return nil
             }
         }

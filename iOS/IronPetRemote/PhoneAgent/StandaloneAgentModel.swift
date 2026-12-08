@@ -118,6 +118,10 @@ final class StandaloneAgentModel {
     @ObservationIgnored private let calendar: any DeviceCalendarHost
     @ObservationIgnored private var history: [AgentTurn] = []
     @ObservationIgnored private var task: Task<String, Never>?
+    /// The paired Macs, read at each request. `PhoneCore` sets it to the Macs the phone is paired with.
+    @ObservationIgnored var macDevices: @MainActor () -> [PairedDevice] = { [] }
+    /// The Mac tools of the request that runs now, to name each tool row's device.
+    @ObservationIgnored private var macTools = MacTools.empty
 
     /// A phone that set its provider and model on the old Phone agent screen, and never on its own Settings, keeps them: they become the
     /// model of its chat. The key was in the Keychain under the same provider, so it is there already.
@@ -222,8 +226,10 @@ final class StandaloneAgentModel {
         let config = routing.config(for: .chat)
         let history = history
         var reply = ""
+        // The Macs that answer now give their tools to this request. One that is off has none, and nothing waits for it.
+        macTools = await loadMacTools()
         do {
-            let added = try await makeLoop().run(message, images: photos, history: history, config: config) { event in
+            let added = try await makeLoop(macTools: macTools).run(message, images: photos, history: history, config: config) { event in
                 Task { @MainActor [weak self] in self?.apply(event) }
             }
             await MainActor.run {}
@@ -271,7 +277,7 @@ final class StandaloneAgentModel {
         approvals.answer(false)
         task?.cancel()
         conversationID = conversation.id
-        messages = conversation.messages.map { .init(id: UUID(uuidString: $0.id) ?? UUID(), role: Self.role($0.role), text: $0.text, photoCount: $0.photoCount) }
+        messages = conversation.messages.map { .init(id: UUID(uuidString: $0.id) ?? UUID(), role: Self.role($0.role), text: $0.text, run: $0.run, photoCount: $0.photoCount) }
         history = chats.turns(of: conversation)
     }
 
@@ -297,7 +303,7 @@ final class StandaloneAgentModel {
     /// Writes the open conversation to disk, so a restart or a trip through the computer mode finds it again.
     func saveConversation() {
         chats.save(StoredConversation(id: conversationID, updated: Date(), messages: messages.map {
-            .init(id: $0.id.uuidString, role: Self.storedRole($0.role), text: $0.text, photos: $0.photos, photoCount: $0.photoCount)
+            .init(id: $0.id.uuidString, role: Self.storedRole($0.role), text: $0.text, run: $0.run, photos: $0.photos, photoCount: $0.photoCount)
         }))
     }
 
@@ -343,13 +349,29 @@ final class StandaloneAgentModel {
             language: { settings.voice.dictationLanguage })
     }
 
-    func makeLoop() -> AgentLoop {
+    /// The tools of the phone agent. The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.
+    func makeTools() -> [any AgentTool] {
         var tools: [any AgentTool] = InboxTools.all(inbox) + MemoryTools.all(memory) + [MemoryWriteTool(memory), DateTimeTool(), WebFetchTool(fetcher)]
             + CalendarTools.all(calendar) + [PhoneAgentSkills.LoadTool(PhoneAgentSkills.bundled)]
-        // The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.
+        if composio.isSignedIn { tools += ComposioTools.all(PhoneComposioCalls(model: composio), approver: approvals) }
+        return tools
+    }
+
+    /// The tools of the paired Macs that answer now. A Mac's own rules decide each call, so the phone adds no check of its own.
+    func loadMacTools() async -> MacTools {
+        let targets = macDevices().map { device in
+            MacToolTarget(deviceID: device.deviceID, name: device.name ?? device.endpoint.baseURL.host ?? "Mac",
+                          remote: IronPetClient(endpoint: device.endpoint, token: device.token, node: database.nodeID))
+        }
+        guard !targets.isEmpty else { return .empty }
+        return await MacTools.load(targets, approver: approvals)
+    }
+
+    func makeLoop(macTools: MacTools = .empty) -> AgentLoop {
+        let tools = makeTools() + macTools.tools
         let hasApps = composio.isSignedIn
-        if hasApps { tools += ComposioTools.all(PhoneComposioCalls(model: composio), approver: approvals) }
-        return AgentLoop(transport: transport, keys: keys, tools: tools, system: PhoneAgentPrompt.system(skills: PhoneAgentSkills.bundled, name: settings.petName, standalone: true, apps: hasApps))
+        return AgentLoop(transport: transport, keys: keys, tools: tools,
+                         system: PhoneAgentPrompt.system(skills: PhoneAgentSkills.bundled, name: settings.petName, standalone: true, apps: hasApps, macs: macTools.promptNote))
     }
 
     private func apply(_ event: AgentLoopEvent) {
@@ -358,7 +380,16 @@ final class StandaloneAgentModel {
             if messages.last?.role == .assistant { messages[messages.count - 1].text += piece } else { messages.append(.init(role: .assistant, text: piece)) }
         case .toolStarted(let name):
             dropEmptyAssistantRow()
-            messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(name)))
+            let node = database.nodeID
+            if var run = macTools.run(forToolNamed: name) {
+                // A Mac's tool: the phone asked, and the Mac runs it.
+                run.askedNode = node
+                messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(run.name ?? name, mac: macTools.macName(forToolNamed: name)), run: run))
+            } else {
+                // The phone runs its own tools, so it asked for the call and ran it.
+                messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(name),
+                                      run: ToolRun(name: name, askedNode: node, askedAgent: ToolRun.defaultAgent, ranNode: node)))
+            }
         case .toolFinished:
             messages.append(.init(role: .assistant, text: ""))
         }

@@ -57,6 +57,21 @@ final class DeviceSessionsTests: XCTestCase {
 
     // MARK: Devices
 
+    /// Sync step 5a: a tool row that ran on a device other than the one that runs the session says where, by the device's name. A row that
+    /// ran on the session's own device, or that does not say, has no label.
+    func testAToolRowThatRanElsewhereNamesTheDevice() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let devices = PhoneSessionDevices(thisNode: "node_phone", thisName: "iPhone", pairings: PairedDevices([pairing()]),
+                                          records: [record(lastSuccess: now)], now: now)
+        let labels = devices.ranOnLabels(sessionOwner: mac)
+        XCTAssertEqual(labels.label(ToolRun(name: "Bash", ranNode: "node_phone")), "Ran on iPhone")
+        XCTAssertNil(labels.label(ToolRun(name: "Bash", ranNode: mac)), "ran on the session's own device")
+        XCTAssertNil(labels.label(ToolRun(name: "Bash")))
+        XCTAssertNil(labels.label(nil), "a row saved before runs")
+        XCTAssertEqual(labels.label(ToolRun(ranNode: "node_other")), "Ran on Another device")
+        XCTAssertNil(devices.ranOnLabels(sessionOwner: nil).label(ToolRun(ranNode: "node_phone")), "no owner means this phone's own session")
+    }
+
     /// Decision 3: a paired Mac is online while it synced within two minutes; then the notice says since when it is unreachable. A
     /// device that is not paired with the phone is read-only and says so; the phone's own sessions are its own.
     func testEachSessionsDeviceDecidesWhatThePhoneCanDo() throws {

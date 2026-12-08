@@ -634,6 +634,7 @@ audio, or an area that is not on the wire yet.
 | `DELETE /v1/devices/me` | none |
 | `GET /v1/events` | none |
 | `GET /v1/voice` | none |
+| `GET /v1/phone-tools` | none |
 | `GET /v1/suggestions` | `inbox.list` |
 | `POST /v1/suggestions/:id/accept` | `inbox.done` |
 | `POST /v1/suggestions/:id/reject` | `inbox.remove` |
@@ -646,6 +647,9 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/screen/captures/:id` | none |
 | `GET /v1/screen/search` | none |
 | `POST /v1/screen/pause` | none |
+| `GET /v1/tools` | none |
+| `POST /v1/tools/call` | none |
+| `POST /v1/tools/approvals/:id` | none |
 | `GET /v1/dashboards` | `dashboards.list` |
 | `GET /v1/dashboards/:id/view` | `dashboards.view` |
 | `POST /v1/dashboards/:id/click` | `dashboards.click` |
@@ -732,9 +736,27 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/assets/:sha256` | none |
 | `GET /v1/events` | none |
 | `GET /v1/voice` | none |
+| `GET /v1/phone-tools` | none |
 
 `GET /v1/records/:id` has no RPC method. It resolves a public id from chat (`meeting_…`, `auto_…`, `screen_…`, and the other
 record prefixes) and answers `{kind, ref, key}` plus the record's fields when the Mac can read that kind. A kind with no reader answers with the three keys only. An unknown id is 404.
+
+### The phone's tool channel
+
+`GET /v1/phone-tools` is a WebSocket that the phone opens to a Mac while its app is in front, with the device token as for `/v1/events`. A device has up to three. Through it the Mac lists the phone's tools and calls them, the reverse of `GET /v1/tools`. The phone is reachable for tools only while this socket is open. The app closes it when iOS moves the app to the background, and a Mac that finds no open channel for a device fails the list or call at once with `not_reachable` (503). Nothing is queued, and a call that was waiting when the socket closed fails the same way and is not sent again after the phone reconnects. A device that opens a second channel replaces its first.
+
+Each frame is one JSON object in a text message of at most 16 KiB. The Mac's request carries an `id`, and the phone's answer repeats it.
+
+| Direction | Frame | Fields |
+|---|---|---|
+| Mac to phone | `tools.list` | `id` |
+| Mac to phone | `tools.call` | `id`, `name`, `arguments` |
+| Mac to phone | `tools.cancel` | `id`, sent when the Mac stopped waiting (60 s) |
+| Phone to Mac | `tools.list.result` | `id`, `tools`: `[{name, description, inputSchema}]` |
+| Phone to Mac | `tools.call.result` | `id`, `result`: `{content: [{type: "text", text}], isError}` |
+| Phone to Mac | `error` | `id`, `code` (`unknown_tool`), `message` |
+
+The phone runs a call with the same tools as its own agent (`calendar_events`, `reminder_add`, the inbox and memory tools, and the rest), under its own rules and the iOS permission prompts. A refusal, such as calendar access being off, is a result with `isError` set. Tool text over 12,000 bytes is cut. The Mac's `ToolRun` for a call names the Mac as the asking node and the phone as the running node. The Mac agent does not use these tools yet.
 
 ### Sessions by id
 

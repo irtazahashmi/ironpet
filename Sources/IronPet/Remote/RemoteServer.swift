@@ -121,6 +121,8 @@ final class RemoteServer {
     /// Answers `session.hello` on the event socket. Nothing else of the method table is reachable through a socket.
     private let rpc: RPCDispatcher
     private let uploads: RemoteUploads
+    /// The tool channels phones hold open. The Mac's agent will list and call a phone's tools through it.
+    let phoneTools: PhoneToolChannels
     /// The messages phones sent over the event socket, so a resend creates nothing.
     private let sends = RemoteSendLedger()
     /// How often one message's `chat.item` event may reach a socket.
@@ -140,6 +142,7 @@ final class RemoteServer {
         self.rpc = RPCDispatcher(api: api)
         self.service = service
         self.uploads = uploads ?? RemoteUploads()
+        self.phoneTools = PhoneToolChannels(macNode: { [service] in service.store.nodeID })
     }
 
     var isRunning: Bool { !tasks.isEmpty }
@@ -260,6 +263,7 @@ final class RemoteServer {
         let upgrades = Router(context: RemoteContext.self)
         addEventSocket(to: upgrades)
         addVoiceSocket(to: upgrades)
+        addPhoneToolSocket(to: upgrades)
         // TLS options apply only on a Network.framework event loop group.
         var configuration = tls.map { ApplicationConfiguration(address: .hostname(host, port: port), tlsOptions: $0) }
             ?? ApplicationConfiguration(address: .hostname(host, port: port))
@@ -362,6 +366,12 @@ final class RemoteServer {
             return Self.error(426, "upgrade_required", "this route is a WebSocket")
         }
 
+        router.get("/v1/phone-tools") { _, context -> Response in
+            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+            if service.socketCount(device: device.id, kind: RemoteService.toolSocket) >= RemoteService.socketsPerDevice { return Self.limited(5) }
+            return Self.error(426, "upgrade_required", "this route is a WebSocket")
+        }
+
         router.get("/v1/suggestions") { [self] _, context in
             try await self.call(context) { try $0.suggestions() }
         }
@@ -400,6 +410,7 @@ final class RemoteServer {
         addMemoryRoutes(to: router)
         addSettingsRoutes(to: router)
         addScreenRoutes(to: router)
+        addToolRoutes(to: router)
         addSyncRoutes(to: router)
     }
 
@@ -666,6 +677,35 @@ final class RemoteServer {
             let range = Self.query(request)["range"]?.first
             return await self.phoneFour(context) { api, _ in try RemotePhoneSettings(api: api).usage(range: range) }
         }
+    }
+
+    /// The tools this Mac serves to a paired device. They run under the Mac's own rules, and an approval goes back to the asking device.
+    private func addToolRoutes(to router: Router<RemoteContext>) {
+        router.get("/v1/tools") { [self] request, context in
+            let scope = Self.query(request)["scope"]?.first
+            return await self.tools(context) { tools, _ in RemoteTools.Reply(status: 200, body: tools.list(scope: scope)) }
+        }
+        router.post("/v1/tools/call") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.tools(context) { try await $0.call(device: $1, body) }
+        }
+        router.post("/v1/tools/approvals/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.tools(context) { try await $0.decide(device: $1, id: id, body) }
+        }
+    }
+
+    @MainActor private lazy var remoteTools = RemoteTools(
+        api: api, macName: { [service] in service.hostName() }, macNode: { [service] in service.store.nodeID })
+
+    private func tools(_ context: RemoteContext, _ body: @MainActor (RemoteTools, RemoteDevice) async throws -> RemoteTools.Reply) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do {
+            let reply = try await MainActor.run { remoteTools }
+            let answer = try await body(reply, device)
+            return Self.json(answer.status, answer.body)
+        } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
     /// Runs a phase 4 call on the main actor with the API and the calling device's id.
@@ -1170,6 +1210,52 @@ final class RemoteServer {
                 await group.next()
                 group.cancelAll()
             }
+        }
+    }
+
+    // MARK: Tool channel
+
+    /// The longest frame the phone sends on the tool channel. The listener refuses frames over 16 KiB anyway.
+    nonisolated static let maxToolFrame = 16 << 10
+
+    /// `/v1/phone-tools`: the phone opens it while its app is in front. The Mac sends list and call requests, and the phone answers.
+    /// `PhoneToolChannels` holds the rules. The channel is open exactly while the phone is reachable for tools.
+    private func addPhoneToolSocket(to router: Router<RemoteContext>) {
+        let service = service
+        let channels = phoneTools
+        router.ws("/v1/phone-tools", shouldUpgrade: { request, _ in
+            let header = request.headers[.authorization]
+            guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false),
+                  service.socketCount(device: device.id, kind: RemoteService.toolSocket) < RemoteService.socketsPerDevice,
+                  case .device = service.authenticate(authorization: header, origin: request.headers[.xForwardedFor]) else { return .dontUpgrade }
+            service.log(RemoteAccessRow(at: Date(), deviceID: device.id, method: "GET", route: "/v1/phone-tools", status: 101, bytes: 0, durationMs: 0))
+            return .upgrade([:])
+        }) { inbound, outbound, context in
+            guard case .device(let device) = service.authenticate(authorization: context.request.headers[.authorization], origin: nil, count: false) else { return }
+            let (frames, send) = AsyncStream<String>.makeStream(bufferingPolicy: .unbounded)
+            guard let socket = service.openSocket(device: device.id, kind: RemoteService.toolSocket, close: { send.finish() }) else { return }
+            let link = await MainActor.run { channels.attach(device: device, send: { send.yield($0) }, close: { send.finish() }) }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    do {
+                        for try await message in inbound.messages(maxSize: Self.maxToolFrame) {
+                            guard case .text(let text) = message else { continue }
+                            await MainActor.run { channels.receive(text, link: link) }
+                        }
+                    } catch {}
+                    send.finish()
+                }
+                group.addTask {
+                    for await frame in frames {
+                        do { try await outbound.write(.text(frame)) } catch { break }
+                    }
+                }
+                await group.next()
+                group.cancelAll()
+            }
+            // Detach before the socket leaves the count, so a call made after the close is refused, not written to a dead socket.
+            await MainActor.run { channels.detach(link) }
+            service.socketClosed(socket)
         }
     }
 

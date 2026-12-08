@@ -592,6 +592,7 @@ struct PetAvatar: View {
 
 struct ToolStepsRow: View {
     let steps: [RemoteChatItem]
+    @Environment(\.ranOnLabels) private var ranOnLabels
     @State private var expanded = false
     @ChatScale(.caption1) private var scale
 
@@ -607,6 +608,9 @@ struct ToolStepsRow: View {
                     ChatStepIcon(step.ok)
                     Text(ChatMarkdown.inline(step.text ?? "")).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
+                    if let label = ranOnLabels?.label(step.run) {
+                        Text(label).lineLimit(1).foregroundStyle(.tertiary).accessibilityIdentifier("tool-ran-on-\(step.id)")
+                    }
                 }
                 .font(.system(size: 11.5 * scale)).foregroundStyle(.secondary)
                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -705,5 +709,15 @@ struct JumpToLatestButton: View {
         .accessibilityLabel("Jump to latest")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("jump-to-latest")
+    }
+}
+
+private struct RanOnLabelsKey: EnvironmentKey { static let defaultValue: RanOnLabels? = nil }
+
+extension EnvironmentValues {
+    /// Where a tool row can say it ran. Set by a chat that belongs to a session.
+    var ranOnLabels: RanOnLabels? {
+        get { self[RanOnLabelsKey.self] }
+        set { self[RanOnLabelsKey.self] = newValue }
     }
 }

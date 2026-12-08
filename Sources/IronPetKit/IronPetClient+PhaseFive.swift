@@ -44,3 +44,32 @@ extension IronPetClient {
         try await post(RemoteScreenStatus.self, APIPath.screenPause, json: ["until": "tomorrow"])
     }
 }
+
+// MARK: Tools of a Mac
+
+extension IronPetClient {
+    /// The tools this Mac serves. `scope` is `job` for the list a background job sees.
+    public func tools(scope: String? = nil) async throws -> RemoteToolList {
+        try await get(RemoteToolList.self, APIPath.tools, query: scope.map { [URLQueryItem(name: "scope", value: $0)] } ?? [])
+    }
+
+    /// Runs a tool on the Mac. `agent` is the id of the asking agent on this device. A call that needs approval returns
+    /// `.needsApproval` and waits on the Mac; answer it with `decideTool`.
+    public func callTool(_ name: String, arguments: [String: Any] = [:], agent: String? = nil, scope: String? = nil) async throws -> RemoteToolOutcome {
+        var body: [String: Any] = ["name": name, "arguments": arguments]
+        if let agent { body["agent"] = agent }
+        if let scope { body["scope"] = scope }
+        return try await toolOutcome(APIPath.toolsCall, body)
+    }
+
+    /// Approves or declines the call that raised `approval`. The tool runs only on approval.
+    public func decideTool(_ approval: RemoteToolApprovalRequest, approve: Bool) async throws -> RemoteToolOutcome {
+        try await toolOutcome(APIPath.toolApproval(approval.id), ["approve": approve])
+    }
+
+    private func toolOutcome(_ path: String, _ body: [String: Any]) async throws -> RemoteToolOutcome {
+        let reply = try await post(RemoteToolReply.self, path, json: body)
+        guard let outcome = reply.outcome else { throw ClientError.invalidResponse }
+        return outcome
+    }
+}

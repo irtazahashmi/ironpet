@@ -60,7 +60,8 @@ package enum MCPEndpoint {
                        caller: String? = nil, jobScope: Bool = false,
                        notifications: NotificationsAPI? = nil, records: RecordResolver? = nil,
                        agentRecords: AgentRecordsAPI? = nil, agent: String? = nil, chat: ChatAPI? = nil,
-                       dashboards: DashboardsAPI? = nil, journal: JournalAPI? = nil) async -> (status: String, body: Data) {
+                       dashboards: DashboardsAPI? = nil, journal: JournalAPI? = nil, devices: DeviceTools? = nil,
+                       author: String = "agent:mcp") async -> (status: String, body: Data) {
         guard let message = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let method = message["method"] as? String else {
             return ("400 Bad Request", encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "parse error"]]))
         }
@@ -83,7 +84,10 @@ package enum MCPEndpoint {
         case "ping":
             return reply([:])
         case "tools/list":
-            return reply(["tools": jobScope ? tools.filter { !jobOnlyHidden.contains($0["name"] as? String ?? "") } : tools])
+            let own = jobScope ? tools.filter { !jobOnlyHidden.contains($0["name"] as? String ?? "") } : tools
+            // The other devices' tools follow reachability: a device that does not answer has none in the list. A background job gets none.
+            let others = jobScope ? [] : await devices?.list().tools ?? []
+            return reply(["tools": own + others])
         case "tools/call":
             let params = message["params"] as? [String: Any] ?? [:]
             var name = params["name"] as? String ?? ""
@@ -115,6 +119,10 @@ package enum MCPEndpoint {
                     }
                 }
             }
+            if !jobScope, let devices, devices.handles(name) {
+                let outcome = await devices.call(name, arguments: arguments, agent: callingAgent)
+                return reply(outcome.result)
+            }
             if jobScope, jobOnlyHidden.contains(name) {
                 return toolResult("\(name) is not available inside a background job", isError: true)
             }
@@ -127,7 +135,7 @@ package enum MCPEndpoint {
             }
             if name.hasPrefix("automations_") {
                 guard let automations else { return toolResult("ironpet's automations are not available right now", isError: true) }
-                switch await automations.callJSON(String(name.dropFirst("automations_".count)), arguments, by: "agent:mcp", agent: callingAgent) {
+                switch await automations.callJSON(String(name.dropFirst("automations_".count)), arguments, by: author, agent: callingAgent) {
                 case .success(let value): return toolResult(text(value), isError: false)
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }
@@ -215,6 +223,7 @@ package enum MCPEndpoint {
                                   chat: @escaping @MainActor () -> ChatAPI? = { nil },
                                   dashboards: @escaping @MainActor () -> DashboardsAPI? = { nil },
                                   journal: @escaping @MainActor () -> JournalAPI? = { nil },
+                                  devices: @escaping @MainActor () -> DeviceTools? = { nil },
                                   respond: @escaping (String, Data) -> Void) {
         let path = request.path, body = request.body, caller = request.header(callerHeader), agent = request.header(agentHeader)
         Task { @MainActor in
@@ -224,7 +233,7 @@ package enum MCPEndpoint {
                 result = await handle(body, automations: automations(), tasks: tasks(), screen: screen(), desktop: desktop(),
                                       memory: memory(), assistant: assistant(), caller: caller, jobScope: path == jobPath,
                                       notifications: notifications(), records: records(), agentRecords: agentRecords(),
-                                      agent: agent, chat: chat(), dashboards: dashboards(), journal: journal())
+                                      agent: agent, chat: chat(), dashboards: dashboards(), journal: journal(), devices: devices())
             case "/notifications":
                 guard let api = notifications() else { return respond("503 Service Unavailable", Data()) }
                 result = NotificationMCP.handleCLI(body, api: api)

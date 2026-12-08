@@ -488,6 +488,10 @@ enum PreviewRenderer {
                               body: "npm test -- login --runInBand",
                               actions: [.init("allow", "Allow", style: .primary) {}, .init("deny", "Deny", style: .destructive) {},
                                         .init("open-chat", "Open chat") {}])
+        let remoteApproval = Announcer.automationBubble(
+            AppDelegate.desktopApprovalNotice(DesktopApproval(title: "press Return in Notes", detail: "The agent asked the Mac Studio to send the note.", runsOn: "Mac Studio"), decide: { _ in }),
+            dismiss: {}, open: nil)
+        render(PetScene(atlas: atlas, row: .waiting, frame: 0, bubbles: [remoteApproval]), to: dir, "approval-runs-on")
         let water = AutomationMigration.reminders[0]
         let reminder = BubbleDraft(id: "reminder", symbol: water.symbol, tint: .cyan, title: water.title,
                               subtitle: "Your agent is still working, good moment for it.", body: water.body,

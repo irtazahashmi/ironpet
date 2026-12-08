@@ -95,6 +95,13 @@ package struct SessionDevices: Equatable, Sendable {
         return devices[owner] ?? SessionDevice(node: owner, name: Self.unknownName, kind: .unknown)
     }
 
+    /// "Ran on <device name>" for a tool row that ran on a device other than the one that runs its session (`owner`, nil for this Mac).
+    /// Nil for a row that ran on the session's own device and for one that does not say where it ran.
+    package func ranOn(_ run: ToolRun?, sessionOwner owner: String?) -> String? {
+        guard let node = run?.remoteNode(sessionOwner: owner ?? thisNode) else { return nil }
+        return "Ran on \(device(node).name)"
+    }
+
     /// Whether this Mac can chat in a session of `owner`, and the notice when it cannot.
     package func access(owner: String?) -> SessionAccess {
         let device = device(owner)
