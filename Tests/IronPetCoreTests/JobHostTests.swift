@@ -35,7 +35,7 @@ final class JobHostTests: XCTestCase {
     }
 
     /// S1: with the host recorded as A, only A runs the jobs.
-    func testOnlyTheRecordedHostRunsJobs() throws {
+    func testOnlyTheRecordedHostRunsJobs() async throws {
         let (a, b) = try pair()
         XCTAssertTrue(a.api.setHost(a.node))
         try sync(a, b)
@@ -46,7 +46,7 @@ final class JobHostTests: XCTestCase {
     }
 
     /// S2: the user sets B on A. Once B applies it, B runs the jobs and A stops, whichever Mac was the host before.
-    func testChangingTheHostMovesTheJobs() throws {
+    func testChangingTheHostMovesTheJobs() async throws {
         let (a, b) = try pair()
         XCTAssertTrue(a.api.setHost(a.node))
         try sync(a, b)
@@ -58,7 +58,7 @@ final class JobHostTests: XCTestCase {
     }
 
     /// The later write wins when each Mac records a different host.
-    func testTheLaterWriteWins() throws {
+    func testTheLaterWriteWins() async throws {
         let (a, b) = try pair()
         XCTAssertTrue(a.api.setHost(a.node))
         try sync(a, b)
@@ -69,7 +69,7 @@ final class JobHostTests: XCTestCase {
     }
 
     /// S3: with nothing recorded, both Macs pick the lower node id, and exactly one of them runs the jobs.
-    func testWithoutARecordTheLowestNodeIsHost() throws {
+    func testWithoutARecordTheLowestNodeIsHost() async throws {
         let (a, b) = try pair()
         let lowest = min(a.node, b.node)
         XCTAssertEqual(a.api.hostNode, lowest)
@@ -77,13 +77,13 @@ final class JobHostTests: XCTestCase {
         XCTAssertEqual([a, b].filter(\.api.runsJobs).map(\.node), [lowest])
     }
 
-    func testAMacWithNoPeersIsItsOwnHost() throws {
+    func testAMacWithNoPeersIsItsOwnHost() async throws {
         let a = try mac("Mac A")
         XCTAssertTrue(a.api.runsJobs)
     }
 
     /// The gate each job asks is `IronPetAPI.runsJobs`, which follows the job host: writing style learning is due on the host only.
-    func testWritingStyleLearningIsDueOnTheHostOnly() throws {
+    func testWritingStyleLearningIsDueOnTheHostOnly() async throws {
         let (a, b) = try pair()
         XCTAssertTrue(a.api.setHost(a.node))
         try sync(a, b)
@@ -91,7 +91,7 @@ final class JobHostTests: XCTestCase {
         XCTAssertFalse(WritingStyleLearning.isDue(lastRun: nil, runsJobs: b.api.runsJobs))
     }
 
-    func testResolveRule() {
+    func testResolveRule() async {
         XCTAssertEqual(JobHost.resolve(recorded: nil, macs: ["node_b", "node_a"]), "node_a")
         XCTAssertEqual(JobHost.resolve(recorded: "node_b", macs: ["node_b", "node_a"]), "node_b")
         XCTAssertEqual(JobHost.resolve(recorded: "node_z", macs: ["node_a"]), "node_z", "a recorded host wins even when this Mac does not know it")
@@ -101,7 +101,7 @@ final class JobHostTests: XCTestCase {
     }
 
     /// A phone never becomes the host by default, and a node this Mac does not know cannot be chosen.
-    func testChoicesListMacsOnlyAndMarkTheHost() throws {
+    func testChoicesListMacsOnlyAndMarkTheHost() async throws {
         let (a, b) = try pair()
         try SyncPeerStore(database: a.database).recordSuccess(
             SyncPeerRecord(nodeID: "node_0000phone", name: "Ana's iPhone", kind: .phone, direction: .inbound, deviceID: "dev-phone"), at: Date())
