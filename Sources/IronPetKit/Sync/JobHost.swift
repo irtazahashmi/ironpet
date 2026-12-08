@@ -54,8 +54,8 @@ public enum JobHost {
 
     /// The job host's node id as `database` has it now. Nil when this install has no node id and knows no Mac.
     package static func hostNode(_ database: Database, thisNode: String?) -> String? {
-        let recorded = (try? database.read { try recorded($0) }) ?? nil
-        return resolve(recorded: recorded, macs: macs(database, thisNode: thisNode))
+        let host: String? = (try? database.read { try JobHost.recorded($0) }) ?? nil
+        return resolve(recorded: host, macs: macs(database, thisNode: thisNode))
     }
 }
 
