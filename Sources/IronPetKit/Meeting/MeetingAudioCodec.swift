@@ -25,7 +25,7 @@ public enum MeetingAudioChunks {
     }
 
     /// `mic-001.wav`, `them-012.wav` or `room-003.wav` gives 1, 12 or 3.
-    static func chunkIndex(_ name: String) -> Int? {
+    package static func chunkIndex(_ name: String) -> Int? {
         let parts = name.split(separator: "-", maxSplits: 1)
         guard parts.count == 2, ["mic", "them", "room"].contains(String(parts[0])), parts[1].hasSuffix(".wav") else { return nil }
         return Int(parts[1].dropLast(4))

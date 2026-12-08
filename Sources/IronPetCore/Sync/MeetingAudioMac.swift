@@ -8,8 +8,10 @@ import IronPetKit
 ///
 /// The record sync writes a meeting another device recorded as a folder with no audio (`SyncedMeetings`); the folder is where the audio
 /// lands, so a meeting whose audio has not come yet is a folder with no `audio.m4a`.
-package final class MacMeetingAudio: MeetingAudioStorage, @unchecked Sendable {
+package final class MacMeetingAudio: MeetingAudioExpiring, @unchecked Sendable {
     package static let fileName = "audio.m4a"
+    /// Left in a meeting folder when the Keep recordings limit deleted its audio, so the meeting can say so.
+    package static let removedName = "audio.removed"
     private static let markerName = "audio.pushed"
 
     private let root: URL
@@ -78,6 +80,30 @@ package final class MacMeetingAudio: MeetingAudioStorage, @unchecked Sendable {
 
     package func hasPushed(ref: String, peer: String) -> Bool { marker(ref).map { $0.has(peer) } ?? false }
     package func markPushed(ref: String, peer: String) { marker(ref)?.add(peer) }
+
+    // MARK: Keep recordings
+
+    /// Processed meetings (they have a transcript) that still hold audio, a compressed file or WAV chunks. A meeting with no transcript is
+    /// not listed: its chunks are what the transcript is made from, and the recording being made now is not finished.
+    package func expirable() -> [MeetingAudioItem] {
+        meetings().compactMap { folder, ref, started in
+            guard !isActive(folder), exists(folder.appendingPathComponent("transcript.md")) else { return nil }
+            guard exists(folder.appendingPathComponent(Self.fileName)) || !MeetingAudioChunks.groups(in: folder).isEmpty else { return nil }
+            return MeetingAudioItem(ref: ref, startedAt: started)
+        }
+    }
+
+    /// Deletes the compressed file, its part file, the WAV chunks and the record of what was sent, and leaves `audio.removed`.
+    package func removeAudio(ref: String) {
+        guard let folder = folder(ref: ref), !isActive(folder) else { return }
+        let manager = FileManager.default
+        for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] where MeetingAudioChunks.chunkIndex(name) != nil {
+            try? manager.removeItem(at: folder.appendingPathComponent(name))
+        }
+        let file = folder.appendingPathComponent(Self.fileName)
+        for url in [file, MeetingAudioReceiver.part(of: file), folder.appendingPathComponent(Self.markerName)] { try? manager.removeItem(at: url) }
+        try? Data().write(to: folder.appendingPathComponent(Self.removedName))
+    }
 
     // MARK: Routes
 

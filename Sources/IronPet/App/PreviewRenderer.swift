@@ -40,6 +40,15 @@ enum PreviewRenderer {
             }
             return
         }
+        // The Keep recordings row of the meeting settings, at its default (30 days) with no change log behind it.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "keep-recordings" {
+            let meetings = MeetingsAPI(recorder: MeetingController(), library: MeetingLibrary(root: sampleMeetings()))
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(Form { KeepRecordingsSection(meetings: meetings) }.formStyle(.grouped).frame(width: 560, height: 170).panel(), to: dir,
+                       "settings-keep-recordings" + suffix, scheme: scheme)
+            }
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
             renderWeeklyReview(to: dir, config: config)
             return

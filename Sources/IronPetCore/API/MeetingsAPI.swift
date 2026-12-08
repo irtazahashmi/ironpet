@@ -207,11 +207,38 @@ package final class MeetingsAPI {
         case none
         case ready
         case waiting(device: String)
+        /// The Keep recordings limit removed the audio from this device, or the meeting is older than the limit and its audio was never fetched.
+        case removed
+    }
+
+    /// The change log the Keep recordings setting is kept in. Set by the API owner once the database is open.
+    package var settingsDatabase: Database?
+
+    /// How long this Mac keeps meeting audio, as the devices last chose it.
+    package var keepRecordings: KeepRecordings {
+        get { settingsDatabase.map { KeepRecordings.current(in: $0) } ?? .default }
+        set {
+            guard let settingsDatabase else { return }
+            KeepRecordings.set(newValue, in: settingsDatabase)
+            removeExpiredAudio()
+        }
+    }
+
+    /// Deletes the audio of processed meetings older than the Keep recordings limit. Runs at launch, daily, after a sync and when the
+    /// setting changes. Returns how many meetings lost their audio.
+    @discardableResult
+    package func removeExpiredAudio(now: Date = Date()) -> Int {
+        let removed = MeetingAudioCleanup.run(audio, keep: keepRecordings, now: now)
+        if !removed.isEmpty { library.reload() }
+        return removed.count
     }
 
     package func audioState(_ meeting: MeetingRecord) -> AudioState {
         // A meeting this Mac recorded makes its compressed file from the chunks when it is first played.
         if meeting.hasCompressedAudio || (meeting.hasAudio && !meeting.recordedElsewhere) { return .ready }
+        if meeting.audioRemoved { return .removed }
+        // A meeting older than the limit does not fetch its audio, so the notice must not promise it.
+        if meeting.recordedElsewhere, keepRecordings.expired(startedAt: meeting.date, now: Date()) { return .removed }
         return meeting.recordedElsewhere ? .waiting(device: meeting.device?.name ?? "the recording device") : .none
     }
 

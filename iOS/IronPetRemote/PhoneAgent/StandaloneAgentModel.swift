@@ -256,6 +256,13 @@ final class StandaloneAgentModel {
         return reply
     }
 
+    /// Deletes the audio of meetings older than the Keep recordings limit, and shows the change on the meetings screen. The meetings,
+    /// transcripts and summaries stay.
+    func removeExpiredAudio() {
+        guard !MeetingAudioCleanup.run(meetingAudio, keep: database.keepRecordings).isEmpty else { return }
+        meetingsModel.reload()
+    }
+
     /// Reads the inbox count again, after a sync brought items from the Mac.
     func refreshInboxCount() {
         Task { inboxCount = (try? await inbox.items().count) ?? 0 }

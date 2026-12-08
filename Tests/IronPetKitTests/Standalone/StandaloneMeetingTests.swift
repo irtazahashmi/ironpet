@@ -120,6 +120,42 @@ final class StandaloneMeetingTests: XCTestCase {
         XCTAssertFalse(audio.hasAudio(ref: ref))
     }
 
+    /// #765: the phone deletes the compressed audio of a meeting older than the Keep recordings limit and keeps the meeting.
+    func testThePhoneDeletesAudioOlderThanTheLimitAndKeepsTheMeeting() throws {
+        let database = StandaloneDatabase(directory: directory)
+        let store = LocalMeetingStore(database: database)
+        let audio = PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: database)
+        let now = Date()
+        func save(_ id: String, daysAgo: Double) throws -> String {
+            store.save(LocalMeeting(id: id, startedAt: now.addingTimeInterval(-daysAgo * 86400), duration: 60,
+                                    lines: [.init(start: 1, speakerID: 0, speaker: "Me", text: "Hello.")], speakers: []))
+            let ref = try XCTUnwrap(store.ref(id: id))
+            try FileManager.default.createDirectory(at: audio.url(ref: ref).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("m4a".utf8).write(to: audio.url(ref: ref))
+            return ref
+        }
+        let old = try save("old", daysAgo: 31), fresh = try save("fresh", daysAgo: 2)
+
+        XCTAssertEqual(MeetingAudioCleanup.run(audio, keep: .forever, now: now), [], "Forever deletes nothing")
+        XCTAssertEqual(MeetingAudioCleanup.run(audio, keep: .month, now: now), [old])
+        XCTAssertFalse(audio.hasAudio(ref: old))
+        XCTAssertTrue(audio.wasRemoved(ref: old), "the meeting can say its recording was removed")
+        XCTAssertTrue(audio.hasAudio(ref: fresh))
+        XCTAssertFalse(audio.wasRemoved(ref: fresh))
+        XCTAssertEqual(store.meetings().count, 2, "both meetings stay")
+        XCTAssertTrue(audio.offered().map(\.ref) == [] || !audio.offered().map(\.ref).contains(old), "removed audio is not offered")
+
+        audio.remove(ref: old)
+        XCTAssertFalse(audio.wasRemoved(ref: old), "deleting the meeting clears the note")
+    }
+
+    func testThePhoneKeepsThirtyDaysUntilAChoiceIsMadeAndTheChoiceSurvivesAReopen() throws {
+        let database = StandaloneDatabase(directory: directory)
+        XCTAssertEqual(database.keepRecordings, .month)
+        database.keepRecordings = .week
+        XCTAssertEqual(StandaloneDatabase(directory: directory).keepRecordings, .week)
+    }
+
     func testAMeetingWithoutAModelKeepsItsTranscriptAndSaysWhyThereIsNoSummary() async throws {
         let (processor, store) = processor(transport: nil)
         let (queue, _) = try recording(chunks: 1)

@@ -786,6 +786,29 @@ private struct SpokenMessageSettings: View {
 
 // MARK: - Meetings
 
+/// The Keep recordings choice. It is logged for sync, so changing it here changes it on every device.
+struct KeepRecordingsSection: View {
+    let meetings: MeetingsAPI
+    @State private var keep: KeepRecordings
+
+    init(meetings: MeetingsAPI) {
+        self.meetings = meetings
+        _keep = State(initialValue: meetings.keepRecordings)
+    }
+
+    var body: some View {
+        Section {
+            Picker("Keep recordings", selection: Binding(get: { keep }, set: { keep = $0; meetings.keepRecordings = $0 })) {
+                ForEach(KeepRecordings.allCases) { Text($0.label).tag($0) }
+            }
+            .accessibilityIdentifier("settings-keep-recordings")
+        } footer: {
+            Text("Each device deletes the audio of a meeting this long after it started. The meeting, its transcript and its summary stay. A meeting with no transcript yet keeps its audio. The choice syncs to your other devices, and each one applies it to its own audio.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct MeetingSettings: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var store = SettingsAPI.live
@@ -844,6 +867,7 @@ private struct MeetingSettings: View {
             }
             MicIgnoreSection()
             SpeakerSettings(meetings: model.meeting)
+            if let meeting = model.meeting { KeepRecordingsSection(meetings: meeting) }
             Section("Summary") {
                 Toggle("Summarize automatically when a meeting ends", isOn: Binding(
                     get: { meetings.autoSummary }, set: { on in store.update { $0.meetings.autoSummary = on } }))

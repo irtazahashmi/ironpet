@@ -278,7 +278,11 @@ package final class IronPetAPI {
         let clients = SyncClients(database: database, secrets: secrets, reload: { [weak self] in self?.syncedChanges() })
         // The audio of meetings follows their records, in a pass of each loop that runs after the records synced.
         meetings.audio.encoder = audioEncoder
-        clients.audio = MeetingAudioSync(storage: meetings.audio)
+        meetings.settingsDatabase = database
+        let audioSync = MeetingAudioSync(storage: meetings.audio)
+        // Read at each pass, so a limit another device set reaches the next fetch.
+        audioSync.limit = { [weak database] in database.map { KeepRecordings.current(in: $0).maxAge } ?? nil }
+        clients.audio = audioSync
         syncClients = clients
         ChatDevices.shared = ChatDevices(database: database, clients: clients, thisName: deviceName)
         clients.start()
@@ -286,6 +290,8 @@ package final class IronPetAPI {
 
     /// Changes from another node were applied: the stores read their tables again.
     private func syncedChanges() {
+        // A limit another device set applies to this Mac's audio.
+        meetings.removeExpiredAudio()
         tasks.reload()
         notifications.reload()
         agentRecords?.registry.changes.send()

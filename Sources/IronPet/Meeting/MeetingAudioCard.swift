@@ -91,16 +91,10 @@ struct MeetingAudioCard: View {
         case .none:
             EmptyView()
         case .waiting(let device):
-            HStack(spacing: 8) {
-                Image(systemName: symbol ?? "desktopcomputer").foregroundStyle(.secondary)
-                Text("The audio has not synced yet from \(device).").scaledFont(.callout).foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("meeting-audio-waiting")
+            notice(symbol: symbol ?? "desktopcomputer", text: "The audio has not synced yet from \(device).", identifier: "meeting-audio-waiting")
+        case .removed:
+            notice(symbol: "clock.arrow.circlepath", text: "The recording was removed after the time set in Keep recordings. The transcript and summary stay.",
+                   identifier: "meeting-audio-removed")
         case .ready:
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
@@ -130,5 +124,18 @@ struct MeetingAudioCard: View {
             .cardMaterial()
             .onDisappear { player.stop() }
         }
+    }
+
+    private func notice(symbol: String, text: String, identifier: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+            Text(text).scaledFont(.callout).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(identifier)
     }
 }

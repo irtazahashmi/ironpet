@@ -70,6 +70,8 @@ enum MeetingAudioState: Equatable {
     case ready(URL)
     /// Another device recorded the meeting and its audio has not arrived. Names that device.
     case waiting(device: String)
+    /// The Keep recordings limit removed the audio from this phone, or the meeting is older than the limit and its audio was never fetched.
+    case removed
 }
 
 /// The audio section of a meeting: a player when the file is here, a notice naming the recording device when it has not synced yet.
@@ -94,6 +96,17 @@ struct MeetingAudioSection: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("The audio has not synced yet from \(device).")
                 .accessibilityIdentifier("meeting-audio-waiting")
+            }
+        case .removed:
+            Section("Audio") {
+                Label {
+                    Text("The recording was removed after the time set in Keep recordings. The transcript and summary stay.").foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("meeting-audio-removed")
             }
         case .ready(let url):
             Section("Audio") {

@@ -36,6 +36,9 @@ package enum SyncLog {
     /// A named speaker voice, by its id. Its `centroid` is a voiceprint, so the log keeps it sealed (`SyncSeal`). A delete is final.
     package static let voice = "voice"
     package static let voiceCentroid = "centroid"
+    /// A setting every device shares, by its group (`meetings`). Each setting is a field that holds its value, so the newest edit wins on
+    /// every device. Only settings listed in `KeepRecordings` and its siblings are logged here.
+    package static let settings = "settings"
 
     // MARK: Deletes
 

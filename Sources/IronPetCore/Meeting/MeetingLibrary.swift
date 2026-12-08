@@ -7,7 +7,8 @@ import IronPetKit
 /// A past (or running) meeting: one folder under `~/.ironpet/meetings`.
 package struct MeetingRecord: Identifiable, Equatable {
     package init(folder: URL, date: Date, preview: String, hasSummary: Bool, hasTranscript: Bool, hasAudio: Bool = false, isRoom: Bool = false, title: String? = nil,
-                     hasCompressedAudio: Bool = false, recordedElsewhere: Bool = false) {
+                     hasCompressedAudio: Bool = false, recordedElsewhere: Bool = false, audioRemoved: Bool = false) {
+        self.audioRemoved = audioRemoved
         self.hasCompressedAudio = hasCompressedAudio
         self.recordedElsewhere = recordedElsewhere
         self.folder = folder
@@ -38,6 +39,8 @@ package struct MeetingRecord: Identifiable, Equatable {
     package var hasCompressedAudio = false
     /// Another device recorded the meeting, so its audio comes from that device and may not have arrived yet.
     package var recordedElsewhere = false
+    /// The Keep recordings limit deleted this device's audio of the meeting. The transcript and summary stay.
+    package var audioRemoved = false
 
     package var audioURL: URL { folder.appendingPathComponent(MacMeetingAudio.fileName) }
     package var id: String { folder.lastPathComponent }
@@ -235,7 +238,9 @@ package final class MeetingLibrary {
             || (hasTranscript && MeetingFolderScan.appName(fromTranscript: head(of: transcript)) == AudioApps.roomMeetingName)
         return MeetingRecord(folder: folder, date: date, preview: preview, hasSummary: hasSummary, hasTranscript: hasTranscript,
                              hasAudio: files.contains { MeetingFolderScan.chunkName($0) != nil }, isRoom: room,
-                             title: MeetingSuggestions.title(in: folder), hasCompressedAudio: files.contains(MacMeetingAudio.fileName))
+                             title: MeetingSuggestions.title(in: folder), hasCompressedAudio: files.contains(MacMeetingAudio.fileName),
+                             audioRemoved: files.contains(MacMeetingAudio.removedName) && !files.contains(MacMeetingAudio.fileName)
+                                && !files.contains { MeetingFolderScan.chunkName($0) != nil })
     }
 
     /// `yyyy-MM-dd-HHmm`, with the `-2`, `-3` … suffix a second meeting in the same minute gets.

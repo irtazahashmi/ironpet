@@ -145,6 +145,10 @@ public final class MeetingAudioSync: @unchecked Sendable {
     /// before the first pass.
     public var onFetched: (@Sendable () -> Void)?
 
+    /// Read at the start of each pass and used in place of `maxAge`, so a Keep recordings change that synced applies to the next pass.
+    /// Set once, before the first pass.
+    public var limit: (@Sendable () -> TimeInterval?)?
+
     private let storage: any MeetingAudioStorage
     private let maxAge: TimeInterval?
     private let now: @Sendable () -> Date
@@ -162,7 +166,8 @@ public final class MeetingAudioSync: @unchecked Sendable {
     /// without it nothing is sent. Throws on the first transport failure; what arrived stays in its part file.
     public func run(peer: any MeetingAudioPeer, peerNode: String?) async throws -> Report {
         var report = Report()
-        let oldest = maxAge.map { now().addingTimeInterval(-$0) }
+        let age = limit.map { $0() } ?? maxAge
+        let oldest = age.map { now().addingTimeInterval(-$0) }
         func recent(_ items: [MeetingAudioItem]) -> [MeetingAudioItem] {
             items.filter { oldest == nil || $0.startedAt >= oldest! }.sorted { $0.startedAt > $1.startedAt }
         }

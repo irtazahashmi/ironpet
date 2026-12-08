@@ -156,6 +156,23 @@ final class MeetingAudioSyncTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: storage.destination(ref: old).path))
     }
 
+    func testALimitReadAtEachPassReplacesTheFixedOne() async throws {
+        let (storage, peer) = parts("limit")
+        let old = "meeting_aaaaaaaaaaaa"
+        peer.files = [old: audio]
+        let now = Date()
+        storage.wantedItems = [MeetingAudioItem(ref: old, startedAt: now.addingTimeInterval(-40 * 86400))]
+        let sync = MeetingAudioSync(storage: storage, now: { now })
+        sync.limit = { KeepRecordings.month.maxAge }
+        let skipped = try await sync.run(peer: peer, peerNode: nil)
+        XCTAssertEqual(skipped.fetched, 0, "a meeting older than the limit does not fetch audio this device does not have")
+        XCTAssertEqual(skipped.absent, 0, "and the peer is not asked for it")
+        XCTAssertEqual(peer.bytesServed, 0)
+        sync.limit = { KeepRecordings.forever.maxAge }
+        let fetched = try await sync.run(peer: peer, peerNode: nil)
+        XCTAssertEqual(fetched.fetched, 1, "Forever fetches it")
+    }
+
     func testAMeetingRecordedHereIsSentOnceAndAnInterruptedSendGoesOn() async throws {
         let (storage, peer) = parts("push")
         let source = audio

@@ -56,7 +56,11 @@ final class StandaloneMeetingsModel {
     func audioState(_ meeting: LocalMeeting, device: String?) -> MeetingAudioState {
         guard let ref = meeting.ref else { return .none }
         if agent.meetingAudio.hasAudio(ref: ref) { return .ready(agent.meetingAudio.url(ref: ref)) }
-        return meeting.recorder == agent.database.nodeID || meeting.recorder == nil ? .none : .waiting(device: device ?? "the recording device")
+        if agent.meetingAudio.wasRemoved(ref: ref) { return .removed }
+        if meeting.recorder == agent.database.nodeID || meeting.recorder == nil { return .none }
+        // Audio older than the limit is not fetched, so the notice must not promise it.
+        if agent.database.keepRecordings.expired(startedAt: meeting.startedAt, now: Date()) { return .removed }
+        return .waiting(device: device ?? "the recording device")
     }
 
     var needsModel: Bool { !agent.speech.transcriptionReady && (waiting > 0 || recorder.isRecording) }

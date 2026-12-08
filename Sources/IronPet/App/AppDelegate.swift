@@ -497,6 +497,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database,
                    deviceName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) },
                    audioEncoder: AACMeetingAudio())
+        // Local housekeeping, not a job: each device deletes the audio it holds once it is older than the Keep recordings limit. It runs
+        // now, so meetings recorded before the setting existed are covered, and then once a day.
+        api.meetings.removeExpiredAudio()
+        timers.append(Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.api.meetings.removeExpiredAudio() }
+        })
         pet.agents = api.agents
         chatModel = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events)
         chatModel.voice.voiceKey = voiceKey

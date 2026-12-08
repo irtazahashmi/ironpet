@@ -120,6 +120,14 @@ A meeting that existed before you paired shows the device you recorded it on.
 
 The audio of a meeting syncs too, in both directions, after the transcript and the summary. It is compressed first (AAC, about 14 MB an hour instead of 115 MB for each track, with a call's two tracks mixed into one), so every device can play every meeting. Open a meeting and press play. Until the audio has arrived, the meeting shows its transcript and summary and says "The audio has not synced yet from" and the name of the device that recorded it. A transfer that is cut off goes on from where it stopped the next time the devices sync, and the file is stored once. The device that recorded the meeting keeps its original recording, so you can still make the transcript again there. To sync, pair the devices as [Several devices](/docs/iphone/#several-devices) describes.
 
+### Keep recordings
+
+**Keep recordings** (Settings → Meetings on the Mac, Settings → Meetings on the iPhone) sets how long a device keeps the audio of a meeting: 7 days, 30 days, 90 days or Forever. The default is 30 days. The time counts from when the meeting started.
+
+Each device deletes its own audio once a meeting is older than that, at launch and then once a day. On a Mac that is the compressed file and the WAV chunks in the meeting's folder. On an iPhone it is the compressed file. The meeting, its transcript and its summary stay, and the meeting shows "The recording was removed after the time set in Keep recordings" where the player was. After the audio is deleted, **Regenerate** with the audio is no longer available for that meeting.
+
+The choice syncs, so changing it on one device changes it on all of them, and each device applies it to its own audio. A device does not fetch the audio of a meeting that is already older than the limit. A meeting that has no transcript yet keeps its audio, whatever its age, because the transcript is made from it. Forever deletes nothing. If you choose a longer time later, a device fetches again the audio it still lacks from a device that has it, but audio that every device deleted is gone.
+
 ## Room meetings from your calendar
 
 With **Suggest recording room meetings** on (Settings → Meetings), your pet reads your calendar on this Mac every 30 seconds. From 5 minutes before an event starts until 5 minutes after, an event that has a location and no call link gets one bubble: "Record in the room" or "Not now". "Record in the room" starts a room meeting named after the event, the same as choosing Room in the picker and pressing Start. Nothing starts without that press.
@@ -142,6 +150,7 @@ With **Suggest recording room meetings** on (Settings → Meetings), your pet re
 | Never treat as a call | `meetings.ignoredMicApps` | Default empty. Bundle id prefixes, with at least two dot-separated parts such as `com.example.dictate`, of apps whose microphone use isn't a call, for example dictation apps. They get no call offer and don't hold back spoken replies. Siri, Apple dictation and Wispr Flow are always ignored. Works with meetings off |
 | Recognise speakers in meetings | `meetings.recogniseSpeakers` | Default off. See [Recognising speakers](#recognising-speakers) |
 | Transcript length | `meetings.transcriptCharacters` | Default 300,000, from 20,000 to 2,000,000. The summary reads the last this many characters. A longer transcript is cut at the start, and the summary says so |
+| Keep recordings | none, synced between devices | 7 days, 30 days, 90 days or Forever. Default 30 days. Stored in the sync log rather than `config.json`. See [Keep recordings](#keep-recordings) |
 | Start or stop shortcut | `hotkeys.meeting` | No default. Registered only while meetings are on |
 | Last recorded app | `meetings.lastApp` | Written by ironpet: a bundle id, or `"all"` |
 
