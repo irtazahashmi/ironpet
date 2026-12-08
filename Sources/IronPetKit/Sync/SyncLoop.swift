@@ -21,6 +21,10 @@ public final class SyncLoop {
     /// Called on the main actor when the peer answered a run with 401: it revoked this device's token, as when the user removed this
     /// device there (decision 6 of sync step 3). The owner forgets the peer too. The loop keeps running until the owner stops it.
     public var onUnauthorized: (() -> Void)?
+    /// The meeting audio exchange (sync step 7c). After each run that worked, with a peer that can move audio, a pass fetches and sends
+    /// the audio of meetings. It is a task of its own: the records of a run are already in place when it starts, and a slow transfer
+    /// never delays the next run.
+    public var audio: MeetingAudioSync?
 
     /// Where the loop records each run's outcome for its peer in `sync_peers`: a success sets the peer's last success, a failure marks
     /// it unreachable since then. A run cancelled by `stop` records nothing.
@@ -88,6 +92,9 @@ public final class SyncLoop {
     private var timer: Task<Void, Never>?
     private var pending: Task<Void, Never>?
     private var running: Task<Void, Never>?
+    private var audioRun: Task<Void, Never>?
+    /// Counts audio passes, so a pass cancelled by `stop` that ends after a new `start` does not clear the new one.
+    private var audioGeneration = 0
     private var again = false
     /// Counts runs, so a run cancelled by `stop` that finishes after a new `start` does not touch the new one.
     private var generation = 0
@@ -139,6 +146,9 @@ public final class SyncLoop {
         timer?.cancel()
         pending?.cancel()
         running?.cancel()
+        audioRun?.cancel()
+        audioRun = nil
+        audioGeneration += 1
         timer = nil
         pending = nil
         running = nil
@@ -191,6 +201,7 @@ public final class SyncLoop {
                 onPeerNode?(node)
             }
             onSynced?(report)
+            startAudio(peerNode: report.peerNode ?? registration?.nodeID)
         case .failure(let error):
             let message = error.localizedDescription
             if message != lastError { NSLog("ironpet: sync with the Mac failed, trying again later: %@", message) }
@@ -200,6 +211,20 @@ public final class SyncLoop {
         if again {
             again = false
             syncNow()
+        }
+    }
+
+    /// One audio pass, unless one is going on. A pass that fails leaves its part files, and the next run's pass goes on from them.
+    private func startAudio(peerNode: String?) {
+        guard audioRun == nil, let audio, let peer = peer as? any MeetingAudioPeer else { return }
+        audioGeneration += 1
+        let token = audioGeneration
+        audioRun = Task { [weak self] in
+            do { _ = try await audio.run(peer: peer, peerNode: peerNode) } catch is CancellationError {} catch {
+                NSLog("ironpet: meeting audio sync failed, trying again later: %@", error.localizedDescription)
+            }
+            guard let self, self.audioGeneration == token else { return }
+            self.audioRun = nil
         }
     }
 

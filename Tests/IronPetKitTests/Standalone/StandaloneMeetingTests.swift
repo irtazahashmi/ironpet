@@ -57,8 +57,10 @@ final class StandaloneMeetingTests: XCTestCase {
     }
 
     private func processor(transport: ScriptedTransport? = nil, routing: ModelRouting = ModelRouting(chat: AgentConfig(provider: .anthropic, model: "chat-model")),
-                           diarizer: (any SpeakerDiarizing)? = nil, voices: Bool = false) -> (LocalMeetingProcessor, LocalMeetingStore) {
-        let store = LocalMeetingStore(database: StandaloneDatabase(directory: directory))
+                           diarizer: (any SpeakerDiarizing)? = nil, voices: Bool = false,
+                           keepingAudio: Bool = false) -> (LocalMeetingProcessor, LocalMeetingStore) {
+        let database = StandaloneDatabase(directory: directory)
+        let store = LocalMeetingStore(database: database)
         let key = Data(repeating: 7, count: 32)
         let voicesURL: URL? = voices ? directory.appendingPathComponent("voices.enc") : nil
         var voiceKey: (@Sendable () -> Data?)?
@@ -72,7 +74,9 @@ final class StandaloneMeetingTests: XCTestCase {
                 guard let transport else { return nil }
                 return MeetingSummarizer(transport: transport, keys: Keys(), routing: routing)
             },
-            voicesURL: voicesURL, voiceKey: voiceKey)
+            voicesURL: voicesURL, voiceKey: voiceKey,
+            audio: keepingAudio ? PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: database) : nil,
+            audioEncoder: keepingAudio ? AACMeetingAudio() : nil)
         return (processor, store)
     }
 
@@ -97,6 +101,23 @@ final class StandaloneMeetingTests: XCTestCase {
         XCTAssertEqual(try transport.body(0)["model"] as? String, "summary-model", "the summary goes to the configured summary model")
         let sent = String(decoding: transport.requests[0].body, as: UTF8.self)
         XCTAssertTrue(sent.contains("Speaker 2: I will write the notes."), "the model reads the labelled transcript")
+    }
+
+    /// S2 on the phone (#764): the chunks go once the meeting is transcribed, so the phone keeps one compressed file of the recording.
+    func testARecordingKeepsACompressedCopyAndNoWAVChunks() async throws {
+        let (processor, store) = processor(transport: nil, keepingAudio: true)
+        let (queue, _) = try recording(chunks: 2)
+        _ = await queue.drain(using: processor)
+        let meeting = try XCTUnwrap(store.meetings().first)
+        let ref = try XCTUnwrap(meeting.ref)
+        let audio = PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: StandaloneDatabase(directory: directory))
+        XCTAssertTrue(audio.hasAudio(ref: ref))
+        XCTAssertEqual(audio.offered().map(\.ref), [ref], "a meeting this phone recorded is offered to the Macs")
+        XCTAssertEqual(Double(try AACMeetingAudio.decode(audio.url(ref: ref)).count), 60 * 16_000, accuracy: 0.02 * 60 * 16_000)
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("work").path)) ?? []
+        XCTAssertTrue(left.isEmpty, "the work folder and its WAV chunks are gone: \(left)")
+        audio.remove(ref: ref)
+        XCTAssertFalse(audio.hasAudio(ref: ref))
     }
 
     func testAMeetingWithoutAModelKeepsItsTranscriptAndSaysWhyThereIsNoSummary() async throws {

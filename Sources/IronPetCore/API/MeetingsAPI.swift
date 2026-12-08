@@ -155,14 +155,21 @@ package final class MeetingsAPI {
     /// Opens the chat with these files attached. The app owner sets it.
     package var askHandler: (([URL]) -> Void)?
 
+    /// The audio of the meetings on this Mac, as paired devices exchange it (sync step 7c).
+    package let audio: MacMeetingAudio
+
     package init(recorder: MeetingRecorder, library: MeetingLibrary) {
         self.recorder = recorder
         self.library = library
+        audio = MacMeetingAudio(root: library.root)
         // Parts of an upload that never finished are of no use after two days.
         uploads.removeStale(olderThan: 2 * 86400)
         recordings.removeStale(olderThan: 2 * 86400)
         forwarding = [
-            recorder.changes.observe { [weak self] in self?.changes.send() },
+            recorder.changes.observe { [weak self] in
+                self?.audio.activeFolder = self?.activeFolder
+                self?.changes.send()
+            },
             library.changes.observe { [weak self] in self?.changes.send() },
             library.regenerator.changes.observe { [weak self] in self?.changes.send() },
             library.importer.changes.observe { [weak self] in self?.changes.send() },
@@ -194,6 +201,27 @@ package final class MeetingsAPI {
 
     /// The ids of meetings are kept in the app's database. Set by the API owner once the database is open.
     package var records: RecordRefs?
+
+    /// Where a meeting's audio stands for its screen. `waiting` names the device that recorded the meeting, whose audio has not synced yet.
+    package enum AudioState: Equatable {
+        case none
+        case ready
+        case waiting(device: String)
+    }
+
+    package func audioState(_ meeting: MeetingRecord) -> AudioState {
+        // A meeting this Mac recorded makes its compressed file from the chunks when it is first played.
+        if meeting.hasCompressedAudio || (meeting.hasAudio && !meeting.recordedElsewhere) { return .ready }
+        return meeting.recordedElsewhere ? .waiting(device: meeting.device?.name ?? "the recording device") : .none
+    }
+
+    /// The compressed audio of a meeting, made from its recording first when this Mac recorded it. Runs off the main thread.
+    package func audioFile(_ id: String) async throws -> URL {
+        let record = try record(id)
+        guard let ref = ref(record), let file = try await audio.file(ref: ref) else { throw APIError.notFound("this meeting has no audio here") }
+        library.reload()
+        return file
+    }
 
     /// The meeting's public `meeting_` id, for its detail page.
     package func ref(_ meeting: MeetingRecord) -> String? { records.flatMap { MeetingIdentity.ref(folder: meeting.folder, records: $0) } }

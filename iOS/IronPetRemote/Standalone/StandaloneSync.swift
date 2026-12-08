@@ -17,7 +17,9 @@ final class StandaloneSync {
 
     /// `applied` is called after a run that changed something here, so the inbox count follows. `deviceName` is the name the other
     /// devices show for this phone's sessions.
-    init(model: AppModel, database: StandaloneDatabase, deviceName: String = PhoneDeviceName().current, applied: @escaping () -> Void = {}) {
+    /// `audio`, when given, is run by every loop after its records: the audio of meetings follows them (sync step 7c).
+    init(model: AppModel, database: StandaloneDatabase, deviceName: String = PhoneDeviceName().current, audio: MeetingAudioSync? = nil,
+         applied: @escaping () -> Void = {}) {
         self.model = model
         self.database = database
         chats = LocalChatStore(database: database)
@@ -27,6 +29,7 @@ final class StandaloneSync {
         loops = SyncLoops { [weak model] device in
             let peer = IronPetClient(endpoint: device.endpoint, token: device.token, node: database.nodeID)
             let loop = SyncLoop(local: database, peer: peer, registration: SyncLoop.Registration(store: database.peers, device: device))
+            loop.audio = audio
             loop.onSynced = { report in
                 bump()
                 if report.applied > 0 { applied() }

@@ -23,5 +23,5 @@ extension IronPetClient {
     /// The header that names the calling node. The Mac records the node of a device paired before node ids were exchanged from it.
     public static let nodeHeader = "X-IronPet-Node"
 
-    private var nodeHeaders: [String: String] { node.map { [Self.nodeHeader: $0] } ?? [:] }
+    var nodeHeaders: [String: String] { node.map { [Self.nodeHeader: $0] } ?? [:] }
 }

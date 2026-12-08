@@ -46,8 +46,17 @@ final class StandaloneMeetingsModel {
     }
 
     func delete(_ meeting: LocalMeeting) {
+        if let ref = meeting.ref { agent.meetingAudio.remove(ref: ref) }
         agent.meetings.delete(id: meeting.id)
         reload()
+    }
+
+    /// The audio file of a meeting if it is here. For a meeting another device recorded that has none, the notice names that device
+    /// (`device`). A meeting this phone recorded before audio was kept has nothing to wait for.
+    func audioState(_ meeting: LocalMeeting, device: String?) -> MeetingAudioState {
+        guard let ref = meeting.ref else { return .none }
+        if agent.meetingAudio.hasAudio(ref: ref) { return .ready(agent.meetingAudio.url(ref: ref)) }
+        return meeting.recorder == agent.database.nodeID || meeting.recorder == nil ? .none : .waiting(device: device ?? "the recording device")
     }
 
     var needsModel: Bool { !agent.speech.transcriptionReady && (waiting > 0 || recorder.isRecording) }
@@ -145,6 +154,8 @@ struct StandaloneMeetingDetail: View {
                         Label(device.name, systemImage: device.symbol).accessibilityIdentifier("meeting-device-\(device.name)")
                     }
                 }
+                MeetingAudioSection(state: model.audioState(meeting, device: meetingDevice(meeting, devices)?.name),
+                                    deviceSymbol: meetingDevice(meeting, devices)?.symbol)
                 Section("Summary") {
                     Text(meeting.summary ?? meeting.summaryError ?? "No summary.").accessibilityIdentifier("meeting-summary")
                 }

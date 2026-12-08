@@ -64,6 +64,7 @@ struct SessionsPreview: View {
                 agent.chats.save(StoredConversation(id: "phone-open", updated: now, messages: messages))
                 agent.open(sessionID: "phone-open")
             }
+            if arguments.contains("--preview-meetings") { SessionsPreview.seedMeetings(in: agent, now: now) }
             _ = try? agent.database.apply(SessionsPreview.changes(now: now))
             sync.follow(app.syncDevices)
             voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: {
@@ -115,12 +116,35 @@ struct SessionsPreview: View {
 
     var body: some View {
         let seeded = Self.seeded
-        StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync)
+        if ProcessInfo.processInfo.arguments.contains("--preview-meetings") {
+            // The Meetings screen on its own, with the sample meetings of `seedMeetings`.
+            NavigationStack { StandaloneMeetingsView(agent: seeded.agent, sync: seeded.sync) }
+        } else {
+            StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync)
+        }
     }
 
     /// A string as JSON text, as the change log holds a value.
     private static func json(_ text: String) -> String {
         (try? JSONEncoder().encode(text)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+    }
+
+    /// Two meetings the MacBook Pro recorded, as the records sync wrote them (sync step 7c): the audio of "Release planning" has
+    /// arrived (a made-up 95 seconds), the audio of "Design review" has not.
+    fileprivate static func seedMeetings(in agent: StandaloneAgentModel, now: Date) {
+        let arrived = "meeting_00000000a001", waiting = "meeting_00000000a002"
+        func synced(_ id: String, ref: String, title: String, summary: String, ago: TimeInterval) -> LocalMeeting {
+            LocalMeeting(id: id, startedAt: now.addingTimeInterval(-ago), duration: 95, lines: [], speakers: [], summary: summary, recorder: macA, ref: ref,
+                         title: title, syncedTranscript: "# Meeting\n[10:30:05] Me: Shall we ship on Friday?\n[10:31:40] Them: Yes.\n")
+        }
+        agent.meetings.save(synced("synced-1", ref: arrived, title: "Release planning", summary: "Ship on Friday.", ago: 3600))
+        agent.meetings.save(synced("synced-2", ref: waiting, title: "Design review", summary: "Keep Settings in its own window.", ago: 90_000))
+        let speech = (0..<WAV.sampleRate * 95).map { Int16(sin(Double($0) * 2 * .pi * (180 + Double($0 % 16_000) / 80) / 16_000) * 6000) }
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent("preview-meeting-\(UUID().uuidString).wav")
+        try? WAV.encode(speech).write(to: wav)
+        try? FileManager.default.createDirectory(at: agent.meetingAudio.url(ref: arrived).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? AACMeetingAudio().encode(groups: [[wav]], to: agent.meetingAudio.url(ref: arrived))
+        try? FileManager.default.removeItem(at: wav)
     }
 
     /// What Mac A and Mac B logged: their sessions, their messages and the chat each has open.

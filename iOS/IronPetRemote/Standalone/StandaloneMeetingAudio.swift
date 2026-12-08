@@ -1,0 +1,118 @@
+import AVFoundation
+import IronPetKit
+import Observation
+import SwiftUI
+
+/// Plays one meeting's compressed audio: play and pause, a position slider and the time.
+@MainActor @Observable
+final class MeetingAudioPlayer {
+    private(set) var playing = false
+    private(set) var failed = false
+    var position: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
+    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private var timer: Timer?
+
+    func load(_ url: URL) {
+        guard player == nil else { return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+            let player = try AVAudioPlayer(contentsOf: url)
+            player.prepareToPlay()
+            self.player = player
+            duration = player.duration
+        } catch {
+            failed = true
+        }
+    }
+
+    func toggle() {
+        guard let player else { return }
+        if playing {
+            player.pause()
+            playing = false
+            timer?.invalidate()
+        } else {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            guard player.play() else { failed = true; return }
+            playing = true
+            timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let player = self.player else { return }
+                    self.position = player.currentTime
+                    if !player.isPlaying { self.playing = false; self.timer?.invalidate() }
+                }
+            }
+        }
+    }
+
+    func seek(to time: TimeInterval) {
+        position = time
+        player?.currentTime = time
+    }
+
+    func stop() {
+        timer?.invalidate()
+        player?.stop()
+        player = nil
+        playing = false
+    }
+
+    static func clock(_ seconds: TimeInterval) -> String {
+        let total = Int(max(0, seconds))
+        return total >= 3600 ? String(format: "%d:%02d:%02d", total / 3600, total % 3600 / 60, total % 60) : String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Where a meeting's audio stands on this phone.
+enum MeetingAudioState: Equatable {
+    case none
+    case ready(URL)
+    /// Another device recorded the meeting and its audio has not arrived. Names that device.
+    case waiting(device: String)
+}
+
+/// The audio section of a meeting: a player when the file is here, a notice naming the recording device when it has not synced yet.
+/// The notice follows the offline strip of the chat (design 03): a device icon, one line in secondary text, on a grouped background.
+struct MeetingAudioSection: View {
+    let state: MeetingAudioState
+    let deviceSymbol: String?
+    @State private var player = MeetingAudioPlayer()
+
+    var body: some View {
+        switch state {
+        case .none:
+            EmptyView()
+        case .waiting(let device):
+            Section("Audio") {
+                Label {
+                    Text("The audio has not synced yet from \(device).").foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: deviceSymbol ?? "desktopcomputer").foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("The audio has not synced yet from \(device).")
+                .accessibilityIdentifier("meeting-audio-waiting")
+            }
+        case .ready(let url):
+            Section("Audio") {
+                HStack(spacing: 12) {
+                    Button { player.toggle() } label: {
+                        Image(systemName: player.playing ? "pause.fill" : "play.fill").frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(player.playing ? "Pause audio" : "Play audio")
+                    .accessibilityIdentifier("meeting-audio-play")
+                    Slider(value: Binding(get: { player.position }, set: { player.seek(to: $0) }), in: 0...max(player.duration, 1))
+                        .accessibilityLabel("Audio position")
+                    Text("\(MeetingAudioPlayer.clock(player.position)) / \(MeetingAudioPlayer.clock(player.duration))")
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+                if player.failed { Text("The audio could not be played.").font(.footnote).foregroundStyle(.red) }
+            }
+            .task(id: url) { player.stop(); player.load(url) }
+            .onDisappear { player.stop() }
+        }
+    }
+}

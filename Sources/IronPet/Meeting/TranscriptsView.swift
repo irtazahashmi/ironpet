@@ -185,6 +185,9 @@ struct TranscriptsView: View {
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .cardMaterial()
+                        MeetingAudioCard(state: meetings.audioState(meeting), symbol: meeting.device?.symbol,
+                                         file: { try await meetings.audioFile(meeting.id) })
+                            .id(meeting.id)
                         if meeting.isRoom, !suggestions.isEmpty || meeting.title != nil { suggestionsCard(meeting) }
                         TranscriptTextCard(title: page.rawValue, text: text)
                     }

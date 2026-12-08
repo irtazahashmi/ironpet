@@ -97,6 +97,9 @@ final class StandaloneAgentModel {
     /// The chats with Mac sessions, kept while a message in one of them still waits to be sent.
     @ObservationIgnored let sessionChats = SessionChats()
     @ObservationIgnored let meetings: LocalMeetingStore
+    /// The compressed audio of the meetings (sync step 7c): a copy of each recording made here, and the audio of meetings other devices
+    /// recorded. The Keep recordings setting will age these files out.
+    @ObservationIgnored let meetingAudio: PhoneMeetingAudio
     @ObservationIgnored let recordings: MeetingRecordingQueue
     /// The phone's own chat as the shared chat screen reads it: the `ChatModel` a computer's session uses, over a server that answers
     /// from this agent. The agent reads photos, so the composer attaches photos and no other files.
@@ -153,6 +156,7 @@ final class StandaloneAgentModel {
         voices = StandaloneVoices(database: database, url: directory.appendingPathComponent("standalone-voices.enc"), key: { VoiceKeychain.key() })
         chats = LocalChatStore(database: database)
         meetings = LocalMeetingStore(database: database)
+        meetingAudio = PhoneMeetingAudio(directory: directory.appendingPathComponent("standalone-meeting-audio", isDirectory: true), database: database)
         recordings = MeetingRecordingQueue(folder: directory.appendingPathComponent("standalone-recordings", isDirectory: true))
         memory = LocalMemory(database: database)
         inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(database: database))
@@ -162,7 +166,7 @@ final class StandaloneAgentModel {
     /// The files of the standalone phone: its database with the change log, the JSON files it imported or has yet to import, and the
     /// recordings. Tests that start from nothing remove them.
     nonisolated static func removeFiles(in directory: URL = defaultDirectory) {
-        for name in StandaloneDatabase.legacyFiles + ["standalone-recordings", "standalone-meeting-work", "standalone-voices.enc"] {
+        for name in StandaloneDatabase.legacyFiles + ["standalone-recordings", "standalone-meeting-work", "standalone-meeting-audio", "standalone-voices.enc"] {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
         StandaloneDatabase.removeFiles(in: directory)
@@ -349,7 +353,7 @@ final class StandaloneAgentModel {
             directory: directory.appendingPathComponent("standalone-meeting-work", isDirectory: true), meetings: meetings,
             transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
             makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
-            voices: voices, language: { settings.voice.dictationLanguage })
+            voices: voices, language: { settings.voice.dictationLanguage }, audio: meetingAudio, audioEncoder: AACMeetingAudio())
     }
 
     /// The tools of the phone agent. The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.

@@ -114,7 +114,11 @@ A meeting you record on one of your paired devices shows on the others with its 
 
 The audio does not travel. A meeting from another device has no recording on this one, so **Regenerate** with the audio is not available for it, and nothing is transcribed or summarised again: the transcript and summary are the ones the recording device made. Rename a meeting on any device and the new title reaches the others. Delete it on one device and it is deleted on all of them, even if another device renamed it first. On a Mac the deleted meeting's folder goes to the Trash.
 
-A meeting that existed before you paired shows the device you recorded it on. To sync, pair the devices as [Several devices](/docs/iphone/#several-devices) describes.
+A meeting that existed before you paired shows the device you recorded it on.
+
+### Audio on every device
+
+The audio of a meeting syncs too, in both directions, after the transcript and the summary. It is compressed first (AAC, about 14 MB an hour instead of 115 MB for each track, with a call's two tracks mixed into one), so every device can play every meeting. Open a meeting and press play. Until the audio has arrived, the meeting shows its transcript and summary and says "The audio has not synced yet from" and the name of the device that recorded it. A transfer that is cut off goes on from where it stopped the next time the devices sync, and the file is stored once. The device that recorded the meeting keeps its original recording, so you can still make the transcript again there. To sync, pair the devices as [Several devices](/docs/iphone/#several-devices) describes.
 
 ## Room meetings from your calendar
 

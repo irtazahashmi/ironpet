@@ -6,7 +6,10 @@ import IronPetKit
 
 /// A past (or running) meeting: one folder under `~/.ironpet/meetings`.
 package struct MeetingRecord: Identifiable, Equatable {
-    package init(folder: URL, date: Date, preview: String, hasSummary: Bool, hasTranscript: Bool, hasAudio: Bool = false, isRoom: Bool = false, title: String? = nil) {
+    package init(folder: URL, date: Date, preview: String, hasSummary: Bool, hasTranscript: Bool, hasAudio: Bool = false, isRoom: Bool = false, title: String? = nil,
+                     hasCompressedAudio: Bool = false, recordedElsewhere: Bool = false) {
+        self.hasCompressedAudio = hasCompressedAudio
+        self.recordedElsewhere = recordedElsewhere
         self.folder = folder
         self.date = date
         self.preview = preview
@@ -31,7 +34,12 @@ package struct MeetingRecord: Identifiable, Equatable {
     package var title: String? = nil
     /// The device that recorded the meeting. Nil until the library reads the devices, and in a library with no change log.
     package var device: ChatDeviceLabel? = nil
+    /// The folder holds the compressed audio (`audio.m4a`), made here or received from the device that recorded the meeting.
+    package var hasCompressedAudio = false
+    /// Another device recorded the meeting, so its audio comes from that device and may not have arrived yet.
+    package var recordedElsewhere = false
 
+    package var audioURL: URL { folder.appendingPathComponent(MacMeetingAudio.fileName) }
     package var id: String { folder.lastPathComponent }
     package var transcriptURL: URL { folder.appendingPathComponent("transcript.md") }
     package var summaryURL: URL { folder.appendingPathComponent("summary.md") }
@@ -59,6 +67,8 @@ package final class MeetingLibrary {
     /// Names the device that recorded each meeting, by meeting id (the folder's name). The default reads the recorders from the change log
     /// and the names from the devices; a preview or a test sets its own.
     package var deviceLabels: @MainActor ([MeetingRecord]) -> [String: ChatDeviceLabel] = MeetingLibrary.loggedDevices
+    /// The meetings (by id) that another device recorded. The default reads the recorders from the change log; a preview or a test sets its own.
+    package var elsewhereIDs: @MainActor ([MeetingRecord]) -> Set<String> = MeetingLibrary.recordedElsewhere
     /// Turns an audio file into a meeting in this library.
     package lazy var importer = MeetingImporter(library: self, root: root)
 
@@ -91,14 +101,25 @@ package final class MeetingLibrary {
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         let records = folders.compactMap(Self.record).sorted { ($0.date, $0.id) > ($1.date, $1.id) }
         let labels = deviceLabels(records)
+        let elsewhere = elsewhereIDs(records)
         meetings = records.map { record in
             var record = record
             record.device = labels[record.id]
+            record.recordedElsewhere = elsewhere.contains(record.id)
             return record
         }
         // A reload follows a summary, a rename or a regenerate, so the change log catches up here, off the main thread. The end of a
         // recording schedules its own catch-up.
         SyncFiles.shared?.scheduleMeetings(root)
+    }
+
+    /// The ids (folder names) of the meetings another device recorded, from the recorders the change log names.
+    package static func recordedElsewhere(_ records: [MeetingRecord]) -> Set<String> {
+        guard let log = SyncFiles.shared else { return [] }
+        let recorders = log.meetingRecorders(), node = log.nodeID
+        return Set(records.compactMap { record in
+            MeetingIdentity.storedRef(folder: record.folder).flatMap { recorders[$0] }.flatMap { $0 != node ? record.id : nil }
+        })
     }
 
     /// Meetings of other devices were written or removed on disk (`SyncedMeetings`). A removed folder leaves the memory index, as a
@@ -214,7 +235,7 @@ package final class MeetingLibrary {
             || (hasTranscript && MeetingFolderScan.appName(fromTranscript: head(of: transcript)) == AudioApps.roomMeetingName)
         return MeetingRecord(folder: folder, date: date, preview: preview, hasSummary: hasSummary, hasTranscript: hasTranscript,
                              hasAudio: files.contains { MeetingFolderScan.chunkName($0) != nil }, isRoom: room,
-                             title: MeetingSuggestions.title(in: folder))
+                             title: MeetingSuggestions.title(in: folder), hasCompressedAudio: files.contains(MacMeetingAudio.fileName))
     }
 
     /// `yyyy-MM-dd-HHmm`, with the `-2`, `-3` … suffix a second meeting in the same minute gets.

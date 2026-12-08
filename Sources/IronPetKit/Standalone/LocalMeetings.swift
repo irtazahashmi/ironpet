@@ -93,6 +93,11 @@ public final class LocalMeetingStore: @unchecked Sendable {
         }
     }
 
+    /// The id the change log knows a meeting by, which names its audio file.
+    public func ref(id: String) -> String? {
+        (try? database.read { try $0.rows("SELECT ref FROM standalone_meetings WHERE id = ?", [id]).first?.first as? String }) ?? nil
+    }
+
     /// False when the database runs on memory only, because its file could not be opened.
     var isAvailable: Bool { database.unavailableReason == nil }
 
@@ -242,14 +247,21 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     private let voices: VoiceStore?
     private let voiceSync: SyncVoices?
     private let language: @Sendable () -> DictationLanguage
+    private let audio: PhoneMeetingAudio?
+    private let audioEncoder: (any MeetingAudioEncoding)?
 
+    /// `audio` and `audioEncoder`, when both are given, make the processor keep a compressed copy of each recording for sync (step 7c): the
+    /// chunks stay until the meeting is saved, then become one file. Without them the chunks go as soon as they are transcribed.
     /// `voiceKey` returns the 32 bytes that encrypt the stored voices, or nil when the Keychain refuses. Without a key no voice is
     /// stored or matched, and the meeting still gets its labels.
     public init(directory: URL, meetings: LocalMeetingStore, transcriber: any SpeechTranscribing, diarizer: (any SpeakerDiarizing)?,
                 makeSummarizer: @escaping @Sendable () -> MeetingSummarizer?, voicesURL: URL? = nil,
                 voiceKey: (@Sendable () -> Data?)? = nil, voices sharedVoices: StandaloneVoices? = nil,
-                language: @escaping @Sendable () -> DictationLanguage = { .automatic }) {
+                language: @escaping @Sendable () -> DictationLanguage = { .automatic },
+                audio: PhoneMeetingAudio? = nil, audioEncoder: (any MeetingAudioEncoding)? = nil) {
         work = directory
+        self.audio = audio
+        self.audioEncoder = audioEncoder
         self.meetings = meetings
         self.transcriber = transcriber
         self.diarizer = diarizer
@@ -272,7 +284,8 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let wav = folder.appendingPathComponent(String(format: "chunk-%06d.wav", index))
         try data.write(to: wav, options: .atomic)
-        defer { try? FileManager.default.removeItem(at: wav) }
+        let keeping = audio != nil && audioEncoder != nil
+        defer { if !keeping { try? FileManager.default.removeItem(at: wav) } }
         let segments = try await transcriber.transcribe(samples: PCMSamples.floats(fromWAV: data), language: language())
         // A chunk the diarizer cannot read keeps its text and loses only the labels.
         let chunk = try? await diarizer?.diarize(wav: wav)
@@ -324,7 +337,20 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         // The chunks' text goes only once the meeting is on disk. A database that could not be opened (or a failed write) throws, so the
         // queue keeps the recording and completes it again later, as it does when the Mac is unreachable.
         guard meetings.save(meeting) else { throw AgentError("The meeting could not be saved on the phone.") }
+        keepAudio(of: id, chunks: count, in: folder)
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Makes the meeting's compressed audio from the chunks of its recording. A failure leaves the meeting without audio, which the
+    /// devices that fetch it see as audio that never arrives; the meeting itself is already saved.
+    private func keepAudio(of id: String, chunks count: Int, in folder: URL) {
+        guard let audio, let audioEncoder, let ref = meetings.ref(id: id), !audio.hasAudio(ref: ref) else { return }
+        let files = (0..<count).map { folder.appendingPathComponent(String(format: "chunk-%06d.wav", $0)) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !files.isEmpty else { return }
+        do { try audio.keep(ref: ref, chunks: files, using: audioEncoder) } catch {
+            NSLog("ironpet: could not compress the audio of a meeting: \(error.localizedDescription)")
+        }
     }
 
     /// Names a voice of a meeting. The lines change at once, and the voice is stored so the next meeting labels it. A voice with less
