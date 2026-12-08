@@ -93,6 +93,50 @@ private struct SyncTables {
             default: break
             }
         }
+        try automationAppends()
+    }
+
+    // MARK: Automation runs and logs
+
+    /// Runs and log lines other nodes appended to an automation. A run keeps its `run_` ref, which maps to the new row, and a log line
+    /// keeps its entry id, so a change applied twice adds one row. The rows carry the node that ran them.
+    private func automationAppends() throws {
+        let added = outcome.applied.filter {
+            $0.op == .append && $0.recordType == SyncLog.automation && $0.nodeID != node && $0.entry != nil && ["runs", "logs"].contains($0.field)
+        }
+        guard !added.isEmpty else { return }
+        var touched: Set<[String]> = []
+        for change in added {
+            guard let entry = change.entry else { continue }
+            let object = SyncLog.object(change.value)
+            guard let when = (object["at"] as? NSNumber)?.doubleValue else { continue }
+            if change.field == "runs" {
+                guard RecordID.parse(entry)?.kind == .run, try !exists("record_refs", "ref", entry),
+                      let outcome = object["outcome"] as? String else { continue }
+                try db.execute("INSERT INTO automation_runs(automation, at, outcome, output, node_id, agent_id) VALUES(?, ?, ?, ?, ?, ?)",
+                               [change.recordID, when, outcome, object["output"] as? String ?? "", change.nodeID,
+                                change.agentID.map { SyncLog.localAgentID($0, node: node) }])
+                if let rowID = try db.rows("SELECT last_insert_rowid()").first?.first as? Int64 {
+                    try db.execute("INSERT OR IGNORE INTO record_refs(ref, kind, key) VALUES(?, ?, ?)", [entry, RecordKind.run.rawValue, String(rowID)])
+                }
+                touched.insert(["automation_runs", change.recordID])
+            } else {
+                guard try !exists("automation_logs", "sync_entry", entry), let outcome = object["outcome"] as? String else { continue }
+                try db.execute("""
+                    INSERT INTO automation_logs(automation, at, duration, outcome, summary, detail, node_id, sync_entry) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                    """, [change.recordID, when, (object["duration"] as? NSNumber)?.doubleValue ?? 0, outcome,
+                          object["summary"] as? String ?? "", object["detail"] as? String ?? "", change.nodeID, entry])
+                touched.insert(["automation_logs", change.recordID])
+            }
+        }
+        for pair in touched {
+            let table = pair[0], automation = pair[1]
+            let limit = table == "automation_runs" ? AutomationState.historyLimit : AutomationState.logsPerAutomation
+            try db.execute("""
+                DELETE FROM \(table) WHERE automation = ?1
+                  AND id <= COALESCE((SELECT id FROM \(table) WHERE automation = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2), 0)
+                """, [automation, Int64(limit)])
+        }
     }
 
     // MARK: Merged values

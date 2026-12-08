@@ -102,6 +102,12 @@ package struct SessionDevices: Equatable, Sendable {
         return "Ran on \(device(node).name)"
     }
 
+    /// "Ran on <device name>" for an automation run or log line that another device ran. Nil for this Mac, and for a row with no node.
+    package func ranOn(node: String?) -> String? {
+        guard let node, node != thisNode else { return nil }
+        return "Ran on \(device(node).name)"
+    }
+
     /// Whether this Mac can chat in a session of `owner`, and the notice when it cannot.
     package func access(owner: String?) -> SessionAccess {
         let device = device(owner)

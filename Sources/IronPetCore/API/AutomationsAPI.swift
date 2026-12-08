@@ -134,8 +134,10 @@ package struct AutomationLogRequest: Codable, Equatable {
 }
 
 package struct AutomationLogEntry: Codable, Equatable, Identifiable {
-    package init(id: Int64, automation: String, date: Date, duration: TimeInterval, outcome: String, summary: String, detail: String) {
+    package init(id: Int64, automation: String, date: Date, duration: TimeInterval, outcome: String, summary: String, detail: String,
+                 node: String? = nil) {
         self.id = id
+        self.node = node
         self.automation = automation
         self.date = date
         self.duration = duration
@@ -145,6 +147,8 @@ package struct AutomationLogEntry: Codable, Equatable, Identifiable {
     }
 
     package var id: Int64
+    /// The Mac that ran it, nil when this Mac did.
+    package var node: String?
     package var automation: String
     package var date: Date
     package var duration: TimeInterval
@@ -248,7 +252,7 @@ package final class AutomationsAPI {
         let all = service.engine.state.logs(automation: request.automation, limit: request.limit)
         let kept = request.onlyProblems ? all.filter { ["failed", "skipped", "waiting"].contains($0.outcome) } : all
         return kept.map { AutomationLogEntry(id: $0.id, automation: $0.automation, date: $0.date, duration: $0.duration,
-                                             outcome: $0.outcome, summary: $0.summary, detail: $0.detail) }
+                                             outcome: $0.outcome, summary: $0.summary, detail: $0.detail, node: $0.node) }
     }
 
     package func clearLogs(automation: String?) { service.engine.state.clearLogs(automation: automation) }
