@@ -87,6 +87,9 @@ package final class InboxReviewer {
     package var post: ((_ text: String) -> Void)?
     /// Off in test mode, where only `run` starts a review.
     package var automatic = true
+    /// Whether this Mac runs the background jobs (`JobHost`). The app sets it from `IronPetAPI.runsJobs`. A tick on a Mac that is not the
+    /// job host starts nothing. The manual runs are not gated.
+    package var runsJobs: () -> Bool = { true }
     package var onChange: (() -> Void)?
 
     package private(set) var lastOutcome: Outcome?
@@ -108,7 +111,7 @@ package final class InboxReviewer {
     /// Starts a review when `tasks.inboxReviewMinutes` have passed since the last one. With the review off it does nothing. The app
     /// calls it every minute.
     package func tick() {
-        guard automatic, config().inboxReview, !isRunning else { return }
+        guard automatic, runsJobs(), config().inboxReview, !isRunning else { return }
         let minutes = max(config().inboxReviewMinutes, Config.Tasks.inboxReviewMinutesRange.lowerBound)
         if let lastRun, now().timeIntervalSince(lastRun) < Double(minutes) * 60 { return }
         Task { [weak self] in _ = await self?.run() }

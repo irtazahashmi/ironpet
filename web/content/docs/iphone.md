@@ -115,6 +115,10 @@ On a phone that runs on its own, **Chats** in the chat menu starts with **New ch
 
 A Mac keeps the token of each Mac it paired to, and the token each Mac that paired to it gave it, in the Keychain (`ironpet.sync-peer`). After an update, macOS may ask again before ironpet reads them. ironpet then starts without the prompt, and the Devices page shows **Keychain access needed** with **Allow Keychain access**. Until you press it, the Mac does not sync with the Macs it paired to, and can't chat in the sessions of a Mac that paired to it. Press it and answer the macOS prompt to start again. A Mac that paired to this one also offers a new token at its next sync when this Mac can't read the old one. If macOS lets ironpet replace the old item without asking, chatting in that Mac's sessions works again before you press the button; otherwise it works once you press it.
 
+## Job host
+
+With more than one Mac paired, only one of them runs the inbox scan, the inbox review, the memory digest, the journal and writing style learning, so two Macs do not repeat them. That Mac is the job host. Until you choose one, it is the Mac with the lowest node id. To choose, open **Settings → Devices**, find **Background jobs** and pick a Mac under **Job host**. The picker appears once this Mac knows another Mac. The choice reaches the other Macs with their next sync, and the last choice made on any Mac wins. If the job host is off, nothing runs the jobs until it is back or you pick another Mac.
+
 ## Tools across devices
 
 An agent on one device can use the tools of the devices paired with it. The tool names start with the device's name in lowercase, for example `studio__files_read` for a Mac called Studio or `ada_s_iphone__calendar_events` for a phone. The description of each starts with "Runs on <device>." Two devices with the same name get a number.

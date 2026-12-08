@@ -43,6 +43,9 @@ package final class JournalService {
     package var calendar: Calendar = .current
     /// Off in test mode, where only an explicit `write` runs.
     package var automatic = true
+    /// Whether this Mac runs the background jobs (`JobHost`). The app sets it from `IronPetAPI.runsJobs`. A tick on a Mac that is not the
+    /// job host starts nothing. The manual runs are not gated.
+    package var runsJobs: () -> Bool = { true }
     /// Called after an entry was written or deleted.
     package var onChange: (() -> Void)?
 
@@ -59,7 +62,7 @@ package final class JournalService {
 
     /// Called every minute by the app.
     package func tick() {
-        guard automatic, config().enabled, !running else { return }
+        guard automatic, runsJobs(), config().enabled, !running else { return }
         Task { [weak self] in await self?.maintain() }
     }
 

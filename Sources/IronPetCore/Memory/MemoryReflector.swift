@@ -107,6 +107,9 @@ package final class MemoryReflector {
     package var post: (Signal) -> Void = { _ in }
     /// Off in test mode, where only `reflectNow` runs a pass, so an e2e scenario never writes notes it did not ask for.
     package var automatic = true
+    /// Whether this Mac runs the background jobs (`JobHost`). The app sets it from `IronPetAPI.runsJobs`. A tick on a Mac that is not the
+    /// job host starts nothing. The manual runs are not gated.
+    package var runsJobs: () -> Bool = { true }
     /// Called after a run saved notes or failed, so Settings can refresh and show the failure.
     package var onChange: (() -> Void)?
 
@@ -134,7 +137,7 @@ package final class MemoryReflector {
 
     /// Runs the digest when `memory.digestMinutes` have passed since the last one, or when none has run yet. The app calls it every minute.
     package func tick() {
-        guard automatic else { return }
+        guard automatic, runsJobs() else { return }
         if let lastDigest, now().timeIntervalSince(lastDigest) < Double(config().digestMinutes) * 60 { return }
         digest()
     }

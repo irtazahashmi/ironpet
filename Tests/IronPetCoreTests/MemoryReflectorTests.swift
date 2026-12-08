@@ -117,6 +117,21 @@ final class MemoryReflectorTests: XCTestCase {
         XCTAssertTrue(prompts[1].contains("I use zsh"), "the messages are read again")
     }
 
+    /// Job host (#753): a tick on a Mac that is not the job host runs no digest, and the host's tick does.
+    func testATickOnANonHostMacRunsNoDigest() async {
+        chat("t1", [.init(kind: .user("I use zsh"))])
+        reflector.runsJobs = { false }
+        reflector.tick()
+        clock += 2 * 3600
+        reflector.tick()
+        await waitIdle()
+        XCTAssertTrue(prompts.isEmpty, "no runner started")
+        reflector.runsJobs = { true }
+        reflector.tick()
+        await waitIdle()
+        XCTAssertEqual(prompts.count, 1, "the host's tick runs the digest")
+    }
+
     func testTheDigestRunsOnlyWhenTheDigestIntervalHasPassed() async {
         chat("t1", [.init(kind: .user("I use zsh"))])
         reflector.tick()

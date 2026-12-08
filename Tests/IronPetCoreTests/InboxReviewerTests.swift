@@ -324,6 +324,29 @@ final class InboxReviewerTests: XCTestCase {
         XCTAssertEqual(prompts.count, 2)
     }
 
+    /// Job host (#753): a tick on a Mac that is not the job host starts no review, the host's tick does, and a manual run is not gated.
+    func testATickOnANonHostMacStartsNoReview() async {
+        add("Review PR 9", url: "https://github.com/acme/app/pull/9")
+        later(hours: 2)
+        reviewer.runsJobs = { false }
+        reviewer.tick()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(prompts.isEmpty, "no runner started")
+        reviewer.runsJobs = { true }
+        reviewer.tick()
+        for _ in 0..<100 where prompts.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(prompts.count, 1, "the host's tick reviews")
+    }
+
+    func testAManualReviewRunsOnANonHostMac() async {
+        add("Review PR 9", url: "https://github.com/acme/app/pull/9")
+        later(hours: 2)
+        reviewer.runsJobs = { false }
+        let outcome = await reviewer.run(all: true, manual: true)
+        XCTAssertFalse(outcome.skipped)
+        XCTAssertEqual(prompts.count, 1)
+    }
+
     func testReviewAllNowRunsEvenWithTheSwitchOff() async {
         add("Plain item")
         later(hours: 2)
