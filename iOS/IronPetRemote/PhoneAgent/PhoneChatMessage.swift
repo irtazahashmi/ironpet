@@ -11,7 +11,9 @@ struct PhoneChatMessage: Identifiable, Equatable {
     /// For a tool line: the tool, the device and agent that asked for it and the device that ran it. Kept so a save writes it back.
     var run: ToolRun?
 
-    static func toolLabel(_ name: String) -> String {
+    /// `mac` is the Mac that runs the tool, for a tool of a Mac. The row names the tool and the Mac.
+    static func toolLabel(_ name: String, mac: String? = nil) -> String {
+        if let mac { return "\(name) on \(mac)" }
         switch name {
         case "inbox_add": return "Adding to the inbox"
         case "inbox_list": return "Reading the inbox"

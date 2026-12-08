@@ -20,6 +20,7 @@ final class PhoneCore {
         }
         let agent = agent ?? StandaloneAgentModel()
         self.agent = agent
+        agent.macDevices = { [weak model] in model?.syncDevices ?? [] }
         sync = StandaloneSync(model: model, database: agent.database, applied: { [weak agent] in
             agent?.refreshInboxCount()
             agent?.refreshSyncedSession()

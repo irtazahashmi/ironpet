@@ -106,6 +106,10 @@ final class StandaloneAgentModel {
     @ObservationIgnored private let calendar: any DeviceCalendarHost
     @ObservationIgnored private var history: [AgentTurn] = []
     @ObservationIgnored private var task: Task<String, Never>?
+    /// The paired Macs, read at each request. `PhoneCore` sets it to the Macs the phone is paired with.
+    @ObservationIgnored var macDevices: @MainActor () -> [PairedDevice] = { [] }
+    /// The Mac tools of the request that runs now, to name each tool row's device.
+    @ObservationIgnored private var macTools = MacTools.empty
 
     /// A phone that set its provider and model on the old Phone agent screen, and never on its own Settings, keeps them: they become the
     /// model of its chat. The key was in the Keychain under the same provider, so it is there already.
@@ -202,8 +206,10 @@ final class StandaloneAgentModel {
         let config = routing.config(for: .chat)
         let history = history
         var reply = ""
+        // The Macs that answer now give their tools to this request. One that is off has none, and nothing waits for it.
+        macTools = await loadMacTools()
         do {
-            let added = try await makeLoop().run(message, history: history, config: config) { event in
+            let added = try await makeLoop(macTools: macTools).run(message, history: history, config: config) { event in
                 Task { @MainActor [weak self] in self?.apply(event) }
             }
             await MainActor.run {}
@@ -329,10 +335,21 @@ final class StandaloneAgentModel {
         return tools
     }
 
-    func makeLoop() -> AgentLoop {
-        let tools = makeTools()
+    /// The tools of the paired Macs that answer now. A Mac's own rules decide each call, so the phone adds no check of its own.
+    func loadMacTools() async -> MacTools {
+        let targets = macDevices().map { device in
+            MacToolTarget(deviceID: device.deviceID, name: device.name ?? device.endpoint.baseURL.host ?? "Mac",
+                          remote: IronPetClient(endpoint: device.endpoint, token: device.token, node: database.nodeID))
+        }
+        guard !targets.isEmpty else { return .empty }
+        return await MacTools.load(targets, approver: approvals)
+    }
+
+    func makeLoop(macTools: MacTools = .empty) -> AgentLoop {
+        let tools = makeTools() + macTools.tools
         let hasApps = composio.isSignedIn
-        return AgentLoop(transport: transport, keys: keys, tools: tools, system: PhoneAgentPrompt.system(skills: PhoneAgentSkills.bundled, name: settings.petName, standalone: true, apps: hasApps))
+        return AgentLoop(transport: transport, keys: keys, tools: tools,
+                         system: PhoneAgentPrompt.system(skills: PhoneAgentSkills.bundled, name: settings.petName, standalone: true, apps: hasApps, macs: macTools.promptNote))
     }
 
     private func apply(_ event: AgentLoopEvent) {
@@ -341,10 +358,16 @@ final class StandaloneAgentModel {
             if messages.last?.role == .assistant { messages[messages.count - 1].text += piece } else { messages.append(.init(role: .assistant, text: piece)) }
         case .toolStarted(let name):
             dropEmptyAssistantRow()
-            // The phone runs its own tools, so it asked for the call and ran it.
             let node = database.nodeID
-            messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(name),
-                                  run: ToolRun(name: name, askedNode: node, askedAgent: ToolRun.defaultAgent, ranNode: node)))
+            if var run = macTools.run(forToolNamed: name) {
+                // A Mac's tool: the phone asked, and the Mac runs it.
+                run.askedNode = node
+                messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(run.name ?? name, mac: macTools.macName(forToolNamed: name)), run: run))
+            } else {
+                // The phone runs its own tools, so it asked for the call and ran it.
+                messages.append(.init(role: .tool, text: PhoneChatMessage.toolLabel(name),
+                                      run: ToolRun(name: name, askedNode: node, askedAgent: ToolRun.defaultAgent, ranNode: node)))
+            }
         case .toolFinished:
             messages.append(.init(role: .assistant, text: ""))
         }
