@@ -43,15 +43,18 @@ extension DesktopSafety {
 
 /// What the user was asked about an action.
 package struct DesktopApproval: Equatable {
-    package init(id: UUID = UUID(), title: String, detail: String) {
+    package init(id: UUID = UUID(), title: String, detail: String, runsOn: String? = nil) {
         self.id = id
         self.title = title
         self.detail = detail
+        self.runsOn = runsOn
     }
 
     package var id = UUID()
     package var title: String
     package var detail: String
+    /// The name of another device that runs the action once it is approved. Nil for an action on this Mac.
+    package var runsOn: String?
 }
 
 /// One action an agent took or tried, as the log keeps it.

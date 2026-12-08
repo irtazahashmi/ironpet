@@ -1,0 +1,258 @@
+import Foundation
+import IronPetKit
+
+/// What a device answers to a list of its tools.
+package struct DeviceToolList {
+    package var name: String
+    package var node: String?
+    package var tools: [RemoteTool]
+
+    package init(name: String, node: String?, tools: [RemoteTool]) {
+        self.name = name; self.node = node; self.tools = tools
+    }
+}
+
+/// How the Mac's agent talks to one other device: a paired Mac over its tool routes, or a phone over its tool channel.
+package protocol DeviceToolRemote: Sendable {
+    func list() async throws -> DeviceToolList
+    /// Runs one tool. A call that needs approval answers `.needsApproval`, and nothing has run yet.
+    func call(_ name: String, arguments: [String: Any], agent: String?) async throws -> RemoteToolOutcome
+    func decide(_ approval: RemoteToolApprovalRequest, approve: Bool) async throws -> RemoteToolOutcome
+}
+
+/// Another Mac, through the client this Mac holds for it.
+package struct MacDeviceRemote: DeviceToolRemote {
+    package let client: IronPetClient
+    package let pairedName: String
+
+    package init(client: IronPetClient, pairedName: String) { self.client = client; self.pairedName = pairedName }
+
+    package func list() async throws -> DeviceToolList {
+        let list = try await client.tools()
+        return DeviceToolList(name: list.mac.name.isEmpty ? pairedName : list.mac.name, node: list.mac.nodeID, tools: list.tools)
+    }
+
+    package func call(_ name: String, arguments: [String: Any], agent: String?) async throws -> RemoteToolOutcome {
+        try await client.callTool(name, arguments: arguments, agent: agent)
+    }
+
+    package func decide(_ approval: RemoteToolApprovalRequest, approve: Bool) async throws -> RemoteToolOutcome {
+        try await client.decideTool(approval, approve: approve)
+    }
+}
+
+/// A phone, through its open tool channel. The phone runs every call under its own rules, so a call never waits for approval here.
+package struct PhoneDeviceRemote: DeviceToolRemote {
+    let channels: PhoneToolChannels
+    let device: RemoteDevice
+
+    package init(channels: PhoneToolChannels, device: RemoteDevice) { self.channels = channels; self.device = device }
+
+    package func list() async throws -> DeviceToolList {
+        let tools = try await channels.list(deviceID: device.id)
+        return DeviceToolList(name: device.name, node: device.nodeID, tools: tools)
+    }
+
+    package func call(_ name: String, arguments: [String: Any], agent: String?) async throws -> RemoteToolOutcome {
+        let answer = try await channels.call(deviceID: device.id, name: name, arguments: arguments, agent: agent)
+        return .finished(answer.result, run: answer.run)
+    }
+
+    package func decide(_ approval: RemoteToolApprovalRequest, approve: Bool) async throws -> RemoteToolOutcome {
+        throw RemoteFailure(status: 404, code: "not_found", message: "a phone asks no approval through its channel")
+    }
+}
+
+/// One other device the Mac's agent may use.
+package struct DeviceToolTarget {
+    package var id: String
+    /// The name the user gave the device. The tool names and the "Runs on" line use it.
+    package var name: String
+    package var remote: any DeviceToolRemote
+
+    package init(id: String, name: String, remote: any DeviceToolRemote) { self.id = id; self.name = name; self.remote = remote }
+}
+
+/// The tools of the other devices, offered to this Mac's agent through ironpet's MCP, named by device, for example
+/// `macbook_pro__files_read` or `iphone__calendar_events`. The names follow the rule the phone's agent uses for a Mac's tools.
+///
+/// Reachability decides the list. Every `tools/list` asks each device again and shows the tools of the ones that answered within
+/// `listTimeout`. A call asks the one device for its list first, so a device that dropped fails at once with "not reachable", and
+/// nothing is queued: the call is never sent again when the device comes back. The running device's rules decide what runs. A call
+/// that needs approval shows on this Mac with "Runs on: <device>" and runs only after Allow.
+@MainActor
+package final class DeviceTools {
+    package static let listTimeout: TimeInterval = MacTools.listTimeout
+
+    /// Asks the user. `runsOn` is the device's name. Nil means no answer: a decline.
+    package typealias Approver = @MainActor (_ title: String, _ detail: String, _ runsOn: String) async -> Bool
+
+    private let targets: () -> [DeviceToolTarget]
+    private let approver: Approver
+    private let asker: () -> String?
+    private let timeout: TimeInterval
+
+    /// The prefix each device got, by device id. A prefix stays with its device, so a call after the device dropped still finds it.
+    private var prefixes: [String: String] = [:]
+    private var names: [String: String] = [:]
+    private var taken = Set<String>()
+    /// For each tool name the model sees: the running device's node id, from the last list.
+    private var nodes: [String: String] = [:]
+
+    package init(asker: @escaping () -> String?, timeout: TimeInterval = DeviceTools.listTimeout, approver: @escaping Approver,
+                 targets: @escaping () -> [DeviceToolTarget]) {
+        self.asker = asker
+        self.timeout = timeout
+        self.approver = approver
+        self.targets = targets
+    }
+
+    /// The tool definitions of the devices that answered, and the names of the ones that did not.
+    package struct Listing {
+        package var tools: [[String: Any]] = []
+        package var unreachable: [String] = []
+    }
+
+    package func list() async -> Listing {
+        let current = targets()
+        let timeout = self.timeout
+        let answers = await withTaskGroup(of: (Int, DeviceToolList?).self) { group -> [(Int, DeviceToolList?)] in
+            for (index, target) in current.enumerated() {
+                group.addTask { (index, await Self.list(target, timeout: timeout)) }
+            }
+            var all: [(Int, DeviceToolList?)] = []
+            for await answer in group { all.append(answer) }
+            return all.sorted { $0.0 < $1.0 }
+        }
+        var listing = Listing()
+        var live: [String: String] = [:]
+        for (index, list) in answers {
+            let target = current[index]
+            let prefix = prefix(for: target)
+            guard let list else { listing.unreachable.append(target.name); continue }
+            for tool in list.tools {
+                let name = MacTools.deviceToolName(prefix: prefix, tool: tool.name)
+                listing.tools.append(Self.definition(named: name, device: target.name, tool: tool))
+                live[name] = list.node ?? target.id
+            }
+        }
+        nodes = live
+        return listing
+    }
+
+    /// True when the name starts with the prefix of a device this Mac has seen.
+    package func handles(_ toolName: String) -> Bool { device(forToolNamed: toolName) != nil }
+
+    /// The node id of the device that runs the tool, for the tool row's `ranNode`. Nil for a tool of this Mac. The agent's own name for
+    /// a call may carry the MCP server's prefix, as `mcp__ironpet__macbook_pro__files_read`.
+    package func ranNode(forToolNamed name: String) -> String? {
+        if let node = nodes[name] { return node }
+        return nodes.first { name.hasSuffix("__\($0.key)") }?.value
+    }
+
+    /// The result of the call as the MCP endpoint answers it: `content` and `isError`, with the run the call made.
+    package struct Outcome {
+        package var result: [String: Any]
+        package var run: ToolRun?
+    }
+
+    package func call(_ name: String, arguments: [String: Any], agent: String?) async -> Outcome {
+        guard let seen = device(forToolNamed: name) else { return Outcome(result: Self.text("no device offers \(name)", isError: true)) }
+        let label = names[seen.id] ?? seen.name
+        guard let target = targets().first(where: { $0.id == seen.id }) else { return Self.unreachable(label) }
+        guard let list = await Self.list(target, timeout: timeout) else { return Self.unreachable(label) }
+        let display = list.name.isEmpty ? target.name : list.name
+        guard let tool = list.tools.first(where: { MacTools.deviceToolName(prefix: seen.prefix, tool: $0.name) == name }) else {
+            return Outcome(result: Self.text("\(display) has no tool \(name)", isError: true))
+        }
+        var outcome: RemoteToolOutcome
+        do {
+            outcome = try await target.remote.call(tool.name, arguments: arguments, agent: agent)
+        } catch {
+            return Self.failure(error, device: display)
+        }
+        // The device answers an approval with the result, so one round is enough. The bound stops a device that asks again and again.
+        for _ in 0..<3 {
+            switch outcome {
+            case .finished(let result, let run):
+                return Outcome(result: Self.text(result.text, isError: result.isError), run: run ?? ToolRun(name: tool.name, askedNode: asker(), askedAgent: agent ?? ToolRun.defaultAgent, ranNode: list.node ?? target.id))
+            case .needsApproval(let request):
+                let allowed = await approver(request.title, request.detail, request.runsOn.isEmpty ? display : request.runsOn)
+                do {
+                    outcome = try await target.remote.decide(request, approve: allowed)
+                } catch {
+                    return Self.failure(error, device: display)
+                }
+                if !allowed {
+                    if case .finished(let result, _) = outcome, result.isError { return Outcome(result: Self.text(result.text, isError: true)) }
+                    return Outcome(result: Self.text("The user declined, so \(display) ran nothing.", isError: true))
+                }
+            }
+        }
+        return Outcome(result: Self.text("\(display) kept asking for approval, so nothing was run.", isError: true))
+    }
+
+    // MARK: Names
+
+    private func prefix(for target: DeviceToolTarget) -> String {
+        names[target.id] = target.name
+        if let existing = prefixes[target.id] { return existing }
+        let made = MacTools.uniquePrefix(for: target.name, taken: &taken)
+        prefixes[target.id] = made
+        return made
+    }
+
+    private func device(forToolNamed name: String) -> (id: String, name: String, prefix: String)? {
+        // A device that is reachable now has its prefix from this call, and one that dropped keeps the prefix it had.
+        for target in targets() { _ = prefix(for: target) }
+        // The longest prefix wins, so `mac` does not take the tools of `mac_2`.
+        let match = prefixes.filter { name.hasPrefix("\($0.value)__") }.max { $0.value.count < $1.value.count }
+        return match.map { ($0.key, names[$0.key] ?? "", $0.value) }
+    }
+
+    // MARK: Helpers
+
+    private nonisolated static func list(_ target: DeviceToolTarget, timeout: TimeInterval) async -> DeviceToolList? {
+        await withTaskGroup(of: DeviceToolList?.self) { group in
+            group.addTask { try? await target.remote.list() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private static func definition(named name: String, device: String, tool: RemoteTool) -> [String: Any] {
+        var schema: [String: Any] = ["type": "object", "properties": [String: Any]()]
+        if let text = tool.inputSchema, let data = text.data(using: .utf8), let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            schema = object
+        }
+        return ["name": name, "description": "Runs on \(device). " + (tool.description ?? ""), "inputSchema": schema]
+    }
+
+    private static func unreachable(_ device: String) -> Outcome {
+        Outcome(result: text("\(device) is not reachable, so nothing was run and nothing is queued. Tell the user.", isError: true))
+    }
+
+    /// A refusal from the device keeps its words. A call that could not reach the device says so.
+    private static func failure(_ error: Error, device: String) -> Outcome {
+        if let failure = error as? RemoteFailure, failure.code != "not_reachable", failure.code != "timeout" {
+            return Outcome(result: text(failure.message, isError: true))
+        }
+        if let client = error as? ClientError {
+            switch client {
+            case .api(_, _, let message): return Outcome(result: text(message, isError: true))
+            case .unauthorized: return Outcome(result: text("\(device) no longer accepts this Mac. Pair them again.", isError: true))
+            default: break
+            }
+        }
+        return unreachable(device)
+    }
+
+    private static func text(_ text: String, isError: Bool) -> [String: Any] {
+        ["content": [["type": "text", "text": text]], "isError": isError]
+    }
+}

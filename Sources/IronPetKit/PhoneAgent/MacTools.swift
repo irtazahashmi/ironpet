@@ -112,8 +112,12 @@ public struct MacTools: Sendable {
         }
     }
 
+    /// The name the model sees for a device's tool, `<prefix>__<tool>`, cut to the 64 characters providers allow. The Mac's agent and the
+    /// phone's agent use the same rule.
+    public static func deviceToolName(prefix: String, tool: String) -> String { String("\(prefix)__\(tool)".prefix(64)) }
+
     /// `macbook_pro` for "MacBook Pro". Two Macs with the same name get `_2`, so every tool name stays unique.
-    static func uniquePrefix(for name: String, taken: inout Set<String>) -> String {
+    public static func uniquePrefix(for name: String, taken: inout Set<String>) -> String {
         var base = String(name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "_" })
         while base.contains("__") { base = base.replacingOccurrences(of: "__", with: "_") }
         base = base.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
@@ -136,7 +140,7 @@ struct MacTool: AgentTool {
     let approver: any MacToolApprover
 
     /// Providers allow 64 characters in a tool name. The Mac's tool name is cut first, so the Mac's name always shows.
-    var name: String { String("\(prefix)__\(tool.name)".prefix(64)) }
+    var name: String { MacTools.deviceToolName(prefix: prefix, tool: tool.name) }
 
     var detail: String {
         "Runs on \(macName). " + (tool.description ?? "")
