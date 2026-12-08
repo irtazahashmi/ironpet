@@ -31,6 +31,15 @@ enum PreviewRenderer {
             renderReplyDraft(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "speakers" {
+            var on = config
+            on.meetings.recogniseSpeakers = true
+            ConfigStore.shared.usePreview(on)
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(Form { SpeakerSettings(meetings: nil) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers" + suffix, scheme: scheme)
+            }
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
             renderWeeklyReview(to: dir, config: config)
             return

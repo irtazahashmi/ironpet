@@ -58,6 +58,21 @@ package final class VoiceStore {
     private let lock = NSLock()
     package let modelId: String
 
+    /// What a call changed, for the change log (`SyncVoices`).
+    package enum Change: Sendable {
+        /// These voices were added or changed.
+        case saved([StoredVoice])
+        case removed([String])
+        /// Every voice was forgotten, also the ones the file cannot show.
+        case removedAll
+    }
+
+    /// Called after a change made here, outside the store's lock. Not called for a change `applySynced` makes. Set once at launch.
+    package var observer: (@Sendable (Change) -> Void)?
+
+    /// The key that encrypts the file, which also seals voiceprints in the change log. Nil when the key does not load.
+    package func sealingKey() -> SymmetricKey? { key() }
+
     package init(url: URL, key: @escaping () -> SymmetricKey?, modelId: String = VoiceStore.currentModelId) {
         self.url = url
         self.key = key
@@ -82,6 +97,14 @@ package final class VoiceStore {
     /// `meetingConfirmed` counts the meeting once for this person. Returns the voice, or nil when nothing was stored.
     @discardableResult
     package func enroll(name: String, embedding: [Float], seconds: Double, meetingConfirmed: Bool = true, now: Date = Date()) -> StoredVoice? {
+        guard let (voice, written) = enrolled(name: name, embedding: embedding, seconds: seconds, meetingConfirmed: meetingConfirmed, now: now) else {
+            return nil
+        }
+        if written { observer?(.saved([voice])) }
+        return voice
+    }
+
+    private func enrolled(name: String, embedding: [Float], seconds: Double, meetingConfirmed: Bool, now: Date) -> (StoredVoice, written: Bool)? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, seconds >= SpeakerThresholds.minEnrollSeconds, !embedding.isEmpty else { return nil }
         lock.lock()
@@ -105,18 +128,22 @@ package final class VoiceStore {
                                 confirmedMeetings: meetingConfirmed ? 1 : 0, created: now, updated: now, modelId: modelId)
             all.append(voice)
         }
-        write(all)
-        return voice
+        return (voice, write(all))
     }
 
     package func forget(id: String) {
+        guard forgotten(id: id) else { return }
+        observer?(.removed([id]))
+    }
+
+    private func forgotten(id: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard let stored = read() else {
             NSLog("ironpet: the voice store cannot be read, so no voice was forgotten. Forget all voices deletes the file.")
-            return
+            return false
         }
-        write(stored.filter { $0.id != id && $0.modelId == modelId })
+        return write(stored.filter { $0.id != id && $0.modelId == modelId })
     }
 
     /// Why `rename` changed nothing.
@@ -132,6 +159,12 @@ package final class VoiceStore {
     /// store is sealed again with the same key. Returns the name the voice had.
     @discardableResult
     package func rename(id: String, to newName: String) throws -> String {
+        let (old, voice) = try renamed(id: id, to: newName)
+        observer?(.saved([voice]))
+        return old
+    }
+
+    private func renamed(id: String, to newName: String) throws -> (old: String, voice: StoredVoice) {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw RenameError.emptyName }
         lock.lock()
@@ -144,14 +177,62 @@ package final class VoiceStore {
         let old = all[index].name
         all[index].name = name
         guard write(all) else { throw RenameError.unavailable }
-        return old
+        return (old, all[index])
     }
 
     /// Deletes the file, so nothing is left to recover.
     package func forgetAll() {
         lock.lock()
-        defer { lock.unlock() }
         try? FileManager.default.removeItem(at: url)
+        lock.unlock()
+        observer?(.removedAll)
+    }
+
+    // MARK: Sync
+
+    /// What `applySynced` did besides storing the voices it was given.
+    package struct SyncOutcome: Equatable {
+        /// Voices that were joined with another of the same name: the one that stays, with the centroid of both.
+        package var merged: [StoredVoice] = []
+        /// The ids of the voices that were joined into another and no longer exist here.
+        package var dropped: [String] = []
+    }
+
+    /// Takes the voices the change log holds: each one replaces the voice with its id, and each id in `removing` is forgotten. A voice of
+    /// another embedding model is not stored. Two voices with the same name, one from each device, become one: the one with the lower
+    /// id stays, with the centroids weighted by speech seconds (`SpeakerMatcher.merge`), the seconds and meetings added, the earlier
+    /// `created` and the later `updated`. Every device picks the same one, so they agree without talking. Nil when the file cannot be
+    /// read or written, which leaves it as it is.
+    package func applySynced(_ incoming: [StoredVoice], removing: [String]) -> SyncOutcome? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let stored = read() else {
+            NSLog("ironpet: the voice store cannot be read, so voices from your other devices are not stored yet.")
+            return nil
+        }
+        var all = stored.filter { $0.modelId == modelId && !removing.contains($0.id) }
+        var outcome = SyncOutcome()
+        for voice in incoming where voice.modelId == modelId {
+            if let index = all.firstIndex(where: { $0.id == voice.id }) { all[index] = voice } else { all.append(voice) }
+        }
+        let names = Dictionary(grouping: all, by: { $0.name.lowercased() })
+        for group in names.values where group.count > 1 {
+            let ordered = group.sorted { $0.id < $1.id }
+            var keep = ordered[0]
+            for other in ordered.dropFirst() {
+                keep.centroid = SpeakerMatcher.merge(keep.centroid, oldSeconds: keep.seconds, other.centroid, newSeconds: other.seconds)
+                keep.seconds += other.seconds
+                keep.confirmedMeetings += other.confirmedMeetings
+                keep.created = min(keep.created, other.created)
+                keep.updated = max(keep.updated, other.updated)
+                outcome.dropped.append(other.id)
+            }
+            all.removeAll { voice in group.contains { $0.id == voice.id } }
+            all.append(keep)
+            outcome.merged.append(keep)
+        }
+        guard all == stored.filter({ $0.modelId == modelId }) || write(all) else { return nil }
+        return outcome
     }
 
     // MARK: File
