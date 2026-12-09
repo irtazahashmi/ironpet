@@ -98,6 +98,21 @@ The two devices no longer sync, and data they already synced stays on both. The 
 
 A phone paired with one Mac before this version keeps that Mac, with no new pairing.
 
+### What merges when two devices pair
+
+Devices that were used apart each have their own data. The first sync of a new pair sends everything both ways, and records with different ids are all kept: chats, inbox items, meetings, notes, automations and dashboards. A few things exist once, so pairing merges them instead of keeping two:
+
+- **The pet.** Name and character are one shared pet. If both devices had one, the one changed last wins on both. Each Mac keeps its own agent 1 and its own model setup, and another Mac's agent 1 does not show as a second pet or agent. A phone paired with a computer does not ask for a pet when you turn on **Phone agent**, and its sessions show the shared pet. A phone that picked its own pet before this version gives way to the computer's pet on the first pairing. A phone with no computer still picks its own.
+- **The page about you.** The phone's About-you answers and the Mac's page about you become one page with the facts of both. Old "About me: …" pages on the phone move into it. Two pages with the same id keep the aliases and email addresses of both devices. An alias you remove on one device stays removed on the others, even if one still lists it.
+- **Agents.** Two agents with the same name and the same setup (agent program, model, instructions, permissions and voice) become one. The one with the lower id stays on every device, and its chats and automations move to it.
+- **Automations.** When both devices made an automation under the same id, the definition changed last wins as a whole, with its host, and the other one does not mix in.
+
+What does not merge: pages with different names stay apart, so "Sam" and "Sam Lee" are two pages even if they are one person. Agents with the same name and a different setup stay apart. There is no way to undo a merge.
+
+Syncing again after the merge adds nothing: every device picks the same survivor, so the counts of chats, inbox items, pages and agents stay as they are.
+
+After the first sync with a new device, each device shows a summary once. On a Mac, the device's row in **Settings → Devices** has two lines: what came from that device ("From iPhone 16 Pro: 8 inbox items, 3 chats") and what was merged ("Merged: the pet, 2 memory pages, 1 agent"). The lines go away when you close the page. On a phone, a sheet "Paired with <Mac>" lists the same, and **Done** or a swipe closes it for good. A line with nothing in it is left out.
+
 ### Chats on several devices
 
 Every chat on any device syncs to every other device, through the devices in between. Each chat belongs to the device that runs it, and only that device's agent answers in it. On the Mac, see [Chats from your other devices](/docs/chat/#chats-from-your-other-devices).

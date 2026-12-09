@@ -7,6 +7,8 @@ order: 16
 
 Ghost is the default, but you can rename it or pick another pet. Open **Settings → General → Pets**, click a pet and pick its image from the animated tiles.
 
+With more than one device paired, the name and the pet you pick are the same on all of them: the change made last wins. See [What merges when two devices pair](/docs/iphone/#what-merges-when-two-devices-pair).
+
 ## The six pets
 
 | Pet | Look |

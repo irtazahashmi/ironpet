@@ -22,7 +22,7 @@ struct PairingSummarySheet: View {
                     } header: {
                         Text("Merged with this phone")
                     } footer: {
-                        Text("Both devices had these. Each keeps one copy, and the newest change to a field wins on both.")
+                        Text("Both devices had these. Each keeps one copy, with the newest change.")
                     }
                     .accessibilityIdentifier("pairing-summary-merged")
                 }
