@@ -52,5 +52,9 @@ final class ChatFilePathsTests: XCTestCase {
         XCTAssertFalse(pdf.isMarkdown)
         XCTAssertTrue(RemoteFilePreview(path: "/a/README.MD", contentType: "text/plain; charset=utf-8", data: Data("# hi".utf8), truncated: false).isMarkdown)
         XCTAssertFalse(RemoteFilePreview(path: "/a/notes.txt", contentType: "text/plain; charset=utf-8", data: Data("hi".utf8), truncated: false).isMarkdown)
+        for name in ["/a/index.html", "/a/Page.HTM"] {
+            XCTAssertTrue(RemoteFilePreview(path: name, contentType: "text/plain; charset=utf-8", data: Data("<p>x</p>".utf8), truncated: false).isHTML, name)
+        }
+        XCTAssertFalse(RemoteFilePreview(path: "/a/notes.md", contentType: "text/plain", data: Data(), truncated: false).isHTML)
     }
 }

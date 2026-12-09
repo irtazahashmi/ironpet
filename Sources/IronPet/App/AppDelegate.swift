@@ -493,6 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(memory: { [weak self] in self?.memoryServices })
         api.attach(records: RecordRefs(database: database))
         api.attach(sync: database)
+        api.attach(jobHost: database, thisName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) })
         // After `attach(sync:)`. `--test-mode` keeps the peer tokens in memory, where a Keychain dialog would block an automated run.
         api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database,
                    deviceName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) },
@@ -553,7 +554,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpDeviceTools()
         setUpMemory(database)
         setUpJournal(database)
-        setUpInboxScan(tasks)
+        setUpInboxScan(database, tasks: tasks)
         setUpJobs(database, tasks: tasks)
         setUpReview(database, tasks: tasks, service: service)
         setUpInboxReview(database, tasks: tasks)
@@ -816,6 +817,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         store.index.backfill(threads: { ThreadStore.recent(limit: .max, automationLimit: 0) }, meetings: Paths.meetings)
         let reflector = MemoryReflector(store: store, index: store.index, spawner: platform.processes)
         reflector.automatic = !TestControl.isEnabled
+        reflector.runsJobs = jobGate
+        reflector.remoteCaptures = { ReflectionReading.remoteCaptures(database) }
         reflector.onChange = { [weak self] in self?.settingsModel.memory?.reload() }
         reflector.seedIfNeeded()
         reflector.captures = { [weak self] in self?.capture?.store.recent(limit: 200) ?? [] }
@@ -885,6 +888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return await runJournal(prompt, tier: tier)
         }
         service.automatic = !TestControl.isEnabled
+        service.runsJobs = jobGate
         journal = service
         let journalAPI = JournalAPI(store: store, service: service)
         api.attach(journal: journalAPI)
@@ -911,9 +915,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The Inbox scan: every `tasks.inboxScanMinutes` it reads the new chat messages and, when asked, the new screen text, and files what the
     /// user committed to. It reads nothing while `tasks.inboxScan` is off.
-    private func setUpInboxScan(_ tasks: TaskStore) {
+    private func setUpInboxScan(_ database: Database, tasks: TaskStore) {
         let scanner = InboxScanner(store: tasks, spawner: platform.processes)
         scanner.automatic = !TestControl.isEnabled
+        scanner.runsJobs = jobGate
+        scanner.remoteCaptures = { ReflectionReading.remoteCaptures(database) }
         scanner.config = { [config] in config.config.tasks }
         scanner.captures = { [weak self] in self?.capture?.store.recent(limit: 200) ?? [] }
         scanner.digestAgent = { [weak self] in self?.chat.agent.id }
@@ -937,6 +943,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func setUpInboxReview(_ database: Database, tasks: TaskStore) {
         let reviewer = InboxReviewer(store: tasks, reviews: ReviewStore(database: database), spawner: platform.processes)
         reviewer.automatic = !TestControl.isEnabled
+        reviewer.runsJobs = jobGate
         reviewer.config = { [config] in config.config.tasks }
         reviewer.agent = { [weak self] in self?.chat.agent.id }
         reviewer.facts = { [weak self] in
@@ -1353,11 +1360,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                          windowTitle: title, url: url, conversation: conversation, kind: kind, rules: api.writingStyle.list())
     }
 
+    /// The job host gate each background job asks on its tick (`IronPetAPI.runsJobs`).
+    private var jobGate: () -> Bool { { [weak self] in self?.api?.runsJobs ?? true } }
+
     /// Once a day the active agent turns the messages capture stored into writing rules per app or website.
     private func runWritingStyleLearningIfDue() {
         let rules = WritingStyleStore.shared
         guard !TestControl.isEnabled, !writingStyleLearningRunning, config.config.screenCapture.enabled,
-              WritingStyleLearning.isDue(lastRun: rules.lastLearningRun()), let store = capture?.store else { return }
+              WritingStyleLearning.isDue(lastRun: rules.lastLearningRun(), runsJobs: api?.runsJobs ?? true), let store = capture?.store else { return }
         let context = WritingStyleLearning.Context(capture: store, rules: rules, privacy: replyDraftPrivacy()) { [weak self] prompt in
             await self?.draftReply(prompt, scratch: "writing-style", timeout: WritingStyleLearning.timeout)
                 ?? .failure(ReflectionError("ironpet is closing"))

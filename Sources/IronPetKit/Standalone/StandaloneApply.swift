@@ -357,6 +357,9 @@ public struct LocalAutomation: Equatable, Sendable {
     public var enabled: Bool
     /// The node id of the device that runs it. Nil when no device said.
     public var host: String?
+    /// The name of the device that runs it, from that device's own `device` record or the names the caller knows. Nil when no name is
+    /// known, which the phone shows as "Another device".
+    public var hostName: String?
     /// Its fields as the devices logged them, a JSON object, without any device's approvals.
     public var definition: String
     /// Whether this phone runs it: only when the phone is its host. The phone never runs one hosted elsewhere.
@@ -371,13 +374,17 @@ public final class LocalAutomations: @unchecked Sendable {
 
     public init(database: StandaloneDatabase) { self.database = database.database }
 
-    public func list() throws -> [LocalAutomation] {
+    /// `names` are device names by node id that the caller knows better than the synced `device` records, such as a paired Mac's.
+    public func list(names: [String: String] = [:]) throws -> [LocalAutomation] {
         try database.read { db in
             let node = NodeIdentity.nodeID(db)
+            var known = Dictionary((try SyncLog.devices(db)).map { ($0.node, $0.name) }, uniquingKeysWith: { first, _ in first })
+            known.merge(names) { _, new in new }
             return try db.rows("SELECT id, name, enabled, host, definition FROM standalone_automations ORDER BY rowid").compactMap { row in
                 guard let id = row[0] as? String, let name = row[1] as? String, let definition = row[4] as? String else { return nil }
                 let host = row[3] as? String
-                return LocalAutomation(id: id, name: name, enabled: (row[2] as? Int64 ?? 0) != 0, host: host, definition: definition,
+                return LocalAutomation(id: id, name: name, enabled: (row[2] as? Int64 ?? 0) != 0, host: host, hostName: host.flatMap { known[$0] },
+                                       definition: definition,
                                        runsHere: host != nil && host == node)
             }
         }

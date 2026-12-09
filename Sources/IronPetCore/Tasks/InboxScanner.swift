@@ -51,12 +51,19 @@ package final class InboxScanner {
     static let screenKey = "screen"
     /// The cursor row that says the text from before the scan existed was marked as read.
     static let seededKey = "seeded"
+    /// The cursor row that says this Mac took the job host's place and started the other devices' text from its end ("1"), or lost it ("0").
+    static let hostedKey = "host:remote"
 
     package let store: TaskStore
     package var runner: Runner
     package var config: () -> Config.Tasks = { ConfigStore.shared.config.tasks }
     package var now: () -> Date = Date.init
-    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0, localOnly: true) }
+    /// Every thread of this Mac and the other devices. The scan reads the other devices' only while this Mac is the job host.
+    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0) }
+    /// Whether this Mac runs a thread, as opposed to a thread synced from another device.
+    package var isLocal: (ChatThread) -> Bool = ThreadStore.isLocal
+    /// The screen text other devices logged, newest first. Read only while this Mac is the job host.
+    package var remoteCaptures: () -> [StoredCapture] = { [] }
     package var threads: (String) -> ChatThread? = ThreadStore.load
     /// Newest first, as `CaptureStore.recent` returns them.
     package var captures: () -> [StoredCapture] = { [] }
@@ -65,6 +72,9 @@ package final class InboxScanner {
     package var petName: () -> String = { ConfigStore.shared.config.pet.name }
     /// Off in test mode, where only `scanNow` runs a scan.
     package var automatic = true
+    /// Whether this Mac runs the background jobs (`JobHost`). The app sets it from `IronPetAPI.runsJobs`. A tick on a Mac that is not the
+    /// job host starts nothing. The manual runs are not gated.
+    package var runsJobs: () -> Bool = { true }
     /// Called with the items a run added and the job that found them, for the bubble and the notification.
     package var added: (([TaskSuggestion], Job) -> Void)?
     /// Called after a run added items or failed.
@@ -92,7 +102,11 @@ package final class InboxScanner {
     /// The app calls it every minute.
     package func tick() {
         let config = config()
-        guard automatic, config.inboxScan || config.inboxScanScreen else { return }
+        guard automatic else { return }
+        guard runsJobs() else { leaveHost(); return }
+        // Mark the other devices' text as read even while the scan is off, so turning it on later does not read their history.
+        takeOverHost()
+        guard config.inboxScan || config.inboxScanScreen else { return }
         let minutes = max(config.inboxScanMinutes, Config.Tasks.inboxScanMinutesRange.lowerBound)
         if let lastScan, now().timeIntervalSince(lastScan) < Double(minutes) * 60 { return }
         scan()
@@ -103,12 +117,30 @@ package final class InboxScanner {
         let config = config()
         guard automatic, config.inboxScan || config.inboxScanScreen else { return }
         lastScan = now()
+        let host = runsJobs()
+        if host { takeOverHost() }
         if config.inboxScan {
-            for thread in recentThreads() where !thread.isAutomationRun && thread.job == nil {
+            for thread in recentThreads() where !thread.isAutomationRun && thread.job == nil && (host || isLocal(thread)) {
                 if !unread(in: thread).isEmpty { enqueue(.thread(thread.id)) }
             }
         }
-        if config.inboxScanScreen, let agent = digestAgent(), !freshCaptures().isEmpty { enqueue(.screen(agent: agent)) }
+        if config.inboxScanScreen, let agent = digestAgent(), hasFreshCaptures(remote: host) { enqueue(.screen(agent: agent)) }
+    }
+
+    /// The first scan after this Mac became the job host: the other devices' chats and screen text start at their current end, so the
+    /// scan does not read what they wrote before. Their text from then on is read.
+    private func takeOverHost() {
+        guard store.scanCursor(Self.hostedKey)?.item != "1" else { return }
+        for thread in recentThreads() where !isLocal(thread) {
+            if let last = thread.items.last { store.setScanCursor(thread.id, item: last.id.uuidString) }
+        }
+        if let newest = remoteCaptures().first { store.setScanCursor(ReflectionReading.remoteScreenKey, item: String(newest.id)) }
+        store.setScanCursor(Self.hostedKey, item: "1")
+    }
+
+    /// Records that this Mac is not the job host, so becoming it again starts the other devices' text from its end again.
+    private func leaveHost() {
+        if store.scanCursor(Self.hostedKey)?.item == "1" { store.setScanCursor(Self.hostedKey, item: "0") }
     }
 
     /// Queues the user's own action items of a finished or regenerated meeting summary. It does not wait for the schedule and
@@ -127,7 +159,7 @@ package final class InboxScanner {
     /// the whole history. Runs whether or not the scan is on, since it only writes cursors.
     package func seedIfNeeded() {
         guard store.scanCursor(Self.seededKey) == nil else { return }
-        for thread in recentThreads() {
+        for thread in recentThreads() where isLocal(thread) {
             if let last = thread.items.last, store.scanCursor(thread.id) == nil { store.setScanCursor(thread.id, item: last.id.uuidString) }
         }
         if let newest = captures().first { store.setScanCursor(Self.screenKey, item: String(newest.id)) }
@@ -169,8 +201,15 @@ package final class InboxScanner {
         ReflectionReading.unread(in: thread, after: store.scanCursor(thread.id))
     }
 
-    private func freshCaptures() -> [StoredCapture] {
-        ReflectionReading.freshCaptures(captures(), after: store.scanCursor(Self.screenKey)?.item)
+    /// The screen text since the cursors. `remote` adds what other devices logged, which only the job host reads.
+    private func freshSources(remote: Bool) -> (local: [StoredCapture], remote: [StoredCapture]) {
+        (ReflectionReading.freshCaptures(captures(), after: store.scanCursor(Self.screenKey)?.item),
+         remote ? ReflectionReading.freshCaptures(remoteCaptures(), after: store.scanCursor(ReflectionReading.remoteScreenKey)?.item) : [])
+    }
+
+    private func hasFreshCaptures(remote: Bool) -> Bool {
+        let sources = freshSources(remote: remote)
+        return !sources.local.isEmpty || !sources.remote.isEmpty
     }
 
     private struct Input {
@@ -179,19 +218,20 @@ package final class InboxScanner {
         let agent: String
         let source: TaskSource
         let ref: String
-        /// Nil for a meeting, which has no unread position.
-        let cursor: (key: String, item: String)?
+        /// Empty for a meeting, which has no unread position.
+        let cursors: [(key: String, item: String)]
     }
 
     private func input(for job: Job) -> Input? {
         switch job {
         case .thread(let id):
-            guard let thread = threads(id), !thread.isAutomationRun, thread.job == nil else { return nil }
+            // A thread of another device queued while this Mac was the host is dropped once it is not.
+            guard let thread = threads(id), !thread.isAutomationRun, thread.job == nil, runsJobs() || isLocal(thread) else { return nil }
             let messages = unread(in: thread)
             guard !messages.isEmpty, let last = thread.items.last else { return nil }
             let text = ReflectionReading.transcript(messages, petName: petName(), maxInput: Self.maxInput)
             return Input(text: text, kind: "a chat between the user and \(petName())", agent: thread.agent, source: .chat, ref: "chat:" + id,
-                         cursor: (id, last.id.uuidString))
+                         cursors: [(id, last.id.uuidString)])
         case .meeting(let folder, let summary, let agent):
             guard config().meetingSuggestions else { return nil }
             let own = Self.ownItems(summary)
@@ -199,15 +239,19 @@ package final class InboxScanner {
             let lines = own.map { item in "- " + item.title + (item.due.map { " (due: \($0))" } ?? "") }
             return Input(text: lines.joined(separator: "\n"),
                          kind: "the action items a meeting summary marks as the user's own, from the meeting \(folder.lastPathComponent)", agent: agent,
-                         source: .meeting, ref: folder.path, cursor: nil)
+                         source: .meeting, ref: folder.path, cursors: [])
         case .screen(let agent):
             // A job queued before the switch was turned off must not read the screen after it.
             guard config().inboxScanScreen else { return nil }
-            let fresh = freshCaptures()
+            let sources = freshSources(remote: runsJobs())
+            let fresh = (sources.local + sources.remote).sorted { $0.at > $1.at }
             guard let newest = fresh.first else { return nil }
+            // Each source's cursor moves to its newest capture.
+            let cursors = [sources.local.first.map { (key: Self.screenKey, item: String($0.id)) },
+                           sources.remote.first.map { (key: ReflectionReading.remoteScreenKey, item: String($0.id)) }].compactMap { $0 }
             return Input(text: ReflectionReading.screenText(fresh, maxInput: Self.maxInput),
                          kind: "the text on the user's screen, as captured while they worked", agent: agent, source: .capture,
-                         ref: "capture:\(newest.id)", cursor: (Self.screenKey, String(newest.id)))
+                         ref: "capture:\(newest.id)", cursors: cursors)
         }
     }
 
@@ -275,7 +319,7 @@ package final class InboxScanner {
                     if let item = filing.item { outcome.added.append(item) }
                 }
             }
-            if let cursor = input.cursor { store.setScanCursor(cursor.key, item: cursor.item) }
+            for cursor in input.cursors { store.setScanCursor(cursor.key, item: cursor.item) }
         }
         return outcome
     }

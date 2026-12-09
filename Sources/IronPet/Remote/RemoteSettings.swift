@@ -37,6 +37,7 @@ private struct RemoteSettingsBody: View {
             switchSection
             if config.enabled { pairSection }
             devicesSection
+            if remote.jobHostChoices.count > 1 { jobHostSection }
         }
         .onAppear {
             machineName = config.machineName
@@ -189,6 +190,24 @@ private struct RemoteSettingsBody: View {
                         Button("Revoke all", role: .destructive) { remote.revokeAllAndRotate() }
                     } message: { Text("Every device must pair again, and QR codes made earlier stop working.") }
             }
+        }
+    }
+
+    /// Which Mac runs the background jobs. Hidden while this Mac is the only Mac it knows, since there is nothing to choose.
+    private var jobHostSection: some View {
+        Section {
+            Picker("Job host", selection: Binding(get: { remote.jobHostChoices.first { $0.isHost }?.node ?? "" },
+                                                  set: { remote.setJobHost($0) })) {
+                ForEach(remote.jobHostChoices) { choice in
+                    Text(choice.isThisMac ? "\(choice.name) (this Mac)" : choice.name).tag(choice.node)
+                }
+            }
+            .accessibilityIdentifier("job-host-picker")
+        } header: {
+            Text("Background jobs")
+        } footer: {
+            Text("Only the job host runs the inbox scan, the inbox review, the memory digest, the journal and writing style learning, so two Macs do not repeat them. The choice reaches the other Macs with their next sync. Until you choose, the Mac with the lowest node id runs them.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

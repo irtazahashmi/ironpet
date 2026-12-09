@@ -56,7 +56,8 @@ package enum WritingStyleLearning {
     }
 
     /// Whether a run is due: never ran, or the last run is at least `interval` old.
-    package static func isDue(lastRun: Date?, now: Date = Date()) -> Bool {
+    package static func isDue(lastRun: Date?, now: Date = Date(), runsJobs: Bool = true) -> Bool {
+        guard runsJobs else { return false }
         guard let lastRun else { return true }
         return now.timeIntervalSince(lastRun) >= interval
     }

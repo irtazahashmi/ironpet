@@ -140,7 +140,35 @@ public struct RemoteFilePreview: Equatable, Sendable {
     public var name: String { (path as NSString).lastPathComponent }
     public var isImage: Bool { contentType.hasPrefix("image/") }
     public var isPDF: Bool { contentType.hasPrefix("application/pdf") }
+    public var isHTML: Bool { ["html", "htm"].contains((name as NSString).pathExtension.lowercased()) }
     public var isMarkdown: Bool { ["md", "markdown", "mdown"].contains((name as NSString).pathExtension.lowercased()) }
     /// The text of a text file. A body with a NUL byte is binary, and so is anything that is not UTF-8.
     public var text: String? { isImage || isPDF || data.contains(0) ? nil : String(data: data, encoding: .utf8) }
+}
+
+/// One entry of a folder the Mac listed.
+public struct RemoteFolderEntry: Equatable, Sendable, Identifiable {
+    public var name: String
+    public var isFolder: Bool
+    public var size: Int?
+    public var modified: Date?
+    public var id: String { name }
+
+    public init(name: String, isFolder: Bool, size: Int? = nil, modified: Date? = nil) {
+        self.name = name; self.isFolder = isFolder; self.size = size; self.modified = modified
+    }
+
+    /// True for a file the phone shows as a picture, judged by its extension.
+    public var isImage: Bool { !isFolder && ["png", "jpg", "jpeg", "gif", "heic", "webp", "tiff", "bmp"].contains((name as NSString).pathExtension.lowercased()) }
+}
+
+/// The entries of one folder, folders first, as the Mac sorted them.
+public struct RemoteFolderListing: Equatable, Sendable {
+    public var path: String
+    public var entries: [RemoteFolderEntry]
+
+    public init(path: String, entries: [RemoteFolderEntry]) { self.path = path; self.entries = entries }
+
+    /// The path of an entry of this folder.
+    public func path(of entry: RemoteFolderEntry) -> String { (path as NSString).appendingPathComponent(entry.name) }
 }

@@ -22,6 +22,8 @@ final class RemoteController: ObservableObject {
     @Published private(set) var rowsRead = Date()
     /// A token of a Mac this Mac paired to needs the user's Keychain answer, so its loop waits for Allow Keychain access.
     @Published private(set) var keychainAccessNeeded = false
+    /// The Macs the job host picker lists, this one first. Empty until the app has attached the job host.
+    @Published private(set) var jobHostChoices: [JobHostChoice] = []
     /// The code on screen. It goes away when it is used, expires or five wrong codes close the pairing screen.
     @Published private(set) var pairing: RemotePairingCode?
     @Published private(set) var pairingNote: String?
@@ -29,6 +31,9 @@ final class RemoteController: ObservableObject {
     @Published private(set) var addresses: [NetworkAddress] = []
 
     let service: RemoteService
+    /// The job host the page shows and changes: the app's, or the screenshot renderer's own.
+    private var jobHost: JobHostAPI? { previewJobHost ?? api?.jobHost }
+    private var previewJobHost: JobHostAPI?
     /// Nil for the screenshot renderer, which shows the page without a server.
     let server: RemoteServer?
     private let settings: SettingsAPI
@@ -57,7 +62,9 @@ final class RemoteController: ObservableObject {
     private var magicDNSName: String?
 
     /// A controller for `--render-previews`: a page over sample devices and sample addresses, with no server and no app.
-    init(preview service: RemoteService, settings: SettingsAPI, bubbles: BubbleStore, status: Status, interfaces sample: [InterfaceAddress]) {
+    init(preview service: RemoteService, settings: SettingsAPI, bubbles: BubbleStore, status: Status, interfaces sample: [InterfaceAddress],
+         jobHost: JobHostAPI? = nil) {
+        previewJobHost = jobHost
         self.settings = settings
         self.bubbles = bubbles
         chime = {}
@@ -326,6 +333,13 @@ final class RemoteController: ObservableObject {
         rowsRead = service.currentTime
         rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), named: service.store.syncedDevices(), now: rowsRead)
         keychainAccessNeeded = syncClients?.keychainAccessNeeded ?? false
+        jobHostChoices = jobHost?.choices() ?? []
+    }
+
+    /// Makes `node` the Mac that runs the background jobs. The other Macs take it with their next sync.
+    func setJobHost(_ node: String) {
+        jobHost?.setHost(node)
+        refreshStatus()
     }
 
     /// `SyncClients` may be made after this controller (tests attach it later), so the page hooks in again when it opens.

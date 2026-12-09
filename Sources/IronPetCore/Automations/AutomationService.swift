@@ -198,6 +198,18 @@ package final class AutomationService {
     }
 
     private var pending: [String: AutomationEngine.Fire] = [:]
+    /// Synced inbox items an `inbox` automation already saw, so an item that is applied twice fires once.
+    private var firedSyncedItems: Set<String> = []
+    /// When this Mac began running each automation, in this session. A synced item fires an automation only if the item was created after.
+    private var armedAt: [String: Date] = [:]
+
+    /// Records when each automation that runs here began to, and forgets the ones that no longer run here, so an automation that comes
+    /// back to this Mac (a host change) is armed again from that moment.
+    private func arm(_ running: [Automation], now: Date = Date()) {
+        let ids = Set(running.map(\.id))
+        armedAt = armedAt.filter { ids.contains($0.key) }
+        for id in ids where armedAt[id] == nil { armedAt[id] = now }
+    }
     private var announced: [String: String] = [:]
     private var running: Set<String> = []
     private var invalidShown: String?
@@ -209,6 +221,7 @@ package final class AutomationService {
         engine.state = AutomationState(database: database ?? Database.open(path: store.paths.database, migrations: AppMigrations.all).database)
         // An automation hosted on another device is listed here and runs there only.
         engine.set(store.runningHere)
+        arm(store.runningHere)
         // Automations are in a file, not the database, so their refs are made here: old ids then resolve through `get` from the start.
         _ = engine.state.records.refs(.auto, store.automations.map(\.id))
         engine.onFire = { [weak self] fire in self?.handle(fire) }
@@ -219,10 +232,13 @@ package final class AutomationService {
         engine.onDone = { [weak self] automation in self?.deleteAfterRun(automation, reason: "the script returned done") }
         store.onChange = { [weak self] list in
             guard let self else { return }
-            engine.set(list.filter { $0.runs(on: self.store.node) })
+            let running = list.filter { $0.runs(on: self.store.node) }
+            engine.set(running)
+            arm(running)
             _ = engine.state.records.refs(.auto, list.map(\.id))
             reviewApprovals()
         }
+        store.onRejected = { [weak self] id, summary, detail in self?.log(id, "skipped", summary, detail: detail) }
         store.onInvalid = { [weak self] message in
             self?.post(AutomationNotice(id: "automations-invalid", symbol: SharedSymbols.warning, tint: .warn,
                                           title: "automations.json has a problem",
@@ -980,6 +996,7 @@ package final class AutomationService {
             case "get": return .success(detail(try find(args)))
             case "create":
                 var args = args
+                try defaultHost(&args)
                 if let agent {
                     // The calling agent owns what it creates, unless the definition names another owner.
                     var raw = (args["automation"] as? [String: Any]) ?? args
@@ -987,7 +1004,9 @@ package final class AutomationService {
                     if args["automation"] != nil { args["automation"] = raw } else { args = raw }
                 }
                 return .success(withApprovalNote(try create(args, by: by, agent: agent)))
-            case "update": return .success(withApprovalNote(try update(args, by: by, agent: agent)))
+            case "update":
+                try checkHostChange(args)
+                return .success(withApprovalNote(try update(args, by: by, agent: agent)))
             case "delete":
                 let a = try find(args)
                 try store.replace(store.automations.filter { $0.id != a.id }, agent: Self.author(by: by, agent: agent))
@@ -1120,6 +1139,55 @@ package final class AutomationService {
         return (try? String(decoding: encoder.encode(a), as: UTF8.self)) ?? ""
     }
 
+    // MARK: Hosts
+
+    /// The devices a host can be named from. Tests and previews replace it.
+    package var devices: @MainActor () -> SessionDevices? = { ChatDevices.shared?.current() }
+
+    /// The name of the device `node`: this Mac's name for this node, a paired or synced device's own name, else "Another device".
+    package func hostName(_ node: String) -> String { devices()?.device(node).name ?? SessionDevices.unknownName }
+
+    /// What the Host picker offers: this Mac first, then the Macs paired with it. A phone cannot host. `current` is kept in the list
+    /// when it is none of those, so a picker never drops the host the automation has.
+    package func hostChoices(current: String?) -> [HostChoice] {
+        let known = devices()
+        var choices: [HostChoice] = []
+        if let node = store.node ?? known?.thisNode {
+            choices.append(HostChoice(node: node, name: known?.thisName ?? SessionDevices.unknownName, isThisMac: true, state: nil))
+        }
+        let paired = (known.map { Array($0.devices.values) } ?? []).filter { $0.kind == .mac && $0.isPaired }.sorted { $0.name < $1.name }
+        choices += paired.map { HostChoice(node: $0.node, name: $0.name, isThisMac: false, state: $0.state) }
+        if let current, !choices.contains(where: { $0.node == current }) {
+            choices.append(HostChoice(node: current, name: hostName(current), isThisMac: false, state: nil))
+        }
+        return choices
+    }
+
+    /// Why an agent may not name `host`, or nil when it is this Mac or a paired Mac. The text names the Macs it can use.
+    package func hostRefusal(_ host: String) -> String? {
+        let usable = hostChoices(current: nil)
+        if usable.contains(where: { $0.node == host }) { return nil }
+        let list = usable.map { "\($0.name) (\($0.node)\($0.isThisMac ? ", this Mac" : ""))" }.joined(separator: ", ")
+        return "\"\(host)\" is not this Mac or a Mac paired with it. Hosts you can use: \(list.isEmpty ? "none" : list)."
+    }
+
+    /// An agent's create names its host as a Mac this Mac knows. Without one the host is this Mac.
+    private func defaultHost(_ args: inout [String: Any]) throws {
+        var raw = (args["automation"] as? [String: Any]) ?? args
+        if let host = raw["host"] as? String {
+            if let refusal = hostRefusal(host) { throw AutomationError(message: refusal) }
+        } else if let node = store.node ?? devices()?.thisNode {
+            raw["host"] = node
+        } else { return }
+        if args["automation"] != nil { args["automation"] = raw } else { args = raw }
+    }
+
+    /// An update that sets the host names a Mac this Mac knows. A change that leaves the host alone is not checked.
+    private func checkHostChange(_ args: [String: Any]) throws {
+        let changes = (args["changes"] as? [String: Any]) ?? args
+        if let host = changes["host"] as? String, let refusal = hostRefusal(host) { throw AutomationError(message: refusal) }
+    }
+
     package func lastRun(_ id: String) -> AutomationState.Run? { engine.state.history(id, limit: 1).last }
 
     // MARK: Descriptions
@@ -1127,6 +1195,10 @@ package final class AutomationService {
     package func summary(_ a: Automation) -> [String: Any] {
         var out: [String: Any] = ["id": a.id, "name": a.name, "enabled": a.enabled, "trigger": describe(a.trigger),
                                   "action": a.action.type, "createdBy": a.createdBy]
+        if let host = a.host {
+            out["host"] = host
+            out["hostName"] = hostName(host)
+        }
         if let owner = a.ownerAgentID { out["agentId"] = owner }
         if let ref = engine.state.records.ref(.auto, a.id) { out["ref"] = ref }
         if let next = engine.nextRun(a) { out["nextRun"] = AutomationClock.format(next) }
@@ -1169,11 +1241,30 @@ package final class AutomationService {
 
     /// Runs the `inbox` automations for items that were just added to the inbox.
     package func inboxItemsAdded(_ items: [TaskSuggestion]) {
-        engine.inboxItemsArrived(items.map { item in
-            var values = TaskJSON.json(item)
-            if case .automation(let id, _) = item.origin { values["origin_id"] = id }
-            return values
+        engine.inboxItemsArrived(items.map(inboxValues))
+    }
+
+    /// Inbox items another device filed. The `inbox` automations that run on this Mac fire for each once. An item an automation filed
+    /// fires nothing, so two automations on different Macs cannot keep filing items for each other. An item an agent or a meeting
+    /// filed does fire.
+    package func syncedInboxItemsArrived(_ items: [TaskSuggestion]) {
+        let fresh = items.filter { item in
+            if case .automation(let id, _) = item.origin, !id.hasPrefix("agent:") { return false }
+            return firedSyncedItems.insert(item.id).inserted
+        }
+        guard !fresh.isEmpty else { return }
+        let created = Dictionary(fresh.map { ($0.id, $0.created) }, uniquingKeysWith: { first, _ in first })
+        // An item the device filed before this Mac ran the automation is old: pairing a device must not start a run for each of them.
+        engine.inboxItemsArrived(fresh.map(inboxValues), eligible: { [weak self] automation, item in
+            guard let armed = self?.armedAt[automation.id], let at = (item["id"] as? String).flatMap({ created[$0] }) else { return false }
+            return at > armed
         })
+    }
+
+    private func inboxValues(_ item: TaskSuggestion) -> [String: Any] {
+        var values = TaskJSON.json(item)
+        if case .automation(let id, _) = item.origin { values["origin_id"] = id }
+        return values
     }
 
     package func describe(_ t: Automation.Trigger) -> String {
@@ -1204,4 +1295,14 @@ private extension Dictionary where Key == String, Value == Any {
         }
         return mapValues(quote)
     }
+}
+
+/// One entry of the Host picker.
+package struct HostChoice: Equatable, Identifiable {
+    package var node: String
+    package var name: String
+    package var isThisMac: Bool
+    /// As this Mac sees the device: nil for this Mac.
+    package var state: SyncPeerState?
+    package var id: String { node }
 }

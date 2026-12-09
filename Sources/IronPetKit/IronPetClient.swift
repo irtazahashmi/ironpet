@@ -242,6 +242,20 @@ public final class IronPetClient: @unchecked Sendable {
         return RemoteFilePreview(path: path, contentType: type, data: data, truncated: response.value(forHTTPHeaderField: "X-Ironpet-Truncated") == "1")
     }
 
+    /// The entries of a folder a reply named, under the access rules of `filePreview`. A Mac that predates the route answers with an error that
+    /// says so, and the Mac's refusal reaches the caller as it does for a file.
+    public func folderListing(path: String, thread: String? = nil, agentId: String? = nil) async throws -> RemoteFolderListing {
+        let value = path.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")) ?? path
+        let data = try await perform(request("GET", APIPath.fileList, encodedQuery: "path=" + value + Self.encodedQuery(thread: thread, agentId: agentId)))
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], let folder = object["path"] as? String else { throw ClientError.invalidResponse }
+        let entries = (object["entries"] as? [[String: Any]] ?? []).compactMap { item -> RemoteFolderEntry? in
+            guard let name = item["name"] as? String else { return nil }
+            return RemoteFolderEntry(name: name, isFolder: item["kind"] as? String == "folder", size: item["size"] as? Int,
+                                     modified: (item["modified"] as? Double).map { Date(timeIntervalSince1970: $0) })
+        }
+        return RemoteFolderListing(path: folder, entries: entries)
+    }
+
     // MARK: Chat
 
     func post<T: Decodable>(_ type: T.Type, _ path: String, query: [URLQueryItem] = [], json: [String: Any] = [:]) async throws -> T {

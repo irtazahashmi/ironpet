@@ -54,6 +54,8 @@ public enum APIPath {
     public static func chatMessageFile(_ id: String) -> String { "/v1/chat/messages/\(id)/file" }
     /// A preview of a file a reply named, by absolute path in the `path` query item.
     public static let filePreview = "/v1/files/preview"
+    /// The entries of a folder a reply named, by absolute path in the `path` query item. A Mac without this route answers 404.
+    public static let fileList = "/v1/files/list"
     public static let chatThreads = "/v1/chat/threads"
     public static func chatThread(_ id: String) -> String { "/v1/chat/threads/\(id)" }
     /// POST a message into a session by id. The Mac opens the session first when it is not open (sync step 4).

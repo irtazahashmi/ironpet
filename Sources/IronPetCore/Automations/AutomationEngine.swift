@@ -360,10 +360,11 @@ package final class AutomationEngine {
     /// Fires every enabled, approved `inbox` automation once for each item that just arrived. Items that were already in the inbox
     /// never come through here, so a new automation does not run for them. An automation does not run for an item it filed itself.
     /// `items` are the template values (`{{item.title}}`); `origin_id` names what filed the item.
-    package func inboxItemsArrived(_ items: [[String: Any]]) {
+    /// `eligible` narrows the items one automation sees, for items that arrived by sync.
+    package func inboxItemsArrived(_ items: [[String: Any]], eligible: (Automation, [String: Any]) -> Bool = { _, _ in true }) {
         let working = env.isAgentWorking()
         for a in automations where a.enabled && a.trigger.type == "inbox" && mayRun(a) {
-            for item in items where item["origin_id"] as? String != a.id {
+            for item in items where item["origin_id"] as? String != a.id && eligible(a, item) {
                 onFire(Fire(automations: [a], item: item, agentWorking: working))
             }
         }

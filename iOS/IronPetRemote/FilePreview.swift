@@ -43,7 +43,7 @@ extension AttributedString {
 }
 
 /// A path the reader tapped, as a sheet item.
-struct FilePreviewTarget: Identifiable, Equatable {
+struct FilePreviewTarget: Identifiable, Hashable {
     let path: String
     /// The thread the path was tapped in. The Mac also opens a file that thread mentions outside the chat's folders.
     var thread: String?
@@ -78,32 +78,64 @@ struct PDFPreview: UIViewRepresentable {
     func updateUIView(_ view: PDFView, context: Context) {}
 }
 
-/// The Mac's preview of one file: its text, rendered markdown, the image or the PDF. When the Mac refuses, its reason is the content.
+/// The images of a folder, opened at one of them so a swipe shows the next.
+struct FolderImages: Hashable {
+    var paths: [String]
+    var index: Int
+    var thread: String?
+    var agentId: String?
+}
+
+/// The Mac's preview of a file or a folder. The sheet holds a navigation stack, so a folder opens its subfolders, files and images in place.
 struct FilePreviewSheet: View {
     let client: IronPetClient
     let target: FilePreviewTarget
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            FilePreviewScreen(client: client, target: target, isRoot: true)
+                .navigationDestination(for: FilePreviewTarget.self) { FilePreviewScreen(client: client, target: $0, isRoot: false) }
+                .navigationDestination(for: FolderImages.self) { FolderImagePager(client: client, images: $0) }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("file-preview-done") }
+                }
+        }
+        .accessibilityIdentifier("file-preview")
+    }
+}
+
+/// One file or folder of the preview: its text, rendered markdown or HTML, the image, the PDF or the entries of a folder.
+/// When the Mac refuses, its reason is the content.
+struct FilePreviewScreen: View {
+    let client: IronPetClient
+    let target: FilePreviewTarget
+    let isRoot: Bool
 
     private enum Phase {
         case loading
         case text(String, truncated: Bool)
         case image(UIImage)
         case pdf(PDFDocument)
+        case folder(RemoteFolderListing)
         case failed(String)
     }
 
     @State private var phase = Phase.loading
     @State private var shareURL: URL?
     @State private var isMarkdown = false
+    @State private var isHTML = false
     @State private var showSource = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch phase {
-                case .loading:
-                    ProgressView("Asking the Mac").frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .text(let text, let truncated):
+        Group {
+            switch phase {
+            case .loading:
+                ProgressView("Asking the Mac").frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .text(let text, let truncated):
+                if isHTML, !showSource, !text.isEmpty {
+                    HTMLPreview(html: text).accessibilityIdentifier("file-preview-html")
+                } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
                             if isMarkdown, !showSource, !text.isEmpty {
@@ -120,45 +152,44 @@ struct FilePreviewSheet: View {
                         }
                         .padding()
                     }
-                case .image(let image):
-                    ScrollView([.horizontal, .vertical]) {
-                        Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity).accessibilityIdentifier("file-preview-image")
-                    }
-                case .pdf(let document):
-                    PDFPreview(document: document).accessibilityIdentifier("file-preview-pdf")
-                case .failed(let reason):
-                    ContentUnavailableView {
-                        Label("Cannot show this file", systemImage: "doc.questionmark")
-                    } description: {
-                        Text(reason).accessibilityIdentifier("file-preview-error")
-                    }
                 }
-            }
-            .navigationTitle((target.path as NSString).lastPathComponent)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("file-preview-done") }
-                if let shareURL {
-                    ToolbarItem(placement: .primaryAction) {
-                        ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }.accessibilityIdentifier("file-preview-share")
-                    }
+            case .image(let image):
+                ZoomableImage(image: image, label: "Image \((target.path as NSString).lastPathComponent)")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).clipped().accessibilityIdentifier("file-preview-image")
+            case .pdf(let document):
+                PDFPreview(document: document).accessibilityIdentifier("file-preview-pdf")
+            case .folder(let listing):
+                FolderList(listing: listing, target: target)
+            case .failed(let reason):
+                ContentUnavailableView {
+                    Label("Cannot show this file", systemImage: "doc.questionmark")
+                } description: {
+                    Text(reason).accessibilityIdentifier("file-preview-error")
                 }
-                if isMarkdown {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(showSource ? "Rendered" : "Source") { showSource.toggle() }.accessibilityIdentifier("file-preview-source-toggle")
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                Text(target.path).font(.caption2).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                    .padding(.horizontal).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
-                    .accessibilityIdentifier("file-preview-path")
             }
         }
+        .navigationTitle((target.path as NSString).lastPathComponent.isEmpty ? "/" : (target.path as NSString).lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let shareURL {
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }.accessibilityIdentifier("file-preview-share")
+                }
+            }
+            if isMarkdown || isHTML {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(showSource ? (isHTML ? "Page" : "Rendered") : "Source") { showSource.toggle() }.accessibilityIdentifier("file-preview-source-toggle")
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Text(target.path).font(.caption2).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                .padding(.horizontal).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
+                .accessibilityIdentifier("file-preview-path")
+        }
         .task { await load() }
-        // The shared copy lives in its own temporary folder, so closing the sheet removes the folder.
+        // The shared copy lives in its own temporary folder, so leaving the screen removes the folder.
         .onDisappear { if let shareURL { try? FileManager.default.removeItem(at: shareURL.deletingLastPathComponent()) } }
-        .accessibilityIdentifier("file-preview")
     }
 
     private func load() async {
@@ -167,6 +198,7 @@ struct FilePreviewSheet: View {
             // A cut text file is not the file, so it is not offered under the file's name.
             shareURL = preview.truncated ? nil : try? PreviewShareFile.write(name: preview.name, data: preview.data)
             isMarkdown = preview.isMarkdown && preview.text != nil
+            isHTML = preview.isHTML && preview.text != nil
             if preview.isPDF {
                 if let document = PDFDocument(data: preview.data), document.pageCount > 0 { phase = .pdf(document) } else { phase = .failed("The PDF could not be opened.") }
             } else if preview.isImage {
@@ -176,10 +208,135 @@ struct FilePreviewSheet: View {
             } else {
                 phase = .failed("The phone previews text files, images and PDFs only.")
             }
+        } catch ClientError.api(_, "is_folder", _) {
+            await loadFolder()
         } catch ClientError.api(_, _, let message) {
             phase = .failed(message.prefix(1).uppercased() + message.dropFirst())
         } catch {
             phase = .failed(PlainError.message(for: error))
+        }
+    }
+
+    private func loadFolder() async {
+        do {
+            phase = .folder(try await client.folderListing(path: target.path, thread: target.thread, agentId: target.agentId))
+        } catch ClientError.api(_, _, let message) {
+            phase = .failed(message.prefix(1).uppercased() + message.dropFirst())
+        } catch {
+            phase = .failed(PlainError.message(for: error))
+        }
+    }
+}
+
+/// The entries of a folder: a row for the parent folder, then subfolders, then files, each with its kind, size and date.
+private struct FolderList: View {
+    let listing: RemoteFolderListing
+    let target: FilePreviewTarget
+
+    private func child(_ path: String) -> FilePreviewTarget { FilePreviewTarget(path: path, thread: target.thread, agentId: target.agentId) }
+
+    private var parent: String? {
+        let up = (listing.path as NSString).deletingLastPathComponent
+        return listing.path == "/" || up.isEmpty ? nil : up
+    }
+
+    var body: some View {
+        List {
+            if let parent {
+                NavigationLink(value: child(parent)) { Label("Parent folder", systemImage: "arrow.up.left") }.accessibilityIdentifier("folder-parent")
+            }
+            ForEach(listing.entries) { entry in
+                link(entry).accessibilityIdentifier("folder-entry-\(entry.name)")
+            }
+            if listing.entries.isEmpty {
+                Text("The folder is empty.").foregroundStyle(.secondary).accessibilityIdentifier("folder-empty")
+            }
+        }
+        .listStyle(.plain)
+        .accessibilityIdentifier("file-preview-folder")
+    }
+
+    /// A picture opens in the pager of the folder's pictures. Anything else opens by itself.
+    @ViewBuilder private func link(_ entry: RemoteFolderEntry) -> some View {
+        if entry.isImage {
+            let images = listing.entries.filter(\.isImage)
+            NavigationLink(value: FolderImages(paths: images.map(listing.path(of:)), index: images.firstIndex(of: entry) ?? 0, thread: target.thread, agentId: target.agentId)) { row(entry) }
+        } else {
+            NavigationLink(value: child(listing.path(of: entry))) { row(entry) }
+        }
+    }
+
+    private func row(_ entry: RemoteFolderEntry) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: entry.isFolder ? "folder" : (entry.isImage ? "photo" : "doc")).foregroundStyle(entry.isFolder ? Color.accentColor : .secondary).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name).lineLimit(1).truncationMode(.middle)
+                Text(Self.detail(entry)).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    static func detail(_ entry: RemoteFolderEntry) -> String {
+        var parts = [entry.isFolder ? "Folder" : "File"]
+        if let size = entry.size { parts.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)) }
+        if let modified = entry.modified { parts.append(modified.formatted(date: .abbreviated, time: .shortened)) }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// The pictures of one folder, one per page. A swipe shows the next one, and each page zooms like a chat photo.
+private struct FolderImagePager: View {
+    let client: IronPetClient
+    let images: FolderImages
+    @State private var selection: Int
+
+    init(client: IronPetClient, images: FolderImages) {
+        self.client = client
+        self.images = images
+        _selection = State(initialValue: images.index)
+    }
+
+    var body: some View {
+        TabView(selection: $selection) {
+            ForEach(Array(images.paths.enumerated()), id: \.offset) { index, path in
+                FolderImagePage(client: client, path: path, thread: images.thread, agentId: images.agentId).tag(index)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .background(Color.black.ignoresSafeArea())
+        .navigationTitle((images.paths[selection] as NSString).lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("folder-image-pager")
+    }
+}
+
+private struct FolderImagePage: View {
+    let client: IronPetClient
+    let path: String
+    let thread: String?
+    let agentId: String?
+    @State private var image: UIImage?
+    @State private var failure: String?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                ZoomableImage(image: image, label: "Image \((path as NSString).lastPathComponent)").accessibilityIdentifier("folder-image")
+            } else if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.white).padding()
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .task {
+            do {
+                let preview = try await client.filePreview(path: path, thread: thread, agentId: agentId)
+                if let decoded = PastedImage.thumbnail(from: preview.data, longSide: 3000) { image = decoded } else { failure = "The image could not be decoded." }
+            } catch ClientError.api(_, _, let message) {
+                failure = message.prefix(1).uppercased() + message.dropFirst()
+            } catch {
+                failure = PlainError.message(for: error)
+            }
         }
     }
 }

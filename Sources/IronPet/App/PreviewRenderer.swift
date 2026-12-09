@@ -383,12 +383,16 @@ enum PreviewRenderer {
             try? service.store.peers.recordSuccess(SyncPeerRecord(nodeID: "node_preview_air", name: "MacBook Air", kind: .mac, direction: .outbound,
                                                                   deviceID: "preview-air", endpoint: URL(string: "https://192.168.68.60:47833")),
                                                    at: now.addingTimeInterval(-40))
+            // The job host picker: this Mac and the Mac it paired to, with the Mac this one paired to as the host.
+            let jobHost = JobHostAPI(database: database, thisName: { "Studio Mac" })
+            if let air = jobHost.choices().first(where: { $0.node == "node_preview_air" }) { jobHost.setHost(air.node) }
             let controller = RemoteController(preview: service, settings: SettingsAPI.live, bubbles: BubbleStore(), status: .listening(port: Config.Remote.defaultPort),
-                                            interfaces: [.init(name: "en0", ip: "192.168.68.51"), .init(name: "utun5", ip: "100.96.0.2"), .init(name: "bridge100", ip: "192.168.64.1")])
+                                            interfaces: [.init(name: "en0", ip: "192.168.68.51"), .init(name: "utun5", ip: "100.96.0.2"), .init(name: "bridge100", ip: "192.168.64.1")],
+                                            jobHost: jobHost)
             controller.startPairing()
             settingsModel.remote = controller
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
-                render(RemoteSettings(model: settingsModel).frame(width: 560, height: 1040).panel(), to: dir, "settings-devices" + suffix, scheme: scheme)
+                render(RemoteSettings(model: settingsModel).frame(width: 560, height: 1240).panel(), to: dir, "settings-devices" + suffix, scheme: scheme)
             }
             // Pair with another Mac: waiting for Allow, and a refusal.
             let link = "ironpet://pair?u=https://192.168.68.60:47833&c=KX7P-29QD&f=3f9a"
@@ -477,6 +481,9 @@ enum PreviewRenderer {
             render(AutomationsSettings(model: settingsModel).frame(width: 780, height: 1100).panel(), to: dir, "automations" + suffix, scheme: scheme)
             render(AutomationsSettings(model: settingsModel, open: settingsModel.automations?.automations.first?.id).frame(width: 780, height: 640).panel(),
                    to: dir, "automation-detail" + suffix, scheme: scheme)
+            if let api = settingsModel.automations, let github = api.automations.first(where: { $0.id == AutomationDefaults.githubID }) {
+                render(EditSheet(api: api, automation: github, done: {}).panel(), to: dir, "automation-edit-host" + suffix, scheme: scheme)
+            }
             if let api = settingsModel.automations {
                 let logModel = AutomationLogModel()
                 logModel.api = api
@@ -738,6 +745,7 @@ enum PreviewRenderer {
         }
         flow.next()
         renderOnboardingApps(to: dir, store: store)
+        renderConnections(to: dir)
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             render(Form { KeychainAccessRow(allow: {}) }.formStyle(.grouped).frame(width: 520).padding(8).background { ChatBackdrop() },
                    to: dir, "settings-telegram-keychain-access-\(suffix)", scheme: scheme)
@@ -859,6 +867,28 @@ enum PreviewRenderer {
             render(OnboardingView(model: downloading), to: dir, "onboarding-voice-downloading-\(suffix)", scheme: scheme)
             render(OnboardingView(model: done), to: dir, "onboarding-voice-ready-to-try-\(suffix)", scheme: scheme)
             render(OnboardingView(model: readyWhileDownloading), to: dir, "onboarding-ready-voice-downloading-\(suffix)", scheme: scheme)
+        }
+    }
+
+    /// Settings > Connections signed in with Gmail connected to an account, and when the connection lookup fails.
+    private static func renderConnections(to dir: URL) {
+        func model(_ answer: String?) -> ComposioAPI {
+            let secrets = ComposioCredentialStore(store: InMemorySecretStore())
+            secrets.save(ComposioCredential(kind: .apiKey, secret: "preview", account: "ada@example.com"))
+            let composio = ComposioAPI(store: secrets, transport: { _ in
+                guard let answer else { throw URLError(.notConnectedToInternet) }
+                let result: [String: Any] = ["content": [["type": "text", "text": answer]], "isError": false]
+                return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
+            })
+            Task { await composio.loadCredential(); await composio.refreshApps() }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            return composio
+        }
+        let connected = model(#"{"data":{"results":{"gmail":{"status":"ACTIVE","connected_account":{"email":"ada@example.com"}},"slack":{"status":"INITIATED","redirect_url":"https://connect.composio.dev/link/slack"}}}}"#)
+        let failed = model(nil)
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(ConnectionsBody(composio: connected).formStyle(.grouped).frame(width: 520, height: 640), to: dir, "connections-connected-\(suffix)", scheme: scheme)
+            render(ConnectionsBody(composio: failed).formStyle(.grouped).frame(width: 520, height: 640), to: dir, "connections-load-failed-\(suffix)", scheme: scheme)
         }
     }
 
@@ -1131,6 +1161,15 @@ enum PreviewRenderer {
         let model = SettingsModel(actions: .init(suspendHotKeys: { _ in }, buildPet: { _ in }),
                                   announcer: Announcer(notifier: Notifier()), telegram: telegram)
         let service = AutomationService(store: store, engine: AutomationEngine(env: .init()))
+        // Two Macs and a phone, so the list names each host and the Host picker shows who can host.
+        let thisMac = "node_0a0a0a0a0a0a0a0a", otherMac = "node_0b0b0b0b0b0b0b0b"
+        service.devices = {
+            SessionDevices(thisNode: thisMac, thisName: "MacBook Pro", devices: [],
+                           peers: [SyncPeerRecord(nodeID: otherMac, name: "agent-test", kind: .mac, direction: .outbound, lastSuccess: Date()),
+                                   SyncPeerRecord(nodeID: "node_0c0c0c0c0c0c0c0c", name: "iPhone", kind: .phone, direction: .inbound, lastSuccess: Date())],
+                           tokens: [], now: Date())
+        }
+        try? store.replace(store.automations.map { a in var a = a; a.host = a.id == AutomationDefaults.githubID ? otherMac : thisMac; return a }, agent: nil)
         let api = AutomationsAPI(service: service)
         let sample = api.automations.first?.id ?? AutomationDefaults.githubID
         service.log(sample, "failed", "gh: could not reach api.github.com", detail: "gh pr list --author @me\nerror connecting to api.github.com\ncheck your internet connection", duration: 1.25)

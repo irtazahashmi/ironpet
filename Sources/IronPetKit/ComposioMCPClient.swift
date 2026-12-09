@@ -11,8 +11,11 @@ public struct ComposioApp: Codable, Equatable, Identifiable, Sendable {
     public var connected: Bool
     /// Where the user approves the connection, when Composio gave a link for an app that is not connected.
     public var connectURL: URL?
+    /// The connected account Composio reports for the app, such as an email, when it returns one.
+    public var account: String?
 
-    public init(slug: String, name: String, connected: Bool, connectURL: URL? = nil) {
+    public init(slug: String, name: String, connected: Bool, connectURL: URL? = nil, account: String? = nil) {
+        self.account = account
         self.slug = slug
         self.name = name
         self.connected = connected
@@ -60,25 +63,79 @@ public struct ComposioMCPClient: Sendable {
         ("jira", "Jira"), ("asana", "Asana"), ("discord", "Discord"),
     ]
 
-    /// One row per requested app, in the order asked. An app is connected unless Composio answered it with a link to approve it or a
-    /// status other than active. Composio starts an approval for each app that is missing, so its link comes back in the same
-    /// answer and is kept for the Connect button.
-    public static func apps(in text: String, requested: [(slug: String, name: String)]) -> [ComposioApp] {
-        guard let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-        let results = ((object["data"] as? [String: Any]) ?? object)["results"]
+    /// What `COMPOSIO_MANAGE_CONNECTIONS` said: one row per requested app, in the order asked, and the account label when the
+    /// answer names one.
+    public struct Connections: Equatable, Sendable {
+        public var apps: [ComposioApp]
+        public var account: String?
+    }
+
+    /// Reads the answer of `COMPOSIO_MANAGE_CONNECTIONS`. Composio documents no schema for it, so this accepts the shapes it has been
+    /// seen to send: `results` as an object keyed by toolkit or as a list, inside `data` or at the top. An app is connected when
+    /// its entry says so (`has_active_connection`, an active status, an active connected account). An entry with only a link to
+    /// approve it is not connected. Throws when the answer has no `results`, so a shape this code does not know
+    /// shows as an error instead of every app as not connected.
+    public static func connections(in text: String, requested: [(slug: String, name: String)]) throws -> Connections {
+        let unreadable = Failure(message: "IronPet could not read which apps are connected. Press Refresh to try again.")
+        guard let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw unreadable }
+        var root = object
+        while root["results"] == nil, let inner = root["data"] as? [String: Any] { root = inner }
         var byName: [String: [String: Any]] = [:]
-        if let dictionary = results as? [String: Any] {
-            for (key, value) in dictionary { if let entry = value as? [String: Any] { byName[key.lowercased()] = entry } }
-        } else if let list = results as? [[String: Any]] {
-            for entry in list { if let key = (entry["toolkit"] ?? entry["toolkit_slug"] ?? entry["app"]) as? String { byName[key.lowercased()] = entry } }
+        if let dictionary = root["results"] as? [String: Any] {
+            for (key, value) in dictionary { if let entry = value as? [String: Any] { byName[(entry["toolkit"] as? String ?? key).lowercased()] = entry } }
+        } else if let list = root["results"] as? [[String: Any]] {
+            for entry in list {
+                let name = ["toolkit", "toolkit_slug", "slug", "app", "name"].compactMap { entry[$0] as? String }.first
+                    ?? ((entry["toolkit"] as? [String: Any])?["slug"] as? String)
+                if let name { byName[name.lowercased()] = entry }
+            }
         }
-        return requested.map { app in
-            let entry = byName[app.slug]
-            let link = ["redirect_url", "redirectUrl", "connect_url"].compactMap { entry?[$0] as? String }.compactMap(URL.init(string:)).first
-            let status = ((entry?["status"] ?? entry?["connection_status"]) as? String)?.lowercased()
-            let connected = entry != nil && link == nil && (status == nil || status == "active" || status == "connected")
-            return ComposioApp(slug: app.slug, name: app.name, connected: connected, connectURL: connected ? nil : link)
+        // A "list" answer names only the apps that have accounts, so an empty `results` means nothing is connected. An answer with
+        // no `results` at all is one this code does not know.
+        guard root["results"] != nil else { throw unreadable }
+        let apps = requested.map { app -> ComposioApp in
+            guard let entry = byName[app.slug] else { return ComposioApp(slug: app.slug, name: app.name, connected: false) }
+            let link = ["redirect_url", "redirectUrl", "connect_url"].compactMap { entry[$0] as? String }.compactMap(URL.init(string:)).first
+            let connected = isConnected(entry, hasLink: link != nil)
+            return ComposioApp(slug: app.slug, name: app.name, connected: connected, connectURL: connected ? nil : link, account: connected ? label(of: entry) : nil)
         }
+        return Connections(apps: apps, account: userLabel(of: root))
+    }
+
+    private static func isConnected(_ entry: [String: Any], hasLink: Bool) -> Bool {
+        if let flag = (entry["has_active_connection"] ?? entry["connected"] ?? entry["is_connected"]) as? Bool { return flag }
+        let accounts = (entry["connected_accounts"] ?? entry["accounts"]) as? [[String: Any]]
+        if let accounts, accounts.contains(where: { isActive($0["status"]) }) { return true }
+        if let status = (entry["status"] ?? entry["connection_status"]) as? String { return isActive(status) }
+        if let account = entry["connected_account"] as? [String: Any] { return account["status"] == nil || isActive(account["status"]) }
+        return !hasLink && accounts == nil
+    }
+
+    private static func isActive(_ status: Any?) -> Bool {
+        guard let status = (status as? String)?.lowercased() else { return false }
+        return status == "active" || status == "connected"
+    }
+
+    /// The signed-in user's name or email in the whole answer, from `current_user_info`, `user` or `account`.
+    private static func userLabel(of root: [String: Any]) -> String? {
+        if let text = (root["current_user_info"] ?? root["user_email"] ?? root["email"]) as? String, !text.isEmpty { return text }
+        for key in ["current_user_info", "user", "account"] {
+            if let inner = root[key] as? [String: Any], let found = label(of: inner) ?? (inner["name"] as? String) { return found }
+        }
+        return nil
+    }
+
+    /// The account name or email in an entry: `current_user_info`, `user`, `account` or a connected account.
+    private static func label(of object: [String: Any]) -> String? {
+        var holders: [[String: Any]] = [object]
+        for key in ["current_user_info", "user", "account", "connected_account"] { if let inner = object[key] as? [String: Any] { holders.append(inner) } }
+        if let first = (object["connected_accounts"] as? [[String: Any]])?.first { holders.append(first) }
+        for holder in holders {
+            for key in ["email", "account_email", "displayName", "display_name", "alias", "word_id", "user_email"] {
+                if let value = (holder[key] as? String)?.trimmingCharacters(in: .whitespaces), !value.isEmpty { return value }
+            }
+        }
+        return (object["current_user_info"] as? String) ?? (object["user_email"] as? String)
     }
 
     private func initialize() async throws {

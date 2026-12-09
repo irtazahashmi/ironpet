@@ -29,7 +29,9 @@ package struct AutomationStatus: Codable, Equatable {
         lastRun: AutomationRunInfo? = nil,
         approval: AutomationApproval? = nil,
         stream: String? = nil,
-        lastEvent: Date? = nil
+        lastEvent: Date? = nil,
+        host: String? = nil,
+        hostName: String? = nil
     ) {
         self.id = id
         self.trigger = trigger
@@ -38,9 +40,14 @@ package struct AutomationStatus: Codable, Equatable {
         self.approval = approval
         self.stream = stream
         self.lastEvent = lastEvent
+        self.host = host
+        self.hostName = hostName
     }
 
     package var id: String
+    /// The node that runs it and that device's name, as this Mac knows it. Nil for an automation with no host yet.
+    package var host: String?
+    package var hostName: String?
     /// One line about the trigger, such as "daily at 09:00".
     package var trigger: String
     package var nextRun: Date?
@@ -127,8 +134,10 @@ package struct AutomationLogRequest: Codable, Equatable {
 }
 
 package struct AutomationLogEntry: Codable, Equatable, Identifiable {
-    package init(id: Int64, automation: String, date: Date, duration: TimeInterval, outcome: String, summary: String, detail: String) {
+    package init(id: Int64, automation: String, date: Date, duration: TimeInterval, outcome: String, summary: String, detail: String,
+                 node: String? = nil) {
         self.id = id
+        self.node = node
         self.automation = automation
         self.date = date
         self.duration = duration
@@ -138,6 +147,8 @@ package struct AutomationLogEntry: Codable, Equatable, Identifiable {
     }
 
     package var id: Int64
+    /// The Mac that ran it, nil when this Mac did.
+    package var node: String?
     package var automation: String
     package var date: Date
     package var duration: TimeInterval
@@ -175,6 +186,9 @@ package final class AutomationsAPI {
     // MARK: Reading
 
     package var automations: [Automation] { service.store.automations }
+
+    /// Inbox items another device filed arrived by sync. The `inbox` automations that run on this Mac fire for them.
+    package func syncedInboxItemsArrived(_ items: [TaskSuggestion]) { service.syncedInboxItemsArrived(items) }
     /// Why the file could not be read, when it could not.
     package var error: String? { service.store.error }
     /// The file the automations are saved in.
@@ -197,7 +211,7 @@ package final class AutomationsAPI {
 
     package func status(_ id: String) throws -> AutomationStatus {
         let a = try get(id)
-        var status = AutomationStatus(id: id, trigger: service.describe(a.trigger))
+        var status = AutomationStatus(id: id, trigger: service.describe(a.trigger), host: a.host, hostName: a.host.map(service.hostName))
         status.nextRun = a.enabled ? service.engine.nextRun(a) : nil
         status.lastRun = service.lastRun(id).map { AutomationRunInfo(date: $0.date, outcome: $0.outcome, output: $0.output) }
         if service.needsApproval(a) { status.approval = service.isRejected(a) ? .rejected : .pending }
@@ -241,7 +255,7 @@ package final class AutomationsAPI {
         let all = service.engine.state.logs(automation: request.automation, limit: request.limit)
         let kept = request.onlyProblems ? all.filter { ["failed", "skipped", "waiting"].contains($0.outcome) } : all
         return kept.map { AutomationLogEntry(id: $0.id, automation: $0.automation, date: $0.date, duration: $0.duration,
-                                             outcome: $0.outcome, summary: $0.summary, detail: $0.detail) }
+                                             outcome: $0.outcome, summary: $0.summary, detail: $0.detail, node: $0.node) }
     }
 
     package func clearLogs(automation: String?) { service.engine.state.clearLogs(automation: automation) }
@@ -270,6 +284,25 @@ package final class AutomationsAPI {
     package func setEnabled(_ id: String, _ enabled: Bool, agent: AgentID? = nil) throws {
         _ = try get(id)
         try run { try service.store.update(id, agent: agent) { $0.enabled = enabled } }
+    }
+
+    /// The devices the Host picker offers for this automation.
+    package func hostChoices(for id: String) throws -> [HostChoice] { service.hostChoices(current: try get(id).host) }
+
+    /// Moves the automation to the device `node`. This Mac's engine stops scheduling it when it is another device, and the change goes
+    /// to the change log like any other edit.
+    package func setHost(_ id: String, _ node: String, agent: AgentID? = nil) throws {
+        _ = try get(id)
+        if let problem = AutomationValidator.hostProblem(node) { throw APIError.invalid(problem) }
+        try run { try service.store.update(id, agent: agent) { $0.host = node } }
+    }
+
+    /// `definition` with its `host` set to `node`, for the edit sheet's picker. Text that is not a JSON object comes back unchanged.
+    package static func settingHost(_ node: String, in definition: String) -> String {
+        guard var object = (try? JSONSerialization.jsonObject(with: Data(definition.utf8))) as? [String: Any] else { return definition }
+        object["host"] = node
+        let options: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? JSONSerialization.data(withJSONObject: object, options: options)).map { String(decoding: $0, as: UTF8.self) } ?? definition
     }
 
     package func setSchedule(_ request: SetAutomationScheduleRequest, agent: AgentID? = nil) throws {

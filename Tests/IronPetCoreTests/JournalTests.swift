@@ -119,6 +119,28 @@ final class JournalTests: XCTestCase {
                        "- Read the page and [a PR](https://github.com/o/r/pull/1) and x")
     }
 
+    /// Job host (#753): a tick on a Mac that is not the job host writes nothing, and the host's tick does.
+    func testATickOnANonHostMacWritesNothing() async {
+        syntheticDay()
+        let service = makeService()
+        service.runsJobs = { false }
+        service.tick()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(prompts.isEmpty, "no agent turn")
+        service.runsJobs = { true }
+        service.tick()
+        for _ in 0..<100 where prompts.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(prompts.isEmpty, "the host's tick writes")
+    }
+
+    func testAManualWriteRunsOnANonHostMac() async {
+        syntheticDay()
+        let service = makeService()
+        service.runsJobs = { false }
+        let outcome = await service.write(day: "2026-12-04", mode: .hourly, force: false)
+        guard case .written = outcome else { return XCTFail("a manual write is not gated, got \(outcome)") }
+    }
+
     func testADayWithNothingGetsNoEntryAndNoAgentTurn() async {
         let outcome = await makeService().write(day: "2026-12-04", mode: .hourly, force: false)
         XCTAssertEqual(outcome, .empty)

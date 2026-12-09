@@ -49,12 +49,16 @@ package struct SeenSet: Equatable {
 /// Definitions are not here. `automations.json` stays the source of truth for those.
 package final class AutomationState {
     package struct Run: Equatable {
-        package init(date: Date, outcome: String, output: String, id: Int64? = nil) {
+        package init(date: Date, outcome: String, output: String, id: Int64? = nil, node: String? = nil) {
             self.date = date
             self.outcome = outcome
             self.output = output
             self.id = id
+            self.node = node
         }
+
+        /// The Mac that ran it, nil for a run this Mac recorded before sync knew its node.
+        package var node: String?
 
         /// The row id once recorded, the key of the run's `run_` ref. Never reused, so a pruned run's ref names nothing.
         package var id: Int64?
@@ -109,6 +113,14 @@ package final class AutomationState {
             let existing = try TaskStore.columns(db, "automation_runs")
             for column in ["node_id", "agent_id"] where !existing.isEmpty && !existing.contains(column) {
                 try db.execute("ALTER TABLE automation_runs ADD COLUMN \(column) TEXT")
+            }
+        },
+        // Log lines of automations hosted on other Macs: `node_id` is the Mac that wrote the line (null for this one), `sync_entry` the
+        // entry id it was logged under, so applying the same line twice keeps one row.
+        .init(640, "automations: node of a log line and its sync entry") { db in
+            let existing = try TaskStore.columns(db, "automation_logs")
+            for column in ["node_id", "sync_entry"] where !existing.isEmpty && !existing.contains(column) {
+                try db.execute("ALTER TABLE automation_logs ADD COLUMN \(column) TEXT")
             }
         },
     ]
@@ -185,8 +197,10 @@ package final class AutomationState {
 
     /// One execution: a poll, a script run, a reminder that fired, a shell command, a prompt.
     package struct Log: Identifiable, Equatable {
-        package init(id: Int64, automation: String, date: Date, duration: TimeInterval, outcome: String, summary: String, detail: String) {
+        package init(id: Int64, automation: String, date: Date, duration: TimeInterval, outcome: String, summary: String, detail: String,
+                     node: String? = nil) {
             self.id = id
+            self.node = node
             self.automation = automation
             self.date = date
             self.duration = duration
@@ -196,6 +210,8 @@ package final class AutomationState {
         }
 
         package let id: Int64
+        /// The Mac that wrote the line. Nil for a line this Mac wrote.
+        package var node: String?
         package var automation: String
         package var date: Date
         package var duration: TimeInterval
@@ -226,15 +242,15 @@ package final class AutomationState {
     package func logs(automation: String? = nil, limit: Int = 300) -> [Log] {
         let rows: [[Database.Value]] = read { db in
             if let automation {
-                return try db.rows("SELECT id, automation, at, duration, outcome, summary, detail FROM automation_logs WHERE automation = ? ORDER BY id DESC LIMIT ?",
+                return try db.rows("SELECT id, automation, at, duration, outcome, summary, detail, node_id FROM automation_logs WHERE automation = ? ORDER BY id DESC LIMIT ?",
                                    [automation, Int64(limit)])
             }
-            return try db.rows("SELECT id, automation, at, duration, outcome, summary, detail FROM automation_logs ORDER BY id DESC LIMIT ?", [Int64(limit)])
+            return try db.rows("SELECT id, automation, at, duration, outcome, summary, detail, node_id FROM automation_logs ORDER BY id DESC LIMIT ?", [Int64(limit)])
         } ?? []
         return rows.compactMap { row in
             guard let id = row[0] as? Int64, let automation = row[1] as? String, let at = row[2] as? Double, let duration = row[3] as? Double,
                   let outcome = row[4] as? String, let summary = row[5] as? String, let detail = row[6] as? String else { return nil }
-            return Log(id: id, automation: automation, date: Date(timeIntervalSince1970: at), duration: duration, outcome: outcome, summary: summary, detail: detail)
+            return Log(id: id, automation: automation, date: Date(timeIntervalSince1970: at), duration: duration, outcome: outcome, summary: summary, detail: detail, node: row[7] as? String)
         }
     }
 
@@ -304,7 +320,7 @@ package final class AutomationState {
     /// Oldest first.
     package func history(_ id: String, limit: Int = historyLimit) -> [Run] {
         (read { db in
-            try db.rows("SELECT at, outcome, output, id FROM automation_runs WHERE automation = ? ORDER BY id DESC LIMIT ?", [id, Int64(limit)])
+            try db.rows("SELECT at, outcome, output, id, node_id FROM automation_runs WHERE automation = ? ORDER BY id DESC LIMIT ?", [id, Int64(limit)])
         } ?? []).reversed().compactMap(Self.run)
     }
 
@@ -318,7 +334,7 @@ package final class AutomationState {
 
     private static func run(_ row: [Any?]) -> Run? {
         guard let at = row[0] as? Double, let outcome = row[1] as? String, let output = row[2] as? String else { return nil }
-        return Run(date: Date(timeIntervalSince1970: at), outcome: outcome, output: output, id: row[3] as? Int64)
+        return Run(date: Date(timeIntervalSince1970: at), outcome: outcome, output: output, id: row[3] as? Int64, node: row.count > 4 ? row[4] as? String : nil)
     }
 
     /// `agent` is the automation's owner. It is stored on the run, and the change log names it.
