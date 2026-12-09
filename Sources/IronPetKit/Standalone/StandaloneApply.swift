@@ -2,9 +2,9 @@ import Foundation
 
 extension StandaloneDatabase {
     /// Applies a batch of changes from another device with the Mac's merge engine (`SyncLog.merge`): the log takes every new change and
-    /// the winning versions, and the phone's tables take the merged values of the inbox, memory pages and facts, automations, and the
+    /// the winning versions, and the phone's tables take the merged values of the inbox, memory pages and facts, automations, dashboards, and the
     /// chat sessions and meetings of other devices. Nothing written here is logged again as a change of the phone. Screen text is
-    /// merged into the log only, and so are the record types the phone does not keep (notifications, agents, memory links, dashboards)
+    /// merged into the log only, and so are the record types the phone does not keep (notifications, agents, memory links)
     /// and the current sessions, which `LocalChatStore.currentSessions` reads from the log.
     ///
     /// Applying the same batch twice changes nothing. Returns how many changes won. Throws when the database runs on memory only, so the
@@ -31,7 +31,7 @@ private struct StandaloneTables {
 
     /// Pages before the facts on them. A deleted page comes after the facts, so a fact that moved off it is moved before the delete
     /// forgets what is left on the page.
-    private static let order = [SyncLog.inboxItem, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.automation, SyncLog.chatThread, SyncLog.meeting]
+    private static let order = [SyncLog.inboxItem, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.automation, SyncLog.dashboard, SyncLog.chatThread, SyncLog.meeting]
 
     mutating func write() throws {
         let rank = Dictionary(uniqueKeysWithValues: Self.order.enumerated().map { ($1, $0) })
@@ -44,6 +44,7 @@ private struct StandaloneTables {
             case SyncLog.memoryEntity: try memoryEntity(record.id)
             case SyncLog.memoryClaim: try memoryClaim(record.id)
             case SyncLog.automation: try automation(record.id)
+            case SyncLog.dashboard: try dashboard(record.id)
             case SyncLog.chatThread: try chat(record.id)
             case SyncLog.meeting: try meeting(record.id)
             default: break
@@ -394,4 +395,78 @@ public final class LocalAutomations: @unchecked Sendable {
             }
         }
     }
+}
+
+// MARK: Dashboards
+
+extension StandaloneTables {
+    /// A dashboard another device logged is stored with the fields its list row shows and the last view a Mac rendered. Its script and
+    /// storage stay in the log: the phone never runs a dashboard. A field no device has logged keeps what the row has. A deleted
+    /// dashboard goes.
+    fileprivate func dashboard(_ id: String) throws {
+        let record = try merged(SyncLog.dashboard, id)
+        if SyncLog.deleted(SyncLog.dashboard, tombstone: record.tombstone, field: { record.versions[$0] }) {
+            try db.execute("DELETE FROM standalone_dashboards WHERE id = ?", [id])
+            return
+        }
+        let values = record.values
+        let known = try exists("standalone_dashboards", "id", id)
+        if !known {
+            // A dashboard whose manifest has not arrived yet is stored when it does.
+            guard let title = Self.text(values["title"] ?? nil) else { return }
+            let next = try db.rows("SELECT COALESCE(MAX(ordinal), 0) + 1 FROM standalone_dashboards").first?.first as? Int64
+            try db.execute("INSERT INTO standalone_dashboards(id, title, icon, color, count_flag, ordinal) VALUES(?, ?, 'square.grid.2x2', 'blue', 0, ?)",
+                           [id, title, next ?? 1])
+        }
+        var sets: [String] = [], args: [Database.Value] = []
+        for column in ["title", "icon", "color", "view", "viewed_at"] where values.keys.contains(column) {
+            let text = Self.text(values[column] ?? nil)
+            // The row's text columns are not null. Only the view and its time are cleared by a null.
+            if text == nil, !["view", "viewed_at"].contains(column) { continue }
+            sets.append("\(column) = ?"); args.append(text)
+        }
+        if values.keys.contains("count") {
+            let raw = values["count"] ?? nil
+            var on = false
+            if let flag = raw as? Bool { on = flag } else if let number = Self.integer(raw) { on = number != 0 }
+            sets.append("count_flag = ?"); args.append(Int64(on ? 1 : 0))
+        }
+        guard !sets.isEmpty else { return }
+        try db.execute("UPDATE standalone_dashboards SET \(sets.joined(separator: ", ")) WHERE id = ?", args + [id])
+    }
+}
+
+/// A dashboard the phone synced: its list row and the last view a Mac rendered. The phone never runs the script, so a view here is
+/// what the Mac last drew, and nothing newer.
+public final class LocalDashboards: @unchecked Sendable {
+    private let database: Database
+
+    public init(database: StandaloneDatabase) { self.database = database.database }
+
+    /// The dashboards in the order they arrived. `approval` is "approved": what a dashboard asks for is decided on the Mac, and the
+    /// phone offers no decision for a copy.
+    public func list() throws -> [RemoteDashboard] {
+        try database.read { db in
+            try db.rows("SELECT id, title, icon, color, count_flag FROM standalone_dashboards ORDER BY ordinal").compactMap { row in
+                guard let id = row[0] as? String, let title = row[1] as? String, let icon = row[2] as? String, let color = row[3] as? String else { return nil }
+                return RemoteDashboard(id: id, title: title, icon: icon, color: color, showsCount: (row[4] as? Int64 ?? 0) != 0)
+            }
+        }
+    }
+
+    /// The last rendered view of a dashboard, with `updated` the time the Mac rendered it. Nil when the phone has no such dashboard.
+    /// `root` is nil, and `error` says why, when no view was synced or the stored one cannot be read.
+    public func view(_ id: String) throws -> RemoteDashboardView? {
+        try database.read { db in
+            guard let row = try db.rows("SELECT id, title, icon, color, count_flag, view, viewed_at FROM standalone_dashboards WHERE id = ?", [id]).first,
+                  let title = row[1] as? String, let icon = row[2] as? String, let color = row[3] as? String else { return nil }
+            let summary = RemoteDashboard(id: id, title: title, icon: icon, color: color, showsCount: (row[4] as? Int64 ?? 0) != 0)
+            let root = (row[5] as? String).flatMap { try? JSONDecoder().decode(DashboardNode.self, from: Data($0.utf8)) }
+            let updated = (row[6] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+            guard let root else { return RemoteDashboardView(dashboard: summary, error: Self.noView, updated: nil) }
+            return RemoteDashboardView(dashboard: summary, root: root, updated: updated)
+        }
+    }
+
+    public static let noView = "No saved view is available. Open this dashboard on your Mac to sync one."
 }

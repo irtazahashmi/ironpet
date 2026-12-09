@@ -223,6 +223,42 @@ package final class SyncFiles: @unchecked Sendable {
         }
     }
 
+    /// Logs the last view a dashboard rendered, as the `view` field (the tree as JSON text) and `viewed_at` (ISO 8601), so a phone that
+    /// cannot reach this Mac shows it read-only. A tree over `DashboardRuntime.maxTreeBytes` is not logged, and neither is a view that
+    /// is the one already logged, so a dashboard that renders the same again adds nothing to the log. When the view is too large or is
+    /// gone (`root` nil), a view logged before is set to null, so the phone says no saved view is available and not an older one.
+    /// Only a dashboard that is in the log gets a view: a dashboard whose first log write failed gets its view with the next render.
+    /// Returns false when the log could not be written.
+    @discardableResult
+    package func dashboardView(_ id: String, root: DashboardNode?, at date: Date = Date()) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var tree = root.flatMap { try? encoder.encode($0) }
+        if let size = tree?.count, size > DashboardRuntime.maxTreeBytes { tree = nil }
+        let text = tree.flatMap { String(data: $0, encoding: .utf8) }
+        return write("a dashboard view") { db in
+            let stored = try db.rows("SELECT field, value FROM sync_versions WHERE record_type = ? AND record_id = ? AND field IN (?, ?)",
+                                     [SyncLog.dashboard, id, Self.viewField, Self.viewedField])
+            let logged = Dictionary(stored.compactMap { row -> (String, String)? in
+                guard let field = row[0] as? String, let value = row[1] as? String else { return nil }
+                return (field, value)
+            }, uniquingKeysWith: { first, _ in first })
+            // A dashboard the log does not hold yet has no manifest field.
+            guard try !db.rows("SELECT 1 FROM sync_versions WHERE record_type = ? AND record_id = ? AND field = 'title'", [SyncLog.dashboard, id]).isEmpty else { return }
+            let value: Database.Value = text
+            guard logged[Self.viewField] != SyncLog.json(value) else { return }
+            // A view that is not there, for a dashboard that never had one, is not a change.
+            guard text != nil || (logged[Self.viewField].map { $0 != "null" } ?? false) else { return }
+            let stamp: Database.Value = text == nil ? nil : ISO8601DateFormatter().string(from: date)
+            try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.dashboard, id: id, fields: [(Self.viewField, value), (Self.viewedField, stamp)]), agent: nil)
+        }
+    }
+
+    /// The dashboard fields that hold the last rendered view and when it was rendered. They are written by `dashboardView`, never by
+    /// the folder log, and the dashboard's files do not hold them.
+    static let viewField = "view"
+    static let viewedField = "viewed_at"
+
     /// The row that says the dashboards folder was logged once.
     static let dashboardsRoot = "dashboards_root"
 

@@ -125,7 +125,7 @@ final class StandaloneModeTests: XCTestCase {
     }
 
     /// #704 S4 and S10: with a paired Mac that does not answer, Inbox, Memory and Automations show what the phone synced, in the same
-    /// screens, and the Automations are read-only. Meetings and Dashboards are not part of this fallback: they say the Mac is offline.
+    /// screens, and the Automations are read-only. Dashboards fall back the same way (#706, `DashboardsOfflineTests`). Meetings are not part of this fallback.
     func testTheTabsFallBackToThePhonesCopyWhenThePairedMacDoesNotAnswer() async throws {
         let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
         _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.")

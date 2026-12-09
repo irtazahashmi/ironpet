@@ -45,11 +45,16 @@ struct DashboardDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let dashboard, dashboard.approval == "pending" {
+                if let dashboard, dashboard.approval == "pending", !model.showsLocal {
                     DashboardApprovalCard(list: list, dashboard: dashboard, reachable: model.network.failingSince == nil)
                 }
+                if model.showsLocal { DashboardOfflineLine(updated: model.view?.updated) }
                 if let error = model.view?.error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.footnote)
+                    if model.showsLocal {
+                        Label(error, systemImage: "tray").foregroundStyle(.secondary).font(.footnote).accessibilityIdentifier("dashboard-no-saved-view")
+                    } else {
+                        Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.footnote)
+                    }
                 } else if let root = model.view?.root {
                     DashboardNodeView(node: root) { handler in Task { await model.tap(handler) } }
                 } else if model.loaded {
@@ -69,8 +74,8 @@ struct DashboardDetailView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button { pickingIcon = true } label: { Label("Change icon", systemImage: "star") }.accessibilityIdentifier("dashboard-change-icon")
-                    Button { showingCapabilities = true } label: { Label("Capabilities", systemImage: "checkmark.shield") }.accessibilityIdentifier("dashboard-capabilities")
+                    Button { pickingIcon = true } label: { Label("Change icon", systemImage: "star") }.accessibilityIdentifier("dashboard-change-icon").disabled(model.showsLocal)
+                    Button { showingCapabilities = true } label: { Label("Capabilities", systemImage: "checkmark.shield") }.accessibilityIdentifier("dashboard-capabilities").disabled(model.showsLocal)
                 } label: { Image(systemName: "ellipsis.circle") }
                     .accessibilityIdentifier("dashboard-menu")
             }
@@ -79,6 +84,22 @@ struct DashboardDetailView: View {
         .sheet(isPresented: $showingCapabilities) { if let dashboard { DashboardCapabilitiesSheet(dashboard: dashboard) } }
         .task { model.start() }
         .onDisappear { model.stop() }
+    }
+}
+
+/// Says the view is the Mac's last one, with when the Mac rendered it. Shown while the Mac is not reachable.
+struct DashboardOfflineLine: View {
+    let updated: Date?
+
+    var body: some View {
+        Label { Text(text) } icon: { Image(systemName: "wifi.slash") }
+            .font(.footnote).foregroundStyle(.secondary)
+            .accessibilityIdentifier("dashboard-last-updated")
+    }
+
+    private var text: String {
+        guard let updated else { return "Your Mac is not reachable. Read only." }
+        return "Last updated \(updated.formatted(date: .abbreviated, time: .shortened)). Your Mac is not reachable, so this is read only."
     }
 }
 
