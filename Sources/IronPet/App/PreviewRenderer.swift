@@ -942,6 +942,11 @@ enum PreviewRenderer {
                       { title: "Review the sidebar order", caption: "Cursor in ironpet-ios", badge: "Approve", tone: "warn", symbol: "circle.fill" },
                     ]),
                   ] }),
+                  Card({ title: "Pull requests", children: [
+                    Row([Button({ label: "#145", onClick: () => ironpet.openChat() }), Button({ label: "PR #146", onClick: () => ironpet.openChat() })]),
+                    Row([Text("Review queue"), Spacer(), Button({ label: "Open", onClick: () => ironpet.openChat() })]),
+                    Row([Text("Fills the rest", { grow: true }), Button({ label: "Go", onClick: () => ironpet.openChat() })]),
+                  ] }),
                   Chart({ title: "Finished agents this week", kind: "bar", points: [3, 5, 2, 6, 4, 7, 5], labels: ["M", "T", "W", "T", "F", "S", "S"] }),
                   Button({ label: "Ask Ghost what to do first", symbol: "sparkles", onClick: () => ironpet.openChat() }),
                 ]);

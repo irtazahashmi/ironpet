@@ -55,6 +55,28 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(kids[4].points, [1, 2, 3])
     }
 
+    func testRowChildrenParseGrowAndSpacer() async throws {
+        let script = """
+            export default function () {
+              return Row([
+                Text("a"), Spacer(), Button({ label: "b", onClick: () => {} }),
+                Text("fill", { grow: true }), Stat({ label: "s", value: "1", grow: false }), Stat({ label: "t", value: "2" }),
+              ]);
+            }
+            """
+        let out = try await DashboardRuntime.render(script: script, data: [:], allowed: [], host: DashboardRuntime.Host())
+        let kids = try XCTUnwrap(out.root.children)
+        XCTAssertEqual(kids.map(\.type), ["text", "spacer", "button", "text", "stat", "stat"])
+        XCTAssertEqual(kids.map(\.grow), [nil, nil, nil, true, false, nil])
+    }
+
+    func testThePetsComponentListDescribesGrowAndSpacerNotFit() {
+        XCTAssertTrue(DashboardMCP.guide.contains("grow: true"))
+        XCTAssertTrue(DashboardMCP.guide.contains("Spacer()"))
+        XCTAssertTrue(DashboardMCP.guide.contains("CSS flexbox"))
+        XCTAssertFalse(DashboardMCP.guide.contains("fit"))
+    }
+
     func testAScriptWithoutADefaultExportIsRejected() async {
         XCTAssertNotNil(DashboardRuntime.check("const a = 1;"))
         XCTAssertNil(DashboardRuntime.check(countScript))
