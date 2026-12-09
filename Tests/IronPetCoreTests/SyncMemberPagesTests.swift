@@ -18,7 +18,7 @@ final class SyncMemberPagesTests: XCTestCase {
     private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
 
     /// S1: the phone's About-you answers and the Mac's own `me` page become one page with every fact, on both devices.
-    func testTheAboutYouAnswersAndTheMacsMePageBecomeOnePageWithTheFactsOfBoth() throws {
+    func testTheAboutYouAnswersAndTheMacsMePageBecomeOnePageWithTheFactsOfBoth() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
         let phone = StandaloneDatabase(directory: directory)
         let memory = LocalMemory(database: phone)
@@ -41,7 +41,7 @@ final class SyncMemberPagesTests: XCTestCase {
     }
 
     /// Facts the phone kept on "About me: <question>" pages move to `me` by changing their `entity`, so each stays valid on the Mac.
-    func testOldAboutMePagesMoveIntoMeWithTheirFacts() throws {
+    func testOldAboutMePagesMoveIntoMeWithTheirFacts() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
         let phone = StandaloneDatabase(directory: directory)
         let memory = LocalMemory(database: phone)
@@ -73,7 +73,7 @@ final class SyncMemberPagesTests: XCTestCase {
 
     /// S2: two devices have `person:sam` with different aliases. After they sync, the page has both on both devices, and syncing again
     /// changes nothing.
-    func testAPageBothDevicesHaveKeepsTheAliasesOfBothAndSyncingAgainChangesNothing() throws {
+    func testAPageBothDevicesHaveKeepsTheAliasesOfBothAndSyncingAgainChangesNothing() async throws {
         let fromA = page(nodeA, aliases: "Sammy", wall: 1_800_000_000_000)
         let fromB = page(nodeB, aliases: "Samuel", wall: 1_800_000_100_000)
         let mac = try Database(path: nil, migrations: AppMigrations.all)
@@ -111,7 +111,7 @@ final class SyncMemberPagesTests: XCTestCase {
 
     /// An alias the user removed on one device stays removed after the other device, which still lists it, syncs, and syncing again
     /// changes nothing.
-    func testAnAliasRemovedOnOneDeviceIsGoneOnBothAfterSyncAndSyncingAgainChangesNothing() throws {
+    func testAnAliasRemovedOnOneDeviceIsGoneOnBothAfterSyncAndSyncingAgainChangesNothing() async throws {
         let a = try Database(path: nil, migrations: AppMigrations.all)
         let b = try Database(path: nil, migrations: AppMigrations.all)
         let storeA = EntityMemoryStore(database: a), storeB = EntityMemoryStore(database: b)
@@ -143,7 +143,7 @@ final class SyncMemberPagesTests: XCTestCase {
 
     /// A device that still lists a removed alias and then edits the list (adds another alias, later than the removal) does not bring the
     /// removed alias back: it only carried it.
-    func testAnAliasStaysRemovedWhenTheOtherDeviceEditsItsListAfterwards() throws {
+    func testAnAliasStaysRemovedWhenTheOtherDeviceEditsItsListAfterwards() async throws {
         let a = try Database(path: nil, migrations: AppMigrations.all)
         let b = try Database(path: nil, migrations: AppMigrations.all)
         let storeA = EntityMemoryStore(database: a), storeB = EntityMemoryStore(database: b)
@@ -160,7 +160,7 @@ final class SyncMemberPagesTests: XCTestCase {
     }
 
     /// The same with fixed versions: the other device's later edit of its list is newer than the removal.
-    func testALaterEditOfTheListOnTheOtherDeviceDoesNotBringARemovedAliasBack() throws {
+    func testALaterEditOfTheListOnTheOtherDeviceDoesNotBringARemovedAliasBack() async throws {
         let removal = Change(id: Change.id(node: nodeA, sequence: 90), recordType: SyncLog.memoryEntity, recordID: "person:sam",
                              field: SyncLog.removalField("aliases"), op: .append, entry: SyncLog.removalEntry("person:sam", "aliases", "sammy"),
                              value: SyncLog.json(["text": "Sammy", "at": 2.0]), version: FieldVersion(wallMs: 1_800_000_200_000, counter: 0, node: nodeA),
@@ -177,7 +177,7 @@ final class SyncMemberPagesTests: XCTestCase {
     }
 
     /// The device that removed an alias can add it again, and it stays on both devices.
-    func testAnAliasRemovedAndAddedAgainOnTheSameDeviceComesBack() throws {
+    func testAnAliasRemovedAndAddedAgainOnTheSameDeviceComesBack() async throws {
         let a = try Database(path: nil, migrations: AppMigrations.all)
         let b = try Database(path: nil, migrations: AppMigrations.all)
         let storeA = EntityMemoryStore(database: a)
@@ -190,7 +190,7 @@ final class SyncMemberPagesTests: XCTestCase {
     }
 
     /// The phone merges the same removal.
-    func testARemovalFromTheMacReachesThePhone() throws {
+    func testARemovalFromTheMacReachesThePhone() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
         let phone = StandaloneDatabase(directory: directory)
         let store = EntityMemoryStore(database: mac)

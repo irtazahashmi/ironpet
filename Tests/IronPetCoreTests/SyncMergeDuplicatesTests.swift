@@ -65,7 +65,7 @@ final class SyncMergeDuplicatesTests: XCTestCase {
 
     // MARK: S1 automations
 
-    func testAnAutomationBothDevicesCreatedKeepsOneWholeDefinitionAndOneHost() throws {
+    func testAnAutomationBothDevicesCreatedKeepsOneWholeDefinitionAndOneHost() async throws {
         let a = try fresh(), b = try fresh()
         use(a)
         let storeA = AutomationStore(paths: paths("a"), watch: false)
@@ -94,7 +94,7 @@ final class SyncMergeDuplicatesTests: XCTestCase {
 
     // MARK: S2 agents
 
-    func testAgentsWithTheSameSetupMergeIntoTheLowerIdAndThreadsMoveToIt() throws {
+    func testAgentsWithTheSameSetupMergeIntoTheLowerIdAndThreadsMoveToIt() async throws {
         let a = try fresh(), b = try fresh()
         try addAgent(a, id: "agent_bbbb", name: "Reviewer", created: 1_000)
         try addAgent(b, id: "agent_aaaa", name: "Reviewer", created: 1_001)
@@ -119,7 +119,7 @@ final class SyncMergeDuplicatesTests: XCTestCase {
         }
     }
 
-    func testAnAutomationThatNamesAMergedAgentMovesToTheSurvivor() throws {
+    func testAnAutomationThatNamesAMergedAgentMovesToTheSurvivor() async throws {
         let a = try fresh(), b = try fresh()
         try addAgent(a, id: "agent_bbbb", name: "Reviewer", created: 1_000)
         try addAgent(b, id: "agent_aaaa", name: "Reviewer", created: 1_001)
@@ -138,7 +138,7 @@ final class SyncMergeDuplicatesTests: XCTestCase {
 
     // MARK: S3 repeat
 
-    func testSyncingAgainAfterTheMergeMergesAndDuplicatesNothing() throws {
+    func testSyncingAgainAfterTheMergeMergesAndDuplicatesNothing() async throws {
         let a = try fresh(), b = try fresh()
         use(a)
         let storeA = AutomationStore(paths: paths("a"), watch: false)
@@ -164,14 +164,14 @@ final class SyncMergeDuplicatesTests: XCTestCase {
         XCTAssertEqual(storeB.automations.count, 1)
     }
 
-    func testAgentsOfAnotherNodesAgentOneAreNotMerged() throws {
+    func testAgentsOfAnotherNodesAgentOneAreNotMerged() async throws {
         let a = try fresh(), b = try fresh()
         try pair(a, nil, b, nil)
         XCTAssertEqual(try agentIDs(a), [])
         XCTAssertEqual(try agentIDs(b), [])
     }
 
-    func testAThreadFileOfThisMacMovesToTheSurvivingAgent() throws {
+    func testAThreadFileOfThisMacMovesToTheSurvivingAgent() async throws {
         let before = ThreadStore.directory
         defer { ThreadStore.directory = before }
         let a = try fresh(), b = try fresh()

@@ -27,7 +27,7 @@ final class SyncPetTests: XCTestCase {
     private func agentOne(_ database: Database) throws -> AgentRecord { try XCTUnwrap(AgentRegistry(database: database).get(AgentID.default.rawValue)) }
 
     /// S1: Bunny on Mac A, Ghost chosen later on Mac B. After the sync both name one pet, the one changed last.
-    func testTheNewestPetWinsOnBothMacs() throws {
+    func testTheNewestPetWinsOnBothMacs() async throws {
         let a = try fresh(), b = try fresh()
         try setPet(a, name: "Bunny", sprite: "~/pets/bunny.png", at: t0)
         try setPet(b, name: "Ghost", sprite: nil, at: t0.addingTimeInterval(60))
@@ -41,7 +41,7 @@ final class SyncPetTests: XCTestCase {
     }
 
     /// S1: neither Mac lists or shows an agent or pet for the other Mac's agent 1, though the record is kept.
-    func testAnotherMacsAgentOneIsNotAnAgentOrAPet() throws {
+    func testAnotherMacsAgentOneIsNotAnAgentOrAPet() async throws {
         let a = try fresh(), b = try fresh()
         try sync(a, b)
         for (mine, theirs) in [(a, b), (b, a)] {
@@ -54,7 +54,7 @@ final class SyncPetTests: XCTestCase {
     }
 
     /// S1, the pet set: records that include another Mac's agent 1 give one pet, one process and one switcher choice.
-    func testThePetSetSkipsAnotherMacsAgentOne() {
+    func testThePetSetSkipsAnotherMacsAgentOne() async {
         let own = AgentRecord(id: "agent_default", number: 1, name: "Bunny", agentCli: "cursor")
         let other = AgentRecord(id: "abc123/agent_default", number: 2, name: "Ghost", agentCli: "cursor")
         let extra = AgentRecord(id: "agent_x", number: 3, name: "Rex", agentCli: "cursor")
@@ -67,7 +67,7 @@ final class SyncPetTests: XCTestCase {
     }
 
     /// S2: a rename on either Mac reaches the other, and a second sync changes nothing.
-    func testARenameReachesTheOtherMacAndSyncingAgainChangesNothing() throws {
+    func testARenameReachesTheOtherMacAndSyncingAgainChangesNothing() async throws {
         let a = try fresh(), b = try fresh()
         try setPet(a, name: "Bunny", sprite: nil, at: t0)
         try sync(a, b)
@@ -85,7 +85,7 @@ final class SyncPetTests: XCTestCase {
     }
 
     /// An agent 1 edit that is not about the pet logs no pet change, so it cannot beat another Mac's pet.
-    func testAnUnrelatedEditLogsNoPetChange() throws {
+    func testAnUnrelatedEditLogsNoPetChange() async throws {
         let a = try fresh()
         let before = try changes(a).filter { $0.recordType == SyncLog.pet }.count
         _ = try AgentRegistry(database: a).update(AgentID.default.rawValue, AgentRecordPatch(instructions: "Be brief"))
@@ -93,7 +93,7 @@ final class SyncPetTests: XCTestCase {
     }
 
     /// A pet of another Mac that was cleared back to the bundled Ghost clears the sprite here too.
-    func testAClearedSpriteReachesTheOtherMac() throws {
+    func testAClearedSpriteReachesTheOtherMac() async throws {
         let a = try fresh(), b = try fresh()
         try setPet(a, name: "Bunny", sprite: "~/pets/bunny.png", at: t0)
         try sync(a, b)
@@ -104,7 +104,7 @@ final class SyncPetTests: XCTestCase {
     }
 
     /// The app copies a synced pet from agent 1 into the settings, and a second copy changes nothing.
-    func testASyncedPetIsCopiedIntoTheSettings() throws {
+    func testASyncedPetIsCopiedIntoTheSettings() async throws {
         let a = try fresh(), b = try fresh()
         try setPet(a, name: "Bunny", sprite: "~/pets/bunny.png", at: t0)
         try sync(a, b)

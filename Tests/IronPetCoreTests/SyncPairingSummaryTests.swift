@@ -35,7 +35,7 @@ final class SyncPairingSummaryTests: XCTestCase {
         return summary
     }
 
-    func testTheSummaryCountsWhatIsNewAndWhatBothDevicesHad() throws {
+    func testTheSummaryCountsWhatIsNewAndWhatBothDevicesHad() async throws {
         let a = try fresh(), b = try fresh()
         try addAgent(a, id: "agent_a1", name: "Reviewer", created: 1_000)
         try page(a, id: "person:cooking", name: "Cooking")
@@ -57,7 +57,7 @@ final class SyncPairingSummaryTests: XCTestCase {
         XCTAssertEqual(summary.mergedLines, ["1 memory page", "1 agent"])
     }
 
-    func testAnApplyOfTheSameChangesAgainSaysNothing() throws {
+    func testAnApplyOfTheSameChangesAgainSaysNothing() async throws {
         let a = try fresh(), b = try fresh()
         try page(b, id: "person:chess", name: "Chess")
         let fromB = try b.read { try SyncLog.changes($0) }
@@ -65,7 +65,7 @@ final class SyncPairingSummaryTests: XCTestCase {
         XCTAssertTrue(try pull(a, fromB).isEmpty)
     }
 
-    func testTheUserSeesTheSummaryOnceAndALaterSyncDoesNotJoinIt() throws {
+    func testTheUserSeesTheSummaryOnceAndALaterSyncDoesNotJoinIt() async throws {
         let database = try fresh()
         let peers = SyncPeerStore(database: database)
         let start = Date(timeIntervalSince1970: 10_000)
@@ -87,7 +87,7 @@ final class SyncPairingSummaryTests: XCTestCase {
         XCTAssertTrue(peers.unseenSummaries().isEmpty)
     }
 
-    func testRemovingAPeerDropsItsSummary() throws {
+    func testRemovingAPeerDropsItsSummary() async throws {
         let database = try fresh()
         let peers = SyncPeerStore(database: database)
         try peers.upsert(SyncPeerRecord(nodeID: "node_phone", name: "Phone", kind: .phone, direction: .inbound, deviceID: "dev"))
@@ -101,7 +101,7 @@ final class SyncPairingSummaryTests: XCTestCase {
     }
 
     /// S1: a push from the phone fills the summary the Devices row of that phone shows, and the row stops showing it once seen.
-    func testAPushFromAPhoneShowsOnItsDevicesRowUntilSeen() throws {
+    func testAPushFromAPhoneShowsOnItsDevicesRowUntilSeen() async throws {
         let mac = try fresh(), phone = try fresh()
         try page(mac, id: "person:cooking", name: "Cooking")
         try page(phone, id: "person:cooking", name: "Cooking")
@@ -121,7 +121,7 @@ final class SyncPairingSummaryTests: XCTestCase {
     }
 
     /// A page whose changes arrive in two batches counts once, as new or as merged, not once per batch.
-    func testARecordSplitAcrossTwoBatchesCountsOnce() throws {
+    func testARecordSplitAcrossTwoBatchesCountsOnce() async throws {
         let a = try fresh(), b = try fresh()
         try page(a, id: "person:cooking", name: "Cooking")
         try page(b, id: "person:cooking", name: "Cooking")
