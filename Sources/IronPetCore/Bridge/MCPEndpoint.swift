@@ -23,9 +23,21 @@ package enum MCPEndpoint {
     package nonisolated static let scopeVariable = "IRONPET_MCP_SCOPE"
     package static let jobOnlyHidden: Set<String> = ["jobs_start", "jobs_followup", "jobs_stop", "jobs_open"]
 
+    /// The endpoint the built-in inbox review's session uses. It has only the read-only tools in `reviewTools`, and the endpoint
+    /// refuses a call to any other tool, so a tool the agent was never shown cannot be called by name either.
+    package nonisolated static let reviewPath = "/mcp/review"
+    package nonisolated static let reviewTools: Set<String> = [
+        "memory_search", "memory_get", "screen_search", "screen_window", "journal_get", "inbox_get", "automations_get",
+        "automations_history", "jobs_list", "jobs_get", "status_overview", "status_sessions",
+    ]
+
+    /// `servers` with ironpet's own entry switched to the review scope.
+    package nonisolated static func reviewScoped(_ servers: [JSON]) -> [JSON] { scoped(servers, "review") }
+
     /// The path the stdio bridge posts to for the scope in its environment.
     package nonisolated static func path(forScope scope: String?) -> String {
         switch scope {
+        case "review": return reviewPath
         case "job": return jobPath
         default: return "/mcp"
         }
@@ -57,7 +69,7 @@ package enum MCPEndpoint {
     /// Handles one MCP JSON-RPC message. Returns the HTTP status line and body.
     package static func handle(_ body: Data, automations: AutomationsAPI?, tasks: TasksAPI?, screen: ScreenAPI? = nil,
                        desktop: DesktopAPI? = nil, memory: MemoryAPI? = nil, assistant: AssistantAPI? = nil,
-                       caller: String? = nil, jobScope: Bool = false,
+                       caller: String? = nil, jobScope: Bool = false, reviewScope: Bool = false,
                        notifications: NotificationsAPI? = nil, records: RecordResolver? = nil,
                        agentRecords: AgentRecordsAPI? = nil, agent: String? = nil, chat: ChatAPI? = nil,
                        dashboards: DashboardsAPI? = nil, journal: JournalAPI? = nil, devices: DeviceTools? = nil,
@@ -84,6 +96,7 @@ package enum MCPEndpoint {
         case "ping":
             return reply([:])
         case "tools/list":
+            if reviewScope { return reply(["tools": tools.filter { reviewTools.contains($0["name"] as? String ?? "") }]) }
             let own = jobScope ? tools.filter { !jobOnlyHidden.contains($0["name"] as? String ?? "") } : tools
             // The other devices' tools follow reachability: a device that does not answer has none in the list. A background job gets none.
             let others = jobScope ? [] : await devices?.list().tools ?? []
@@ -92,6 +105,10 @@ package enum MCPEndpoint {
             let params = message["params"] as? [String: Any] ?? [:]
             var name = params["name"] as? String ?? ""
             var arguments = params["arguments"] as? [String: Any] ?? [:]
+            // The review run is checked before anything is resolved or routed, including `get`, which would reach a write tool's namespace.
+            if reviewScope, !reviewTools.contains(name) {
+                return toolResult("\(name) is not available in the inbox review, which only reads", isError: true)
+            }
             // `get` answers with the tool that reads the record's kind, so the checks below apply to that tool. A filter has no such tool,
             // so it is read from the list here.
             if name == RecordMCP.name {
@@ -229,9 +246,10 @@ package enum MCPEndpoint {
         Task { @MainActor in
             let result: (status: String, body: Data)
             switch path {
-            case "/mcp", jobPath:
+            case "/mcp", jobPath, reviewPath:
                 result = await handle(body, automations: automations(), tasks: tasks(), screen: screen(), desktop: desktop(),
                                       memory: memory(), assistant: assistant(), caller: caller, jobScope: path == jobPath,
+                                      reviewScope: path == reviewPath,
                                       notifications: notifications(), records: records(), agentRecords: agentRecords(),
                                       agent: agent, chat: chat(), dashboards: dashboards(), journal: journal(), devices: devices())
             case "/notifications":

@@ -383,6 +383,10 @@ The morning brief and the evening recap.
 
 The weekly review and the Time view. These are in-process calls for the Mac app and have no RPC methods yet: `timeToday`, `timeThisWeek`, `reviews`, `automate` and `unavailableReason`.
 
+### `needsyou`
+
+The live Needs you list at the top of the Mac Inbox: Herdr terminals labelled `hr.status=needs-you`, agent sessions stopped at a prompt, and the user's pull requests that are green or that ask for a review. Nothing is stored. `NeedsYouAPI` reads `hc` and `gh` through the host's process spawner, so it needs a Mac with those programs. These are in-process calls for the Mac app and have no RPC methods or REST routes yet: `entries`, `refresh`, `start`, `stop` and `focus`.
+
 ### `session`
 
 The handshake, and the clients connected to the host.

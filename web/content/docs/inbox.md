@@ -13,6 +13,29 @@ ironpet has no task list. If you tell your pet in the chat what you did, it can 
 
 An item has a title, optional notes (shown as the description), a due date and labels, and links to every source it came from (a meeting, a mail or an issue URL).
 
+## Needs you
+
+On the Mac, a **Needs you** list sits above the items while the Inbox is open. It shows what waits for you right now:
+
+- A Herdr terminal labelled `hr.status=needs-you`. **Focus** brings that terminal to the front.
+- A watched coding agent that stopped at a question or a permission prompt. **Focus** jumps to its terminal or editor.
+- One of your open pull requests that is green, mergeable, not a draft, not waiting for changes or a review, and has no auto-merge. **Open** shows it on GitHub.
+- An open pull request that asks you for a review.
+
+Needs you is never stored and no review run builds it. ironpet reads `hc ls --label hr.status=needs-you --json` every 5 seconds and runs one `gh api graphql` call at most every 60 seconds, only while the Inbox is open. An entry goes away on the next read after its state changes: the label is removed, the agent continues, the pull request merges or you give the review. The list shows 5 entries and a "Show more" button for the rest.
+
+If `hc` or `gh` is not installed, not signed in or fails, ironpet leaves that part out and the rest of the Inbox works as before. The list needs no setting. Pull requests come from the account `gh` is signed in to on its default host.
+
+## Grouping
+
+Pick one of three groupings. The Mac and the iPhone each remember their own choice, and the Inbox opens with it after a restart.
+
+- **By source** is the default: one group for each place an item came from, newest group on top.
+- **By date** groups by due date, in this order: Overdue, Today, Tomorrow, This week (to the end of the calendar week), Later and No due date. A group with no items is left out, and each shows its count. Inside a group the earliest due date comes first, then the newest added. An item with no due date, or with a due date written as words such as "Friday", is under No due date, split by the day it was added: Today, Yesterday, This week and Older.
+- **No grouping** is one list of all open items, newest first, with no headings.
+
+A label filter and a search keep applying when you change the grouping.
+
 ## Add and edit a task
 
 **Add task** in the Inbox's top right corner opens a form with a title, a description, a due date and labels. The title is required, so **Add task** stays disabled while it is empty. The due date is optional and can be set, changed and cleared. A label is free text. Type one and press Return, or click a label that is already on another item. Labels keep the case you typed and are compared without it, so "Car" and "car" are one label. An item has up to 10 labels of up to 40 characters.
@@ -29,7 +52,7 @@ A memory page lists the open items that name it under **Inbox**. An item leaves 
 
 The **Labels** menu next to **Add task** shows only the items with one label. It appears once an item has a label.
 
-The list has one group for each place items came from (Chat, Screen capture, Meeting and so on), with a count, newest first, one line per item. An **Open** button shows only for an item with a link. Click a row to open its page: the title, why the item exists with the chat it came from as a link, Done, Remove and Open, then the notes and the sources.
+By default the list has one group for each place items came from (Chat, Screen capture, Meeting and so on), with a count, newest first, one line per item. The grouping control in the Inbox header on the Mac, and the button at the top left of the iPhone's Inbox, change that (see [Grouping](#grouping)). An **Open** button shows only for an item with a link. Click a row to open its page: the title, why the item exists with the chat it came from as a link, Done, Remove and Open, then the notes and the sources.
 
 Items resolved today are listed at the end with the reason and the time. Their page says "Resolved by <who> at <time>" and shows the reason as evidence. An item resolved before ironpet stored the resolver shows "unknown".
 
@@ -50,7 +73,7 @@ See [Meetings](/docs/meetings/).
 
 ### Chats and the screen
 
-The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Add from the screen** on, it reads the text of new screen captures, so a commitment typed in a chat app gets in. Text you only read, such as a website, an article, docs or someone else's demo, adds nothing.
+The Inbox scan reads the chat messages that are new and adds what you said you'd do or must act on, for example "remind me to renew the passport". With **Add from the screen** on, it reads the text of new screen captures, so a commitment typed in a chat app gets in. Text you only read, such as a website, an article, docs or someone else's demo, adds nothing. Questions and requests from your pet or from a coding agent, such as "Should I delete the models?" or "Merge PR #12", add nothing either, because only what you said you would do counts. An item an automation or agent adds from an email quotes the sentence that asks for something in its notes, and a deadline in the email, such as "before December 27", is its due date.
 
 With several Macs paired, the scan and the review run on the [job host](/docs/iphone/#job-host) only. It also reads the chats you had on your other devices, from the moment it became the host. Each source has its own switch under Settings → Inbox, and chats and the screen are off by default. The scan can add an item or add information to an open item, such as a link, a due date, a note or a source. It never marks an item done. You set:
 
@@ -69,7 +92,7 @@ With several Macs paired, the scan and the review run on the [job host](/docs/ip
 
 ### Checking items at their source
 
-The Inbox review looks at what each open item is about and keeps the list true. For each item it finds the subject (the link, then a PR or issue number, a ticket key, a mail thread, a sender, an event name or an ironpet job) and reads that source with the same tools your chat agent has: its MCP servers and command-line tools such as `gh` (github.com and GitHub Enterprise hosts), `acli` for Jira, `gws` for Gmail and Google Calendar, and `hc` for agent terminals, plus ironpet's own jobs and automations. The review runs in the permission mode you picked for that agent in the chat, or the agent's own default mode when you picked none. A request that mode still asks about is refused, because nobody is there to answer, so an agent in a mode that asks about every command can't run `gh` or `hc` there. The review has no access to ironpet's own inbox and memory tools.
+The Inbox review looks at what each open item is about and keeps the list true. For each item it finds the subject (the link, then a PR or issue number, a ticket key, a mail thread, a sender, an event name or an ironpet job) and reads that source with the same tools your chat agent has: its MCP servers and command-line tools such as `gh` (github.com and GitHub Enterprise hosts), `acli` for Jira, `gws` for Gmail and Google Calendar, and `hc` for agent terminals, plus ironpet's own jobs and automations. The review runs in the permission mode you picked for that agent in the chat, or the agent's own default mode when you picked none. In that mode it may run only these shell commands without asking: `gh pr view`, `gh pr list`, `gh pr checks` and `gh api` with GET (also with `GH_HOST=host` in front), `acli jira workitem view` and `search`, `gws gmail` and `gws calendar` reads (`list`, `get`), and `hc ls`, `get`, `read` and `file read` (also with `--on machine`). A chained or piped command, a substitution, a redirect and every other command are refused, because nobody is there to answer. It gets a read-only part of ironpet's own tools: `memory_search` and `memory_get` for chats, meetings and notes, `screen_search`, `screen_window` and `journal_get` for the screen and the journal, `inbox_get`, `automations_get`, `automations_history`, `jobs_list`, `jobs_get`, `status_overview` and `status_sessions`. It has no tool that adds, resolves or removes an Inbox item, writes memory, changes an automation or job, or touches dashboards or other apps, and ironpet refuses a call to one even by name. When a later chat message or meeting summary shows you answered or decided an item, or the agent reported it done, the review resolves the item and quotes that message with its time.
 
 - A settled item leaves the list under Resolved, with the evidence as the reason ("PR #418 merged 2026-12-06 14:02") and "Inbox review" as resolver. A merged PR settles review, merge and fix-CI items. A reply from you after the mail settles "reply to" items. A passed event settles "attend" and "prepare for" items, not follow-ups.
 - An open item gets a note that starts with `Review <date and time>:` and says the current state in one line. A run that finds the same state adds no second note. The review also fills a missing link or due date.

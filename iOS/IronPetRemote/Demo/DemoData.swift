@@ -14,20 +14,28 @@ enum DemoData {
 
     // MARK: Inbox
 
+    /// `yyyy-MM-dd` for a day relative to `now`, in the phone's time zone.
+    private static func day(_ offset: Int, from now: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Calendar.current.date(byAdding: .day, value: offset, to: now) ?? now)
+    }
+
     static func suggestions(now: Date) -> [RemoteSuggestion] {
         [
             RemoteSuggestion(id: "demo-in-1", title: "Send Maya the release notes draft", created: now.addingTimeInterval(-25 * 60), origin: "meeting",
-                             originDetail: "Release sync", due: "Today", notes: "She wants them before the 3 pm review.",
+                             originDetail: "Release sync", due: day(0, from: now), notes: "She wants them before the 3 pm review.",
                              sources: [RemoteSource(kind: "meeting", ref: "Release sync", label: "Release sync")]),
             RemoteSuggestion(id: "demo-in-2", title: "Look at the flaky checkout test", created: now.addingTimeInterval(-50 * 60), origin: "automation",
-                             originDetail: "CI watcher", notes: "Failed 3 of the last 10 runs on main.",
+                             originDetail: "CI watcher", due: day(-1, from: now), notes: "Failed 3 of the last 10 runs on main.",
                              sources: [RemoteSource(kind: "automation", ref: "CI watcher", label: "CI watcher")]),
             RemoteSuggestion(id: "demo-in-3", title: "Review PR #317: Cache the pricing table", created: now.addingTimeInterval(-80 * 60), origin: "automation",
                              originDetail: "GitHub", sources: [RemoteSource(kind: "pr", ref: "lighthouse#317", label: "lighthouse#317")]),
             RemoteSuggestion(id: "demo-in-4", title: "Book a room for Thursday's design review", created: now.addingTimeInterval(-3 * 3600), origin: "automation",
-                             due: "Wednesday", sources: [RemoteSource(kind: "chat", ref: "Planning", label: "Planning")]),
+                             due: day(1, from: now), sources: [RemoteSource(kind: "chat", ref: "Planning", label: "Planning")]),
             RemoteSuggestion(id: "demo-in-5", title: "Renew the staging certificate", created: now.addingTimeInterval(-5 * 3600), origin: "automation",
-                             notes: "Expires in 9 days.", sources: [RemoteSource(kind: "agent", ref: "Ghost", label: "Ghost")]),
+                             due: day(9, from: now), notes: "Expires in 9 days.", sources: [RemoteSource(kind: "agent", ref: "Ghost", label: "Ghost")]),
         ]
     }
 

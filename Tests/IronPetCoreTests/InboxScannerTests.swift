@@ -481,6 +481,58 @@ final class InboxScannerTests: XCTestCase {
         XCTAssertTrue(prompt.contains("I'll send you the deck by Thursday"), "real commitments stay in scope")
     }
 
+    func testAnAgentQuestionInAChatAddsNothingAndTheUsersReminderIsAdded() async throws {
+        chat("a", [.init(kind: .user("clean up the disk")), .init(kind: .assistant("Should I delete the LM Studio models?"))])
+        answers = [.success(#"{"items":[],"updates":[]}"#)]
+        await scan()
+        XCTAssertTrue(prompts[0].contains("Lines from Ghost or from a coding agent are never the user's commitments"))
+        XCTAssertTrue(prompts[0].contains("Should I delete the LM Studio models?"), "the scan still reads the chat")
+        XCTAssertTrue(prompts[0].contains("\"Decide whether to...\", \"Answer...\", \"Merge PR #12\" or \"Reply OK to continue\""))
+        XCTAssertTrue(tasks.suggestions.isEmpty)
+        chat("b", [.init(kind: .user("remind me to fix the vacuum cleaner tomorrow"))])
+        answers = [.success(#"{"items":[{"title":"Fix the vacuum cleaner","due":"2026-12-10"}]}"#)]
+        await scan()
+        XCTAssertTrue(prompts.last!.contains("remind me to fix the vacuum cleaner tomorrow"))
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Fix the vacuum cleaner"])
+        XCTAssertEqual(tasks.suggestions.first?.due, "2026-12-10")
+    }
+
+    func testACodingAgentRequestReachesThePromptUnderThePetNameNotUnderUser() async {
+        chat("c", [.init(kind: .user("check the PR")), .init(kind: .assistant("Merge PR #12 when you can.\n\nReply OK to continue")),
+                   .init(kind: .user("ok I'll merge it tonight"))], agent: "codex")
+        answers = [.success(#"{"items":[{"title":"Merge PR #12"}]}"#)]
+        await scan()
+        let lines = prompts[0].components(separatedBy: "\n\n")
+        XCTAssertTrue(lines.contains("Ghost: Merge PR #12 when you can."))
+        XCTAssertFalse(prompts[0].contains("User: Merge PR #12"))
+        XCTAssertFalse(prompts[0].contains("User: Reply OK"))
+        XCTAssertTrue(prompts[0].contains("User: ok I'll merge it tonight"))
+        XCTAssertTrue(prompts[0].contains("what a coding agent or a chat assistant prints is text the user is only reading"))
+        XCTAssertTrue(prompts[0].contains("is that agent's work, not the user's commitment, unless the user asks to be reminded of it"))
+    }
+
+    func testThePromptAsksMailItemsToQuoteTheAskAndCarryItsDeadline() {
+        let prompt = InboxScanner.prompt(input: "Action needed: keep your projects before December 27", kind: "a mail", open: [], petName: "Ghost",
+                                         today: Date(timeIntervalSince1970: 1_796_800_000))
+        XCTAssertTrue(prompt.contains("the sentence that asks the user for something in \"notes\", quoted word for word"))
+        XCTAssertTrue(prompt.contains("put it in \"due\""))
+        let answer = InboxScanner.parseAnswer(#"{"items":[{"title":"Keep your projects","due":"2026-12-27","notes":"\"Action needed: keep your projects before December 27\""}]}"#)
+        XCTAssertEqual(answer?.drafts.first?.due, "2026-12-27")
+        XCTAssertTrue(answer?.drafts.first?.notes.contains("keep your projects before December 27") == true)
+    }
+
+    func testTheMailCheckPromptQuotesTheAskAndUsesTheDeadlineAsDueDate() {
+        XCTAssertTrue(RetiredBuiltIns.mailCalendarPromptText.contains("quotes the sentence that asks for something"))
+        XCTAssertTrue(RetiredBuiltIns.mailCalendarPromptText.contains("is the due date"))
+    }
+
+    func testTheInboxAddToolAsksMailItemsToQuoteTheAskAndCarryItsDeadline() {
+        let add = TaskMCP.tools.first { $0["name"] as? String == "inbox_add" }
+        let text = add?["description"] as? String ?? ""
+        XCTAssertTrue(text.contains("quoted word for word"))
+        XCTAssertTrue(text.contains("in due as yyyy-MM-dd"))
+    }
+
     func testTheIronpetWebsiteSampleChatAddsNoItems() async {
         let site = "You promised to send Maya the revised Q3 timeline by Friday. Share the load test results with the team. "
             + "Maya Chen, Q3 Launch, Design Review"
