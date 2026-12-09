@@ -331,9 +331,18 @@ final class RemoteController: ObservableObject {
     private func refreshStatus() {
         devices = service.devices
         rowsRead = service.currentTime
-        rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), named: service.store.syncedDevices(), now: rowsRead)
+        rows = PairedDevices.rows(devices: devices, peers: service.store.peers.all(), named: service.store.syncedDevices(),
+                                  summaries: service.store.peers.unseenSummaries(), now: rowsRead)
         keychainAccessNeeded = syncClients?.keychainAccessNeeded ?? false
         jobHostChoices = jobHost?.choices() ?? []
+    }
+
+    /// The Devices page closed: the summaries it showed are not shown again (#796).
+    func markSummariesSeen() {
+        let nodes = rows.filter { $0.summary != nil }.compactMap(\.nodeID)
+        guard !nodes.isEmpty else { return }
+        for node in nodes { service.store.peers.markSummarySeen(nodeID: node) }
+        refreshStatus()
     }
 
     /// Makes `node` the Mac that runs the background jobs. The other Macs take it with their next sync.

@@ -2,6 +2,7 @@ import AppKit
 import enum IronPetKit.SharedSymbols
 import CoreImage.CIFilterBuiltins
 import IronPetCore
+import struct IronPetKit.SyncSummary
 import SwiftUI
 
 /// Settings → Devices: the switch for the remote API, the pairing code and the paired devices.
@@ -49,7 +50,7 @@ private struct RemoteSettingsBody: View {
             remote.pageAppeared()
         }
         // The code is only good while this page shows it.
-        .onDisappear { remote.pageDisappeared(); copied = false }
+        .onDisappear { remote.pageDisappeared(); remote.markSummariesSeen(); copied = false }
         .onChange(of: remote.pairing) { _ in remote.ensurePairing() }
     }
 
@@ -159,8 +160,8 @@ private struct RemoteSettingsBody: View {
             if remote.rows.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
             ForEach(remote.rows) { row in
                 switch row.link {
-                case .inbound(let device): inboundRow(device, state: row.state)
-                case .outbound(let peer): outboundRow(peer, state: row.state)
+                case .inbound(let device): inboundRow(device, state: row.state, summary: row.summary, name: row.name)
+                case .outbound(let peer): outboundRow(peer, state: row.state, summary: row.summary)
                 }
             }
             if remote.devices.contains(where: { $0.has(RemoteScope.screen) }) {
@@ -211,12 +212,13 @@ private struct RemoteSettingsBody: View {
         }
     }
 
-    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState) -> some View {
+    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState, summary: SyncSummary?, name: String) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(device.name)
                 Text(Self.detail(device)).font(.caption).foregroundStyle(.secondary)
                 statusLine(state, id: device.id)
+                summaryLines(summary, peer: name)
                 if device.has(RemoteScope.screen) {
                     let reads = remote.screenReadsToday(device.id)
                     Text("Screen read \(reads) time\(reads == 1 ? "" : "s") today").font(.caption).foregroundStyle(.secondary)
@@ -232,16 +234,27 @@ private struct RemoteSettingsBody: View {
     }
 
     /// A Mac this Mac paired to. It holds no token of this Mac, so it has no Screen text switch, and Remove stops the sync from here.
-    private func outboundRow(_ peer: SyncPeerRecord, state: SyncPeerState) -> some View {
+    private func outboundRow(_ peer: SyncPeerRecord, state: SyncPeerState, summary: SyncSummary?) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(peer.name)
                 Text("Paired from this Mac").font(.caption).foregroundStyle(.secondary)
                 statusLine(state, id: peer.nodeID)
+                summaryLines(summary, peer: peer.name)
             }
             Spacer()
             Button("Remove", role: .destructive) { remote.remove(peer: peer.nodeID) }
                 .help("Stops syncing with this Mac and tells it to forget this one when it can be reached. Data already synced stays on both.")
+        }
+    }
+
+    /// What the first sync with this device brought and merged. It shows until the page closes once, then never again.
+    @ViewBuilder private func summaryLines(_ summary: SyncSummary?, peer: String) -> some View {
+        if let summary {
+            ForEach(summary.sentences(peer: peer), id: \.self) { line in
+                Text(line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityIdentifier("device-summary-\(peer)")
         }
     }
 

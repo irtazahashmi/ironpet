@@ -10,13 +10,19 @@ extension StandaloneDatabase {
     /// Applying the same batch twice changes nothing. Returns how many changes won. Throws when the database runs on memory only, so the
     /// caller keeps its place in the other device's log and sends the batch again at the next launch.
     @discardableResult
-    public func apply(_ batch: [Change], now: Date = Date()) throws -> Int {
+    public func apply(_ batch: [Change], now: Date = Date()) throws -> Int { try applyTracked(batch, now: now).won }
+
+    /// As `apply`, and says which records were new here and which both devices had. An automation both had counts as merged: the
+    /// phone keeps the newest definition of each field, as the Mac does for the fields of a record it did not make twice.
+    package func applyTracked(_ batch: [Change], now: Date = Date()) throws -> SyncApplied {
         if let reason = database.unavailableReason { throw AgentError("The phone's database is unavailable: \(reason)") }
         return try database.write { db in
-            guard let outcome = try SyncLog.merge(db, batch, now: now), let node = NodeIdentity.nodeID(db) else { return 0 }
+            guard let outcome = try SyncLog.merge(db, batch, now: now), let node = NodeIdentity.nodeID(db) else { return SyncApplied() }
             var tables = StandaloneTables(db: db, node: node, outcome: outcome, at: now.timeIntervalSince1970)
             try tables.write()
-            return outcome.applied.count
+            var applied = SyncApplied(won: outcome.applied.count, created: outcome.created, joined: outcome.joined)
+            applied.merged.automations = outcome.joined.filter { $0.type == SyncLog.automation }.count
+            return applied
         }
     }
 }

@@ -1,4 +1,5 @@
 import IronPetKit
+import SwiftUI
 import XCTest
 @testable import IronPetRemote
 
@@ -238,6 +239,41 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(store.loadAll().devices, [mac("a"), mac("b")], "both are in the Keychain")
         XCTAssertEqual(store.load(), mac("a"), "the first Mac stays the one the tabs use")
         XCTAssertEqual(model.phase, .paired(mac("a")), "the first pairing opens that Mac's tabs")
+    }
+
+    /// #796: after the first sync with a Mac the phone has a summary of what came from it and what was merged. It shows once: a
+    /// second look, and a new sync object over the same database (the next launch), find nothing.
+    func testTheSummaryOfTheFirstSyncShowsOnceAndNotOnTheNextOpen() throws {
+        let model = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults)
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let sync = StandaloneSync(model: model, database: agent.database)
+        try sync.add(mac("a"))
+        XCTAssertNil(sync.pendingSummary, "nothing came yet")
+
+        let node = "node_00000000000000aa"
+        agent.database.peers.openSummary(nodeID: node)
+        agent.database.peers.addToSummary(SyncSummary(added: ["inbox": 12, "pages": 1], merged: .init(pet: true, pages: 2)), nodeID: node)
+        let item = try XCTUnwrap(sync.pendingSummary)
+        XCTAssertEqual(item.name, "Mac a")
+        XCTAssertEqual(item.summary.sentences(peer: item.name), ["From Mac a: 12 inbox items, 1 memory page", "Merged: the pet, 2 memory pages"])
+
+        sync.summarySeen(nodeID: item.nodeID)
+        XCTAssertNil(sync.pendingSummary)
+        let next = StandaloneSync(model: model, database: agent.database)
+        XCTAssertNil(next.pendingSummary, "the next open does not show it again")
+    }
+
+    /// #796: the sheet draws the counts and the merged items, each in its own section.
+    func testThePairingSummarySheetRendersTheCountsAndTheMergedItems() throws {
+        let item = PairingSummaryItem(nodeID: "node_a", name: "MacBook Pro", summary: SyncSummary(added: ["inbox": 18, "chats": 6], merged: .init(pet: true, pages: 2)))
+        let renderer = ImageRenderer(content: PairingSummarySheet(item: item).frame(width: 390, height: 600))
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.uiImage)
+        XCTAssertGreaterThan(image.size.width, 0)
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "pairing-summary-sheet"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     /// #666: the sync runs a loop per paired Mac, follows the list, and removing a Mac stops its loop, drops it from the

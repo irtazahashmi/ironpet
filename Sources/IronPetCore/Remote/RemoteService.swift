@@ -676,6 +676,13 @@ package final class RemoteService: @unchecked Sendable {
 
     // MARK: Sync peers
 
+    /// A sync route is about to answer `device`. The first time it does, the summary of the pairing starts, so the pushes and pulls of
+    /// the first sync join it (#796). The route runs before `syncSucceeded`, which sets the first success.
+    package func syncStarting(device: RemoteDevice, reportedNode: String?) {
+        guard !isPeerDevice(device), let node = reportedNode ?? device.nodeID, store.peers.peer(nodeID: node)?.lastSuccess == nil else { return }
+        store.peers.openSummary(nodeID: node, at: now())
+    }
+
     /// A sync route answered `device`. `reportedNode` is the `X-IronPet-Node` header, already checked with `SyncPeerStore.isValidNodeID`.
     /// A device paired before sync step 3 gets its node id here. The success goes into `sync_peers`; a device whose node id is still
     /// unknown records nothing.

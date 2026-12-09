@@ -200,6 +200,32 @@ final class SyncLoopTests: XCTestCase {
         XCTAssertEqual(failed.state(now: success.addingTimeInterval(121)), .unreachable(since: success))
     }
 
+    /// #796: the first run with a Mac keeps what it brought and merged, for the user to see once. Later runs add nothing to it.
+    @MainActor
+    func testTheFirstRunKeepsASummaryAndLaterRunsDoNotJoinIt() async throws {
+        let phone = try database(), mac = try database()
+        try await add(mac, "mac-1")
+        try await add(mac, "mac-2")
+        let device = try pairedMac(mac, node: true)
+        let loop = SyncLoop(local: phone, peer: DatabasePeer(mac), interval: .milliseconds(100), debounce: .seconds(3600),
+                            registration: SyncLoop.Registration(store: phone.peers, device: device))
+        loop.start()
+        await poll { phone.peers.all().first?.lastSuccess != nil }
+        let node = try XCTUnwrap(mac.nodeID)
+        let summary = try XCTUnwrap(phone.peers.unseenSummaries().first)
+        XCTAssertEqual(summary.nodeID, node)
+        XCTAssertEqual(summary.summary.added["inbox"], 2)
+        XCTAssertEqual(summary.summary.addedLines, ["2 inbox items"])
+
+        // A later item is a plain sync, not part of the pairing.
+        try await add(mac, "mac-3")
+        await poll { (try? await titles(phone).count) == 3 }
+        loop.stop()
+        XCTAssertEqual(phone.peers.unseenSummaries().first?.summary.added["inbox"], 2)
+        phone.peers.markSummarySeen(nodeID: node)
+        XCTAssertTrue(phone.peers.unseenSummaries().isEmpty)
+    }
+
     /// A Mac paired before node ids were exchanged is learned from its first page, added to the peers and handed to the app to keep.
     @MainActor
     func testTheLoopLearnsTheNodeOfAMacPairedBeforeNodeIDs() async throws {

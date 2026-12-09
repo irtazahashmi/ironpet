@@ -23,7 +23,36 @@ public protocol SyncLocal: Sendable {
     func observeCommits(_ observer: @escaping @Sendable () -> Void)
 }
 
-extension StandaloneDatabase: SyncLocal {
+/// What one `apply` did, for the pairing summary.
+package struct SyncApplied: Sendable {
+    package var won = 0
+    package var created: [SyncMerge.Record] = []
+    package var joined: [SyncMerge.Record] = []
+    /// Merges the apply did beyond the shared rules: agents and automations the Mac resolved.
+    package var merged = SyncSummary.Merged()
+
+    package init(won: Int = 0, created: [SyncMerge.Record] = [], joined: [SyncMerge.Record] = [], merged: SyncSummary.Merged = .init()) {
+        self.won = won
+        self.created = created
+        self.joined = joined
+        self.merged = merged
+    }
+}
+
+/// A node that says which records an apply created here and which both devices had (the pairing summary, #796). One that does not
+/// counts the changes that won and nothing else.
+package protocol SyncTrackingLocal: SyncLocal {
+    func applyTracked(_ batch: [Change], now: Date) throws -> SyncApplied
+}
+
+extension SyncLocal {
+    fileprivate func applyTracked(_ batch: [Change], now: Date) throws -> SyncApplied {
+        if let tracking = self as? any SyncTrackingLocal { return try tracking.applyTracked(batch, now: now) }
+        return SyncApplied(won: try apply(batch, now: now))
+    }
+}
+
+extension StandaloneDatabase: SyncTrackingLocal {
     public func syncVector(_ stream: SyncStream) throws -> SyncVector { try database.read { try SyncExchange.vector($0, stream: stream) } }
 
     public func syncPage(since: SyncVector, stream: SyncStream, limit: Int, maxBytes: Int) throws -> SyncPage {
@@ -79,6 +108,32 @@ public enum PeerSync {
         public var peerNode: String?
         /// The peer said on a page that it holds no token for this node that it can read (`SyncPage.peerTokenMissing`).
         public var peerTokenMissing = false
+        /// What this run's pulled changes added here and merged, for the summary of a first sync (#796).
+        public var summary = SyncSummary()
+    }
+
+    /// The records a run created and joined, over all its pages. A record whose changes span two pages is created by the first and
+    /// joined by the second, so a joined record the run created itself is not counted as joined.
+    private struct Tally {
+        var created: [SyncMerge.Record] = []
+        var createdSet = Set<SyncMerge.Record>()
+        var joined: [SyncMerge.Record] = []
+        var merged = SyncSummary.Merged()
+
+        mutating func add(_ applied: SyncApplied) {
+            for record in applied.created where createdSet.insert(record).inserted { created.append(record) }
+            for record in applied.joined where !createdSet.contains(record) { joined.append(record) }
+            merged.agents += applied.merged.agents
+            merged.automations += applied.merged.automations
+        }
+
+        var summary: SyncSummary {
+            var summary = SyncSummary(created: created, joined: Array(Set(joined)))
+            summary.merged.agents += merged.agents
+            summary.merged.automations += merged.automations
+            summary.settle()
+            return summary
+        }
     }
 
     /// Runs one sync. `limit` is the page size to ask for (nil lets the peer choose). `warn` gets a line for each change skipped.
@@ -86,12 +141,13 @@ public enum PeerSync {
     public static func run(local: any SyncLocal, peer: any SyncPeer, limit: Int? = nil, now: @Sendable () -> Date = Date.init,
                            warn: @Sendable (String) -> Void = { NSLog("ironpet: %@", $0) }) async throws -> Report {
         var report = Report()
+        var tally = Tally()
         // Sequences are shared by the streams: a change logged during the run may sit in a stream already done, below a later change
         // another stream sent. The report claims no more than what was logged when the run started, so the loop runs again for it.
         let start = try local.ownSequence()
         var through: [Int64] = []
         for stream in SyncStream.allCases {
-            guard let pushed = try await run(stream, local: local, peer: peer, limit: limit, now: now, warn: warn, report: &report) else {
+            guard let pushed = try await run(stream, local: local, peer: peer, limit: limit, now: now, warn: warn, report: &report, tally: &tally) else {
                 // The peer does not take this stream: nothing of it is left to send.
                 if let own = local.nodeID { through.append(try local.syncVector(stream)[own] ?? 0) }
                 continue
@@ -99,13 +155,14 @@ public enum PeerSync {
             through.append(pushed)
         }
         report.pushedThrough = min(through.max() ?? 0, start ?? 0)
+        report.summary = tally.summary
         return report
     }
 
     /// One stream of a run. Returns the highest sequence of this node's own log the push reached, or nil when the peer answered the
     /// pull without the stream: a peer before sync step 4, asked for `chats`.
     private static func run(_ stream: SyncStream, local: any SyncLocal, peer: any SyncPeer, limit: Int?, now: @Sendable () -> Date,
-                            warn: @Sendable (String) -> Void, report: inout Report) async throws -> Int64? {
+                            warn: @Sendable (String) -> Void, report: inout Report, tally: inout Tally) async throws -> Int64? {
         // Pull. `since` moves with each page, so a page whose rows did not read back on the peer is not asked for again in this run.
         var since = try local.syncVector(stream)
         var have: SyncVector
@@ -115,7 +172,9 @@ public enum PeerSync {
             if report.peerNode == nil, let node = page.node, SyncPeerStore.isValidNodeID(node) { report.peerNode = node }
             if page.peerTokenMissing == true { report.peerTokenMissing = true }
             if !page.changes.isEmpty {
-                report.applied += try local.apply(page.changes, now: now())
+                let applied = try local.applyTracked(page.changes, now: now())
+                tally.add(applied)
+                report.applied += applied.won
                 report.pulled += page.changes.count
             }
             let before = since

@@ -372,7 +372,7 @@ enum PreviewRenderer {
             ConfigStore.shared.usePreview(remoteOn)
             let service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: MemoryKeyStorage()))
             let now = Date()
-            for (index, (name, kind, ago)) in [("Aleksandar's iPhone", SyncPeerKind.phone, 30.0), ("agent-test", .mac, 3 * 3600.0)].enumerated() {
+            for (index, (name, kind, ago)) in [("iPhone", SyncPeerKind.phone, 30.0), ("Mac mini", .mac, 3 * 3600.0)].enumerated() {
                 let device = RemoteDevice(id: UUID().uuidString, name: name, created: now.addingTimeInterval(-86_400 * Double(12 - index * 4)),
                                           lastSeen: now.addingTimeInterval(-ago), origin: "100.101.102.103", publicKey: nil, nodeID: "node_preview\(index)", kind: kind)
                 try? service.store.add(device, tokenHash: RemoteHash.hex(device.id))
@@ -383,6 +383,10 @@ enum PreviewRenderer {
             try? service.store.peers.recordSuccess(SyncPeerRecord(nodeID: "node_preview_air", name: "MacBook Air", kind: .mac, direction: .outbound,
                                                                   deviceID: "preview-air", endpoint: URL(string: "https://192.168.68.60:47833")),
                                                    at: now.addingTimeInterval(-40))
+            // The summary of the first sync with the phone and with the Mac this one paired to (#796).
+            let phoneSummary = SyncSummary(added: ["inbox": 12, "chats": 4, "pages": 3, "meetings": 2], merged: .init(pet: true, pages: 2, agents: 1))
+            service.store.peers.openSummary(nodeID: "node_preview0", at: now)
+            service.store.peers.addToSummary(phoneSummary, nodeID: "node_preview0", at: now)
             // The job host picker: this Mac and the Mac it paired to, with the Mac this one paired to as the host.
             let jobHost = JobHostAPI(database: database, thisName: { "Studio Mac" })
             if let air = jobHost.choices().first(where: { $0.node == "node_preview_air" }) { jobHost.setHost(air.node) }

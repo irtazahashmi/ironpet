@@ -155,6 +155,19 @@ final class StandaloneUITests: XCTestCase {
         XCTAssertFalse(element(app, "pet-mochi").exists, "no pet is offered")
     }
 
+    /// #796 S2: the sheet after a first sync lists what came from the computer and what was merged, in full, and Done closes it.
+    func testTheSummaryOfTheFirstSyncShowsEveryRowAndClosesWithDone() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview-sessions", "--preview-pairing-summary"]
+        app.launch()
+        XCTAssertTrue(element(app, "pairing-summary-sheet").appears(timeout: 20), "the sheet opens after the first sync")
+        XCTAssertTrue(app.staticTexts["18 inbox items"].exists)
+        XCTAssertTrue(app.staticTexts["the pet"].isHittable, "the merged rows are visible without scrolling")
+        attachScreenshot(app, "pairing summary")
+        app.buttons["pairing-summary-done"].tap()
+        XCTAssertTrue(app.buttons["pairing-summary-done"].waitForNonExistence(timeout: 5), "Done closes it")
+    }
+
     /// The tabs that only a computer can fill say so, and Inbox and Memory work on the phone.
     func testScreensOfAComputerSayThatAndInboxAndMemoryRunOnThePhone() {
         let app = launch()

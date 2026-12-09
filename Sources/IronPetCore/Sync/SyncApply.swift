@@ -15,6 +15,12 @@ extension SyncLog {
     /// the database has no change log. The stores read their tables again afterwards. `replay` is `merge`'s.
     @discardableResult
     package static func apply(_ db: Database.Connection, _ batch: [Change], now: Date = Date(), replay: Bool = false) throws -> SyncMerge.Outcome? {
+        try applyTracked(db, batch, now: now, replay: replay)?.outcome
+    }
+
+    /// As `apply`, with the agents and automations the duplicate merge resolved, for the pairing summary.
+    package static func applyTracked(_ db: Database.Connection, _ batch: [Change], now: Date = Date(),
+                                     replay: Bool = false) throws -> (outcome: SyncMerge.Outcome, duplicates: SyncSummary.Merged)? {
         let marked = try marks(db)
         guard let outcome = try merge(db, batch, now: now, replay: replay), let node = NodeIdentity.nodeID(db) else { return nil }
         var tables = SyncTables(db: db, node: node, outcome: outcome, now: now)
@@ -23,8 +29,8 @@ extension SyncLog {
         for mark in try marks(db) where !marked.contains(mark) {
             try db.execute("DELETE FROM sync_dirty WHERE record_type = ? AND record_id = ?", [mark.type, mark.id])
         }
-        if !replay { try mergeDuplicates(db, outcome, node: node, now: now) }
-        return outcome
+        let duplicates = replay ? SyncSummary.Merged() : try mergeDuplicates(db, outcome, node: node, now: now)
+        return (outcome, duplicates)
     }
 
     private static func marks(_ db: Database.Connection) throws -> Set<SyncMerge.Record> {

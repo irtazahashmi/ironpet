@@ -34,7 +34,7 @@ package struct RemoteSync {
     }
 
     /// A `SyncPush` as JSON: `{"since": vector, "changes": [...], "stream": "chats"}`, `since` and `changes` required.
-    package func push(_ body: [String: Any]) throws -> [String: Any] {
+    package func push(_ body: [String: Any], from node: String? = nil) throws -> [String: Any] {
         guard body["changes"] is [Any] else { throw RemoteFailure.invalid("changes must be a list") }
         // `since` is required: without it the Mac could not tell a batch that starts past what it has.
         guard body["since"] is [String: Any] else { throw RemoteFailure.invalid("since must be the vector the Mac last sent") }
@@ -48,7 +48,7 @@ package struct RemoteSync {
             throw RemoteFailure.invalid("changes must be change log entries")
         }
         push.stream = stream == .records ? nil : stream
-        return RemoteWire.object(try sync.push(push))
+        return RemoteWire.object(try sync.push(push, from: node))
     }
 
     // MARK: Meeting audio (sync step 7c)

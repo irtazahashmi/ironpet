@@ -105,6 +105,21 @@ final class StandaloneSync {
                                    records: database.peers.all(), named: chats.devices(), now: now)
     }
 
+    /// The first sync with a Mac that the user has not seen the summary of yet (#796), oldest first. Nil when there is none.
+    var pendingSummary: PairingSummaryItem? {
+        _ = revision
+        let known = database.peers.all()
+        return database.peers.unseenSummaries().first.map { item in
+            PairingSummaryItem(nodeID: item.nodeID, name: known.first { $0.nodeID == item.nodeID }?.name ?? "your computer", summary: item.summary)
+        }
+    }
+
+    /// The user closed the summary of `nodeID`: it is not shown again, on this launch or the next.
+    func summarySeen(nodeID: String) {
+        database.peers.markSummarySeen(nodeID: nodeID)
+        revision += 1
+    }
+
     /// The rows of the Devices section: this phone, then each paired Mac with its status.
     func rows(thisDevice: String, now: Date = Date()) -> [DeviceRow] {
         _ = revision
@@ -156,4 +171,12 @@ struct DeviceRow: Identifiable, Equatable {
 extension PairedDevice {
     /// The Mac's name from pairing, or its host for a pairing made before names were sent.
     var displayName: String { name ?? endpoint.baseURL.host ?? "Mac" }
+}
+
+/// What the sheet after a first sync shows: the Mac, and what came from it and was merged.
+struct PairingSummaryItem: Identifiable, Equatable {
+    var nodeID: String
+    var name: String
+    var summary: SyncSummary
+    var id: String { nodeID }
 }

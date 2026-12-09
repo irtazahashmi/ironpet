@@ -17,14 +17,20 @@ extension SyncLog {
     /// The log field that records a resolved automation. It is not an automation setting, so no file holds it.
     static let automationMergeField = "merge"
 
-    static func mergeDuplicates(_ db: Database.Connection, _ outcome: SyncMerge.Outcome, node: String, now: Date) throws {
-        try mergeAgents(db, now: now)
-        for record in outcome.records where record.type == automation { try mergeAutomation(db, record.id, now: now) }
+    /// Returns how many agents became one and how many automations were resolved, for the pairing summary.
+    @discardableResult
+    static func mergeDuplicates(_ db: Database.Connection, _ outcome: SyncMerge.Outcome, node: String, now: Date) throws -> SyncSummary.Merged {
+        var merged = SyncSummary.Merged()
+        merged.agents = try mergeAgents(db, now: now)
+        for record in outcome.records where record.type == automation {
+            if try mergeAutomation(db, record.id, now: now) { merged.automations += 1 }
+        }
+        return merged
     }
 
     // MARK: Agents
 
-    private static func mergeAgents(_ db: Database.Connection, now: Date) throws {
+    private static func mergeAgents(_ db: Database.Connection, now: Date) throws -> Int {
         var groups: [String: [String]] = [:]
         let rows = try db.rows("""
             SELECT id, name, agent_cli, model, cli_models, instructions, permissions, voice_model, device_id FROM agents ORDER BY id
@@ -49,7 +55,7 @@ extension SyncLog {
                 moved[id] = survivor
             }
         }
-        guard !moved.isEmpty else { return }
+        guard !moved.isEmpty else { return 0 }
         for (type, field) in [(automation, "agentId"), (chatThread, "agent_id")] {
             var records: [SyncMerge.Record] = []
             for (loser, survivor) in moved.sorted(by: { $0.key < $1.key }) {
@@ -62,6 +68,7 @@ extension SyncLog {
             }
             try SyncFiles.mark(db, records)
         }
+        return moved.count
     }
 
     // MARK: Automations
@@ -70,8 +77,8 @@ extension SyncLog {
         var node: String, sequence: Int64, field: String, version: FieldVersion, value: String, at: Double
     }
 
-    private static func mergeAutomation(_ db: Database.Connection, _ id: String, now: Date) throws {
-        guard try version(db, automation, id, "") == nil else { return }
+    private static func mergeAutomation(_ db: Database.Connection, _ id: String, now: Date) throws -> Bool {
+        guard try version(db, automation, id, "") == nil else { return false }
         let all = try db.rows("""
             SELECT node_id, sequence, field, version, value, at FROM sync_changes WHERE record_type = ? AND record_id = ? AND op = 'set'
             ORDER BY node_id, sequence
@@ -98,7 +105,7 @@ extension SyncLog {
             guard let first = changes.min(by: { $0.sequence < $1.sequence }) else { return false }
             return required.isSubset(of: Set(changes.filter { $0.at == first.at }.map(\.field)))
         }.keys.sorted()
-        guard creators.count > 1, !Set(creators).isSubset(of: covered) else { return }
+        guard creators.count > 1, !Set(creators).isSubset(of: covered) else { return false }
         func latest(_ node: String) -> Double { originals[node]?.map(\.at).max() ?? 0 }
         let winner = creators.sorted { latest($0) != latest($1) ? latest($0) > latest($1) : $0 < $1 }[0]
         var fields: [(String, Database.Value)] = [(automationMergeField, creators.joined(separator: ","))]
@@ -108,5 +115,6 @@ extension SyncLog {
         }
         try log(db, Snapshot(type: automation, id: id, fields: fields), agent: .default, now: now)
         try SyncFiles.mark(db, [SyncMerge.Record(automation, id)])
+        return true
     }
 }
