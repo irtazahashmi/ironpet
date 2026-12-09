@@ -69,6 +69,20 @@ final class MeetingRecorder: RoomRecording {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     var isRecording: Bool { state != .idle }
+    var isStarting: Bool { state == .starting }
+    var startFailure: String? { message }
+
+    /// One recorder per queue folder. The tabs and a request that launched the app in the background share it, so a second recorder
+    /// never closes the recording the first one has open (`closeInterrupted` in `init`).
+    private static var byFolder: [String: MeetingRecorder] = [:]
+
+    static func shared(for queue: MeetingRecordingQueue) -> MeetingRecorder {
+        let key = queue.folderPath
+        if let existing = byFolder[key] { return existing }
+        let recorder = MeetingRecorder(queue: queue)
+        byFolder[key] = recorder
+        return recorder
+    }
 
     func start() {
         guard state == .idle else { return }

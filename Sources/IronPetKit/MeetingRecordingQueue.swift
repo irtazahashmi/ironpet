@@ -31,6 +31,8 @@ public struct PendingRecording: Codable, Equatable, Identifiable, Sendable {
 /// confirmed and the Mac accepted `complete`.
 public final class MeetingRecordingQueue: @unchecked Sendable {
     private let folder: URL
+    /// The folder path, which identifies the queue.
+    public var folderPath: String { folder.path }
     private let lock = NSLock()
     private let now: @Sendable () -> Date
 

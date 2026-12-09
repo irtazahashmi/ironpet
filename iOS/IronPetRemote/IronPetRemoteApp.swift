@@ -4,6 +4,8 @@ import SwiftUI
 @main
 struct IronPetRemoteApp: App {
     @State private var model: AppModel
+    /// Made here and not in `RootView`, so a request that starts the app in the background finds the phone's recorder with no view.
+    @State private var phone: PhoneCore
 
     init() {
         let store = KeychainCredentialStore()
@@ -22,7 +24,19 @@ struct IronPetRemoteApp: App {
             for key in [PhoneAgentSettings.providerKey, PhoneAgentSettings.modelKey, StandaloneSettings.phoneAgentKey] { UserDefaults.standard.removeObject(forKey: key) }
         }
         #endif
-        _model = State(initialValue: AppModel(store: store))
+        let model = AppModel(store: store)
+        let phone = PhoneCore(model: model)
+        _model = State(initialValue: model)
+        _phone = State(initialValue: phone)
+        // The Action button can start a recording in the background, with no tabs. The recorder is the phone's own when the app runs
+        // on its own, and the paired Mac's queue otherwise. Neither needs the Mac to answer.
+        RecordingLaunch.shared.fallback = { [weak model, weak phone] in
+            switch model?.phase {
+            case .unpaired: phone?.agent.meetingsModel.recorder
+            case .paired: MeetingRecorder.shared(for: MeetingUploadsModel.defaultRecordings())
+            default: nil
+            }
+        }
         // The Action button can start the app in the background, where no view exists. The launch code reads the pairing itself.
         VoiceLaunch.shared.credentials = { store.load() }
     }
@@ -44,10 +58,10 @@ struct IronPetRemoteApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("--preview-sessions") {
                 SessionsPreview().preferredColorScheme(Self.forcedScheme)
             } else {
-                RootView(model: model).preferredColorScheme(Self.forcedScheme)
+                RootView(model: model, phone: phone).preferredColorScheme(Self.forcedScheme)
             }
             #else
-            RootView(model: model).preferredColorScheme(Self.forcedScheme)
+            RootView(model: model, phone: phone).preferredColorScheme(Self.forcedScheme)
             #endif
         }
     }
@@ -56,12 +70,12 @@ struct IronPetRemoteApp: App {
 struct RootView: View {
     let model: AppModel
     /// The agent on the phone, its sync and its voice. One for the app, so the phone's sessions and data are the same behind every tab.
-    @State private var phone: PhoneCore
+    let phone: PhoneCore
     @Environment(\.scenePhase) private var scenePhase
 
-    init(model: AppModel) {
+    init(model: AppModel, phone: PhoneCore) {
         self.model = model
-        _phone = State(initialValue: PhoneCore(model: model))
+        self.phone = phone
     }
 
     var body: some View {
@@ -172,7 +186,7 @@ struct MainTabs: View {
         automationsModel.local = phone.map { LocalAutomations(database: $0.agent.database) }
         _automations = State(initialValue: automationsModel)
         _meetings = State(initialValue: MeetingsModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator), network: network, onUnauthorized: unauthorized))
-        let recorder = MeetingRecorder(queue: backend.recordings)
+        let recorder = MeetingRecorder.shared(for: backend.recordings)
         let uploads = MeetingUploadsModel(queue: backend.uploads, transport: client, recordings: backend.recordings, recordingTransport: client)
         // Each finished chunk goes to the Mac while the recording runs.
         recorder.onChunk = { [weak uploads] in uploads?.kick() }
