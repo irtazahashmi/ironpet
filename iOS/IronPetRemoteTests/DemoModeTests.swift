@@ -103,6 +103,30 @@ final class DemoModeTests: XCTestCase {
         XCTAssertEqual(device.id, DemoMac.deviceID)
     }
 
+    // S1, S2 (phone side): a dashboard that waits shows its request, and Approve sends exactly the tokens it showed.
+    func testAPendingDashboardIsApprovedWithTheTokensItShowed() async throws {
+        let model = DashboardsModel(client: mac.makeClient(), events: SharedEventSource(mac), onUnauthorized: {})
+        await model.reload()
+        let pending = try XCTUnwrap(model.waitingForApproval.first)
+        XCTAssertEqual(pending.pendingTokens, ["run:herdr-app do agent.focus"])
+        XCTAssertTrue(pending.canDecide)
+        XCTAssertTrue(pending.capabilities.first?.detail.contains("herdr-app do agent.focus") == true)
+        await model.approve(pending)
+        XCTAssertTrue(model.waitingForApproval.isEmpty)
+        XCTAssertNil(model.decisionNotice)
+    }
+
+    // S5 (phone side): a decision on a list the Mac no longer has pending is refused, and the phone reloads and says so.
+    func testADecisionOnAStaleRequestIsRefusedAndNamed() async throws {
+        let model = DashboardsModel(client: mac.makeClient(), events: SharedEventSource(mac), onUnauthorized: {})
+        await model.reload()
+        var stale = try XCTUnwrap(model.waitingForApproval.first)
+        stale.pendingTokens = ["run:herdr-app do agent.focus", "run:herdr-app do agent.close"]
+        await model.deny(stale)
+        XCTAssertNotNil(model.decisionNotice)
+        XCTAssertEqual(model.waitingForApproval.count, 1, "nothing was decided")
+    }
+
     func testThePetSheetIsBundledAndDownloadsLikeTheMacs() async throws {
         let client = mac.makeClient()
         let manifest = try await client.assetManifest()

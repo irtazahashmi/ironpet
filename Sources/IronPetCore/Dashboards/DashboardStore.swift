@@ -335,11 +335,19 @@ package final class DashboardStore {
         return dashboard.manifest.capabilities.tokens.intersection(approvals[id]?.approved ?? [])
     }
 
-    /// Approves everything the dashboard declares now.
-    package func approve(_ id: String) throws {
+    /// Refuses a decision made on a list the dashboard no longer asks for, such as a phone that showed the list before an edit widened it.
+    private func requireCurrent(_ id: String, _ tokens: Set<String>?) throws {
+        guard let tokens, tokens != undecided(id) else { return }
+        throw APIError.conflict("the request for \(id) changed. Look at it again before deciding.")
+    }
+
+    /// Approves everything the dashboard declares now. With `tokens`, the list the caller showed the user, it approves exactly that
+    /// list, and nothing is approved when it is not what is undecided now. A capability denied earlier stays denied.
+    package func approve(_ id: String, tokens: Set<String>? = nil) throws {
         guard let dashboard = dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
+        try requireCurrent(id, tokens)
         var decision = approvals[id] ?? DashboardApproval()
-        decision.approved.formUnion(dashboard.manifest.capabilities.tokens)
+        decision.approved.formUnion(tokens ?? dashboard.manifest.capabilities.tokens)
         decision.denied.subtract(decision.approved)
         approvals[id] = decision
         try writeApprovals()
@@ -367,8 +375,9 @@ package final class DashboardStore {
     }
 
     /// Refuses what is undecided. The script keeps what was approved before, and the refused capabilities stay off.
-    package func deny(_ id: String) throws {
+    package func deny(_ id: String, tokens: Set<String>? = nil) throws {
         guard dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
+        try requireCurrent(id, tokens)
         var decision = approvals[id] ?? DashboardApproval()
         decision.denied.formUnion(undecided(id))
         approvals[id] = decision

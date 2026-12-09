@@ -320,6 +320,12 @@ enum DemoData {
 
     static let dashboard = RemoteDashboard(id: "demo-dash-release", title: "Release 2.4", icon: "shippingbox", color: "indigo", showsCount: true, count: 1)
 
+    /// A dashboard that asks to run one command, so the demo shows the approval card.
+    static let pendingDashboard = RemoteDashboard(
+        id: "demo-dash-focus", title: "Agent focus", icon: "scope", color: "teal", approval: "pending",
+        capabilities: [RemoteDashboardCapability(kind: "run", title: "Run commands", detail: "herdr-app do agent.focus. Runs as you, without a shell.")],
+        pendingTokens: ["run:herdr-app do agent.focus"], decided: false)
+
     static func dashboardView(checked: Bool, now: Date) -> RemoteDashboardView {
         let root = DashboardNode(type: "column", children: [
             DashboardNode(type: "row", children: [

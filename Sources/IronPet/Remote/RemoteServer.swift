@@ -576,6 +576,16 @@ final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api).click(id, body) }
         }
+        router.post("/v1/dashboards/:id/approve") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).approve(id, body) }
+        }
+        router.post("/v1/dashboards/:id/deny") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).deny(id, body) }
+        }
         router.patch("/v1/dashboards/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)

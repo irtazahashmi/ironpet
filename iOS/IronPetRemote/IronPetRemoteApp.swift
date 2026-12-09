@@ -240,7 +240,7 @@ struct MainTabs: View {
                     .tabItem { Label("Agents", systemImage: AppTab.agents.symbol) }.tag(AppTab.agents)
             }
             MoreView(dashboards: dashboards, makeDashboard: makeDashboardModel, alerts: alerts, automations: automations, meetings: meetings, uploads: meetingUploads, recorder: meetingRecorder, memory: memory, screen: screen, settings: phoneSettings, phone: phone.map { (model, $0) }, path: $morePath)
-                .tabItem { Label("More", systemImage: AppTab.more.symbol) }.badge(alerts.alerts.count + automations.automations.filter(\.waitsForApproval).count + dashboards.badge)
+                .tabItem { Label("More", systemImage: AppTab.more.symbol) }.badge(alerts.alerts.count + automations.automations.filter(\.waitsForApproval).count + dashboards.badge + dashboards.waitingForApproval.count)
                 .tag(AppTab.more)
         }
         .themedTabBar()

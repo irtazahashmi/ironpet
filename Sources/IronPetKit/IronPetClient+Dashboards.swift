@@ -11,7 +11,18 @@ extension IronPetClient {
         try await post(RemoteDashboardClick.self, APIPath.dashboardClick(id), json: ["handler": handler])
     }
 
-    /// Changes the icon, the colour or both. It is the only change a phone may make to a dashboard.
+    /// Approves what the dashboard asks for. `tokens` is the `pendingTokens` the person saw. The Mac refuses with a conflict when the
+    /// request changed since, and the phone shows the new one.
+    public func approveDashboard(id: String, tokens: [String]) async throws -> RemoteDashboard {
+        try await post(RemoteDashboard.self, APIPath.dashboardApprove(id), json: ["tokens": tokens])
+    }
+
+    /// Denies the same list. The dashboard keeps what was approved before and the Mac does not ask again for these.
+    public func denyDashboard(id: String, tokens: [String]) async throws -> RemoteDashboard {
+        try await post(RemoteDashboard.self, APIPath.dashboardDeny(id), json: ["tokens": tokens])
+    }
+
+    /// Changes the icon or the colour, or both.
     public func setDashboardAppearance(id: String, icon: String? = nil, color: String? = nil) async throws -> RemoteDashboard {
         var change: [String: Any] = [:]
         if let icon { change["icon"] = icon }

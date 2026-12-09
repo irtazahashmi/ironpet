@@ -56,7 +56,7 @@ A script can reach nothing outside its sandbox except through `ironpet.*`, and e
 | `write` | `inbox`: marking an item done or removing it |
 | `prompt` | A button that sends your pet a message |
 
-- When a dashboard is added, ironpet asks you to approve what it declares.
+- When a dashboard is added, ironpet asks you to approve what it declares, in the Mac window or on your iPhone. Whichever you answer first decides, and the other prompt goes away.
 - When an edit adds a capability, ironpet asks again and marks the new ones. **Deny** keeps what you approved before.
 - Until you approve, the call throws. A failed click shows one line at the top of the dashboard, with Dismiss and a Details disclosure for the stack. When the click was refused for a command or host, the line names it and has an **Approve** button that approves only that command or host. The banner clears on the next successful click.
 
@@ -90,4 +90,4 @@ Edit `main.js` or `manifest.json` in any editor and the dashboard reloads within
 
 ## On the iPhone
 
-The phone's More tab lists your dashboards at the top with the same icons, colours and counts, and draws the same view. The Mac runs the script, so a dashboard shows only while the Mac is reachable. The phone can change the icon and read the capabilities; approving them is done on the Mac. See [iPhone](/docs/iphone/).
+The phone's More tab lists your dashboards at the top with the same icons, colours and counts, and draws the same view. The Mac runs the script, so a dashboard shows only while the Mac is reachable. The phone can change the icon and read the capabilities; a request that waits for you shows on the dashboard's screen with every capability, the command prefixes and **Approve** and **Deny**, and the More tab shows a badge until you decide. The phone sends back the list it showed, and the Mac refuses it if an edit has widened the request since, so you see the new request first. Without the Mac there is nothing to decide on, so the phone shows the request read only. See [iPhone](/docs/iphone/).

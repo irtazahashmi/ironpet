@@ -268,16 +268,16 @@ of the agent that launched the session. It is left out when no hook said, which 
 
 ### `dashboards`
 
-User-defined dashboards: small apps the pet writes at the user's request. A dashboard is a manifest (title, icon, colour, whether the sidebar icon shows a count, the capabilities it needs) and a script that builds its view from native components. Each has its own storage. The Mac runs every script. `dashboards.view` returns the finished view, a tree of `DashboardNode`, and a client reports a tap with `dashboards.click` and the handler id the node named. Capabilities (`run`, `network`, `read`, `write`, `prompt`) are approved on the Mac with `dashboards.approve`; the remote REST routes never approve.
+User-defined dashboards: small apps the pet writes at the user's request. A dashboard is a manifest (title, icon, colour, whether the sidebar icon shows a count, the capabilities it needs) and a script that builds its view from native components. Each has its own storage. The Mac runs every script. `dashboards.view` returns the finished view, a tree of `DashboardNode`, and a client reports a tap with `dashboards.click` and the handler id the node named. Capabilities (`run`, `network`, `read`, `write`, `prompt`) are decided with `dashboards.approve` and `dashboards.deny`. A client that shows the request sends the `pending_tokens` of the `RemoteDashboard` it showed as `tokens`. The Mac decides only when that list is exactly what is undecided now, and answers `conflict` otherwise, so an edit that widened the request after it was shown is never approved unseen. The REST routes require `tokens`.
 
 | Method | Params | Result | REST route |
 |---|---|---|---|
-| `dashboards.approve` | `ID` | `null` | none |
+| `dashboards.approve` | `DashboardDecisionRequest` | `RemoteDashboard` | `POST /v1/dashboards/:id/approve` |
 | `dashboards.click` | `DashboardClickRequest` | `RemoteDashboardClick` | `POST /v1/dashboards/:id/click` |
 | `dashboards.create` | `CreateDashboardRequest` | `RemoteDashboard` | none |
 | `dashboards.data` | `ID` | `DashboardData` | none |
 | `dashboards.delete` | `ID` | `null` | none |
-| `dashboards.deny` | `ID` | `null` | none |
+| `dashboards.deny` | `DashboardDecisionRequest` | `RemoteDashboard` | `POST /v1/dashboards/:id/deny` |
 | `dashboards.get` | `ID` | `DashboardDetail` | none |
 | `dashboards.list` | none | `[RemoteDashboard]` | `GET /v1/dashboards` |
 | `dashboards.post` | `DashboardPostRequest` | `DashboardData` | none |
@@ -662,6 +662,8 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/tools/approvals/:id` | none |
 | `GET /v1/dashboards` | `dashboards.list` |
 | `GET /v1/dashboards/:id/view` | `dashboards.view` |
+| `POST /v1/dashboards/:id/approve` | `dashboards.approve` |
+| `POST /v1/dashboards/:id/deny` | `dashboards.deny` |
 | `POST /v1/dashboards/:id/click` | `dashboards.click` |
 | `PATCH /v1/dashboards/:id` | `dashboards.setAppearance` |
 | `GET /v1/automations` | `automations.list` |

@@ -77,20 +77,44 @@ public struct RemoteDashboard: Codable, Equatable, Hashable, Identifiable, Senda
     public var showsCount: Bool
     /// The number on the icon. Nil when the dashboard shows none or has none yet.
     public var count: Int?
-    /// `approved`, or `pending` while something it declares waits for the user on the Mac.
+    /// `approved`, or `pending` while something it declares waits for the user.
     public var approval: String
     public var capabilities: [RemoteDashboardCapability]
+    /// What waits for a decision, one token per permission (`run:herdr-app do agent.focus`), sorted. A phone sends this list back with
+    /// Approve or Deny, and the Mac refuses it when the list is no longer the pending one.
+    public var pendingTokens: [String]
+    /// False until the user was asked once: the request is to add the dashboard. True: an edit asks for more.
+    public var decided: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, title, icon, color, count, approval, capabilities
+        case id, title, icon, color, count, approval, capabilities, decided
         case showsCount = "shows_count"
+        case pendingTokens = "pending_tokens"
     }
 
     public init(id: String, title: String, icon: String, color: String = "blue", showsCount: Bool = false, count: Int? = nil,
-                approval: String = "approved", capabilities: [RemoteDashboardCapability] = []) {
+                approval: String = "approved", capabilities: [RemoteDashboardCapability] = [], pendingTokens: [String] = [], decided: Bool = true) {
         self.id = id; self.title = title; self.icon = icon; self.color = color; self.showsCount = showsCount; self.count = count
-        self.approval = approval; self.capabilities = capabilities
+        self.approval = approval; self.capabilities = capabilities; self.pendingTokens = pendingTokens; self.decided = decided
     }
+
+    /// A Mac older than this phone sends neither field. Its list is then not decidable here.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        icon = try c.decode(String.self, forKey: .icon)
+        color = try c.decode(String.self, forKey: .color)
+        showsCount = try c.decode(Bool.self, forKey: .showsCount)
+        count = try c.decodeIfPresent(Int.self, forKey: .count)
+        approval = try c.decode(String.self, forKey: .approval)
+        capabilities = try c.decode([RemoteDashboardCapability].self, forKey: .capabilities)
+        pendingTokens = try c.decodeIfPresent([String].self, forKey: .pendingTokens) ?? []
+        decided = try c.decodeIfPresent(Bool.self, forKey: .decided) ?? true
+    }
+
+    /// The phone may offer Approve and Deny: something is pending and the Mac sent the list to decide on.
+    public var canDecide: Bool { approval == "pending" && !pendingTokens.isEmpty }
 }
 
 public struct DashboardListResponse: Codable, Equatable, Sendable {

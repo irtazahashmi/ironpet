@@ -57,6 +57,19 @@ package struct UpdateDashboardRequest: Codable, Equatable {
     package var by = "user"
 }
 
+/// Approve or deny what a dashboard asks for. `tokens` is the list the caller showed the user (`RemoteDashboard.pendingTokens`).
+/// When it is not exactly what is undecided now, the call fails with `conflict` and decides nothing. Nil decides whatever is
+/// undecided, for a caller that is the user at the Mac.
+package struct DashboardDecisionRequest: Codable, Equatable {
+    package init(id: String, tokens: [String]? = nil) {
+        self.id = id
+        self.tokens = tokens
+    }
+
+    package var id: String
+    package var tokens: [String]?
+}
+
 package struct DashboardClickRequest: Codable, Equatable {
     package init(id: String, handler: String) {
         self.id = id
@@ -216,13 +229,20 @@ package final class DashboardsAPI {
         return allData().first { $0.id == id } ?? DashboardData(id: id, title: dashboard.manifest.title, data: "{}")
     }
 
+    /// The dashboard as the list shows it, for the answer to a decision.
+    package func summary(_ id: String) throws -> RemoteDashboard {
+        guard let dashboard = store.dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
+        return summary(dashboard)
+    }
+
     private func summary(_ dashboard: Dashboard) -> RemoteDashboard {
         let id = dashboard.id
         let undecided = store.undecided(id)
         let count = DashboardCount.value(showsCount: dashboard.manifest.showsCountFlag, reported: counts[id], data: store.data(id))
         return RemoteDashboard(id: id, title: dashboard.manifest.title, icon: dashboard.manifest.icon, color: dashboard.manifest.color,
                                showsCount: dashboard.manifest.showsCountFlag, count: count, approval: undecided.isEmpty ? "approved" : "pending",
-                               capabilities: dashboard.manifest.capabilities.rows(newTokens: store.wasDecided(id) ? undecided : []))
+                               capabilities: dashboard.manifest.capabilities.rows(newTokens: store.wasDecided(id) ? undecided : []),
+                               pendingTokens: undecided.sorted(), decided: store.wasDecided(id))
     }
 
     /// Where a dashboard's code is, for "Edit code" in the window. Nil when there is no such dashboard.
@@ -282,9 +302,10 @@ package final class DashboardsAPI {
         counts[id] = nil
     }
 
-    package func approve(_ id: String) throws { try store.approve(id) }
+    /// `tokens` is the list the caller showed the user. A list that is not the undecided one now is refused with a conflict.
+    package func approve(_ id: String, tokens: Set<String>? = nil) throws { try store.approve(id, tokens: tokens) }
 
-    package func deny(_ id: String) throws { try store.deny(id) }
+    package func deny(_ id: String, tokens: Set<String>? = nil) throws { try store.deny(id, tokens: tokens) }
 
     /// The user approved the one command or host a click was refused for, from the banner. Other undecided capabilities stay undecided.
     package func allow(_ id: String, _ need: DashboardClickError.Need) throws { try store.allow(id, need) }

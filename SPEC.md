@@ -535,7 +535,7 @@ User-defined mini apps (issue 354). The pet writes one when the user asks, and t
 - **Pet tools (`Dashboards/DashboardMCP.swift`).** `dashboards_*` on `POST /mcp`. A created or edited dashboard that declares capabilities answers with a note that the user has to approve them.
 - **Sidebar (`Pet/IronPetWindow.swift`).** The sidebar and the rail list `SidebarRow` values: the built-in sections, then the dashboards, each with a stable id (`inbox`, `dashboard:work`). `IronPetSection.dashboard` is the page that shows `IronPetWindowModel.dashboardID`. The rail puts a thin line before the first dashboard. ⌘1 to ⌘9 stay on the built-in rows.
 - **Renderer (`IronPetKit/DashboardNodeView.swift`).** One SwiftUI view draws the tree on the Mac and on the iPhone. `DashboardPage` (Mac) adds the header, the approval sheet, the icon picker and the click effects.
-- **Remote.** `GET /v1/dashboards`, `GET /v1/dashboards/:id/view`, `POST /v1/dashboards/:id/click` and `PATCH /v1/dashboards/:id` (icon and colour only). No route approves. The phone does not run scripts, so offline device sync (issue 374) is not part of this.
+- **Remote.** `GET /v1/dashboards`, `GET /v1/dashboards/:id/view`, `POST /v1/dashboards/:id/click` and `PATCH /v1/dashboards/:id` (icon and colour only), `POST /v1/dashboards/:id/approve` and `POST /v1/dashboards/:id/deny`. A decision must carry `tokens`, the `pending_tokens` the phone showed. `DashboardStore.approve` and `deny` compare that set with `undecided(id)` and throw `conflict` when it differs, so a stale or wider set decides nothing. The Mac's approval sheet closes when the list stops being pending, whichever device decided. The phone does not run scripts, so offline device sync (issue 374) is not part of this.
 
 ## Inbox
 

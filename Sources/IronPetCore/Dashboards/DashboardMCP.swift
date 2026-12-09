@@ -14,7 +14,7 @@ package enum DashboardMCP {
         manifest: title, icon (an SF Symbol name such as chart.bar or tray), color (blue, indigo, purple, pink, red, orange, yellow, green, teal, gray), \
         count (true when the sidebar icon shows a number) and capabilities, what the script asks the user to allow: \
         {"run": ["gh pr list"], "network": ["api.github.com"], "read": ["inbox","alerts","agents"], "write": ["inbox"], "prompt": true}. \
-        run lists command-line prefixes, run without a shell. The user approves capabilities in ironpet's window when the dashboard is added \
+        run lists command-line prefixes, run without a shell. The user approves capabilities in ironpet's window or on the iPhone when the dashboard is added \
         and again when an edit adds one. Until then the script runs without them, and a call that needs one throws. Declare only what the script uses.
         script: JavaScript that default-exports a view. No HTML and no web views. There is no fetch, file, timer or module; everything outside goes through ironpet.*.
           export default {
@@ -65,7 +65,7 @@ package enum DashboardMCP {
         return [
             tool("dashboards_list", "List the user's dashboards with their icons, counts and whether their capabilities are approved.\n\n" + guide),
             tool("dashboards_get", "Get one dashboard in full: manifest, script and saved data.", id, required: ["id"]),
-            tool("dashboards_create", "Create a dashboard. The user sees a new icon in the sidebar, and approves its capabilities in the window. id is made from the title when missing. Tell the user what you made and that they may be asked to approve capabilities.\n\n" + guide,
+            tool("dashboards_create", "Create a dashboard. The user sees a new icon in the sidebar, and approves its capabilities in the window or on the iPhone. id is made from the title when missing. Tell the user what you made and that they may be asked to approve capabilities.\n\n" + guide,
                  manifestFields.merging(["id": ["type": "string", "description": "Lowercase letters, digits and dashes"]]) { a, _ in a }, required: ["title", "script"]),
             tool("dashboards_update", "Change a dashboard. Pass only what changes. A new capability asks the user again before it runs.",
                  manifestFields.merging(id) { a, _ in a }, required: ["id"]),
@@ -133,7 +133,7 @@ package enum DashboardMCP {
     private static func withNote(_ dashboard: RemoteDashboard, _ api: DashboardsAPI) -> [String: Any] {
         var object = describe(dashboard)
         if dashboard.approval == "pending" {
-            object["note"] = "The dashboard asks for capabilities the user has not approved. They are asked in ironpet's window when they open it. Until then those calls fail."
+            object["note"] = "The dashboard asks for capabilities the user has not approved. They are asked in ironpet's window when they open it, and the iPhone app shows the same request with Approve and Deny. Until then those calls fail."
         }
         return object
     }

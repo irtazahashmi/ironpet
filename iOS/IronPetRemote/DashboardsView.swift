@@ -13,7 +13,10 @@ struct DashboardsSection: View {
                         HStack {
                             Label { Text(dashboard.title) } icon: { Image(systemName: dashboard.icon).foregroundStyle(DashboardColors.color(dashboard.color)) }
                             Spacer()
-                            if let count = dashboard.count { Text("\(count)").foregroundStyle(.secondary) }
+                            if dashboard.approval == "pending" {
+                                Label("Needs approval", systemImage: SharedSymbols.approval).labelStyle(.iconOnly).foregroundStyle(.orange)
+                                    .accessibilityLabel("Waiting for your approval").accessibilityIdentifier("dashboard-pending-\(dashboard.id)")
+                            } else if let count = dashboard.count { Text("\(count)").foregroundStyle(.secondary) }
                         }
                     }
                     .accessibilityIdentifier("dashboard-\(dashboard.id)")
@@ -42,6 +45,9 @@ struct DashboardDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let dashboard, dashboard.approval == "pending" {
+                    DashboardApprovalCard(list: list, dashboard: dashboard, reachable: model.network.failingSince == nil)
+                }
                 if let error = model.view?.error {
                     Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.footnote)
                 } else if let root = model.view?.root {
@@ -52,9 +58,6 @@ struct DashboardDetailView: View {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 }
                 if let notice = model.notice { Text(notice).font(.footnote).foregroundStyle(.orange) }
-                if dashboard?.approval == "pending" {
-                    Label("Waiting for Approve on the Mac", systemImage: "lock.shield").font(.footnote).foregroundStyle(.secondary)
-                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -79,7 +82,65 @@ struct DashboardDetailView: View {
     }
 }
 
-/// The capabilities a dashboard declares, read only. Approving them is done on the Mac.
+/// What a dashboard asks for and has not been allowed yet, with Approve and Deny. It lists every capability the Mac's sheet lists,
+/// the new ones marked, and sends back the token list it shows, so the Mac approves exactly this. Without the Mac there is nothing to
+/// decide on, so the card reads as a note.
+struct DashboardApprovalCard: View {
+    let list: DashboardsModel
+    let dashboard: RemoteDashboard
+    let reachable: Bool
+    @State private var deciding = false
+
+    private var isEdit: Bool { dashboard.decided && dashboard.capabilities.contains(where: \.isNew) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(isEdit ? "Allow more for \"\(dashboard.title)\"?" : "Add \"\(dashboard.title)\"?", systemImage: SharedSymbols.approval)
+                .font(.headline).foregroundStyle(.orange).accessibilityIdentifier("dashboard-approval-title")
+            Text(isEdit ? "The code changed and it now asks for more. The other capabilities were approved before."
+                 : "It runs only what you allow here. Until you approve, none of it runs.")
+                .font(.footnote).foregroundStyle(.secondary)
+            ForEach(dashboard.capabilities) { capability in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(capability.title).font(.subheadline.weight(.semibold))
+                        if capability.isNew { Text("New").font(.caption2.bold()).padding(.horizontal, 5).background(Capsule().fill(.orange)).foregroundStyle(.black) }
+                    }
+                    Text(capability.detail).font(.footnote.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if dashboard.canDecide && reachable {
+                HStack {
+                    Button(role: .cancel) { decide { await list.deny(dashboard) } } label: { Text("Deny").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).accessibilityIdentifier("dashboard-deny")
+                    Button { decide { await list.approve(dashboard) } } label: { Text("Approve").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("dashboard-approve")
+                }
+                .disabled(deciding)
+                Text(isEdit ? "Deny keeps what you approved before. The new capabilities stay off." : "Deny adds the dashboard with none of these.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Label(reachable ? "This Mac does not send the list to decide on. Update ironpet on the Mac, or approve there."
+                      : "Your Mac is not reachable. Approve it here once the Mac is back, or on the Mac.", systemImage: "wifi.slash")
+                    .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("dashboard-approval-readonly")
+            }
+            if let notice = list.decisionNotice { Text(notice).font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("dashboard-approval-notice") }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(SharedTheme.card))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dashboard-approval")
+    }
+
+    private func decide(_ work: @escaping () async -> Void) {
+        deciding = true
+        Task { await work(); deciding = false }
+    }
+}
+
+/// The capabilities a dashboard declares, read only. A pending request is decided in the card on the dashboard.
 struct DashboardCapabilitiesSheet: View {
     let dashboard: RemoteDashboard
     @Environment(\.dismiss) private var dismiss
@@ -100,7 +161,7 @@ struct DashboardCapabilitiesSheet: View {
                     }
                 }
                 if dashboard.approval == "pending" {
-                    Section { Text("Some of these wait for you on the Mac. Until you approve them there, they do not run.") }
+                    Section { Text("Some of these wait for your approval. Until you approve them, they do not run.") }
                 }
             }
             .navigationTitle(dashboard.title)
