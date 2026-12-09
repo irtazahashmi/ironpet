@@ -33,13 +33,15 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     /// The id of the handler a click runs. A client sends it back to `dashboards.click`. Nil means the element does nothing.
     public var action: String?
     public var children: [DashboardNode]?
+    /// True takes an equal share of the leftover main-axis space (CSS `flex: 1`) in a `row` or `column`. Nil means natural size, except a `stat` in a `row`, which grows unless this is false.
+    public var grow: Bool?
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
-                points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil) {
+                points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, grow: Bool? = nil) {
         self.type = type; self.text = text; self.style = style; self.label = label; self.value = value; self.caption = caption
         self.tone = tone; self.badge = badge; self.symbol = symbol; self.columns = columns; self.rows = rows; self.points = points
-        self.labels = labels; self.chart = chart; self.action = action; self.children = children
+        self.labels = labels; self.chart = chart; self.action = action; self.children = children; self.grow = grow
     }
 }
 

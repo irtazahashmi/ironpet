@@ -46,11 +46,11 @@ public struct DashboardNodeView: View {
     public var body: some View {
         switch node.type {
         case "column":
-            VStack(alignment: .leading, spacing: 12) { children }
+            DashboardFlex(node: node, direction: .column, scale: scale, onAction: onAction)
         case "row":
             // Side by side when they fit, stacked when they do not (a phone).
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 10) { equalChildren }
+                DashboardFlex(node: node, direction: .row, scale: scale, onAction: onAction)
                 VStack(alignment: .leading, spacing: 10) { children }
             }
         case "card":
@@ -78,12 +78,6 @@ public struct DashboardNodeView: View {
 
     private var children: some View {
         ForEach(Array(kids.enumerated()), id: \.offset) { _, child in DashboardNodeView(node: child, scale: scale, onAction: onAction) }
-    }
-
-    private var equalChildren: some View {
-        ForEach(Array(kids.enumerated()), id: \.offset) { _, child in
-            DashboardNodeView(node: child, scale: scale, onAction: onAction).frame(maxWidth: .infinity, alignment: .topLeading)
-        }
     }
 
     private func tap<V: View>(_ action: String?, _ content: V) -> some View {
@@ -201,10 +195,53 @@ public struct DashboardNodeView: View {
                     Text(node.label ?? "")
                 }
                 .font(.system(size: 12 * scale))
+                .lineLimit(1)
             }
             .buttonStyle(.bordered)
             .tint(node.tone == nil ? nil : DashboardColors.tone(node.tone))
         }
+    }
+}
+
+/// The one flex container behind `row` and `column`. The direction picks the main axis. Layout props follow CSS flexbox names and
+/// semantics, so a later prop (`shrink`, `basis`, `wrap`, `justify`, `align`, `gap`) is added here once and works for both.
+/// Children keep their natural size (`flex: none`). `grow` gives a child an equal share of the leftover main-axis space (`flex: 1`),
+/// and a `spacer` child is a filler that takes the leftover space (`flex: auto`). A `stat` in a row grows unless `grow` is false.
+struct DashboardFlex: View {
+    enum Direction { case row, column }
+
+    let node: DashboardNode
+    let direction: Direction
+    let scale: CGFloat
+    let onAction: (String) -> Void
+
+    var body: some View {
+        switch direction {
+        case .row: HStack(alignment: .top, spacing: 10) { items }
+        case .column: VStack(alignment: .leading, spacing: 12) { items }
+        }
+    }
+
+    private var items: some View {
+        ForEach(Array((node.children ?? []).enumerated()), id: \.offset) { _, child in
+            if child.type == "spacer" {
+                Spacer(minLength: 0)
+            } else if grows(child) {
+                view(child).frame(maxWidth: direction == .row ? .infinity : nil, maxHeight: direction == .column ? .infinity : nil, alignment: .topLeading)
+            } else if direction == .row, child.type == "stat" || child.type == "button" {
+                view(child).fixedSize(horizontal: true, vertical: false)
+            } else {
+                view(child)
+            }
+        }
+    }
+
+    private func grows(_ child: DashboardNode) -> Bool {
+        child.grow ?? (direction == .row && child.type == "stat")
+    }
+
+    private func view(_ child: DashboardNode) -> DashboardNodeView {
+        DashboardNodeView(node: child, scale: scale, onAction: onAction)
     }
 }
 

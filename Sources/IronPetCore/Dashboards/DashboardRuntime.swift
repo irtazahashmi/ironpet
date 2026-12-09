@@ -487,17 +487,19 @@ package enum DashboardRuntime {
             };
             const __str = (v) => (v === undefined || v === null) ? undefined : String(v);
             const __kids = (children) => (Array.isArray(children) ? children : [children]).filter(c => c !== undefined && c !== null && c !== false);
-            globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), children: __kids(children) });
-            globalThis.Row = (children, o) => ({ type: "row", children: __kids(children) });
-            globalThis.Card = (o) => ({ type: "card", text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
-            globalThis.Text = (text, o) => ({ type: "text", text: String(text), style: __str(o && o.style), tone: __str(o && o.tone) });
+            const __grow = (o) => (o && (o.grow === true || o.grow === false)) ? o.grow : undefined;
+            globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), children: __kids(children) });
+            globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), children: __kids(children) });
+            globalThis.Card = (o) => ({ type: "card", grow: __grow(o), text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
+            globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone) });
             globalThis.Heading = (text) => ({ type: "text", text: String(text), style: "heading" });
-            globalThis.Stat = (o) => ({ type: "stat", label: __str(o.label), value: __str(o.value), caption: __str(o.caption), tone: __str(o.tone) });
+            globalThis.Stat = (o) => ({ type: "stat", grow: __grow(o), label: __str(o.label), value: __str(o.value), caption: __str(o.caption), tone: __str(o.tone) });
             globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick) })) });
-            globalThis.Table = (o) => ({ type: "table", columns: (o.columns || []).map(String), rows: (o.rows || []).map(r => r.map(String)) });
-            globalThis.Chart = (o) => ({ type: "chart", text: __str(o.title), chart: o.kind === "bar" ? "bar" : "line", points: (o.points || []).map(Number), labels: o.labels ? o.labels.map(String) : undefined, tone: __str(o.tone) });
-            globalThis.Button = (o) => ({ type: "button", label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick) });
+            globalThis.Table = (o) => ({ type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: (o.rows || []).map(r => r.map(String)) });
+            globalThis.Chart = (o) => ({ type: "chart", grow: __grow(o), text: __str(o.title), chart: o.kind === "bar" ? "bar" : "line", points: (o.points || []).map(Number), labels: o.labels ? o.labels.map(String) : undefined, tone: __str(o.tone) });
+            globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick) });
             globalThis.Divider = () => ({ type: "divider" });
+            globalThis.Spacer = () => ({ type: "spacer" });
             globalThis.__shape = () => {
               const d = globalThis.__default;
               if (d === undefined) return "the script needs an export default: a function or an object with a view function";
