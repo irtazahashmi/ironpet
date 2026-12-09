@@ -9,12 +9,12 @@ final class KeepRecordingsTests: XCTestCase {
     private let now = Date()
     private let oldRef = "meeting_aaaaaaaaaaaa", freshRef = "meeting_bbbbbbbbbbbb", waitingRef = "meeting_cccccccccccc"
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("keep-recordings-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
     /// A meeting folder that started `days` ago, with WAV chunks, the compressed file, and a transcript and summary when `processed`.
     @discardableResult
