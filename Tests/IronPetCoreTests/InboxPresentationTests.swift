@@ -107,7 +107,7 @@ final class InboxGroupingModeCoreTests: XCTestCase {
     }
 
     /// S1, S2, S5 on the Mac's own item type.
-    func testTheMacGroupsByDateAndKeepsTheLabelFilter() {
+    func testTheMacGroupsByDateAndKeepsTheLabelFilter() async {
         let items = [item("a", due: "2026-12-08", labels: ["Car"]), item("b", due: "2026-12-09"), item("c", labels: ["car"])]
         let filtered = TaskSuggestion.filter(items, label: "Car")
         let byDate = TaskSuggestion.groups(filtered, mode: .date, now: day("2026-12-09"), calendar: calendar)
