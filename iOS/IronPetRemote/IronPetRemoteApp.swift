@@ -195,7 +195,9 @@ struct MainTabs: View {
         _screen = State(initialValue: ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator, reason: "Show screen text"),
                                                   network: network, onUnauthorized: unauthorized))
         _phoneSettings = State(initialValue: PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _dashboards = State(initialValue: DashboardsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
+        let dashboardsModel = DashboardsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        dashboardsModel.local = phone.map { LocalDashboards(database: $0.agent.database) }
+        _dashboards = State(initialValue: dashboardsModel)
         _voice = State(initialValue: backend.makeVoice())
     }
 
@@ -213,6 +215,7 @@ struct MainTabs: View {
     /// The model of one dashboard that is opened. A tap that sent the pet a prompt switches to the Chat tab.
     private func makeDashboardModel(_ id: String) -> DashboardViewModel {
         let viewModel = DashboardViewModel(id: id, client: client, events: events, network: network, onUnauthorized: { [weak app = self.model] in app?.handleUnauthorized() })
+        viewModel.local = phone.map { LocalDashboards(database: $0.agent.database) }
         viewModel.openChat = { tab = .chat }
         viewModel.openLink = { UIApplication.shared.open($0) }
         return viewModel

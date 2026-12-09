@@ -355,6 +355,7 @@ package final class DashboardsAPI {
         do {
             let rendered = try await DashboardRuntime.render(script: dashboard.script, data: store.data(id), allowed: store.allowed(id), host: runtimeHost())
             if let reported = rendered.count, counts[id] != max(0, reported) { counts[id] = max(0, reported) }
+            SyncFiles.shared?.dashboardView(id, root: rendered.root)
             return RemoteDashboardView(dashboard: summary(store.dashboard(id) ?? dashboard), root: rendered.root, updated: Date())
         } catch {
             return RemoteDashboardView(dashboard: info, error: error.localizedDescription, updated: Date())
@@ -499,6 +500,7 @@ package final class DashboardsAPI {
                                                                     host: runtimeHost(), deadline: 10) else { continue }
             let value = rendered.count.map { max(0, $0) }
             if counts[dashboard.id] != value { counts[dashboard.id] = value }
+            SyncFiles.shared?.dashboardView(dashboard.id, root: rendered.root)
         }
         for gone in counts.keys where store.dashboard(gone) == nil { counts[gone] = nil }
     }
