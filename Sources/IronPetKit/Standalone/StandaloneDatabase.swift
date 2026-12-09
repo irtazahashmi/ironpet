@@ -73,7 +73,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
                 """)
             try LocalMeetingStore.logAll(db)
         },
-    ]
+    ] + SyncPeerStore.summaryMigrations
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
     /// automations other devices sync here. A synced automation keeps the device that runs it in `host`.

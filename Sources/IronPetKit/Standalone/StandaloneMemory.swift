@@ -167,26 +167,126 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
         }
         let node = log?.node
         for text in lines where !held.contains(where: { $0.lines.contains(text) }) {
-            let ref = try newRef("claim", db)
-            try db.execute("""
-                INSERT INTO standalone_memory_claims(ref, entity, text, date, sources, pinned, node_id, agent_id) VALUES(?, ?, ?, ?, '', 0, ?, ?)
-                """, [ref, id, text, date, node, node.map { SyncLog.agentRecordID(AgentID.default.rawValue, node: $0) }])
-            guard var writer = log else { continue }
-            // A fact is appended to its page once, as on the Mac, and its own fields take their version from the append.
-            let fields: [(String, Database.Value)] = [("entity", id), ("date", date), ("sources", ""), ("pinned", Int64(0))]
-            var object = Dictionary(uniqueKeysWithValues: fields)
-            object["text"] = text
-            let value = SyncLog.json(object)
-            let version = try writer.log(.append, SyncLog.memoryEntity, id, field: "claims", entry: ref, value: value, rowAgent: nil)
-            try writer.store("\(SyncLog.memoryEntity).claims", ref, "entry", version, value)
-            for (field, value) in fields { try writer.store(SyncLog.memoryClaim, ref, field, version, SyncLog.json(value)) }
-            log = writer
+            try addClaim(text, to: id, date: date, node: node, db, log: &log)
         }
         if let legacy {
             try db.execute("INSERT OR IGNORE INTO standalone_memory_ids(legacy, entity) VALUES(?, ?)", [legacy, id])
         }
         try log?.save()
         return id
+    }
+
+    /// Adds a fact to a page and logs it. A fact is appended to its page once, as on the Mac, and its own fields take their version from
+    /// the append.
+    private static func addClaim(_ text: String, to id: String, date: String, node: String?, _ db: Database.Connection,
+                                 log: inout SyncLogWriter?) throws {
+        let ref = try newRef("claim", db)
+        try db.execute("""
+            INSERT INTO standalone_memory_claims(ref, entity, text, date, sources, pinned, node_id, agent_id) VALUES(?, ?, ?, ?, '', 0, ?, ?)
+            """, [ref, id, text, date, node, node.map { SyncLog.agentRecordID(AgentID.default.rawValue, node: $0) }])
+        guard var writer = log else { return }
+        let fields: [(String, Database.Value)] = [("entity", id), ("date", date), ("sources", ""), ("pinned", Int64(0))]
+        var object = Dictionary(uniqueKeysWithValues: fields)
+        object["text"] = text
+        let value = SyncLog.json(object)
+        let version = try writer.log(.append, SyncLog.memoryEntity, id, field: "claims", entry: ref, value: value, rowAgent: nil)
+        try writer.store("\(SyncLog.memoryEntity).claims", ref, "entry", version, value)
+        for (field, value) in fields { try writer.store(SyncLog.memoryClaim, ref, field, version, SyncLog.json(value)) }
+        log = writer
+    }
+
+    // MARK: The user's page
+
+    /// The id and built-in name of the page about the user, the same as the Mac's.
+    static let mePage = "me"
+    private static let meName = "About me"
+
+    /// Saves what the user said about themselves as facts of the `me` page, which the Mac keeps too. Each fact starts with its
+    /// question's lead (`AboutYouQuestion.memoryLead`), so a changed answer replaces the fact of the earlier one. Returns how many
+    /// facts are on the page for these answers, or nil when the database refused the write.
+    public func saveAboutYou(_ facts: [(lead: String, fact: String)]) -> Int? {
+        if let reason = database.unavailableReason {
+            NSLog("ironpet: cannot save the About you answers: \(reason)")
+            return nil
+        }
+        let at = now()
+        do {
+            return try database.write { db in
+                var log = try SyncLogWriter(db, now: at)
+                log?.agent = .default
+                try Self.ensureMe(db, log: &log)
+                let held = try db.rows("SELECT ref, text FROM standalone_memory_claims WHERE entity = ? AND invalid_at IS NULL ORDER BY rowid", [Self.mePage])
+                    .compactMap { row -> (ref: String, text: String)? in
+                        guard let ref = row[0] as? String, let text = row[1] as? String else { return nil }
+                        return (ref, text)
+                    }
+                var count = 0
+                for (lead, fact) in facts {
+                    let same = held.first { $0.text == fact }
+                    for old in held where old.text != fact && old.text.hasPrefix(lead + ":") {
+                        try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE ref = ?", [at.timeIntervalSince1970, old.ref])
+                        try log?.delete(SyncLog.memoryClaim, old.ref)
+                    }
+                    if same == nil {
+                        try Self.addClaim(fact, to: Self.mePage, date: Self.day(at), node: log?.node, db, log: &log)
+                    }
+                    count += 1
+                }
+                try log?.save()
+                return count
+            }
+        } catch {
+            NSLog("ironpet: cannot save the About you answers: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Makes the `me` page when this phone has none, with the Mac's name and aliases for it. A phone that paired with a Mac first has the
+    /// Mac's page already, and keeps its name.
+    private static func ensureMe(_ db: Database.Connection, log: inout SyncLogWriter?) throws {
+        guard try db.rows("SELECT 1 FROM standalone_memory_entities WHERE id = ?", [mePage]).isEmpty else { return }
+        let ref = try newRef("page", db)
+        let aliases = "me\nabout me"
+        try db.execute("""
+            INSERT INTO standalone_memory_entities(id, type, name, aliases, identifiers, mentions, ref, sources) VALUES(?, 'me', ?, ?, '', 0, ?, '')
+            """, [mePage, meName, aliases, ref])
+        try log?.set(SyncLog.memoryEntity, mePage, [("type", "me"), ("name", meName), ("aliases", aliases), ("identifiers", ""),
+                                                    ("mentions", Int64(0)), ("ref", ref), ("sources", "")], rowAgent: nil)
+    }
+
+    /// Moves the facts of the pages "About me: <question>" that earlier versions wrote into the `me` page, and deletes those pages. A
+    /// fact moves by setting its `entity`, as the Mac's page merge does, so a delete of the page on another device does not take it down
+    /// (the rule for deletes: a fact deletes with its page only while it is still on it). Returns how many facts moved.
+    @discardableResult
+    public func moveAboutMePages() -> Int {
+        let at = now()
+        do {
+            return try database.write { db in
+                let pages = try db.rows("SELECT id FROM standalone_memory_entities WHERE type = 'topic' AND lower(name) LIKE 'about me: %' ORDER BY rowid")
+                    .compactMap { $0[0] as? String }
+                guard !pages.isEmpty else { return 0 }
+                var log = try SyncLogWriter(db, now: at)
+                log?.agent = .default
+                try Self.ensureMe(db, log: &log)
+                var moved = 0
+                for page in pages {
+                    for row in try db.rows("SELECT ref FROM standalone_memory_claims WHERE entity = ? AND invalid_at IS NULL", [page]) {
+                        guard let ref = row[0] as? String else { continue }
+                        try db.execute("UPDATE standalone_memory_claims SET entity = ? WHERE ref = ?", [Self.mePage, ref])
+                        try log?.set(SyncLog.memoryClaim, ref, [("entity", Self.mePage)], rowAgent: nil)
+                        moved += 1
+                    }
+                    try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE entity = ? AND invalid_at IS NULL", [at.timeIntervalSince1970, page])
+                    try db.execute("DELETE FROM standalone_memory_entities WHERE id = ?", [page])
+                    try log?.delete(SyncLog.memoryEntity, page)
+                }
+                try log?.save()
+                return moved
+            }
+        } catch {
+            NSLog("ironpet: cannot move the About me pages: \(error.localizedDescription)")
+            return 0
+        }
     }
 
     /// Imports a page of `standalone-memory.json` once: a page whose old id is known already is skipped.

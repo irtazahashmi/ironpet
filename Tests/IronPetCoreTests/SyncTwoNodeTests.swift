@@ -75,6 +75,35 @@ final class SyncTwoNodeTests: XCTestCase {
         }
     }
 
+    // MARK: The shared pet (#793)
+
+    private func macPicks(_ name: String, sprite: String?, at now: Date) throws {
+        try AgentRegistry(database: mac, now: { now }).update(AgentID.default.rawValue, AgentRecordPatch(name: name, pet: .some(sprite)))
+    }
+
+    /// S2: the phone picked Ghost before pairing, the Mac's pet is Bunny. Both show Bunny and the phone's stored pet is spent.
+    func testTheComputersPetReplacesThePetThePhonePickedBeforePairing() async throws {
+        try macPicks("Bunny", sprite: "/Applications/IronPet.app/Contents/Resources/pets/bunny.png", at: t0)
+        XCTAssertNil(phone.pet, "no pet is logged before the first sync")
+        XCTAssertFalse(phone.mergeLegacyPet(SyncedPet(id: "ghost", name: "Ghost"), computerSynced: false), "the phone waits for the computer")
+        _ = try await sync()
+        XCTAssertEqual(phone.pet, SyncedPet(id: "bunny", name: "Bunny"))
+        XCTAssertTrue(phone.mergeLegacyPet(SyncedPet(id: "ghost", name: "Ghost"), computerSynced: true), "the stored pet is spent")
+        XCTAssertEqual(phone.pet, SyncedPet(id: "bunny", name: "Bunny"))
+        XCTAssertEqual(try AgentRegistry(database: mac).get(AgentID.default.rawValue)?.name, "Bunny", "the Mac keeps its pet")
+    }
+
+    /// A Mac whose pet was never changed logs none, so the pet the phone picked becomes the shared one and reaches the Mac.
+    func testThePhonesPetBecomesTheSharedOneWhenTheComputerHasNone() async throws {
+        _ = try await sync()
+        XCTAssertNil(phone.pet)
+        XCTAssertTrue(phone.mergeLegacyPet(SyncedPet(id: "panda", name: "Pan"), computerSynced: true))
+        _ = try await sync()
+        let pet = try XCTUnwrap(AgentRegistry(database: mac).get(AgentID.default.rawValue))
+        XCTAssertEqual(pet.name, "Pan")
+        XCTAssertEqual(SyncedPet.id(forSprite: pet.pet), "panda")
+    }
+
     // MARK: 1. An inbox item added on the phone
 
     /// #765: the Keep recordings choice is a logged setting, so the newest choice on either device is the one both use.

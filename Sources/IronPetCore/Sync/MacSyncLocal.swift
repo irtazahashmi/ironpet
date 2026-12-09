@@ -7,7 +7,7 @@ import IronPetKit
 ///
 /// A page is checked as a push is (`SyncExchange.check`) before it is applied, so a peer cannot hand this Mac a change of its own node.
 // @unchecked Sendable: `Database` serializes every write on its own queue, and nothing else here changes after init.
-package final class MacSyncLocal: SyncLocal, @unchecked Sendable {
+package final class MacSyncLocal: SyncTrackingLocal, @unchecked Sendable {
     package let database: Database
     /// Runs after an apply that brought new changes, once its write is done, so the stores read their tables again. Called on the
     /// thread of the sync, not the main actor.
@@ -28,21 +28,24 @@ package final class MacSyncLocal: SyncLocal, @unchecked Sendable {
 
     /// Returns how many of the changes won a field here. A batch this Mac has whole changes nothing and reloads nothing.
     @discardableResult
-    package func apply(_ batch: [Change], now: Date) throws -> Int {
-        guard !batch.isEmpty else { return 0 }
-        let (won, new) = try database.write { db -> (Int, Bool) in
-            guard let own = NodeIdentity.nodeID(db) else { return (0, false) }
+    package func apply(_ batch: [Change], now: Date) throws -> Int { try applyTracked(batch, now: now).won }
+
+    /// As `apply`, with the records the batch created here and the ones both Macs had, and the duplicates merged after it.
+    package func applyTracked(_ batch: [Change], now: Date) throws -> SyncApplied {
+        guard !batch.isEmpty else { return SyncApplied() }
+        let (applied, new) = try database.write { db -> (SyncApplied, Bool) in
+            guard let own = NodeIdentity.nodeID(db) else { return (SyncApplied(), false) }
             // A page is a prefix of each node's changes past this Mac's vector, so it reads as a push from zero. A page is of one
             // stream, the one of its first change; a change of another stream fails the check.
             let stream = batch.first.flatMap { SyncExchange.stream(of: $0.recordType) } ?? .records
             let batch = SyncPush(since: [:], changes: batch, stream: stream)
             try SyncExchange.check(batch, own: own)
             try SyncExchange.checkNodes(batch, have: try SyncExchange.vector(db, stream: stream))
-            guard let outcome = try SyncLog.apply(db, batch.changes, now: now) else { return (0, false) }
-            return (outcome.applied.count, !outcome.recorded.isEmpty)
+            guard let (outcome, duplicates) = try SyncLog.applyTracked(db, batch.changes, now: now) else { return (SyncApplied(), false) }
+            return (SyncApplied(won: outcome.applied.count, created: outcome.created, joined: outcome.joined, merged: duplicates), !outcome.recorded.isEmpty)
         }
-        if new { applied() }
-        return won
+        if new { self.applied() }
+        return applied
     }
 
     package func observeCommits(_ observer: @escaping @Sendable () -> Void) { database.observeCommits(observer) }

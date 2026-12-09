@@ -31,7 +31,15 @@ extension ThreadStore {
                 changed.append(id)
                 continue
             }
-            guard let owner = chat.owner, owner != node else { continue }
+            guard let owner = chat.owner else { continue }
+            if owner == node {
+                // Only an agent merge changes a thread of this Mac from outside: the thread moves to the agent that survived.
+                guard let agent = chat.text("agent_id"), var thread = load(id), AgentOwner.id(thread.agentId) != agent else { continue }
+                thread.agentId = agent
+                save(thread)
+                changed.append(id)
+                continue
+            }
             save(thread(chat, owner: owner))
             changed.append(id)
         }

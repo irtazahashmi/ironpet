@@ -55,6 +55,13 @@ package struct AgentRecord: Codable, Equatable, Sendable {
     /// True for an agent that runs on a paired phone.
     package var isRemote: Bool { deviceID != nil }
 
+    /// True for agent 1 of another Mac, synced here as `<node>/agent_default`. The pet is one pet on every Mac, so this Mac shows no
+    /// second pet for it, starts no process for it and does not list it. The record stays in the data, since agent 1 cannot be deleted.
+    package var isOtherNodesAgentOne: Bool { id.hasSuffix("/" + AgentID.default.rawValue) }
+
+    /// Whether this Mac shows the agent, starts its process and lists it: not a phone's agent and not another Mac's agent 1.
+    package var runsHere: Bool { !isRemote && !isOtherNodesAgentOne }
+
     private enum CodingKeys: String, CodingKey {
         case id, number, name, pet, agentCli, model, cliModels, instructions, permissions, enabled, deviceID = "deviceId", voiceModel, created, updated
     }
@@ -167,9 +174,10 @@ package final class AgentRegistry {
 
     // MARK: Reading
 
+    /// The agents of this Mac. Agent 1 of another Mac is in the table, kept by sync, but is not listed: use `get` to read it.
     package func list() -> [AgentRecord] {
         let rows = (try? database.read { try $0.rows("SELECT \(Self.columns) FROM agents ORDER BY number") }) ?? []
-        return rows.compactMap(Self.record)
+        return rows.compactMap(Self.record).filter { !$0.isOtherNodesAgentOne }
     }
 
     /// The agent with this id. An empty id and `agent_default` are agent 1, so a row written before agents existed, with no agent id
@@ -245,6 +253,10 @@ package final class AgentRegistry {
                 """, [record.name, record.pet, record.agentCli, record.model, Self.json(record.cliModels), record.instructions,
                       Self.json(record.permissions), Int64(record.enabled ? 1 : 0), record.voiceModel, record.updated.timeIntervalSince1970, record.id])
             try SyncLog.record(db, agent: agent, now: record.updated)
+            // The user changed the pet. The record logs only the fields whose value differs, so an unrelated edit logs nothing.
+            if record.id == Self.chatAgentID, record.name != before.name || record.pet != before.pet {
+                try SyncLog.logPet(db, name: record.name, sprite: record.pet, now: record.updated)
+            }
         }
         return record
     }
@@ -313,7 +325,7 @@ package final class AgentRegistry {
 
     /// The agents that should be running: the enabled ones, in number order.
     /// Agents that run on a phone are not among them: they run on the phone.
-    package func enabledAgents() -> [AgentRecord] { list().filter { $0.enabled && !$0.isRemote } }
+    package func enabledAgents() -> [AgentRecord] { list().filter { $0.enabled && $0.runsHere } }
 
     // MARK: Agents on a paired phone
 

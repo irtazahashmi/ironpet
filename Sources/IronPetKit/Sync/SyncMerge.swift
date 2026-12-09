@@ -116,6 +116,10 @@ package enum SyncMerge {
         /// The records whose rows changed, in the order the batch first touched them. A claim appended to a page touches the page and
         /// the claim.
         package var records: [Record] = []
+        /// The records of the batch's new changes that this log had no field of before, and the ones it had (#796). They feed the
+        /// pairing summary. A record deleted by the batch is in neither.
+        package var created: [Record] = []
+        package var joined: [Record] = []
         /// The clock after it received the batch.
         package var clock: HybridClock
 
@@ -180,7 +184,12 @@ package enum SyncMerge {
                 write(key, change.version, "null")
             case .set:
                 let key = Key(type, id, change.field)
-                guard !final(type, id), newer(key, change.version) else { continue }
+                guard !final(type, id) else { continue }
+                guard newer(key, change.version) else {
+                    // A lost write of a field that combines every device's value still changes the page.
+                    if SyncLog.unions(type, id, change.field) { touch(Record(type, id)) }
+                    continue
+                }
                 write(key, change.version, change.value)
             case .append:
                 guard let entry = change.entry, !final(type, id) else { continue }
@@ -255,7 +264,8 @@ extension SyncLog {
             state.chatOwners[id] = try chatOwnerHint(db, id)
         }
 
-        let outcome = SyncMerge.merge(batch, into: state, wallMs: Int64((now.timeIntervalSince1970 * 1000).rounded(.down)))
+        var outcome = SyncMerge.merge(batch, into: state, wallMs: Int64((now.timeIntervalSince1970 * 1000).rounded(.down)))
+        if !replay { try classify(db, batch.filter { !state.known.contains($0.id) }, &outcome) }
         var ownSequence: Int64 = 0
         for change in outcome.recorded {
             guard let sequence = change.sequence else { continue }
@@ -282,6 +292,31 @@ extension SyncLog {
         // named the same is merged into one, and that is logged as this node's change.
         if !replay { try db.voices?.apply(db, outcome.records.filter { $0.type == voice }.map(\.id)) }
         return outcome
+    }
+
+    /// Sorts the records of the new changes into the ones this log had nothing of before the merge wrote (`created`) and the ones it had
+    /// from another device (`joined`). A record the sending device already sent changes of, in an earlier batch of the same sync, is
+    /// neither: it is the rest of a record counted then. Run before the merge's rows are written.
+    private static func classify(_ db: Database.Connection, _ fresh: [Change], _ outcome: inout SyncMerge.Outcome) throws {
+        var senders: [SyncMerge.Record: Set<String>] = [:]
+        var order: [SyncMerge.Record] = []
+        for change in fresh {
+            let record = SyncMerge.Record(change.recordType, change.recordID)
+            if senders[record] == nil { order.append(record) }
+            senders[record, default: []].insert(change.nodeID)
+        }
+        let deleted = Set(outcome.writes.keys.filter { $0.field.isEmpty }.map { SyncMerge.Record($0.type, $0.id) })
+        let touched = Set(outcome.records)
+        for record in order where !deleted.contains(record) {
+            let nodes = Set(try db.rows("SELECT DISTINCT node_id FROM sync_changes WHERE record_type = ? AND record_id = ?", [record.type, record.id])
+                .compactMap { $0.first as? String })
+            if !nodes.isEmpty {
+                if nodes.isDisjoint(with: senders[record] ?? []) { outcome.joined.append(record) }
+                continue
+            }
+            let hadFields = try !db.rows("SELECT 1 FROM sync_versions WHERE record_type = ? AND record_id = ? LIMIT 1", [record.type, record.id]).isEmpty
+            if hadFields { outcome.joined.append(record) } else if touched.contains(record) { outcome.created.append(record) }
+        }
     }
 
     /// What the log knows of the owner of the chat session `id`: its `owner` field and its earliest change.
