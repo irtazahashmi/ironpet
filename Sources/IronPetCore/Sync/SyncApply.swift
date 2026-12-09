@@ -23,6 +23,7 @@ extension SyncLog {
         for mark in try marks(db) where !marked.contains(mark) {
             try db.execute("DELETE FROM sync_dirty WHERE record_type = ? AND record_id = ?", [mark.type, mark.id])
         }
+        if !replay { try mergeDuplicates(db, outcome, node: node, now: now) }
         return outcome
     }
 
