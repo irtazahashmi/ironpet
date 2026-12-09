@@ -105,7 +105,7 @@ struct FilePreviewSheet: View {
     }
 }
 
-/// One file or folder of the preview: its text, rendered markdown or HTML, the image, the PDF or the entries of a folder.
+/// One file or folder of the preview: its text, rendered markdown or HTML, the image, the PDF, the video or the entries of a folder.
 /// When the Mac refuses, its reason is the content.
 struct FilePreviewScreen: View {
     let client: IronPetClient
@@ -117,12 +117,14 @@ struct FilePreviewScreen: View {
         case text(String, truncated: Bool)
         case image(UIImage)
         case pdf(PDFDocument)
+        case video(VideoSource)
         case folder(RemoteFolderListing)
         case failed(String)
     }
 
     @State private var phase = Phase.loading
     @State private var shareURL: URL?
+    @State private var sharedVideo: SharedVideo?
     @State private var isMarkdown = false
     @State private var isHTML = false
     @State private var showSource = false
@@ -158,6 +160,8 @@ struct FilePreviewScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity).clipped().accessibilityIdentifier("file-preview-image")
             case .pdf(let document):
                 PDFPreview(document: document).accessibilityIdentifier("file-preview-pdf")
+            case .video(let source):
+                VideoPreview(source: source) { phase = .failed($0) }.accessibilityIdentifier("file-preview-video")
             case .folder(let listing):
                 FolderList(listing: listing, target: target)
             case .failed(let reason):
@@ -176,6 +180,12 @@ struct FilePreviewScreen: View {
                     ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }.accessibilityIdentifier("file-preview-share")
                 }
             }
+            if let sharedVideo {
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: sharedVideo, preview: SharePreview((target.path as NSString).lastPathComponent)) { Label("Share", systemImage: "square.and.arrow.up") }
+                        .accessibilityIdentifier("file-preview-share")
+                }
+            }
             if isMarkdown || isHTML {
                 ToolbarItem(placement: .primaryAction) {
                     Button(showSource ? (isHTML ? "Page" : "Rendered") : "Source") { showSource.toggle() }.accessibilityIdentifier("file-preview-source-toggle")
@@ -189,12 +199,22 @@ struct FilePreviewScreen: View {
         }
         .task { await load() }
         // The shared copy lives in its own temporary folder, so leaving the screen removes the folder.
-        .onDisappear { if let shareURL { try? FileManager.default.removeItem(at: shareURL.deletingLastPathComponent()) } }
+        .onDisappear {
+            if let shareURL { try? FileManager.default.removeItem(at: shareURL.deletingLastPathComponent()) }
+            if let sharedVideo { try? FileManager.default.removeItem(at: sharedVideo.folder) }
+        }
     }
 
     private func load() async {
         do {
-            let preview = try await client.filePreview(path: target.path, thread: target.thread, agentId: target.agentId)
+            // The one-byte range makes a video answer with its size and nothing more. The Mac sends every other kind of file whole.
+            let preview = try await client.filePreview(path: target.path, thread: target.thread, agentId: target.agentId, bytes: 0..<1)
+            if preview.isVideo {
+                phase = Self.videoPhase(forVideo: preview, client: client, target: target)
+                // The copy is made when the reader taps Share and picks a destination, not now.
+                if let total = preview.totalBytes, total > 0 { sharedVideo = SharedVideo(client: client, target: target, totalBytes: total) }
+                return
+            }
             // A cut text file is not the file, so it is not offered under the file's name.
             shareURL = preview.truncated ? nil : try? PreviewShareFile.write(name: preview.name, data: preview.data)
             isMarkdown = preview.isMarkdown && preview.text != nil
@@ -206,7 +226,7 @@ struct FilePreviewScreen: View {
             } else if let text = preview.text {
                 phase = .text(text, truncated: preview.truncated)
             } else {
-                phase = .failed("The phone previews text files, images and PDFs only.")
+                phase = .failed(Self.unsupportedMessage)
             }
         } catch ClientError.api(_, "is_folder", _) {
             await loadFolder()
@@ -215,6 +235,14 @@ struct FilePreviewScreen: View {
         } catch {
             phase = .failed(PlainError.message(for: error))
         }
+    }
+
+    /// The sheet's text for a file it cannot show. It names the types the Mac sends and the phone shows.
+    static let unsupportedMessage = "The phone previews text files, images, PDFs and videos (mp4, mov and m4v) only."
+
+    private static func videoPhase(forVideo preview: RemoteFilePreview, client: IronPetClient, target: FilePreviewTarget) -> Phase {
+        guard let total = preview.totalBytes, total > 0 else { return .failed("The Mac did not say how long the video is. Update ironpet on the Mac.") }
+        return .video(VideoSource(client: client, target: target, totalBytes: total, contentType: preview.contentType))
     }
 
     private func loadFolder() async {

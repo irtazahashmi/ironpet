@@ -711,7 +711,13 @@ extension MockIronPetServer {
         if parts.count == 3, parts[1] == "files", parts[2] == "preview", get {
             let path = Self.previewPath(request.query)
             lock.lock(); let file = _previews[path]; lock.unlock()
-            if let file {
+            if let file, file.contentType.hasPrefix("video/") {
+                // A video is sent in parts, as the Mac does: `bytes=a-b` gets 206 with that part and the file's size.
+                let range = request.headers["range"]?.dropFirst(6).split(separator: "-").compactMap { Int($0) } ?? []
+                let start = min(range.first ?? 0, file.data.count), end = min(range.count > 1 ? range[1] : file.data.count - 1, file.data.count - 1)
+                respond(connection, 206, file.data.subdata(in: start..<max(start, end + 1)), contentType: file.contentType,
+                        headers: ["Content-Range": "bytes \(start)-\(end)/\(file.data.count)", "Accept-Ranges": "bytes"])
+            } else if let file {
                 respond(connection, 200, file.data, contentType: file.contentType, headers: file.truncated ? ["X-Ironpet-Truncated": "1"] : [:])
             } else if path.hasPrefix(Self.previewRoot + "/") {
                 fail(connection, 404, "not_found", "there is no such file on the Mac")

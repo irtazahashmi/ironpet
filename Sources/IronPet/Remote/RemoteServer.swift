@@ -777,7 +777,7 @@ final class RemoteServer {
         // A preview of a file a reply named, inside the folders the Mac chat works in or mentioned by the thread in `thread`. The path is in the query, which no log keeps.
         router.get("/v1/files/preview") { [self] request, context in
             let query = Self.query(request)
-            return await self.filePreview(query["path"]?.first ?? "", thread: query["thread"]?.first, agentId: query["agentId"]?.first, context)
+            return await self.filePreview(query["path"]?.first ?? "", thread: query["thread"]?.first, agentId: query["agentId"]?.first, range: request.headers[.range], context)
         }
         // The entries of a folder, under the access rules of the preview.
         router.get("/v1/files/list") { [self] request, context in
@@ -1027,12 +1027,17 @@ final class RemoteServer {
         }
     }
 
-    private func filePreview(_ path: String, thread: String?, agentId: String?, _ context: RemoteContext) async -> Response {
+    private func filePreview(_ path: String, thread: String?, agentId: String?, range: String?, _ context: RemoteContext) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         do {
-            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).filePreview(path: path, thread: thread)
+            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).filePreview(path: path, thread: thread, rangeHeader: range)
             var headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
             if found.truncated, let name = HTTPField.Name("X-Ironpet-Truncated") { headers[name] = "1" }
+            if let part = found.byteRange {
+                headers[.acceptRanges] = "bytes"
+                headers[.contentRange] = part.header
+                return Response(status: .partialContent, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+            }
             return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
         } catch {
             return Self.errorResponse(RemoteFailure(error))
@@ -1358,7 +1363,11 @@ final class RemoteServer {
 
     /// Everything a route or the router throws becomes `{"error":{"code","message"}}`. Unknown errors say nothing about the cause.
     nonisolated static func errorResponse(_ error: Error) -> Response {
-        if let failure = error as? RemoteFailure { return Self.error(failure.status, failure.code, failure.message) }
+        if let failure = error as? RemoteFailure {
+            var response = Self.error(failure.status, failure.code, failure.message)
+            for (name, value) in failure.headers { if let field = HTTPField.Name(name) { response.headers[field] = value } }
+            return response
+        }
         if let http = error as? HTTPResponseError {
             let code = http.status.code
             let names = [400: "invalid", 404: "not_found", 405: "method_not_allowed", 413: "too_large", 415: "unsupported", 422: "invalid"]

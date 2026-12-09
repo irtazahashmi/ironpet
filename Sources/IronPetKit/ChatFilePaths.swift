@@ -132,18 +132,22 @@ public struct RemoteFilePreview: Equatable, Sendable {
     public var data: Data
     /// True when a text file was longer than the Mac sends, so `data` is only its start.
     public var truncated: Bool
+    /// The size of the whole file, for a video the Mac sent one part of. Nil for a file the Mac sent whole.
+    public var totalBytes: Int?
 
-    public init(path: String, contentType: String, data: Data, truncated: Bool) {
-        self.path = path; self.contentType = contentType; self.data = data; self.truncated = truncated
+    public init(path: String, contentType: String, data: Data, truncated: Bool, totalBytes: Int? = nil) {
+        self.path = path; self.contentType = contentType; self.data = data; self.truncated = truncated; self.totalBytes = totalBytes
     }
 
     public var name: String { (path as NSString).lastPathComponent }
     public var isImage: Bool { contentType.hasPrefix("image/") }
     public var isPDF: Bool { contentType.hasPrefix("application/pdf") }
+    /// True for a video. `data` is then one part of it, and `totalBytes` its size.
+    public var isVideo: Bool { contentType.hasPrefix("video/") }
     public var isHTML: Bool { ["html", "htm"].contains((name as NSString).pathExtension.lowercased()) }
     public var isMarkdown: Bool { ["md", "markdown", "mdown"].contains((name as NSString).pathExtension.lowercased()) }
     /// The text of a text file. A body with a NUL byte is binary, and so is anything that is not UTF-8.
-    public var text: String? { isImage || isPDF || data.contains(0) ? nil : String(data: data, encoding: .utf8) }
+    public var text: String? { isImage || isPDF || isVideo || data.contains(0) ? nil : String(data: data, encoding: .utf8) }
 }
 
 /// One entry of a folder the Mac listed.
