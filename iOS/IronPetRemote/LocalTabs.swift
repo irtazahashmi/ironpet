@@ -50,6 +50,7 @@ struct LocalTabs: View {
         .onChange(of: tab) { _, next in model.lastTab = next }
         .task { inbox.start(); memory.start() }
         .onDisappear { inbox.stop(); memory.stop() }
+        .pairingSummarySheet(phone.sync)
         .accessibilityIdentifier("local-tabs")
     }
 

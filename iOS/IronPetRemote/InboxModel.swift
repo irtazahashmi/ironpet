@@ -11,6 +11,10 @@ final class InboxModel: SocketModel {
 
     /// The label the list is filtered by, or nil for every item. It resets when no item has the label any more.
     var labelFilter: String?
+    /// How the list is grouped. The phone keeps its own choice under `InboxGroupingStore.phoneKey`.
+    var grouping: InboxGroupingMode = InboxGroupingStore(key: InboxGroupingStore.phoneKey).mode {
+        didSet { InboxGroupingStore(key: InboxGroupingStore.phoneKey).mode = grouping }
+    }
     /// An item a memory page's Inbox list asked to open. The Inbox tab pushes its page, then clears this.
     var focusItem: String?
     /// Ids the person has finished or removed. A read that was already in flight when they did it must not bring them back.
@@ -52,6 +56,9 @@ final class InboxModel: SocketModel {
 
     /// The items that show under the current label filter.
     var shownItems: [RemoteSuggestion] { RemoteSuggestion.filter(items, label: labelFilter) }
+
+    /// The groups under the current label filter and grouping mode.
+    var groups: [InboxGroup<RemoteSuggestion>] { RemoteSuggestion.groups(shownItems, mode: grouping) }
 
     /// The labels on the open items, for the filter chips and the suggestions in the form.
     var labelsInUse: [String] { RemoteSuggestion.labelsInUse(items) }

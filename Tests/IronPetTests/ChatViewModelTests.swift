@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
@@ -66,6 +67,30 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertEqual(h.model.input, "")
         XCTAssertTrue(h.model.attachments.isEmpty)
         XCTAssertNil(h.model.replyingTo)
+    }
+
+    /// `ChatView` observes the model and lays out the whole transcript when it changes, so typing must publish on the draft only.
+    func testTypingPublishesOnTheDraftAndNotOnTheModel() {
+        var modelChanges = 0
+        var draftChanges = 0
+        let model = h.model.objectWillChange.sink { modelChanges += 1 }
+        let draft = h.model.draft.objectWillChange.sink { draftChanges += 1 }
+        var old = ""
+        for text in ["h", "he", "hel", "hell", "hello"] {
+            h.model.input = text
+            h.model.inputChanged(from: old, to: text)
+            old = text
+        }
+        XCTAssertEqual(draftChanges, 5)
+        XCTAssertEqual(modelChanges, 0, "a keystroke re-rendered the transcript")
+        withExtendedLifetime((model, draft)) {}
+    }
+
+    func testTypingStillReopensADismissedSlashPopup() {
+        h.model.slash = SlashPopupState(selection: 2, dismissed: true)
+        h.model.input = "/c"
+        h.model.inputChanged(from: "/", to: "/c")
+        XCTAssertEqual(h.model.slash, SlashPopupState())
     }
 
     func testNeedsFolderRestoresTheFrontSelectionChip() async {

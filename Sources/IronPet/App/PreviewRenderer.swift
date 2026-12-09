@@ -160,11 +160,11 @@ enum PreviewRenderer {
         }
         meetingLibrary.reload()
         let meetings = MeetingsAPI(recorder: MeetingController(), library: meetingLibrary)
-        func list(_ sessions: SessionStore, tasks: TasksAPI, on section: IronPetSection? = nil, height: CGFloat = 560) -> some View {
+        func list(_ sessions: SessionStore, tasks: TasksAPI, on section: IronPetSection? = nil, height: CGFloat = 560, needsYou: NeedsYouAPI? = nil) -> some View {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
             model.section = section ?? IronPetSection.needingAttention(agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks)
             return IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(chat),
-                                     meetings: meetings, actions: .none)
+                                     meetings: meetings, needsYou: needsYou, actions: .none)
                 .frame(width: 780, height: height).panel()
         }
         render(list(sessions, tasks: tasks, on: .chat), to: dir, "window-chat")
@@ -227,6 +227,17 @@ enum PreviewRenderer {
         ConfigStore.shared.usePreview(screenConfig)
         render(list(sessions, tasks: tasks, on: .inbox), to: dir, "inbox")
         render(list(sessions, tasks: tasks, on: .inbox), to: dir, "inbox-light", scheme: .light)
+        // The three groupings. The choice lives in a throwaway suite, so the preview never changes the user's own.
+        let groupingSuite = UserDefaults(suiteName: "ironpet-previews-grouping") ?? .standard
+        InboxView.groupingDefaults = groupingSuite
+        for mode in InboxGroupingMode.allCases {
+            InboxGroupingStore(defaults: groupingSuite, key: InboxGroupingStore.macKey).mode = mode
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(list(sessions, tasks: tasks, on: .inbox, height: 780), to: dir, "inbox-group-\(mode.rawValue)" + suffix, scheme: scheme)
+            }
+        }
+        groupingSuite.removePersistentDomain(forName: "ironpet-previews-grouping")
+        InboxView.groupingDefaults = .standard
         // The add form, and the edit form of an item with labels.
         let usedLabels = TaskSuggestion.labelsInUse(tasks.suggestions)
         render(InboxEditPage(editor: .add, form: InboxEditForm(), usedLabels: usedLabels, onSave: { _ in nil }, onCancel: {})
@@ -237,6 +248,18 @@ enum PreviewRenderer {
         }
         let noTasks = TasksAPI(store: TaskStore(database: Database.open(path: nil, migrations: TaskStore.migrations).database))
         render(list(sessions, tasks: noTasks, on: .inbox), to: dir, "inbox-empty")
+        // The live Needs you list: a Herdr terminal, an agent at a prompt and two pull requests.
+        let needsYou = NeedsYouAPI(sample: [
+            NeedsYouEntry(id: "terminal:t17y", kind: .terminal(address: "t17y"), title: "#780 inbox logic / feat/780-needs-you-list", detail: "claude-code in ironpet"),
+            NeedsYouEntry(id: "session:claude:7", kind: .agentPrompt(sessionID: "claude:7"), title: "billing-service", detail: "Claude Code, Allow rm -rf build/?"),
+            NeedsYouEntry(id: "pr:acme/app#412", kind: .pullRequestToMerge, title: "Cache the sprite sheets", detail: "acme/app#412, Green, ready to merge",
+                          url: URL(string: "https://github.com/acme/app/pull/412")),
+            NeedsYouEntry(id: "pr:acme/api#97", kind: .pullRequestToReview, title: "Retry failed webhooks", detail: "acme/api#97, Asks for your review",
+                          url: URL(string: "https://github.com/acme/api/pull/97")),
+        ])
+        render(list(sessions, tasks: tasks, on: .inbox, needsYou: needsYou), to: dir, "inbox-needs-you")
+        render(list(sessions, tasks: tasks, on: .inbox, needsYou: needsYou), to: dir, "inbox-needs-you-light", scheme: .light)
+        render(list(sessions, tasks: noTasks, on: .inbox, needsYou: needsYou), to: dir, "inbox-needs-you-empty")
 
         // Today, from the same sample stores plus a meeting on the last weekday and a few agent turns from today.
         let briefSource = BriefSource(sessions: sessions, signals: signals, meetingsRoot: sampleBriefMeetings(),
@@ -372,7 +395,7 @@ enum PreviewRenderer {
             ConfigStore.shared.usePreview(remoteOn)
             let service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: MemoryKeyStorage()))
             let now = Date()
-            for (index, (name, kind, ago)) in [("Aleksandar's iPhone", SyncPeerKind.phone, 30.0), ("agent-test", .mac, 3 * 3600.0)].enumerated() {
+            for (index, (name, kind, ago)) in [("iPhone", SyncPeerKind.phone, 30.0), ("Mac mini", .mac, 3 * 3600.0)].enumerated() {
                 let device = RemoteDevice(id: UUID().uuidString, name: name, created: now.addingTimeInterval(-86_400 * Double(12 - index * 4)),
                                           lastSeen: now.addingTimeInterval(-ago), origin: "100.101.102.103", publicKey: nil, nodeID: "node_preview\(index)", kind: kind)
                 try? service.store.add(device, tokenHash: RemoteHash.hex(device.id))
@@ -383,6 +406,10 @@ enum PreviewRenderer {
             try? service.store.peers.recordSuccess(SyncPeerRecord(nodeID: "node_preview_air", name: "MacBook Air", kind: .mac, direction: .outbound,
                                                                   deviceID: "preview-air", endpoint: URL(string: "https://192.168.68.60:47833")),
                                                    at: now.addingTimeInterval(-40))
+            // The summary of the first sync with the phone and with the Mac this one paired to (#796).
+            let phoneSummary = SyncSummary(added: ["inbox": 12, "chats": 4, "pages": 3, "meetings": 2], merged: .init(pet: true, pages: 2, agents: 1))
+            service.store.peers.openSummary(nodeID: "node_preview0", at: now)
+            service.store.peers.addToSummary(phoneSummary, nodeID: "node_preview0", at: now)
             // The job host picker: this Mac and the Mac it paired to, with the Mac this one paired to as the host.
             let jobHost = JobHostAPI(database: database, thisName: { "Studio Mac" })
             if let air = jobHost.choices().first(where: { $0.node == "node_preview_air" }) { jobHost.setHost(air.node) }
@@ -1506,6 +1533,14 @@ enum PreviewRenderer {
         return root
     }
 
+    /// `yyyy-MM-dd` for a day relative to today, in the local time zone.
+    static func isoDay(daysFromNow days: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date())
+    }
+
     static func sampleTasks() -> TasksAPI {
         var clock = Date()
         let store = TaskStore(database: Database.open(path: nil, migrations: AppMigrations.all).database, now: { clock })
@@ -1527,13 +1562,23 @@ enum PreviewRenderer {
         store.file(TaskSuggestion.Draft(key: "scan:c", title: "Write the RFC for moving prompts out of Langfuse",
                                         url: URL(string: "https://docs.example.com/rfc")), agent: .capture,
                    sourceRef: TaskStore.refText(["ref": "capture:1", "reason": "Found by the inbox scan in the text on the user's screen"]) ?? "")
+        clock = Date().addingTimeInterval(-9 * 86400)
+        store.file(TaskSuggestion.Draft(key: "scan:e", title: "Read the vendor contract before Monday"), agent: .chat, sourceRef: chatRef)
+        clock = Date().addingTimeInterval(-30 * 3600)
+        store.file(TaskSuggestion.Draft(key: "scan:f", title: "Ask Priya about the staging access"), agent: .chat, sourceRef: chatRef)
         clock = Date().addingTimeInterval(-7200)
         store.file(TaskSuggestion.Draft(key: "scan:d", title: "Answer the permission prompt blocking the agent"), agent: .chat, sourceRef: chatRef)
         // Tasks the user added by hand, and a label on a meeting's item, for the Inbox's label filter and edit form.
         clock = Date().addingTimeInterval(-120)
-        _ = try? store.addByHand(title: "Register the car", notes: "Bring the insurance papers.", due: "2026-12-07", labels: ["car", "errands"])
+        _ = try? store.addByHand(title: "Register the car", notes: "Bring the insurance papers.", due: Self.isoDay(daysFromNow: -1), labels: ["car", "errands"])
         if let meetingItem = store.suggestions.first(where: { $0.title.hasPrefix("Share the load test") }) {
             _ = try? store.edit(meetingItem.id, title: meetingItem.title, notes: meetingItem.notes, due: meetingItem.due, labels: ["work"])
+        }
+        // Due dates in each bucket, and older added dates, for the Inbox's grouping by date.
+        for (prefix, days) in [("Reply to Sam", 0), ("Decide whether", 1), ("Write the RFC", 3), ("Test the V-Bucks", 30)] {
+            if let item = store.suggestions.first(where: { $0.title.hasPrefix(prefix) }) {
+                _ = try? store.edit(item.id, title: item.title, notes: item.notes, due: Self.isoDay(daysFromNow: days), labels: item.labels)
+            }
         }
         clock = Date()
         if let done = store.suggestions.first(where: { $0.title.hasPrefix("Answer the permission") }) {

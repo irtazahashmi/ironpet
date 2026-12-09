@@ -372,6 +372,8 @@ struct IronPetWindowView: View {
     var journal: JournalTimelineModel?
     /// The Time section's content. Nil in tests that do not show it; its row is hidden then.
     var review: ReviewAPI?
+    /// The live Needs you list in the Inbox. Nil in tests and previews that do not show it.
+    var needsYou: NeedsYouAPI?
     let actions: SessionActions
     @ObservedObject private var config = SettingsAPI.live
     @ObservedObject private var memoryModel = MemorySectionModel.shared
@@ -656,7 +658,7 @@ struct IronPetWindowView: View {
                 case .notifications:
                     NotificationsSection(model: notifications, focus: $model.focusNotification)
                 case .inbox:
-                    InboxView(tasks: tasks, review: review, focus: $model.focusInboxItem, onOpenMeeting: { folder in
+                    InboxView(tasks: tasks, review: review, needsYou: needsYou, focus: $model.focusInboxItem, onOpenMeeting: { folder in
                         model.focusMeeting = folder
                         model.section = .transcripts
                     }, onOpenChat: actions.onOpenThread)

@@ -35,15 +35,79 @@ public enum InboxKinds {
     }
 }
 
-/// The items of one origin kind.
+/// A run of items under a small heading inside a group, such as "Yesterday" under No due date.
+public struct InboxSubgroup<Item> {
+    public var title: String
+    public var items: [Item]
+}
+
+extension InboxSubgroup: Equatable where Item: Equatable {}
+
+/// The items under one heading: an origin kind, or a due-date bucket. A group with no `heading` is named by its origin kind.
 public struct InboxGroup<Item> {
     public var kind: String
     public var items: [Item]
-    public var title: String { InboxKinds.title(kind) }
-    public var symbol: String { InboxKinds.symbol(kind) }
+    /// The heading of a due-date group. Nil for an origin group.
+    public var heading: String?
+    public var iconName: String?
+    /// The items of the No due date group split by the day they were added. Empty in every other group.
+    public var added: [InboxSubgroup<Item>]
+
+    public init(kind: String, items: [Item], heading: String? = nil, iconName: String? = nil, added: [InboxSubgroup<Item>] = []) {
+        self.kind = kind; self.items = items; self.heading = heading; self.iconName = iconName; self.added = added
+    }
+
+    public var title: String { heading ?? InboxKinds.title(kind) }
+    public var symbol: String { iconName ?? InboxKinds.symbol(kind) }
 }
 
 extension InboxGroup: Equatable where Item: Equatable {}
+
+/// How the Inbox list is grouped. The Mac and the iPhone each keep their own choice.
+public enum InboxGroupingMode: String, CaseIterable, Sendable {
+    case source, date, none
+
+    public var title: String {
+        switch self {
+        case .source: return "By source"
+        case .date: return "By date"
+        case .none: return "No grouping"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .source: return "square.stack"
+        case .date: return "calendar"
+        case .none: return "list.bullet"
+        }
+    }
+
+    /// Whether the list shows group headings.
+    public var showsHeadings: Bool { self != .none }
+
+    /// By source, the Inbox as it has always been.
+    public static let standard = InboxGroupingMode.source
+}
+
+/// Keeps the chosen mode in `UserDefaults` under one key. The Mac and the phone each pass their own defaults, so each remembers its own.
+public struct InboxGroupingStore {
+    public static let macKey = "inbox.grouping.mac"
+    public static let phoneKey = "inbox.grouping.phone"
+
+    private let defaults: UserDefaults
+    private let key: String
+
+    public init(defaults: UserDefaults = .standard, key: String) {
+        self.defaults = defaults; self.key = key
+    }
+
+    /// The saved mode. A missing or unknown value is By source.
+    public var mode: InboxGroupingMode {
+        get { defaults.string(forKey: key).flatMap(InboxGroupingMode.init(rawValue:)) ?? .standard }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: key) }
+    }
+}
 
 public enum InboxGrouping {
     /// Groups the open items by origin kind. Inside a group the newest item comes first, and the groups are ordered by their newest
@@ -58,6 +122,89 @@ public enum InboxGrouping {
             groups[key, default: []].append(item)
         }
         return order.map { InboxGroup(kind: $0, items: groups[$0] ?? []) }
+    }
+
+    /// Groups the items the way `mode` says. By source is `group(_:kind:created:tie:)`. No grouping is one group with every item, newest
+    /// first, and the view draws no heading for it. By date is `dateGroups`.
+    public static func group<Item>(_ items: [Item], mode: InboxGroupingMode, now: Date = Date(), calendar: Calendar = .current,
+                                   kind: (Item) -> String, due: (Item) -> String?, created: (Item) -> Date,
+                                   tie: (Item) -> String) -> [InboxGroup<Item>] {
+        switch mode {
+        case .source:
+            return group(items, kind: kind, created: created, tie: tie)
+        case .none:
+            let newestFirst = items.sorted { (created($0), tie($0)) > (created($1), tie($1)) }
+            return newestFirst.isEmpty ? [] : [InboxGroup(kind: "all", items: newestFirst)]
+        case .date:
+            return dateGroups(items, now: now, calendar: calendar, due: due, created: created, tie: tie)
+        }
+    }
+
+    /// The due-date buckets, in the order the Inbox shows them.
+    public static let dateBuckets = ["Overdue", "Today", "Tomorrow", "This week", "Later", "No due date"]
+
+    private static let bucketSymbols = ["exclamationmark.triangle", "calendar", "calendar", "calendar", "calendar.badge.clock", "tray"]
+
+    /// Groups the items under Overdue, Today, Tomorrow, This week, Later and No due date, and leaves out a bucket with no items. The
+    /// day an item is due decides its bucket: before today is Overdue, and after tomorrow it is This week up to the end of the
+    /// calendar week, then Later. Inside a bucket the earliest due day comes first, then the newest added. An item with no due date,
+    /// or with a due text that is not a `yyyy-MM-dd` date such as "Friday", is under No due date, split by the day it was added
+    /// into Today, Yesterday, This week and Older.
+    public static func dateGroups<Item>(_ items: [Item], now: Date, calendar: Calendar, due: (Item) -> String?, created: (Item) -> Date,
+                                        tie: (Item) -> String) -> [InboxGroup<Item>] {
+        let today = calendar.startOfDay(for: now)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        let weekEnd = calendar.dateInterval(of: .weekOfYear, for: today)?.end ?? tomorrow
+
+        func bucket(_ day: Date) -> Int {
+            if day < today { return 0 }
+            if day == today { return 1 }
+            if day == tomorrow { return 2 }
+            return day < weekEnd ? 3 : 4
+        }
+
+        var dated: [[(day: Date, item: Item)]] = Array(repeating: [], count: 5)
+        var undated: [Item] = []
+        for item in items {
+            if let text = due(item), let day = dueDay(text, calendar: calendar) {
+                dated[bucket(day)].append((day, item))
+            } else {
+                undated.append(item)
+            }
+        }
+        var result: [InboxGroup<Item>] = []
+        for index in 0..<5 where !dated[index].isEmpty {
+            let sorted = dated[index].sorted { a, b in
+                a.day != b.day ? a.day < b.day : (created(a.item), tie(a.item)) > (created(b.item), tie(b.item))
+            }.map(\.item)
+            result.append(InboxGroup(kind: "due-\(index)", items: sorted, heading: dateBuckets[index], iconName: bucketSymbols[index]))
+        }
+        if !undated.isEmpty {
+            let newestFirst = undated.sorted { (created($0), tie($0)) > (created($1), tie($1)) }
+            let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+            let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? yesterday
+            var runs: [[Item]] = [[], [], [], []]
+            for item in newestFirst {
+                let day = calendar.startOfDay(for: created(item))
+                runs[day >= today ? 0 : day == yesterday ? 1 : day >= weekStart ? 2 : 3].append(item)
+            }
+            let titles = ["Today", "Yesterday", "This week", "Older"]
+            let subgroups = zip(titles, runs).filter { !$0.1.isEmpty }.map { InboxSubgroup(title: $0.0, items: $0.1) }
+            result.append(InboxGroup(kind: "due-5", items: subgroups.flatMap(\.items), heading: dateBuckets[5], iconName: bucketSymbols[5],
+                                     added: subgroups))
+        }
+        return result
+    }
+
+    /// The start of the day a `yyyy-MM-dd` text names. Nil for any other text.
+    static func dueDay(_ text: String, calendar: Calendar) -> Date? {
+        let parts = text.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+        var components = DateComponents()
+        components.year = year; components.month = month; components.day = day
+        guard let date = calendar.date(from: components), calendar.dateComponents([.year, .month, .day], from: date) == components else { return nil }
+        return calendar.startOfDay(for: date)
     }
 
     /// The chat thread id in a source reference such as `chat:7B2F...`. Nil for any other reference.

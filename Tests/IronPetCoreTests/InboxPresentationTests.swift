@@ -87,3 +87,32 @@ final class InboxPresentationTests: XCTestCase {
         XCTAssertEqual(today.first?.resolvedBy, "Mail check")
     }
 }
+
+/// The Mac's Inbox groups TaskSuggestion by the mode the user picked.
+@MainActor
+final class InboxGroupingModeCoreTests: XCTestCase {
+    private var calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+
+    private func day(_ text: String) -> Date {
+        let parts = text.split(separator: "-").compactMap { Int($0) }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))!
+    }
+
+    private func item(_ id: String, due: String? = nil, labels: [String] = []) -> TaskSuggestion {
+        TaskSuggestion(id: id, title: id, due: due, origin: .automation(id: "agent:chat", name: "x"), created: day("2026-12-09"), labels: labels)
+    }
+
+    /// S1, S2, S5 on the Mac's own item type.
+    func testTheMacGroupsByDateAndKeepsTheLabelFilter() async {
+        let items = [item("a", due: "2026-12-08", labels: ["Car"]), item("b", due: "2026-12-09"), item("c", labels: ["car"])]
+        let filtered = TaskSuggestion.filter(items, label: "Car")
+        let byDate = TaskSuggestion.groups(filtered, mode: .date, now: day("2026-12-09"), calendar: calendar)
+        XCTAssertEqual(byDate.map(\.title), ["Overdue", "No due date"])
+        XCTAssertEqual(TaskSuggestion.groups(filtered, mode: .none, now: day("2026-12-09"), calendar: calendar).flatMap(\.items).map(\.id).sorted(), ["a", "c"])
+        XCTAssertEqual(TaskSuggestion.groups(filtered, mode: .source, now: day("2026-12-09"), calendar: calendar).flatMap(\.items).count, 2)
+    }
+}

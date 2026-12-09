@@ -1,4 +1,5 @@
 import IronPetKit
+import SwiftUI
 import XCTest
 @testable import IronPetRemote
 
@@ -95,6 +96,48 @@ final class StandaloneModeTests: XCTestCase {
         agent.setRouting(ModelRouting(chat: AgentConfig(provider: .openai, model: "gpt-new")))
         StandaloneAgentModel.adoptPhoneAgentConfig(defaults: defaults)
         XCTAssertEqual(StandaloneSettings(defaults: defaults).routing.chat.model, "gpt-new", "a model changed in Settings is not replaced again")
+    }
+
+    private func phoneAgent(paired: Bool, defaults custom: UserDefaults? = nil) -> StandaloneAgentModel {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: custom ?? defaults), directory: directory)
+        agent.macDevices = { paired ? [self.device] : [] }
+        return agent
+    }
+
+    /// #793 S1: with a paired computer the phone agent switch asks for no pet, and phone sessions show the computer's pet.
+    func testAPairedPhoneAsksForNoPetAndShowsTheComputersPet() {
+        let agent = phoneAgent(paired: true)
+        agent.phoneAgentEnabled = true
+        XCTAssertFalse(agent.asksForPet)
+        agent.database.setPet(SyncedPet(id: "bunny", name: "Bunny"))
+        agent.mergeLegacyPet()
+        XCTAssertEqual(agent.pet, SyncedPet(id: "bunny", name: "Bunny"))
+    }
+
+    /// #793 S3: an unpaired phone still asks for a pet, and the pet it picks is the shared one.
+    func testAnUnpairedPhoneStillAsksForAPet() {
+        let agent = phoneAgent(paired: false)
+        agent.phoneAgentEnabled = true
+        XCTAssertTrue(agent.asksForPet)
+        XCTAssertEqual(agent.pet, .ghost)
+        agent.choosePet(id: "panda", name: "Pan")
+        XCTAssertEqual(agent.pet, SyncedPet(id: "panda", name: "Pan"))
+        XCTAssertEqual(agent.database.pet, SyncedPet(id: "panda", name: "Pan"), "the pick is the pet other devices read")
+    }
+
+    /// #793 S2: the pet this phone picked before pairing shows until a computer's pet arrives, then it is replaced and the setting is gone.
+    func testTheComputersPetReplacesThePetStoredBeforePairing() {
+        defaults.set("ghost", forKey: StandaloneSettings.petKey)
+        defaults.set("Ghost", forKey: StandaloneSettings.petNameKey)
+        let agent = phoneAgent(paired: true)
+        XCTAssertEqual(agent.pet, .ghost, "the stored pet shows while no computer has synced")
+        XCTAssertNotNil(StandaloneSettings(defaults: defaults).legacyPet)
+        agent.database.setPet(SyncedPet(id: "bunny", name: "Bunny"))
+        agent.mergeLegacyPet()
+        XCTAssertEqual(agent.pet, SyncedPet(id: "bunny", name: "Bunny"))
+        XCTAssertNil(StandaloneSettings(defaults: defaults).legacyPet)
+        XCTAssertNil(defaults.string(forKey: StandaloneSettings.petKey))
+        XCTAssertNil(defaults.string(forKey: StandaloneSettings.petNameKey))
     }
 
     /// #703 S4: an item the old Phone agent queued while the Mac was away reaches the Mac's inbox when the Mac answers.
@@ -196,6 +239,41 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(store.loadAll().devices, [mac("a"), mac("b")], "both are in the Keychain")
         XCTAssertEqual(store.load(), mac("a"), "the first Mac stays the one the tabs use")
         XCTAssertEqual(model.phase, .paired(mac("a")), "the first pairing opens that Mac's tabs")
+    }
+
+    /// #796: after the first sync with a Mac the phone has a summary of what came from it and what was merged. It shows once: a
+    /// second look, and a new sync object over the same database (the next launch), find nothing.
+    func testTheSummaryOfTheFirstSyncShowsOnceAndNotOnTheNextOpen() throws {
+        let model = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults)
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let sync = StandaloneSync(model: model, database: agent.database)
+        try sync.add(mac("a"))
+        XCTAssertNil(sync.pendingSummary, "nothing came yet")
+
+        let node = "node_00000000000000aa"
+        agent.database.peers.openSummary(nodeID: node)
+        agent.database.peers.addToSummary(SyncSummary(added: ["inbox": 12, "pages": 1], merged: .init(pet: true, pages: 2)), nodeID: node)
+        let item = try XCTUnwrap(sync.pendingSummary)
+        XCTAssertEqual(item.name, "Mac a")
+        XCTAssertEqual(item.summary.sentences(peer: item.name), ["From Mac a: 12 inbox items, 1 memory page", "Merged: the pet, 2 memory pages"])
+
+        sync.summarySeen(nodeID: item.nodeID)
+        XCTAssertNil(sync.pendingSummary)
+        let next = StandaloneSync(model: model, database: agent.database)
+        XCTAssertNil(next.pendingSummary, "the next open does not show it again")
+    }
+
+    /// #796: the sheet draws the counts and the merged items, each in its own section.
+    func testThePairingSummarySheetRendersTheCountsAndTheMergedItems() throws {
+        let item = PairingSummaryItem(nodeID: "node_a", name: "MacBook Pro", summary: SyncSummary(added: ["inbox": 18, "chats": 6], merged: .init(pet: true, pages: 2)))
+        let renderer = ImageRenderer(content: PairingSummarySheet(item: item).frame(width: 390, height: 600))
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.uiImage)
+        XCTAssertGreaterThan(image.size.width, 0)
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "pairing-summary-sheet"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     /// #666: the sync runs a loop per paired Mac, follows the list, and removing a Mac stops its loop, drops it from the
@@ -347,6 +425,16 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(saved, 1)
         let found = try await agent.memory.search("meetings")
         XCTAssertFalse(found.hasPrefix("Nothing"))
+    }
+
+    /// #794: the answers are facts of the `me` page, not pages of their own, and a changed answer replaces its fact.
+    func testTheAnswersToAboutYouAreFactsOfTheMePage() throws {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        XCTAssertEqual(agent.saveAboutYou([.days: AboutYouAnswer(picks: ["Meetings and email"])]), 1)
+        XCTAssertEqual(agent.saveAboutYou([.days: AboutYouAnswer(picks: ["Coding"])]), 1)
+        let pages = try agent.memory.pages()
+        XCTAssertEqual(pages.map(\.id), ["me"])
+        XCTAssertEqual(pages.first?.facts, [AboutYouAnswer(picks: ["Coding"]).fact(for: .days)])
     }
 
     private func plan(reachable: Bool, agents: [NewChatPlan.Agent] = [], phoneOn: Bool) -> [NewChatPlan.Option] {

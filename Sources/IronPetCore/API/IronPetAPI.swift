@@ -105,6 +105,8 @@ package final class IronPetAPI {
     package let agents: AgentsAPI
     /// The agents as records, with agent 1 the chat agent. Nil where there is no database to keep them.
     package let agentRecords: AgentRecordsAPI?
+    /// The live Needs you list at the top of the Inbox: agents that wait for the user and the user's pull requests that wait. Mac app only for now: not in `session.hello`.
+    package let needsYou: NeedsYouAPI
     /// Agent 1's chat, the one the Mac window and Telegram always used. `chats` finds any other agent's.
     package let chat: ChatAPI
     /// The chat of every running agent, by agent id.
@@ -168,6 +170,10 @@ package final class IronPetAPI {
         stores.sessions.events = events
         agents = AgentsAPI(store: stores.sessions)
         agents.registry = stores.agents
+        let watchedAgents = agents
+        needsYou = NeedsYouAPI(provider: NeedsYouProvider(spawner: stores.spawner), sessions: { watchedAgents.sessions },
+                               sessionChanges: watchedAgents.changes)
+        needsYou.focusSession = { try? watchedAgents.focus($0) }
         agentRecords = stores.agents.map { AgentRecordsAPI(registry: $0) }
         agentRecords?.ownedEnabledAutomations = { [automations] id in
             automations.list().filter { $0.enabled && $0.ownerAgentID == id }.count
@@ -333,6 +339,7 @@ package final class IronPetAPI {
         meetings.removeExpiredAudio()
         notifications.reload()
         agentRecords?.registry.changes.send()
+        agentRecords?.adoptSyncedPet(into: settings)
         applySyncedFiles()
         runMeetingProcessing()
     }

@@ -85,7 +85,7 @@ public final class SyncPeerStore: @unchecked Sendable {
         return value.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "_" }
     }
 
-    private let database: Database
+    let database: Database
 
     package init(database: Database) { self.database = database }
 
@@ -139,13 +139,19 @@ public final class SyncPeerStore: @unchecked Sendable {
     @discardableResult
     public func remove(nodeID: String) -> Bool {
         let before = all().count
-        try? database.write { try $0.execute("DELETE FROM sync_peers WHERE node_id = ?", [nodeID]) }
+        try? database.write {
+            try $0.execute("DELETE FROM sync_peers WHERE node_id = ?", [nodeID])
+            try $0.execute("DELETE FROM sync_pairing_summaries WHERE node_id = ?", [nodeID])
+        }
         return all().count < before
     }
 
     /// Drops the peers that use the token `deviceID`, as when the Mac revokes a device.
     package func remove(deviceID: String) {
-        try? database.write { try $0.execute("DELETE FROM sync_peers WHERE device_id = ?", [deviceID]) }
+        try? database.write {
+            try $0.execute("DELETE FROM sync_pairing_summaries WHERE node_id IN (SELECT node_id FROM sync_peers WHERE device_id = ?)", [deviceID])
+            try $0.execute("DELETE FROM sync_peers WHERE device_id = ?", [deviceID])
+        }
     }
 
     private static let columns = "node_id, name, kind, direction, device_id, endpoint, pin, last_success, unreachable_since"

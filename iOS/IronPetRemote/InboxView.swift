@@ -36,13 +36,27 @@ struct InboxView: View {
         NavigationStack(path: $path) {
             List {
                 Group {
-                    ForEach(RemoteSuggestion.groups(model.shownItems), id: \.kind) { group in
-                        Section {
-                            ForEach(group.items) { item in
-                                InboxRow(item: item, model: model, onShow: { path.append(.item(item.id)) }, onEdit: { form = .edit(item) })
+                    ForEach(model.groups, id: \.kind) { group in
+                        if group.added.isEmpty {
+                            Section {
+                                ForEach(group.items) { inboxRow($0) }
+                            } header: {
+                                if model.grouping.showsHeadings {
+                                    InboxGroupTitle(symbol: group.symbol, title: group.title, count: group.items.count)
+                                }
                             }
-                        } header: {
-                            InboxGroupTitle(symbol: group.symbol, title: group.title, count: group.items.count)
+                        } else {
+                            ForEach(Array(group.added.enumerated()), id: \.offset) { offset, run in
+                                Section {
+                                    ForEach(run.items) { inboxRow($0) }
+                                } header: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        if offset == 0 { InboxGroupTitle(symbol: group.symbol, title: group.title, count: group.items.count) }
+                                        Text("\(run.title) \(run.items.count)").font(.footnote).foregroundStyle(.secondary)
+                                            .accessibilityAddTraits(.isHeader)
+                                    }
+                                }
+                            }
                         }
                     }
                     if model.loaded, model.items.isEmpty, !model.lastRefreshFailed {
@@ -60,6 +74,18 @@ struct InboxView: View {
             .navigationTitle("Inbox")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Picker("Group", selection: Bindable(model).grouping) {
+                            ForEach(InboxGroupingMode.allCases, id: \.self) { mode in
+                                Label(mode.title, systemImage: mode.symbol).tag(mode)
+                            }
+                        }
+                    } label: { Image(systemName: model.grouping.symbol) }
+                        .accessibilityLabel("Group the Inbox")
+                        .accessibilityValue(model.grouping.title)
+                        .accessibilityIdentifier("inbox-grouping")
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button { form = .add } label: { Image(systemName: "plus") }
                         .accessibilityLabel("Add task")
@@ -94,6 +120,10 @@ struct InboxView: View {
 }
 
 extension InboxView {
+    fileprivate func inboxRow(_ item: RemoteSuggestion) -> some View {
+        InboxRow(item: item, model: model, onShow: { path.append(.item(item.id)) }, onEdit: { form = .edit(item) })
+    }
+
     /// Pushes the item a memory page asked for. The item may not be in the list yet when the tab was never shown, so it is pushed by id
     /// and its page closes itself if the item is gone.
     fileprivate func openFocusedItem() {

@@ -426,7 +426,8 @@ final class RemoteServer {
         }
         router.post("/v1/sync/push") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.syncCall(request, context) { try RemoteSync(api: $0).push(body) }
+            let node = request.headers[.ironpetNode] ?? context.device?.nodeID
+            return await self.syncCall(request, context) { try RemoteSync(api: $0).push(body, from: node) }
         }
         // The audio of a meeting moves in slices after its records (sync step 7c): read one, read what is stored, send one.
         router.get("/v1/sync/meetings/:ref/audio") { [self] request, context in
@@ -475,6 +476,7 @@ final class RemoteServer {
         if service.isPeerDevice(device) { return Self.error(403, "forbidden", "this Mac syncs with yours from its side") }
         let node = request.headers[.ironpetNode]
         if let node, !SyncPeerStore.isValidNodeID(node) { return Self.error(400, "invalid", "\(IronPetClient.nodeHeader) must be a node id") }
+        service.syncStarting(device: device, reportedNode: node)
         let response = await phoneFour(context) { api, _ in try body(api) }
         if response.status == .ok { service.syncSucceeded(device: device, reportedNode: node) }
         return response

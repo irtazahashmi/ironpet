@@ -55,6 +55,15 @@ extension SyncLog {
             guard var log = try SyncLogWriter(db, now: Date()) else { return }
             try log.flush(agent: nil)
         },
+        // A Mac that customised its pet before the record existed logs it once, so a pairing has a value to compare. The bundled
+        // defaults log nothing: a pet the user chose wins over an untouched one. The agent's last edit time stands in for the time of
+        // the change, so the Mac whose pet changed last wins, not the Mac that updated last.
+        .init(642, "sync: log the pet as one record") { db in
+            guard let row = try db.rows("SELECT name, pet, updated FROM agents WHERE id = ?", [AgentID.default.rawValue]).first,
+                  let name = row[0] as? String, name != "Ghost" || row[1] != nil else { return }
+            let edited = (row[2] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date()
+            try logPet(db, name: name, sprite: row[1] as? String, now: min(edited, Date()))
+        },
     ]
 
     /// The entry id of an unpinned fact: unique across pages, since entry ids are.
@@ -335,6 +344,17 @@ extension SyncLogWriter {
         let columns = ["type", "name", "aliases", "identifiers", "mentions", "ref", "sources"]
         guard let row = try db.rows("SELECT \(columns.joined(separator: ", ")) FROM memory_entities WHERE id = ?", [id]).first else {
             return try delete(SyncLog.memoryEntity, id)
+        }
+        // An alias or identifier the list had in the log and the row no longer has was removed here. The removal is an entry of its own,
+        // so it holds against a device that still lists the item.
+        for (column, value) in zip(columns, row) where column == "aliases" || column == "identifiers" {
+            guard let before = try SyncLog.members(db, SyncLog.memoryEntity, id, column) else { continue }
+            let kept = Set(((value as? String) ?? "").split(separator: "\n").map { SyncLog.memberKey(String($0)) })
+            for item in before where !kept.contains(SyncLog.memberKey(item)) {
+                let key = SyncLog.memberKey(item)
+                try append(SyncLog.memoryEntity, id, field: SyncLog.removalField(column), entry: SyncLog.removalEntry(id, column, key),
+                           value: SyncLog.json(["text": item, "at": Date().timeIntervalSince1970]), replaceable: true, rowAgent: nil)
+            }
         }
         try set(SyncLog.memoryEntity, id, Array(zip(columns, row)), rowAgent: nil)
         // A fact the user unpinned, or edited while pinned, so no node's scan pins it again. Replaceable, because Forget Everything leaves

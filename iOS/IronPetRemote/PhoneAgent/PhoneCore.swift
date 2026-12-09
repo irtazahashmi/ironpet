@@ -28,6 +28,7 @@ final class PhoneCore {
         sync = StandaloneSync(model: model, database: agent.database, audio: audio, applied: { [weak agent] in
             agent?.refreshInboxCount()
             agent?.refreshSyncedSession()
+            agent?.mergeLegacyPet()
             // A limit another device set applies to this phone's audio.
             agent?.removeExpiredAudio()
         })

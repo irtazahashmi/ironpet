@@ -81,7 +81,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
                                                    count_flag INTEGER NOT NULL DEFAULT 0, view TEXT, viewed_at TEXT, ordinal INTEGER NOT NULL);
                 """)
         },
-    ]
+    ] + SyncPeerStore.summaryMigrations
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
     /// automations other devices sync here. A synced automation keeps the device that runs it in `host`.

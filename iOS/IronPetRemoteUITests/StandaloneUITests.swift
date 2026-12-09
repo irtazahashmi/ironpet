@@ -140,6 +140,34 @@ final class StandaloneUITests: XCTestCase {
         XCTAssertTrue(element(app, "standalone-settings").appears(timeout: 10), "the link opens Settings")
     }
 
+    /// #793 S1: with a computer paired, turning on the phone agent asks for no pet, and Settings shows the computer's pet.
+    func testAPairedPhoneAsksForNoPet() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview-sessions", "--preview-settings", "--preview-mac-pet", "bunny:Bunny"]
+        app.launch()
+        let toggle = app.switches["phone-agent-toggle"]
+        XCTAssertTrue(toggle.appears(timeout: 20), "Settings has the phone agent switch")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(element(app, "settings-chat-key").appears(timeout: 5), "the key and model show once it is on")
+        for _ in 0..<6 where !element(app, "shared-pet-name").exists { app.swipeUp() }
+        XCTAssertTrue(element(app, "shared-pet-name").exists, "Settings shows the computer's pet")
+        XCTAssertFalse(element(app, "pet-name").exists, "no pet is asked for")
+        XCTAssertFalse(element(app, "pet-mochi").exists, "no pet is offered")
+    }
+
+    /// #796 S2: the sheet after a first sync lists what came from the computer and what was merged, in full, and Done closes it.
+    func testTheSummaryOfTheFirstSyncShowsEveryRowAndClosesWithDone() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview-sessions", "--preview-pairing-summary"]
+        app.launch()
+        XCTAssertTrue(element(app, "pairing-summary-sheet").appears(timeout: 20), "the sheet opens after the first sync")
+        XCTAssertTrue(app.staticTexts["18 inbox items"].exists)
+        XCTAssertTrue(app.staticTexts["the pet"].isHittable, "the merged rows are visible without scrolling")
+        attachScreenshot(app, "pairing summary")
+        app.buttons["pairing-summary-done"].tap()
+        XCTAssertTrue(app.buttons["pairing-summary-done"].waitForNonExistence(timeout: 5), "Done closes it")
+    }
+
     /// The tabs that only a computer can fill say so, and Inbox and Memory work on the phone.
     func testScreensOfAComputerSayThatAndInboxAndMemoryRunOnThePhone() {
         let app = launch()

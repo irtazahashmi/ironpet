@@ -71,7 +71,13 @@ public final class SyncLoop {
                 switch result {
                 case .success(let report):
                     guard let node = report.peerNode ?? nodeID else { return }
+                    // A peer that never synced before this run: what the run brought is the summary of the pairing (#796).
+                    let first = store.peer(nodeID: node)?.lastSuccess == nil
                     try store.recordSuccess(record(node), at: at, if: known(node))
+                    if first, !report.summary.isEmpty, store.peer(nodeID: node) != nil {
+                        store.openSummary(nodeID: node, at: at)
+                        store.addToSummary(report.summary, nodeID: node, at: at)
+                    }
                 case .failure(let error):
                     guard !(error is CancellationError), let nodeID else { return }
                     try store.recordFailure(record(nodeID), at: at, if: known(nodeID))

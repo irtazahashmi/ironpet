@@ -11,6 +11,8 @@ struct InboxView: View {
     @ObservedObject var tasks: TasksAPI
     /// Set where the weekly review exists: the items it filed get an "Automate this" button.
     var review: ReviewAPI?
+    /// Set where the live Needs you list can read agents and pull requests. Nil hides it.
+    var needsYou: NeedsYouAPI?
     let onOpenMeeting: (String) -> Void
     var onOpenChat: (String) -> Void = { _ in }
     /// Set when a memory page's Inbox list opened an item: the item's id. The view opens it and clears this.
@@ -24,6 +26,12 @@ struct InboxView: View {
     @State private var editor: InboxEditor?
     /// Only items with this label show. Nil shows all.
     @State private var labelFilter: String?
+    /// How the open items are grouped. The Mac keeps its own choice under `InboxGroupingStore.macKey`.
+    @State private var grouping: InboxGroupingMode
+
+    /// Where the choice is kept. `--render-previews` points this at a throwaway suite so it never writes the user's choice.
+    nonisolated(unsafe) static var groupingDefaults = UserDefaults.standard
+    private static var groupingStore: InboxGroupingStore { InboxGroupingStore(defaults: groupingDefaults, key: InboxGroupingStore.macKey) }
 
     enum Content: Equatable { case unavailable, empty, list }
 
@@ -39,10 +47,12 @@ struct InboxView: View {
     /// The key a resolved item has: a later item can reuse the id of a resolved one, so the time is part of it.
     static func resolvedKey(_ record: ResolvedSuggestion) -> String { "resolved:\(record.id):\(record.resolved.timeIntervalSince1970)" }
 
-    init(tasks: TasksAPI, review: ReviewAPI? = nil, focus: Binding<String?> = .constant(nil), onOpenMeeting: @escaping (String) -> Void,
-         onOpenChat: @escaping (String) -> Void = { _ in }) {
+    init(tasks: TasksAPI, review: ReviewAPI? = nil, needsYou: NeedsYouAPI? = nil, focus: Binding<String?> = .constant(nil), onOpenMeeting: @escaping (String) -> Void,
+         onOpenChat: @escaping (String) -> Void = { _ in }, grouping: InboxGroupingMode? = nil) {
+        self._grouping = State(initialValue: grouping ?? Self.groupingStore.mode)
         self.tasks = tasks
         self.review = review
+        self.needsYou = needsYou
         self._focus = focus
         self.onOpenMeeting = onOpenMeeting
         self.onOpenChat = onOpenChat
@@ -150,8 +160,30 @@ struct InboxView: View {
             if !tasks.suggestions.isEmpty {
                 Text("\(tasks.suggestions.count) open").scaledFont(13).foregroundStyle(.secondary)
             }
+            groupingMenu
         }
         .lineLimit(1)
+    }
+
+    /// The By source, By date and No grouping choice. It saves the pick, so the Inbox opens the same way after a restart.
+    private var groupingMenu: some View {
+        Menu {
+            Picker("Group", selection: Binding(get: { grouping }, set: { grouping = $0; Self.groupingStore.mode = $0 })) {
+                ForEach(InboxGroupingMode.allCases, id: \.self) { mode in
+                    Label(mode.title, systemImage: mode.symbol).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label(grouping.title, systemImage: grouping.symbol)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .scaledFont(.caption)
+        .help("Group the items by source or by date, or show one list")
+        .accessibilityLabel("Group the Inbox")
+        .accessibilityValue(grouping.title)
     }
 
     // MARK: Item page
@@ -190,6 +222,9 @@ struct InboxView: View {
             if let reason = tasks.unavailable {
                 DatabaseBanner(reason: reason)
             }
+            if let needsYou {
+                NeedsYouSection(api: needsYou, onOpenURL: open(_:))
+            }
             let content = Self.content(unavailable: tasks.unavailable != nil, isEmpty: tasks.suggestions.isEmpty && resolved.isEmpty)
             if content == .unavailable {
                 Spacer()
@@ -201,17 +236,27 @@ struct InboxView: View {
             } else {
                 ListScroll {
                     ForEach(groups, id: \.kind) { group in
-                        InboxGroupHeader(symbol: group.symbol, title: group.title, count: group.items.count)
-                        ForEach(group.items) { item in
-                            InboxRow(item: item, onDone: { done(item) }, onRemove: { remove(item) }, onOpenURL: open(_:),
-                                     onShow: { nav.open(Self.openKey(item)) }, onAutomate: automation(for: item),
-                                     wideAction: wideActions)
+                        if grouping.showsHeadings {
+                            InboxGroupHeader(symbol: group.symbol, title: group.title, count: group.items.count)
+                        }
+                        if group.added.isEmpty {
+                            ForEach(group.items) { row($0) }
+                        } else {
+                            ForEach(group.added, id: \.title) { run in
+                                InboxAddedHeader(title: run.title, count: run.items.count)
+                                ForEach(run.items) { row($0) }
+                            }
                         }
                     }
                     if !shownResolved.isEmpty { resolvedSection }
                 }
             }
         }
+    }
+
+    private func row(_ item: TaskSuggestion) -> some View {
+        InboxRow(item: item, onDone: { done(item) }, onRemove: { remove(item) }, onOpenURL: open(_:),
+                 onShow: { nav.open(Self.openKey(item)) }, onAutomate: automation(for: item), wideAction: wideActions)
     }
 
     @ViewBuilder private var resolvedSection: some View {
@@ -235,9 +280,16 @@ struct InboxView: View {
     }
 
     private var groups: [InboxGroup<TaskSuggestion>] {
-        TaskSuggestion.groups(TaskSuggestion.filter(tasks.suggestions, label: labelFilter).filter {
+        Self.groups(tasks.suggestions, label: labelFilter, search: search, mode: grouping)
+    }
+
+    /// The open items that pass the label filter and the search, grouped the way `mode` says. The filters run before the grouping, so
+    /// changing the mode never brings back an item they hide.
+    static func groups(_ items: [TaskSuggestion], label: String?, search: String, mode: InboxGroupingMode, now: Date = Date(),
+                       calendar: Calendar = .current) -> [InboxGroup<TaskSuggestion>] {
+        TaskSuggestion.groups(TaskSuggestion.filter(items, label: label).filter {
             ListSearch.matches(search, in: [$0.title, $0.notes] + $0.labels)
-        })
+        }, mode: mode, now: now, calendar: calendar)
     }
 
     private var resolved: [ResolvedSuggestion] { tasks.resolvedToday() }
@@ -265,6 +317,99 @@ struct InboxView: View {
     private func open(_ url: URL) { NSWorkspace.shared.open(url) }
 }
 
+// MARK: - Needs you
+
+/// The live list above the inbox items: agents that wait for the user and pull requests that wait for a merge or a review. It is built
+/// from live state while the Inbox is open and shows nothing when there is nothing, or when `hc` and `gh` are missing.
+struct NeedsYouSection: View {
+    @ObservedObject var api: NeedsYouAPI
+    let onOpenURL: (URL) -> Void
+
+    @State private var showAll = false
+
+    /// Rows shown before "Show more".
+    static let preview = 5
+
+    var body: some View {
+        let entries = api.entries
+        Group {
+            if !entries.isEmpty {
+                let visible = showAll ? entries : Array(entries.prefix(Self.preview))
+                VStack(alignment: .leading, spacing: 6) {
+                    InboxGroupHeader(symbol: "bell.badge", title: "Needs you", count: entries.count)
+                    ForEach(visible) { entry in
+                        NeedsYouRow(entry: entry, onOpen: { open(entry) })
+                    }
+                    if entries.count > visible.count {
+                        Button("Show \(entries.count - visible.count) more") { showAll = true }
+                            .buttonStyle(.link).scaledFont(12.5).padding(.horizontal, 2)
+                    }
+                }
+                .padding(.horizontal, ListScreenMetrics.gutter)
+                .padding(.top, 12)
+                .padding(.bottom, 2)
+                .listColumn()
+            }
+        }
+        .onAppear { api.start() }
+        .onDisappear { api.stop() }
+    }
+
+    private func open(_ entry: NeedsYouEntry) {
+        if let url = entry.url { onOpenURL(url) } else { api.focus(entry) }
+    }
+}
+
+private struct NeedsYouRow: View {
+    let entry: NeedsYouEntry
+    let onOpen: () -> Void
+
+    @State private var hovering = false
+
+    private var symbol: String {
+        switch entry.kind {
+        case .terminal, .agentPrompt: return "terminal"
+        case .pullRequestToMerge: return "arrow.triangle.merge"
+        case .pullRequestToReview: return "eye"
+        }
+    }
+
+    private var action: String {
+        switch entry.kind {
+        case .terminal, .agentPrompt: return "Focus"
+        case .pullRequestToMerge, .pullRequestToReview: return "Open"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).scaledFont(13).foregroundStyle(.secondary).frame(width: 16).accessibilityHidden(true)
+            Text(entry.title).scaledFont(13, weight: .medium).lineLimit(1)
+            Text(entry.detail).scaledFont(12).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+            Spacer(minLength: 8)
+            Button(action: onOpen) {
+                HStack(spacing: 3) {
+                    Text(action)
+                    Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .controlSize(.small)
+            .buttonStyle(.bordered)
+            .help(entry.url == nil ? "Bring the terminal to the front" : "Open the pull request")
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 30)
+        .padding(.vertical, 3)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(hovering ? 0.09 : 0.05)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: onOpen)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(entry.title), \(entry.detail)")
+        .accessibilityAction(named: action, onOpen)
+    }
+}
+
 // MARK: - Time
 
 enum InboxTime {
@@ -276,6 +421,26 @@ enum InboxTime {
 }
 
 // MARK: - Rows
+
+/// The small heading of a run inside No due date: "Yesterday 2". Quieter than a group heading.
+private struct InboxAddedHeader: View {
+    let title: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+            Text("\(count)").foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+        }
+        .scaledFont(11.5)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
 
 private struct InboxGroupHeader: View {
     let symbol: String
