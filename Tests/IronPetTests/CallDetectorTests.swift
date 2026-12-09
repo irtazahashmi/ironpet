@@ -119,9 +119,10 @@ final class CallDetectorTests: XCTestCase {
 final class CallPromptTests: XCTestCase {
     private var enabled = true
     private var busy = false
+    private var recording = false
     private let app = "net.whatsapp.WhatsApp"
 
-    private func prompt() -> CallPrompt { CallPrompt(isEnabled: { self.enabled }, isBusy: { self.busy }) }
+    private func prompt() -> CallPrompt { CallPrompt(isEnabled: { self.enabled }, isBusy: { self.busy }, isRecording: { self.recording }) }
 
     func testOffersThenStaysQuietAfterNotNowUntilRelease() {
         let p = prompt()
@@ -146,14 +147,56 @@ final class CallPromptTests: XCTestCase {
         let p = prompt()
         p.accepted(app)
         busy = true
+        recording = true
         XCTAssertEqual(p.callEnded(app), .offerStop(app))
         XCTAssertNil(p.callEnded(app))
+    }
+
+    func testNoStopOfferWhenRecordingAlreadyStopped() {
+        // Busy covers setting up, finishing and summarizing. Idle and done are not busy.
+        for isBusy in [true, false] {
+            let p = prompt()
+            p.accepted(app)
+            busy = isBusy
+            recording = false
+            XCTAssertNil(p.callEnded(app))
+            XCTAssertFalse(p.stopOffered)
+        }
+    }
+
+    func testStopOfferDismissedWhenRecordingStops() {
+        let p = prompt()
+        p.accepted(app)
+        busy = true
+        recording = true
+        XCTAssertEqual(p.callEnded(app), .offerStop(app))
+        XCTAssertFalse(p.phaseChanged())
+        recording = false
+        XCTAssertTrue(p.phaseChanged())
+        XCTAssertFalse(p.phaseChanged())
+    }
+
+    func testNothingDismissedWithoutAStopOffer() {
+        let p = prompt()
+        recording = false
+        XCTAssertFalse(p.phaseChanged())
+    }
+
+    func testStopPressedOnlyStopsARunningRecording() {
+        let p = prompt()
+        p.accepted(app)
+        recording = true
+        _ = p.callEnded(app)
+        XCTAssertTrue(p.stopPressed())
+        recording = false
+        XCTAssertFalse(p.stopPressed())
     }
 
     func testNoStopOfferForAnotherApp() {
         let p = prompt()
         p.accepted(app)
         busy = true
+        recording = true
         XCTAssertNil(p.callEnded("us.zoom.xos"))
     }
 }
