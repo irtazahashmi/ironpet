@@ -20,22 +20,11 @@ final class ChatViewModel: ObservableObject {
     var draftDirectory = MacFileIntake.directory
     /// The draft holds a voice note or dictation, so its message runs on the voice model when it is sent.
     private var draftHasVoice = false
-    @Published var input = "" {
-        didSet {
-            if input.isEmpty { draftHasVoice = false }
-            // The popup needs the commands only once the user types a slash.
-            if input.hasPrefix("/"), !oldValue.hasPrefix("/") { read { await $0.refreshCommands() } }
-            if DraftPolicy.exceedsLimit(input) {
-                let result = DraftPolicy.apply(input, into: draftDirectory)
-                if let file = result.attachment { attachments.append(file) }
-                // Assigning inside didSet does not re-run it, so save the shortened draft here.
-                // Otherwise the huge text stays in UserDefaults and is split off again on every launch.
-                input = result.input
-                if persists { UserDefaults.standard.set(input, forKey: Self.draftKey) }
-                return
-            }
-            if persists { UserDefaults.standard.set(input, forKey: Self.draftKey) }
-        }
+    /// The text being typed, kept in `draft` so that typing re-renders only the composer.
+    let draft = ChatDraft()
+    var input: String {
+        get { draft.text }
+        set { draft.text = newValue }
     }
     @Published var attachments: [URL] = [] {
         didSet { if persists { UserDefaults.standard.set(attachments.map(\.path), forKey: Self.attachmentsKey) } }
@@ -148,6 +137,7 @@ final class ChatViewModel: ObservableObject {
         voiceButtonMode = persists ? .load() : .dictate
         self.events = events
         options = api.snapshot().options
+        draft.onChange = { [weak self] oldValue in self?.draftChanged(from: oldValue) }
         if persists { restoreDraft() }
         self.voice.onTranscript = { [weak self] in self?.receiveTranscript($0) }
         self.voice.onFailure = { [weak self] message, canRetry in self?.voiceFailed(message, canRetry: canRetry) }
@@ -373,9 +363,28 @@ final class ChatViewModel: ObservableObject {
         return true
     }
 
-    func inputChanged(from old: String, to new: String) { slash.reset() }
+    /// Assigning `slash` publishes even when nothing changes, which would re-render the whole chat on every keystroke.
+    func inputChanged(from old: String, to new: String) {
+        if slash != SlashPopupState() { slash.reset() }
+    }
 
     // MARK: The draft
+
+    /// Runs after every change of `input`, typed or set in code.
+    private func draftChanged(from oldValue: String) {
+        if input.isEmpty { draftHasVoice = false }
+        // The popup needs the commands only once the user types a slash.
+        if input.hasPrefix("/"), !oldValue.hasPrefix("/") { read { await $0.refreshCommands() } }
+        if DraftPolicy.exceedsLimit(input) {
+            let result = DraftPolicy.apply(input, into: draftDirectory)
+            if let file = result.attachment { attachments.append(file) }
+            // Comes back here with the shortened text, which is what gets saved. Saving the huge text would split it off
+            // again on every launch.
+            input = result.input
+            return
+        }
+        if persists { UserDefaults.standard.set(input, forKey: Self.draftKey) }
+    }
 
     /// Puts text in the input for the user to review. It is never sent automatically.
     func prefill(_ text: String) { input = text }
