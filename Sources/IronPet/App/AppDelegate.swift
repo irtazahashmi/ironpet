@@ -508,7 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // now, so meetings recorded before the setting existed are covered, and then once a day.
         api.meetings.removeExpiredAudio()
         timers.append(Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.api.meetings.removeExpiredAudio() }
+            MainActor.assumeIsolated { _ = self?.api.meetings.removeExpiredAudio() }
         })
         api.attach(meetingProcessing: database, decode: { try AACMeetingAudio.decode($0) })
         meeting.processesHere = { [weak self] in self?.api?.runsJobs ?? true }
