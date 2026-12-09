@@ -112,7 +112,9 @@ While it runs, the row and the page header show "Transcribing chunk 2 of 5", the
 
 A meeting you record on one of your paired devices shows on the others with its title, transcript and summary. Each meeting in the Transcripts list and on the iPhone's Meetings screen has an icon and the name of the device that recorded it, such as MacBook Pro or iPhone.
 
-The audio does not travel. A meeting from another device has no recording on this one, so **Regenerate** with the audio is not available for it, and nothing is transcribed or summarised again: the transcript and summary are the ones the recording device made. Rename a meeting on any device and the new title reaches the others. Delete it on one device and it is deleted on all of them, even if another device renamed it first. On a Mac the deleted meeting's folder goes to the Trash.
+Four things sync between your paired devices: the meeting's title, transcript and summary, its compressed audio ([Audio on every device](#audio-on-every-device)), the **Keep recordings** choice ([Keep recordings](#keep-recordings)) and your named speaker voices ([Voiceprints](#voiceprints)). Audio and voices go to the devices you paired and nowhere else. A device syncs only with the devices it is paired with, so with a phone paired to Mac A and Mac A paired to Mac B, B gets the phone's meetings through A.
+
+Each meeting is transcribed and summarised once, on the device you chose ([Where a meeting is processed](#where-a-meeting-is-processed)), and the other devices show that text. They do not make it again. **Regenerate** with the audio works on a device that holds the meeting's audio and is the one that processes it. Rename a meeting on any device and the new title reaches the others. Delete it on one device and it is deleted on all of them, even if another device renamed it first. On a Mac the deleted meeting's folder goes to the Trash.
 
 A meeting that existed before you paired shows the device you recorded it on.
 
