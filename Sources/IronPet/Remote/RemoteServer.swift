@@ -95,6 +95,7 @@ extension HTTPField.Name {
     static let xForwardedFor = HTTPField.Name("X-Forwarded-For")!
     static let pairingSecret = HTTPField.Name("X-Pairing-Secret")!
     static let ironpetNode = HTTPField.Name(IronPetClient.nodeHeader)!
+    static let audioTotal = HTTPField.Name(IronPetClient.audioTotalHeader)!
 }
 
 /// The remote API: Hummingbird with one port for REST and the event socket. It trusts nothing about the connection. Every route but
@@ -427,6 +428,25 @@ final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.syncCall(request, context) { try RemoteSync(api: $0).push(body) }
         }
+        // The audio of a meeting moves in slices after its records (sync step 7c): read one, read what is stored, send one.
+        router.get("/v1/sync/meetings/:ref/audio") { [self] request, context in
+            let ref = Self.parameter(context, "ref"), query = Self.query(request)
+            return await self.audioCall(request, context) { api in
+                let slice = try await RemoteSync(api: api).audioSlice(ref: ref, query: query)
+                let headers: HTTPFields = [.cacheControl: "no-store", .contentType: "audio/mp4", .audioTotal: String(slice.total)]
+                return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: slice.data)))
+            }
+        }
+        router.get("/v1/sync/meetings/:ref/audio/state") { [self] request, context in
+            let ref = Self.parameter(context, "ref")
+            return await self.audioCall(request, context) { api in Self.json(200, try RemoteSync(api: api).audioState(ref: ref)) }
+        }
+        router.put("/v1/sync/meetings/:ref/audio") { [self] request, context in
+            let ref = Self.parameter(context, "ref"), query = Self.query(request)
+            let buffer = try await request.body.collect(upTo: context.maxUploadSize)
+            let data = Data(buffer.readableBytesView)
+            return await self.audioCall(request, context) { api in Self.json(200, try RemoteSync(api: api).receiveAudio(ref: ref, query: query, data: data)) }
+        }
         // A Mac that paired to this one gives it a token for itself (sync step 4, decision 4).
         router.put("/v1/sync/peer-token") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -440,6 +460,13 @@ final class RemoteServer {
                 return Self.errorResponse(RemoteFailure(error))
             }
         }
+    }
+
+    /// The checks of `syncCall` for a meeting audio route, which answers bytes or JSON, and records no sync of its own.
+    private func audioCall(_ request: Request, _ context: RemoteContext, _ body: @MainActor (IronPetAPI) async throws -> Response) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        if service.isPeerDevice(device) { return Self.error(403, "forbidden", "this Mac syncs with yours from its side") }
+        do { return try await body(api) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
     private func syncCall(_ request: Request, _ context: RemoteContext, _ body: @MainActor (IronPetAPI) throws -> [String: Any]) async -> Response {

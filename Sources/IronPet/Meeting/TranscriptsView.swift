@@ -5,6 +5,21 @@ import SwiftUI
 import UniformTypeIdentifiers
 import IronPetKit
 
+/// The device that recorded a meeting: its icon and name, as the history of chats shows the device of a session.
+struct MeetingDeviceLabel: View {
+    let label: ChatDeviceLabel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: label.symbol).scaledFont(.caption)
+            Text(label.name).scaledFont(.caption).lineLimit(1)
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Recorded on \(label.name)")
+    }
+}
+
 /// The Transcripts section: past meetings newest first, and the summary or transcript of the one selected.
 struct TranscriptsView: View {
     @ObservedObject var meetings: MeetingsAPI
@@ -139,6 +154,7 @@ struct TranscriptsView: View {
                                         Text(progress.label).scaledFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                 }
+                                if let device = meeting.device { MeetingDeviceLabel(label: device) }
                             },
                             trailing: { _ in EmptyView() })
                 }
@@ -157,6 +173,7 @@ struct TranscriptsView: View {
                             if meeting.title != nil {
                                 Text(meeting.date.formatted(date: .abbreviated, time: .shortened)).scaledFont(.caption).foregroundStyle(.secondary)
                             }
+                            if let device = meeting.device { MeetingDeviceLabel(label: device) }
                             if let ref = meetings.ref(meeting) { RecordIDLine(ref: ref) }
                             // At the narrowest window the Ask label would be cut, so it falls back to its icon.
                             ViewThatFits(in: .horizontal) {
@@ -168,6 +185,9 @@ struct TranscriptsView: View {
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .cardMaterial()
+                        MeetingAudioCard(state: meetings.audioState(meeting), symbol: meeting.device?.symbol,
+                                         file: { try await meetings.audioFile(meeting.id) })
+                            .id(meeting.id)
                         if meeting.isRoom, !suggestions.isEmpty || meeting.title != nil { suggestionsCard(meeting) }
                         TranscriptTextCard(title: page.rawValue, text: text)
                     }

@@ -21,10 +21,24 @@ final class PhoneCore {
         let agent = agent ?? StandaloneAgentModel()
         self.agent = agent
         agent.macDevices = { [weak model] in model?.syncDevices ?? [] }
-        sync = StandaloneSync(model: model, database: agent.database, applied: { [weak agent] in
+        let audio = MeetingAudioSync(storage: agent.meetingAudio)
+        // Read at each pass, so a limit another device set reaches the next fetch.
+        audio.limit = { [database = agent.database] in database.keepRecordings.maxAge }
+        audio.onFetched = { [weak agent] in Task { @MainActor in agent?.meetingsModel.reload() } }
+        sync = StandaloneSync(model: model, database: agent.database, audio: audio, applied: { [weak agent] in
             agent?.refreshInboxCount()
             agent?.refreshSyncedSession()
+            // A limit another device set applies to this phone's audio.
+            agent?.removeExpiredAudio()
         })
+        // Local housekeeping: at launch, so meetings recorded before the setting existed are covered, and then once a day while the app runs.
+        agent.removeExpiredAudio()
+        Task { @MainActor [weak agent] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(86400))
+                agent?.removeExpiredAudio()
+            }
+        }
         // The tools are read at each request, so a Composio sign-in or a new calendar permission shows at once. The calls run as the phone's own agent runs them.
         let nodeID = agent.database.nodeID
         toolLinks = PhoneToolLinks(host: PhoneToolHost(tools: { [weak agent] in await agent?.makeTools() ?? [] })) { device in

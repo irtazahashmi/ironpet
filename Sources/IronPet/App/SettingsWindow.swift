@@ -786,6 +786,29 @@ private struct SpokenMessageSettings: View {
 
 // MARK: - Meetings
 
+/// The Keep recordings choice. It is logged for sync, so changing it here changes it on every device.
+struct KeepRecordingsSection: View {
+    let meetings: MeetingsAPI
+    @State private var keep: KeepRecordings
+
+    init(meetings: MeetingsAPI) {
+        self.meetings = meetings
+        _keep = State(initialValue: meetings.keepRecordings)
+    }
+
+    var body: some View {
+        Section {
+            Picker("Keep recordings", selection: Binding(get: { keep }, set: { keep = $0; meetings.keepRecordings = $0 })) {
+                ForEach(KeepRecordings.allCases) { Text($0.label).tag($0) }
+            }
+            .accessibilityIdentifier("settings-keep-recordings")
+        } footer: {
+            Text("Each device deletes the audio of a meeting this long after it started. The meeting, its transcript and its summary stay. A meeting with no transcript yet keeps its audio. The choice syncs to your other devices, and each one applies it to its own audio.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct MeetingSettings: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var store = SettingsAPI.live
@@ -844,6 +867,7 @@ private struct MeetingSettings: View {
             }
             MicIgnoreSection()
             SpeakerSettings(meetings: model.meeting)
+            if let meeting = model.meeting { KeepRecordingsSection(meetings: meeting) }
             Section("Summary") {
                 Toggle("Summarize automatically when a meeting ends", isOn: Binding(
                     get: { meetings.autoSummary }, set: { on in store.update { $0.meetings.autoSummary = on } }))
@@ -942,7 +966,7 @@ private struct MeetingSettings: View {
 }
 
 /// The "Recognise speakers in meetings" section: the toggle, the one-time model download and the stored voices.
-private struct SpeakerSettings: View {
+struct SpeakerSettings: View {
     let meetings: MeetingsAPI?
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var models = SpeakerModels.shared
@@ -983,7 +1007,7 @@ private struct SpeakerSettings: View {
                     Button("Forget all voices", role: .destructive) { meetings?.forgetAllVoices(); reload() }
                 }
         } footer: {
-            Text("Splits the other side of a call into speakers. After a meeting ironpet asks who each unnamed voice is, and recognises named voices in later meetings. Voiceprints are biometric data. They are stored only on this Mac, encrypted with a key in your Keychain, and nothing is sent anywhere. The people recognised have not consented, so tell them. Turning this on downloads about 21 MB of models once.")
+            Text("Splits the other side of a call into speakers. After a meeting ironpet asks who each unnamed voice is, and recognises named voices in later meetings. Voiceprints are biometric data. Each device keeps them in its own encrypted store, with a key in its Keychain. Named voices sync to the devices you have paired with this Mac and nowhere else, and forgetting a voice forgets it on those devices too. The people recognised have not consented, so tell them. Turning this on downloads about 21 MB of models once.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear(perform: reload)

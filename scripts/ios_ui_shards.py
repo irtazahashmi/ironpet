@@ -20,7 +20,7 @@ SHARDS = [
     # Shard 2 (about 13 minutes of test time on CI)
     ["ChatFileLinksUITests", "ChatMenuKeyboardUITests", "ChatOutboxUITests", "ChatSelectionUITests", "PhoneChatMermaidUITests", "PhoneChatSendStatesUITests", "PhoneChatStreamingUITests", "VoiceRecordingUITests"],
     # Shard 3 (about 13 minutes of test time on CI)
-    ["AttachPhotoUITests", "ChatCacheUITests", "ChatStreamingUITests", "ChatSwipeReplyUITests", "IronPetRemoteUITests", "MemoryUITests", "PasteUITests", "PhoneChatTextSizeUITests"],
+    ["AttachPhotoUITests", "ChatCacheUITests", "ChatStreamingUITests", "ChatSwipeReplyUITests", "IronPetRemoteUITests", "MeetingAudioUITests", "MemoryUITests", "PasteUITests", "PhoneChatTextSizeUITests"],
     # Shard 4 (about 13 minutes of test time on CI)
     ["ChatFormPagesUITests", "ChatPagingUITests", "ChatTextSizeUITests", "NetworkStatesUITests", "PhaseFiveUITests", "PhaseFourUITests", "PhoneChatMenuKeyboardUITests", "PhoneChatPagingUITests", "PhoneChatSwipeReplyUITests"],
     # Shard 5 (about 13 minutes of test time on CI)

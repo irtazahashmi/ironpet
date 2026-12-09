@@ -129,6 +129,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var brief: TodayAPI?
     /// The inbox store, for the meeting suggestions and the test endpoints. Everything else uses `api.tasks`.
     private var taskStore: TaskStore?
+    /// The named voices, shared by the meeting recorder and the regenerator, and kept in step with the change log (`voiceSync`).
+    private var voiceStore: VoiceStore?
+    private var voiceSync: SyncVoices?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
@@ -222,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         chat.speech.voiceKey = voiceKey
         let keyCache = MeetingController.KeyCache(voiceKey: voiceKey)
         let voiceStore = VoiceStore(url: VoiceStore.defaultURL, key: { [secrets = platform.secrets] in VoiceStoreKey(store: secrets).load() })
+        self.voiceStore = voiceStore
         for owner in [meeting] {
             owner.spawner = platform.processes
             owner.keyCache = keyCache
@@ -335,6 +339,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         meeting.onOpenInChat = { [weak self] files in self?.openMeetingInChat(files) }
         meetings.onDeleted = { folder in EntityMemoryStore.shared.index.removeMeeting(folder) }
+        // The job host files the action items of a summary another device made. A first sync of old meetings files nothing: only a
+        // meeting from the last two days is read.
+        meetings.onSyncedSummary = { [weak self] folder, text in
+            guard let started = MeetingLibrary.date(folderName: folder.lastPathComponent), started.timeIntervalSinceNow > -2 * 86_400 else { return }
+            self?.suggestTasks(fromSummary: text, meeting: folder)
+        }
         meetings.regenerator.onReplaced = { [weak self] replaced in
             self?.memorySawMeeting(replaced.folder, agent: replaced.agent)
             self?.meetings.reload()
@@ -456,6 +466,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
+        // Named voices sync to the paired devices. The log holds each voiceprint sealed under the voice store's key.
+        if let voiceStore { voiceSync = SyncVoices(database: database, store: voiceStore) }
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
         // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)
@@ -490,7 +502,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(jobHost: database, thisName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) })
         // After `attach(sync:)`. `--test-mode` keeps the peer tokens in memory, where a Keychain dialog would block an automated run.
         api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database,
-                   deviceName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) })
+                   deviceName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) },
+                   audioEncoder: AACMeetingAudio())
+        // Local housekeeping, not a job: each device deletes the audio it holds once it is older than the Keep recordings limit. It runs
+        // now, so meetings recorded before the setting existed are covered, and then once a day.
+        api.meetings.removeExpiredAudio()
+        timers.append(Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.api.meetings.removeExpiredAudio() }
+        })
+        api.attach(meetingProcessing: database, decode: { try AACMeetingAudio.decode($0) })
+        meeting.processesHere = { [weak self] in self?.api?.runsJobs ?? true }
         pet.agents = api.agents
         chatModel = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events)
         chatModel.voice.voiceKey = voiceKey

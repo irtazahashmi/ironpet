@@ -51,6 +51,51 @@ package struct RemoteSync {
         return RemoteWire.object(try sync.push(push))
     }
 
+    // MARK: Meeting audio (sync step 7c)
+
+    private var audio: MacMeetingAudio { api.meetings.audio }
+
+    /// A slice of a meeting's audio: `offset` and `length` in bytes, from the query. Not found when this Mac has no audio for it.
+    package func audioSlice(ref: String, query: [String: [String]]) async throws -> MeetingAudioSlice {
+        let offset = try Self.number(query["offset"]?.first, name: "offset", default: 0)
+        let length = try Self.number(query["length"]?.first, name: "length", default: Int64(MeetingAudioSync.sliceBytes))
+        guard length > 0 else { throw RemoteFailure.invalid("length must be above 0") }
+        guard let slice = try await audio.slice(ref: ref, offset: offset, length: Int(min(length, Int64(MeetingAudioSync.sliceBytes)))) else {
+            throw RemoteFailure(status: 404, code: "not_found", message: "this Mac has no audio for that meeting")
+        }
+        return slice
+    }
+
+    /// What this Mac holds of a meeting's audio. Not found when its records have not synced here yet.
+    package func audioState(ref: String) throws -> [String: Any] {
+        guard let progress = audio.progress(ref: ref) else { throw RemoteFailure(status: 404, code: "not_found", message: "this Mac does not know that meeting") }
+        return RemoteWire.object(progress)
+    }
+
+    /// Takes the slice at `offset` of a file of `total` bytes. A slice past what is stored fails with `conflict`, and the sender asks
+    /// for the state again.
+    package func receiveAudio(ref: String, query: [String: [String]], data: Data) throws -> [String: Any] {
+        let offset = try Self.number(query["offset"]?.first, name: "offset", default: 0)
+        let total = try Self.number(query["total"]?.first, name: "total", default: -1)
+        do {
+            guard let progress = try audio.receive(ref: ref, offset: offset, total: total, data: data) else {
+                throw RemoteFailure(status: 404, code: "not_found", message: "this Mac does not know that meeting")
+            }
+            return RemoteWire.object(progress)
+        } catch let failure as MeetingAudioFailure {
+            switch failure {
+            case .gap: throw RemoteFailure(status: 409, code: "conflict", message: failure.localizedDescription)
+            case .tooLarge, .invalid: throw RemoteFailure.invalid(failure.localizedDescription)
+            }
+        }
+    }
+
+    private static func number(_ text: String?, name: String, default fallback: Int64) throws -> Int64 {
+        guard let text else { return fallback }
+        guard let value = Int64(text), value >= 0 else { throw RemoteFailure.invalid("\(name) must be a whole number of bytes") }
+        return value
+    }
+
     private static func stream(_ value: Any?) throws -> SyncStream {
         switch value {
         case nil, is NSNull: return .records

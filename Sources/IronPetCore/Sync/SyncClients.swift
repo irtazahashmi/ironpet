@@ -69,6 +69,8 @@ package final class SyncClients {
     private var forgetTimer: Task<Void, Never>?
     /// Gives the Macs this one pairs to a token for this Mac. Nil gives none: they can only read this Mac's sessions.
     package var issuer: PeerTokenIssuer?
+    /// The meeting audio exchange each loop runs after its records (sync step 7c). Set before `start`.
+    package var audio: MeetingAudioSync?
     /// The peers whose token for this Mac is being given now, so two runs do not give two.
     private var offering: Set<String> = []
     /// When each peer that did not take a token is asked again, the wait before that (`offerWait`), and the address and pin the
@@ -512,6 +514,7 @@ package final class SyncClients {
             return record
         }
         let loop = SyncLoop(local: local, peer: peer, interval: interval, debounce: debounce, registration: registration)
+        loop.audio = audio
         loop.onUnauthorized = { [weak self, weak loop] in
             guard let self, let loop, self.loops[node] === loop else { return }
             self.revoked(nodeID: node)

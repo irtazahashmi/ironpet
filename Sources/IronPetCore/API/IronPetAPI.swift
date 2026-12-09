@@ -133,6 +133,9 @@ package final class IronPetAPI {
     package private(set) var sync: SyncAPI?
     /// Which Mac runs the background jobs. Set by the app with the database.
     package private(set) var jobHost: JobHostAPI?
+    private var processingHost: MeetingProcessingHost?
+    private var processingTimer: Timer?
+    private var processingRunning = false
     /// The sync loops to the Macs this Mac paired to. Set by the app after `attach(sync:)`.
     package private(set) var syncClients: SyncClients?
     package let pet: PetAPI
@@ -279,13 +282,45 @@ package final class IronPetAPI {
     /// the app has attached the job host, so a host without sync runs them.
     package var runsJobs: Bool { jobHost?.runsJobs ?? true }
 
+    /// Makes the transcript and summary of the meetings designated to this Mac (`MeetingProcessing`, step 7e): the ones a phone left to
+    /// the job host and the ones another Mac recorded while this Mac is the host, from the audio sync delivered. A pass runs after each
+    /// sync that applied changes and every minute, since the audio arrives after the records. Needs `attach(sync:)`'s database.
+    package func attach(meetingProcessing database: Database, decode: @escaping @Sendable (URL) throws -> [Float]) {
+        let node = NodeIdentity.nodeID(in: database)
+        processingHost = meetings.processing(decode: decode).host(
+            database: database, node: { node }, jobHost: { JobHost.hostNode(database, thisNode: node) })
+        processingTimer?.invalidate()
+        processingTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.runMeetingProcessing() } // the timer is scheduled on the main run loop
+        }
+        runMeetingProcessing()
+    }
+
+    /// One pass over the meetings designated to this Mac. A pass that is still running makes this call a no-op.
+    package func runMeetingProcessing() {
+        guard let host = processingHost, !processingRunning else { return }
+        processingRunning = true
+        Task { [weak self] in
+            await host.runPending()
+            self?.processingRunning = false
+        }
+    }
+
     /// Starts the loops to the Macs this Mac paired to. A pull that brought new changes reloads the stores as a push does.
     /// The chat windows read the devices that run their sessions, and chat with a reachable Mac through these clients (sync step 4c).
     /// `deviceName` is this Mac's name as paired devices see it.
     package func attach(syncClients secrets: any SecretStore, database: Database,
-                        deviceName: @escaping @MainActor () -> String = { ProcessInfo.processInfo.hostName }) {
+                        deviceName: @escaping @MainActor () -> String = { ProcessInfo.processInfo.hostName },
+                        audioEncoder: (any MeetingAudioEncoding)? = nil) {
         syncClients?.stop()
         let clients = SyncClients(database: database, secrets: secrets, reload: { [weak self] in self?.syncedChanges() })
+        // The audio of meetings follows their records, in a pass of each loop that runs after the records synced.
+        meetings.audio.encoder = audioEncoder
+        meetings.settingsDatabase = database
+        let audioSync = MeetingAudioSync(storage: meetings.audio)
+        // Read at each pass, so a limit another device set reaches the next fetch.
+        audioSync.limit = { [weak database] in database.map { KeepRecordings.current(in: $0).maxAge } ?? nil }
+        clients.audio = audioSync
         syncClients = clients
         ChatDevices.shared = ChatDevices(database: database, clients: clients, thisName: deviceName)
         clients.start()
@@ -294,9 +329,12 @@ package final class IronPetAPI {
     /// Changes from another node were applied: the stores read their tables again.
     private func syncedChanges() {
         automations.syncedInboxItemsArrived(tasks.reloadSynced())
+        // A limit another device set applies to this Mac's audio.
+        meetings.removeExpiredAudio()
         notifications.reload()
         agentRecords?.registry.changes.send()
         applySyncedFiles()
+        runMeetingProcessing()
     }
 
     /// Chat threads of other devices are written on the log's queue, and the open chats read their history again afterwards. A chat
@@ -304,6 +342,7 @@ package final class IronPetAPI {
     private func applySyncedFiles() {
         automations.applySynced()
         dashboards.store.applySynced()
+        meetings.applySynced()
         ThreadStore.scheduleSynced { [weak self] changed in
             guard let self else { return }
             for agent in chats.runningAgents {

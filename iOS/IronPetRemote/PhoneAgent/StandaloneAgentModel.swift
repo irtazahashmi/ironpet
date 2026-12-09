@@ -11,6 +11,7 @@ struct StandaloneSettings {
     static let petKey = "standalone.pet"
     static let petNameKey = "standalone.petName"
     static let phoneAgentKey = "phoneAgent.enabled"
+    static let meetingProcessingKey = "meetings.processing"
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
@@ -33,6 +34,12 @@ struct StandaloneSettings {
         guard defaults.object(forKey: phoneAgentKey) == nil else { return }
         let wasStandalone = defaults.string(forKey: "usage-mode") == "standalone" || defaults.data(forKey: routingKey) != nil
         defaults.set(wasStandalone || hadStandaloneData, forKey: phoneAgentKey)
+    }
+
+    /// Where this phone's meetings are processed. It stays on this phone: the meeting record carries the choice to other devices.
+    var meetingProcessing: MeetingProcessingSetting.Choice {
+        get { defaults.string(forKey: Self.meetingProcessingKey).flatMap(MeetingProcessingSetting.Choice.init(rawValue:)) ?? .jobHost }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.meetingProcessingKey) }
     }
 
     var onboarding: OnboardingProgress? {
@@ -81,6 +88,8 @@ final class StandaloneAgentModel {
     private(set) var syncedSession: StoredConversation?
     /// What the phone does with speech. Changing it saves it, and the next recording or reply uses it.
     var voiceSettings: PhoneVoiceSettings { didSet { settings.voice = voiceSettings } }
+    /// Where this phone's meetings are processed. `processingSetting` says whether the phone itself is offered.
+    var meetingProcessing: MeetingProcessingSetting.Choice { didSet { settings.meetingProcessing = meetingProcessing } }
 
     @ObservationIgnored let keys: any AgentKeyStoring
     @ObservationIgnored let composio: PhoneComposioModel
@@ -91,10 +100,15 @@ final class StandaloneAgentModel {
     @ObservationIgnored let speech: SpeechModelsModel
     /// The phone's node id and its chats, meetings, memory and inbox, with their change log.
     @ObservationIgnored let database: StandaloneDatabase
+    /// The phone's named voices, kept in step with the change log so they sync to the paired Macs.
+    @ObservationIgnored let voices: StandaloneVoices
     @ObservationIgnored let chats: LocalChatStore
     /// The chats with Mac sessions, kept while a message in one of them still waits to be sent.
     @ObservationIgnored let sessionChats = SessionChats()
     @ObservationIgnored let meetings: LocalMeetingStore
+    /// The compressed audio of the meetings (sync step 7c): a copy of each recording made here, and the audio of meetings other devices
+    /// recorded. The Keep recordings setting will age these files out.
+    @ObservationIgnored let meetingAudio: PhoneMeetingAudio
     @ObservationIgnored let recordings: MeetingRecordingQueue
     /// The phone's own chat as the shared chat screen reads it: the `ChatModel` a computer's session uses, over a server that answers
     /// from this agent. The agent reads photos, so the composer attaches photos and no other files.
@@ -143,12 +157,16 @@ final class StandaloneAgentModel {
         self.calendar = calendar
         routing = settings.routing
         voiceSettings = settings.voice
+        meetingProcessing = settings.meetingProcessing
         phoneAgentEnabled = settings.phoneAgentEnabled
         self.directory = directory
         self.speech = speech ?? SpeechModelsModel()
         database = StandaloneDatabase(directory: directory)
+        // Before the first sync, so voices that arrive from a Mac are stored.
+        voices = StandaloneVoices(database: database, url: directory.appendingPathComponent("standalone-voices.enc"), key: { VoiceKeychain.key() })
         chats = LocalChatStore(database: database)
         meetings = LocalMeetingStore(database: database)
+        meetingAudio = PhoneMeetingAudio(directory: directory.appendingPathComponent("standalone-meeting-audio", isDirectory: true), database: database)
         recordings = MeetingRecordingQueue(folder: directory.appendingPathComponent("standalone-recordings", isDirectory: true))
         memory = LocalMemory(database: database)
         inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(database: database))
@@ -158,7 +176,7 @@ final class StandaloneAgentModel {
     /// The files of the standalone phone: its database with the change log, the JSON files it imported or has yet to import, and the
     /// recordings. Tests that start from nothing remove them.
     nonisolated static func removeFiles(in directory: URL = defaultDirectory) {
-        for name in StandaloneDatabase.legacyFiles + ["standalone-recordings", "standalone-meeting-work", "standalone-voices.enc"] {
+        for name in StandaloneDatabase.legacyFiles + ["standalone-recordings", "standalone-meeting-work", "standalone-meeting-audio", "standalone-voices.enc"] {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
         StandaloneDatabase.removeFiles(in: directory)
@@ -246,6 +264,13 @@ final class StandaloneAgentModel {
         saveConversation()
         inboxCount = (try? await inbox.items().count) ?? 0
         return reply
+    }
+
+    /// Deletes the audio of meetings older than the Keep recordings limit, and shows the change on the meetings screen. The meetings,
+    /// transcripts and summaries stay.
+    func removeExpiredAudio() {
+        guard !MeetingAudioCleanup.run(meetingAudio, keep: database.keepRecordings).isEmpty else { return }
+        meetingsModel.reload()
     }
 
     /// Reads the inbox count again, after a sync brought items from the Mac.
@@ -338,6 +363,15 @@ final class StandaloneAgentModel {
             respond: { [weak self] text in await self?.run(text) ?? "" })
     }
 
+    /// The setting for where meetings are processed, with what is installed on this phone now. The summariser counts when the summary
+    /// model's provider has a key.
+    func processingSetting(hostName: String?) -> MeetingProcessingSetting {
+        let summary = routing.summary ?? routing.chat
+        let models = MeetingProcessingSetting.Models(speechToText: speech.transcriptionReady, diarizer: speech.speakerLabelsReady,
+                                                     speakerEmbedding: speech.speakerLabelsReady, summariser: keys.hasKey(for: summary.provider))
+        return MeetingProcessingSetting(chosen: meetingProcessing, models: models, hostName: hostName, hostKnown: database.jobHostNode != nil)
+    }
+
     /// Turns the recordings that wait into meetings. Chunks wait until the speech model is downloaded.
     func meetingProcessor() -> LocalMeetingProcessor {
         let settings = settings, keys = keys, transport = transport
@@ -345,9 +379,13 @@ final class StandaloneAgentModel {
             directory: directory.appendingPathComponent("standalone-meeting-work", isDirectory: true), meetings: meetings,
             transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
             makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
-            voicesURL: directory.appendingPathComponent("standalone-voices.enc"), voiceKey: { VoiceKeychain.key() },
-            language: { settings.voice.dictationLanguage })
+            voices: voices, language: { settings.voice.dictationLanguage }, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
+            // Read when each chunk arrives and when the recording ends: the setting at the end decides.
+            place: { [weak self] in await MainActor.run { self?.processingSetting(hostName: nil).effective ?? .thisPhone } })
     }
+
+    /// Whether recordings wait for the speech model on this phone. They do not when the job host processes them.
+    var processesMeetingsHere: Bool { processingSetting(hostName: nil).effective == .thisPhone }
 
     /// The tools of the phone agent. The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.
     func makeTools() -> [any AgentTool] {

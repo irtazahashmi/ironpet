@@ -108,6 +108,32 @@ While it runs, the row and the page header show "Transcribing chunk 2 of 5", the
 - The Inbox scan reads the new summary again and adds no copy of an item it filed before. An item you removed stays removed.
 - A name you typed for a voice that isn't in the voice store isn't kept, because the new transcript is built from the voice store and the audio.
 
+## Meetings on several devices
+
+A meeting you record on one of your paired devices shows on the others with its title, transcript and summary. Each meeting in the Transcripts list and on the iPhone's Meetings screen has an icon and the name of the device that recorded it, such as MacBook Pro or iPhone.
+
+Four things sync between your paired devices: the meeting's title, transcript and summary, its compressed audio ([Audio on every device](#audio-on-every-device)), the **Keep recordings** choice ([Keep recordings](#keep-recordings)) and your named speaker voices ([Voiceprints](#voiceprints)). Audio and voices go to the devices you paired and nowhere else. A device syncs only with the devices it is paired with, so with a phone paired to Mac A and Mac A paired to Mac B, B gets the phone's meetings through A.
+
+Each meeting is transcribed and summarised once, on the device you chose ([Where a meeting is processed](#where-a-meeting-is-processed)), and the other devices show that text. They do not make it again. **Regenerate** with the audio works on a device that holds the meeting's audio and is the one that processes it. Rename a meeting on any device and the new title reaches the others. Delete it on one device and it is deleted on all of them, even if another device renamed it first. On a Mac the deleted meeting's folder goes to the Trash.
+
+A meeting that existed before you paired shows the device you recorded it on.
+
+### Audio on every device
+
+The audio of a meeting syncs too, in both directions, after the transcript and the summary. It is compressed first (AAC, about 14 MB an hour instead of 115 MB for each track, with a call's two tracks mixed into one), so every device can play every meeting. Open a meeting and press play. Until the audio has arrived, the meeting shows its transcript and summary and says "The audio has not synced yet from" and the name of the device that recorded it. A transfer that is cut off goes on from where it stopped the next time the devices sync, and the file is stored once. The device that recorded the meeting keeps its original recording, so you can still make the transcript again there. To sync, pair the devices as [Several devices](/docs/iphone/#several-devices) describes.
+
+### Keep recordings
+
+**Keep recordings** (Settings → Meetings on the Mac, Settings → Meetings on the iPhone) sets how long a device keeps the audio of a meeting: 7 days, 30 days, 90 days or Forever. The default is 30 days. The time counts from when the meeting started.
+
+Each device deletes its own audio once a meeting is older than that, at launch and then once a day. On a Mac that is the compressed file and the WAV chunks in the meeting's folder. On an iPhone it is the compressed file. The meeting, its transcript and its summary stay, and the meeting shows "The recording was removed after the time set in Keep recordings" where the player was. After the audio is deleted, **Regenerate** with the audio is no longer available for that meeting.
+
+The choice syncs, so changing it on one device changes it on all of them, and each device applies it to its own audio. A device does not fetch the audio of a meeting that is already older than the limit. A meeting that has no transcript yet keeps its audio, whatever its age, because the transcript is made from it. Forever deletes nothing. If you choose a longer time later, a device fetches again the audio it still lacks from a device that has it, but audio that every device deleted is gone.
+
+### Where a meeting is processed
+
+Each meeting is transcribed and summarised once. A meeting recorded on a Mac goes to the [job host](/docs/iphone/#job-host), the Mac that runs the background jobs, so a meeting from a Mac that is not the host waits for the host and then shows the same text on both. On the iPhone, **More → Settings → Meeting processing** picks **On this iPhone** or **On** your job host. The iPhone choice is offered only when the speech to text model, the speaker labels model and a summary model (an API key for the summary provider) are all installed, and the row names what is missing. An iPhone that knows no Mac processes its meetings itself, and they wait for the models until they are installed. With the Mac chosen, a meeting that is not done yet reads "Waiting for <Mac name> to make the transcript." while the Mac is out of reach, and the transcript and summary appear on the iPhone after the next sync. If you change the setting while a recording is running, the setting at the moment you stop decides. A Mac that was not the host when it recorded a meeting processes that meeting itself if you make it the host later. Only the job host adds a meeting's action items to the Inbox.
+
 ## Room meetings from your calendar
 
 With **Suggest recording room meetings** on (Settings → Meetings), your pet reads your calendar on this Mac every 30 seconds. From 5 minutes before an event starts until 5 minutes after, an event that has a location and no call link gets one bubble: "Record in the room" or "Not now". "Record in the room" starts a room meeting named after the event, the same as choosing Room in the picker and pressing Start. Nothing starts without that press.
@@ -130,6 +156,7 @@ With **Suggest recording room meetings** on (Settings → Meetings), your pet re
 | Never treat as a call | `meetings.ignoredMicApps` | Default empty. Bundle id prefixes, with at least two dot-separated parts such as `com.example.dictate`, of apps whose microphone use isn't a call, for example dictation apps. They get no call offer and don't hold back spoken replies. Siri, Apple dictation and Wispr Flow are always ignored. Works with meetings off |
 | Recognise speakers in meetings | `meetings.recogniseSpeakers` | Default off. See [Recognising speakers](#recognising-speakers) |
 | Transcript length | `meetings.transcriptCharacters` | Default 300,000, from 20,000 to 2,000,000. The summary reads the last this many characters. A longer transcript is cut at the start, and the summary says so |
+| Keep recordings | none, synced between devices | 7 days, 30 days, 90 days or Forever. Default 30 days. Stored in the sync log rather than `config.json`. See [Keep recordings](#keep-recordings) |
 | Start or stop shortcut | `hotkeys.meeting` | No default. Registered only while meetings are on |
 | Last recorded app | `meetings.lastApp` | Written by ironpet: a bundle id, or `"all"` |
 
@@ -164,7 +191,9 @@ These numbers are in `SpeakerThresholds` (`Meeting/SpeakerMatcher.swift`) and co
 
 The voice store keeps, per named person, one centroid of 256 numbers, their name, their seconds of speech and the number of meetings they were in. No audio is stored. It lives in `~/Library/Application Support/IronPet/voices.enc`, AES-GCM encrypted with a key in the Keychain item `ironpet.voiceprints`. A voice is added only when you name it and it has 10 seconds of speech or more.
 
-- **Forget this voice** and **Forget all voices** in Settings delete entries at once.
+Named voices sync to the devices you have paired, and nowhere else. A meeting your iPhone transcribes recognises the people your Mac has learned, and the other way round. Each device keeps the voices in its own encrypted store, and the sync log holds a voiceprint only encrypted under that device's key. If you named the same person on both devices, the two voices become one, with the speech of both. A voice made with another speaker model is ignored by the device it reaches. See [iPhone](/docs/iphone/).
+
+- **Forget this voice** and **Forget all voices** in Settings delete entries at once, and on your paired devices the next time they sync.
 - **Rename** in Settings changes a voice's name for later meetings, and rewrites it in the transcript labels and summaries of the past meetings where that voice spoke. A meeting where the name only appears in spoken text is left alone.
 
 Voiceprints are biometric data about people who haven't consented, so tell them.

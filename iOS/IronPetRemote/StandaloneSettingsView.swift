@@ -14,6 +14,7 @@ struct PhoneSettingsSections: View {
     @State private var petID: String
     @State private var petName: String
     @State private var about: [AboutYouQuestion: AboutYouAnswer]
+    @State private var keepRecordings: KeepRecordings
     @State private var aboutSaved: Int?
     private let pets = StandalonePet.bundled()
     /// Moves on every 30 s while Settings is open, so a Mac whose last success gets older than 2 minutes turns unreachable on screen.
@@ -28,6 +29,7 @@ struct PhoneSettingsSections: View {
         _petID = State(initialValue: agent.settings.petID)
         _petName = State(initialValue: agent.settings.petName)
         _about = State(initialValue: agent.settings.aboutYou)
+        _keepRecordings = State(initialValue: agent.database.keepRecordings)
     }
 
     var body: some View {
@@ -63,10 +65,25 @@ struct PhoneSettingsSections: View {
                 }
                 ComposioSection(model: agent.composio)
                 VoiceSettingsRows(agent: agent)
+                MeetingProcessingSection(agent: agent, sync: sync)
                 // The pet and the answers to About you were steps of the setup. They are settings now, changed whenever you like.
                 StandalonePetStep(petID: $petID, petName: $petName, pets: pets)
                 aboutYouSections
             }
+            Section {
+                Picker("Keep recordings", selection: $keepRecordings) {
+                    ForEach(KeepRecordings.allCases) { Text($0.label).tag($0) }
+                }
+                .accessibilityIdentifier("settings-keep-recordings")
+            } header: {
+                Text("Meetings")
+            } footer: {
+                Text("This phone deletes the audio of a meeting this long after it started. The meeting, its transcript and its summary stay. The choice syncs to your other devices, and each one applies it to its own audio.")
+            }
+        }
+        .onChange(of: keepRecordings) { _, value in
+            agent.database.keepRecordings = value
+            agent.removeExpiredAudio()
         }
         .onChange(of: petID) { _, _ in savePet() }
         .onChange(of: petName) { _, _ in savePet() }

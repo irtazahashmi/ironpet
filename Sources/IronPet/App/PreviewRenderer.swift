@@ -31,6 +31,24 @@ enum PreviewRenderer {
             renderReplyDraft(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "speakers" {
+            var on = config
+            on.meetings.recogniseSpeakers = true
+            ConfigStore.shared.usePreview(on)
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(Form { SpeakerSettings(meetings: nil) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers" + suffix, scheme: scheme)
+            }
+            return
+        }
+        // The Keep recordings row of the meeting settings, at its default (30 days) with no change log behind it.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "keep-recordings" {
+            let meetings = MeetingsAPI(recorder: MeetingController(), library: MeetingLibrary(root: sampleMeetings()))
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(Form { KeepRecordingsSection(meetings: meetings) }.formStyle(.grouped).frame(width: 560, height: 170).panel(), to: dir,
+                       "settings-keep-recordings" + suffix, scheme: scheme)
+            }
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
             renderWeeklyReview(to: dir, config: config)
             return
@@ -135,6 +153,11 @@ enum PreviewRenderer {
         let chat = ChatSession(restore: false)
         chat.loadPreview(.done)
         let meetingLibrary = MeetingLibrary(root: sampleMeetings())
+        // Each meeting shows the device that recorded it (sync step 7): the newest came from the iPhone, the other was recorded here.
+        meetingLibrary.deviceLabels = { _ in
+            ["2026-11-16-0930": ChatDeviceLabel(name: "iPhone", symbol: SharedSymbols.sourceIPhone),
+             "2026-11-13-1400": ChatDeviceLabel(name: "MacBook Pro", symbol: SharedSymbols.sourceMac)]
+        }
         meetingLibrary.reload()
         let meetings = MeetingsAPI(recorder: MeetingController(), library: meetingLibrary)
         func list(_ sessions: SessionStore, tasks: TasksAPI, on section: IronPetSection? = nil, height: CGFloat = 560) -> some View {
@@ -448,6 +471,13 @@ enum PreviewRenderer {
                 .frame(width: 780, height: 460).panel(), to: dir, "screen-detail" + suffix, scheme: scheme)
             render(TranscriptsView(meetings: meetings, focus: .constant(meetingLibrary.meetings.first?.id))
                 .frame(width: 780, height: 560).panel(), to: dir, "transcript-detail" + suffix, scheme: scheme)
+            // The second meeting was recorded on another device and its audio has not synced yet (sync step 7c).
+            meetingLibrary.elsewhereIDs = { _ in ["2026-11-13-1400"] }
+            meetingLibrary.reload()
+            render(TranscriptsView(meetings: meetings, focus: .constant("2026-11-13-1400"))
+                .frame(width: 780, height: 560).panel(), to: dir, "transcript-detail-audio-waiting" + suffix, scheme: scheme)
+            meetingLibrary.elsewhereIDs = { _ in [] }
+            meetingLibrary.reload()
             render(AutomationsSettings(model: settingsModel).frame(width: 780, height: 1100).panel(), to: dir, "automations" + suffix, scheme: scheme)
             render(AutomationsSettings(model: settingsModel, open: settingsModel.automations?.automations.first?.id).frame(width: 780, height: 640).panel(),
                    to: dir, "automation-detail" + suffix, scheme: scheme)
@@ -1457,6 +1487,16 @@ enum PreviewRenderer {
         if let first = meetings.first {
             let tone = (0..<WAV.sampleRate).map { Int16($0 / 20 % 2 == 0 ? 6000 : -6000) }
             try? WAV.encode(tone).write(to: root.appendingPathComponent(first.0).appendingPathComponent("mic-001.wav"))
+            // The compressed file a device keeps for playback (sync step 7c): a made-up minute and a half of a rising tone.
+            let speech: [Int16] = (0..<WAV.sampleRate * 95).map { index in
+                let frequency: Double = 180 + Double(index % 16_000) / 80
+                let phase: Double = Double(index) * 2 * Double.pi * frequency / 16_000
+                return Int16(sin(phase) * 6000)
+            }
+            let wav = root.appendingPathComponent("preview-audio.wav")
+            try? WAV.encode(speech).write(to: wav)
+            try? AACMeetingAudio().encode(groups: [[wav]], to: root.appendingPathComponent(first.0).appendingPathComponent(MacMeetingAudio.fileName))
+            try? FileManager.default.removeItem(at: wav)
         }
         return root
     }

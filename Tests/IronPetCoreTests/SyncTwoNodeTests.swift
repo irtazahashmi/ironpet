@@ -77,6 +77,19 @@ final class SyncTwoNodeTests: XCTestCase {
 
     // MARK: 1. An inbox item added on the phone
 
+    /// #765: the Keep recordings choice is a logged setting, so the newest choice on either device is the one both use.
+    func testTheKeepRecordingsChoiceMadeOnOneDeviceIsUsedOnTheOther() async throws {
+        XCTAssertEqual(KeepRecordings.current(in: mac), .month)
+        XCTAssertEqual(KeepRecordings.current(in: phone.database), .month)
+        KeepRecordings.set(.week, in: phone.database, now: t0 + 1)
+        _ = try await sync()
+        XCTAssertEqual(KeepRecordings.current(in: mac), .week, "the phone's choice reached the Mac")
+        KeepRecordings.set(.quarter, in: mac, now: t0 + 2)
+        _ = try await sync()
+        XCTAssertEqual(phone.keepRecordings, .quarter, "the Mac's later choice reached the phone")
+        XCTAssertEqual(KeepRecordings.current(in: mac), .quarter)
+    }
+
     func testAnItemAddedOnThePhoneShowsInTheMacsInboxStampedWithThePhone() async throws {
         let loop = SyncLoop(local: phone, peer: peer, interval: .seconds(60), debounce: .milliseconds(50))
         loop.start()

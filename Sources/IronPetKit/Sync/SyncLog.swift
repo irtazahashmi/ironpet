@@ -33,6 +33,12 @@ package enum SyncLog {
     /// A memory page of the standalone phone before migration 616, with `title` and `body` fields. The Mac has no such record, and the
     /// phone now logs its memory as `memory_entity` and `memory_claim`; 616 logs a delete for each `memory_page` it moved.
     package static let memoryPage = "memory_page"
+    /// A named speaker voice, by its id. Its `centroid` is a voiceprint, so the log keeps it sealed (`SyncSeal`). A delete is final.
+    package static let voice = "voice"
+    package static let voiceCentroid = "centroid"
+    /// A setting every device shares, by its group (`meetings`). Each setting is a field that holds its value, so the newest edit wins on
+    /// every device. Only settings listed in `KeepRecordings` and its siblings are logged here.
+    package static let settings = "settings"
 
     // MARK: Deletes
 
@@ -108,19 +114,21 @@ package enum SyncLog {
         try db.rows("""
             SELECT \(changeColumns) FROM sync_changes
             WHERE sequence > ? ORDER BY sequence
-            """, [sequence]).compactMap(change)
+            """, [sequence]).compactMap { try change($0, db: db) }
     }
 
     /// The columns `change(_:)` reads, in its order.
     package static let changeColumns = "id, record_type, record_id, field, op, entry, value, version, node_id, agent_id"
 
-    /// A `sync_changes` row selected with `changeColumns`. Nil for a row that does not read back.
-    package static func change(_ row: [Database.Value]) -> Change? {
+    /// A `sync_changes` row selected with `changeColumns`. Nil for a row that does not read back. A sealed value is opened with the key
+    /// of `db`, and throws `SyncSeal.Unavailable` when it cannot be, so a page is never sent with a voiceprint missing.
+    package static func change(_ row: [Database.Value], db: Database.Connection? = nil) throws -> Change? {
         guard let id = row[0] as? String, let type = row[1] as? String, let record = row[2] as? String, let field = row[3] as? String,
               let op = (row[4] as? String).flatMap(Change.Op.init(rawValue:)), let value = row[6] as? String,
               let version = (row[7] as? String).flatMap(FieldVersion.init), let node = row[8] as? String
         else { return nil }
-        return Change(id: id, recordType: type, recordID: record, field: field, op: op, entry: row[5] as? String, value: value,
+        let plain = try db?.opened(type, field, value) ?? value
+        return Change(id: id, recordType: type, recordID: record, field: field, op: op, entry: row[5] as? String, value: plain,
                       version: version, nodeID: node, agentID: row[9] as? String)
     }
 
@@ -246,7 +254,8 @@ package struct SyncLogWriter {
             : stored[""].map { tombstone in stored.allSatisfy { $0.key.isEmpty || $0.value.version < tombstone.version } } ?? false
         for (field, value) in fields {
             let text = SyncLog.json(value)
-            guard deleted || stored[field]?.value != text else { continue }
+            let sealed = try db.sealed(type, field, text)
+            guard deleted || stored[field]?.value != sealed else { continue }
             let version = try log(.set, type, id, field: field, entry: nil, value: text, rowAgent: rowAgent)
             try store(type, id, field, version, text)
         }
@@ -285,7 +294,7 @@ package struct SyncLogWriter {
         try db.execute("""
             INSERT INTO sync_versions(record_type, record_id, field, version, value) VALUES(?, ?, ?, ?, ?)
             ON CONFLICT(record_type, record_id, field) DO UPDATE SET version = excluded.version, value = excluded.value
-            """, [type, id, field, version.description, value])
+            """, [type, id, field, version.description, try db.sealed(type, field, value)])
     }
 
     @discardableResult
@@ -299,8 +308,8 @@ package struct SyncLogWriter {
         try db.execute("""
             INSERT INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
             VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, [Change.id(node: node, sequence: sequence), node, sequence, type, id, field, op.rawValue, entry, value, version.description,
-                  agentID, at])
+            """, [Change.id(node: node, sequence: sequence), node, sequence, type, id, field, op.rawValue, entry,
+                  try db.sealed(type, field, value), version.description, agentID, at])
         return version
     }
 }
