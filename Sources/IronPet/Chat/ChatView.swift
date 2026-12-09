@@ -79,6 +79,8 @@ struct ChatView: View {
     nonisolated(unsafe) static var topRowForTesting: UUID?
     /// How many times the blank viewport repair ran. Tests assert it stays 0 while rows are visible.
     nonisolated(unsafe) static var blankRepairsForTesting = 0
+    /// How many times a transcript row was built. Tests assert that a streamed update builds the changed row, not all of them.
+    nonisolated(unsafe) static var rowBuildsForTesting = 0
 
     var body: some View {
         if settingsOnly { settingsPopover } else { chat.environment(\.petAvatar, session.avatar) }
@@ -351,7 +353,11 @@ struct ChatView: View {
                     }
                     let highlights = findHighlights
                     ForEach(groupedItems, id: \.id) { group in
-                        groupView(group, highlights: highlights).id(group.id).trackVisible(group.id, in: visibleRows) { checkBlank(proxy) }
+                        // A row re-renders only when its own value changed: a streamed token or a keystroke elsewhere in
+                        // the chat leaves the other rows alone, however many are on screen.
+                        EquatableRow(key: rowKey(group, highlights: highlights)) { groupView(group, highlights: highlights) }
+                            .equatable()
+                            .id(group.id).trackVisible(group.id, in: visibleRows) { checkBlank(proxy) }
                     }
                     if session.showsTyping {
                         TypingIndicator().id("typing").trackVisible("typing", in: visibleRows) { checkBlank(proxy) }
@@ -870,8 +876,26 @@ struct ChatView: View {
         TranscriptGroup.windowStart(session.items, limit: shownItems)
     }
 
+    /// Everything but the action closures that decides how `group` draws. Equal keys mean the row draws the same.
+    private func rowKey(_ group: TranscriptGroup, highlights: [UUID: ChatFind.RowHighlight]) -> TranscriptRowKey {
+        let items = group.items
+        var key = TranscriptRowKey(items: items, finds: items.map { highlights[$0.id] })
+        switch group {
+        case .tools:
+            key.ranOn = items.map { session.toolRanOn($0) }
+        case .item(let item):
+            key.highlighted = highlightedID == item.id
+            key.expanded = expandedMessages.contains(item.id)
+            key.deviceOnline = session.sessionDevice?.access == .online
+            key.voiceRetry = session.voiceRetryItem == item.id
+            if case .assistant = item.kind, config.config.speech.canSpeak { key.speaking = session.speakingID == item.id }
+        }
+        return key
+    }
+
     @ViewBuilder
     private func groupView(_ group: TranscriptGroup, highlights: [UUID: ChatFind.RowHighlight]) -> some View {
+        let _ = { ChatView.rowBuildsForTesting += 1 }()
         switch group {
         case .tools(let items):
             ToolSteps(items: items, finds: items.compactMap { item in highlights[item.id].map { (item.id, $0) } }, ranOn: session.toolRanOn)
@@ -1865,10 +1889,38 @@ struct PulsingDots: NSViewRepresentable {
     }
 }
 
+/// The values a transcript row draws from. `EquatableRow` skips the row's body while this is unchanged.
+struct TranscriptRowKey: Equatable {
+    var items: [ChatItem]
+    var finds: [ChatFind.RowHighlight?]
+    var ranOn: [String?] = []
+    var highlighted = false
+    var expanded = false
+    var deviceOnline = false
+    var voiceRetry = false
+    var speaking: Bool?
+}
+
+/// A view that compares only `key`, so SwiftUI does not re-run `content` when the rest of the transcript changes.
+/// `content` holds the action closures, which differ on every render and so cannot be part of the comparison.
+struct EquatableRow<Content: View>: View, Equatable {
+    let key: TranscriptRowKey
+    let content: () -> Content
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
+    var body: some View { content() }
+}
+
 /// Consecutive tool steps are shown together as one activity block.
 enum TranscriptGroup {
     case item(ChatItem)
     case tools([ChatItem])
+
+    var items: [ChatItem] {
+        switch self {
+        case .item(let item): return [item]
+        case .tools(let items): return items
+        }
+    }
 
     /// Items rendered at first, and added each time the reader reaches the top of the rendered rows.
     static let pageSize = 150

@@ -59,6 +59,9 @@ final class ChatViewModel: ObservableObject {
     // MARK: The shared chat, as last read
 
     @Published private(set) var items: [ChatItem] = []
+    private var pendingMessage: ChatItem?
+    private var messageFlush: Task<Void, Never>?
+    private var lastMessageApply: Date?
     @Published private(set) var status = ChatStatus(state: "idle", running: false, title: "New chat", threadID: nil, queued: 0,
                                                     pendingApprovals: 0, pendingForms: 0)
     @Published private(set) var approvals: [ChatApprovalInfo] = []
@@ -200,6 +203,7 @@ final class ChatViewModel: ObservableObject {
 
     /// Replaces the copy with what the chat holds now.
     func apply(_ snapshot: ChatSnapshot) {
+        pendingMessage = nil
         items = snapshot.messages
         status = snapshot.status
         approvals = snapshot.approvals
@@ -234,11 +238,46 @@ final class ChatViewModel: ObservableObject {
 
     func refreshAll() async { apply(api.snapshot()) }
 
-    func refreshMessages() async { items = await api.messages() }
+    func refreshMessages() async {
+        pendingMessage = nil
+        items = await api.messages()
+    }
 
     private func refresh(message id: UUID) async {
         guard let item = try? await api.message(id) else { return }
-        if let index = items.lastIndex(where: { $0.id == id }) { items[index] = item } else { items.append(item) }
+        // A streamed reply changes its message on every token, and each change lays the transcript out again. The first
+        // change shows at once; the ones that follow within a frame wait and show only the newest text.
+        if let index = items.lastIndex(where: { $0.id == id }), case .assistant = items[index].kind, case .assistant = item.kind,
+           lastMessageApply.map({ Date().timeIntervalSince($0) < Self.messageFrame }) == true {
+            pendingMessage = item
+            guard messageFlush == nil else { return }
+            messageFlush = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(Self.messageFrame * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.flushPendingMessage()
+            }
+            return
+        }
+        applyMessage(item)
+    }
+
+    /// One frame at 60 Hz.
+    private static let messageFrame: TimeInterval = 1.0 / 60
+
+    private func applyMessage(_ item: ChatItem) {
+        if pendingMessage?.id == item.id { pendingMessage = nil }
+        flushPendingMessage()
+        lastMessageApply = Date()
+        if let index = items.lastIndex(where: { $0.id == item.id }) { items[index] = item } else { items.append(item) }
+    }
+
+    private func flushPendingMessage() {
+        messageFlush?.cancel()
+        messageFlush = nil
+        guard let item = pendingMessage else { return }
+        pendingMessage = nil
+        lastMessageApply = Date()
+        if let index = items.lastIndex(where: { $0.id == item.id }) { items[index] = item } else { items.append(item) }
     }
 
     func refreshStatus() async {
