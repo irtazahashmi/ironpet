@@ -462,7 +462,7 @@ final class DashboardTests: XCTestCase {
     }
 
     // S1 (Mac side): the list carries the pending tokens the phone shows and sends back.
-    func testThePhoneListShowsThePendingRequest() throws {
+    func testThePhoneListShowsThePendingRequest() async throws {
         let (_, remote) = try pendingRig()
         let item = try XCTUnwrap((remote.list()["dashboards"] as? [[String: Any]])?.first)
         XCTAssertEqual(item["approval"] as? String, "pending")
@@ -502,7 +502,7 @@ final class DashboardTests: XCTestCase {
     }
 
     // S5: a decision on a list that is not the pending one changes nothing, and an edit that widens the set asks again for the new token only.
-    func testAPhoneDecisionOnAStaleOrWiderListIsRefused() throws {
+    func testAPhoneDecisionOnAStaleOrWiderListIsRefused() async throws {
         let (rig, remote) = try pendingRig()
         let api = rig.api.dashboards
         XCTAssertThrowsError(try remote.approve("focus", [:]), "a decision without the list it showed is refused")
@@ -525,7 +525,7 @@ final class DashboardTests: XCTestCase {
     }
 
     // A capability the user denied earlier is not approved by a later Approve on a new one.
-    func testApprovingAWidenedRequestKeepsAnEarlierDenialOff() throws {
+    func testApprovingAWidenedRequestKeepsAnEarlierDenialOff() async throws {
         let (rig, remote) = try pendingRig()
         let api = rig.api.dashboards
         _ = try remote.deny("focus", ["tokens": ["run:herdr-app do agent.focus"]])
@@ -535,7 +535,7 @@ final class DashboardTests: XCTestCase {
     }
 
     // S4 (store side): the Mac's sheet closes when the pending list empties, which a phone decision does through the same change signal.
-    func testAPhoneDecisionFiresTheChangeTheMacSheetWatches() throws {
+    func testAPhoneDecisionFiresTheChangeTheMacSheetWatches() async throws {
         let (rig, remote) = try pendingRig()
         var fired = 0
         let token = rig.api.dashboards.changes.observe { fired += 1 }
