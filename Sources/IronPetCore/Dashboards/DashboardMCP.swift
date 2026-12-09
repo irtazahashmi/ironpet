@@ -16,7 +16,7 @@ package enum DashboardMCP {
         {"run": ["gh pr list"], "network": ["api.github.com"], "read": ["inbox","alerts","agents"], "write": ["inbox"], "prompt": true}. \
         run lists command-line prefixes, run without a shell. The user approves capabilities in ironpet's window or on the iPhone when the dashboard is added \
         and again when an edit adds one. Until then the script runs without them, and a call that needs one throws. Declare only what the script uses.
-        script: JavaScript that default-exports a view. No HTML and no web views. There is no fetch, file, timer or module; everything outside goes through ironpet.*.
+        script: JavaScript that default-exports a view. No HTML and no web views. There is no global fetch, file or module; everything outside goes through ironpet.*, and timers go through cx.
           export default {
             view(ctx) {                                  // ctx.data is the dashboard's saved data, an object
               return Column([
@@ -27,6 +27,22 @@ package enum DashboardMCP {
             },
             count(ctx) { return ctx.data.open ?? 0; }    // optional: the number on the sidebar icon, when the manifest asks for one
           };
+        For anything with state, timers, background loading or navigation (an open row, a search, a refresh) write a class instead. It lives while the dashboard is open, keeps its state in plain fields and runs again when it calls cx.notify():
+          export default class extends Dashboard {
+            init(ctx, cx) {                              // once per open; start timers and async work here
+              this.open = null;
+              cx.timer.every(30000, (cx) => { this.refresh(cx); });
+              this.refresh(cx);
+            }
+            refresh(cx) { cx.spawn(async (cx) => { this.items = await ironpet.inbox(); cx.notify(); }); }
+            render(ctx) {                                // returns the view from this.* and ctx.data
+              if (this.open) return Column([Heading(this.open.title), Button({label: "Back", onClick: (cx) => { this.open = null; cx.notify(); }})]);
+              return List((this.items ?? []).map(i => ({title: i.title, onClick: (cx) => { this.open = i; cx.notify(); }})));
+            }
+          }
+        cx.timer.every(ms, fn) and cx.timer.after(ms, fn) call fn(cx); the shortest interval is 1000 ms. cx.spawn(async (cx) => {...}) runs async work and can await ironpet.run, fetch and inbox(). \
+        Handlers get cx. Each render, handler, timer callback and async step has 15 seconds, and a step that throws or goes over stops the dashboard with the error shown. \
+        Each open dashboard has its own instance, dropped when it closes. Fields are not saved; use ironpet.setData for what must survive. The object form above still works for a static view, and only it supports count.
         Components: Column(children), Row(children), Card({title, caption?, badge?, tone?, onClick?, children}), Text(text, {style?: "title|heading|caption|code", tone?}), \
         Heading(text), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?}]), Table({columns, rows}), \
         Chart({kind: "line"|"bar", points, labels?, title?}), Button({label, symbol?, tone?, onClick}), Divider(), Spacer(). tone is good, warn, bad or info. \

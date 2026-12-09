@@ -177,6 +177,23 @@ package final class DashboardsAPI {
     }
     private var countTask: Task<Void, Never>?
 
+    /// Who has a class dashboard open. The Mac's window is `mac`; the phones are `remote`. Each pair has its own instance.
+    private struct InstanceKey: Hashable {
+        var id: String
+        var session: String
+    }
+
+    nonisolated package static let macSession = "mac"
+    nonisolated package static let remoteSession = "remote"
+    private var instances: [InstanceKey: DashboardInstance] = [:]
+    private var opening: [InstanceKey: Task<DashboardInstance, Error>] = [:]
+    /// Keys closed while their instance was still starting. The instance stops once it has started.
+    private var closedWhileOpening: Set<InstanceKey> = []
+    private var classForm: [String: Bool] = [:]
+    /// The time limit for each step of an instance, and the shortest timer. Tests shorten them.
+    package var stepDeadline = DashboardRuntime.stepDeadline
+    package var minTimerMilliseconds = DashboardRuntime.minTimerMilliseconds
+
     package init(store: DashboardStore, sources: Sources = Sources()) {
         self.store = store
         self.sources = sources
@@ -331,9 +348,10 @@ package final class DashboardsAPI {
     // MARK: Running
 
     /// Runs the script and returns what it built. A script that fails gives the reason in `error`, not a thrown error.
-    package func view(_ id: String) async throws -> RemoteDashboardView {
+    package func view(_ id: String, session: String = DashboardsAPI.macSession) async throws -> RemoteDashboardView {
         guard let dashboard = store.dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
         let info = summary(dashboard)
+        if await usesClass(dashboard) { return await classView(dashboard, info: info, key: InstanceKey(id: id, session: session)) }
         do {
             let rendered = try await DashboardRuntime.render(script: dashboard.script, data: store.data(id), allowed: store.allowed(id), host: runtimeHost())
             if let reported = rendered.count, counts[id] != max(0, reported) { counts[id] = max(0, reported) }
@@ -344,12 +362,20 @@ package final class DashboardsAPI {
     }
 
     /// Runs the handler a view named. A data change and a prompt happen here. The rest comes back for the client to carry out.
-    package func click(_ request: DashboardClickRequest) async throws -> RemoteDashboardClick {
+    package func click(_ request: DashboardClickRequest, session: String = DashboardsAPI.macSession) async throws -> RemoteDashboardClick {
         guard let dashboard = store.dashboard(request.id) else { throw APIError.notFound("no dashboard \(request.id)") }
         let clicked: DashboardRuntime.Clicked
         do {
-            clicked = try await DashboardRuntime.click(script: dashboard.script, data: store.data(request.id), allowed: store.allowed(request.id),
-                                                       host: runtimeHost(), handler: request.handler)
+            if await usesClass(dashboard) {
+                // A tap on a view of a closed instance has nothing to run: the next view starts the instance again.
+                guard let instance = instances[InstanceKey(id: request.id, session: session)], !instance.isClosed else {
+                    return RemoteDashboardClick(error: "this dashboard is not open")
+                }
+                clicked = try await instance.click(handler: request.handler)
+            } else {
+                clicked = try await DashboardRuntime.click(script: dashboard.script, data: store.data(request.id), allowed: store.allowed(request.id),
+                                                           host: runtimeHost(), handler: request.handler)
+            }
         } catch {
             return RemoteDashboardClick(error: error.localizedDescription)
         }
@@ -368,6 +394,91 @@ package final class DashboardsAPI {
         }
         return RemoteDashboardClick(effects: effects, error: problem)
     }
+
+    // MARK: Class dashboards
+
+    private func usesClass(_ dashboard: Dashboard) async -> Bool {
+        if let known = classForm[dashboard.script] { return known }
+        let result = await DashboardRuntime.isClass(dashboard.script)
+        if classForm.count > 50 { classForm.removeAll() }
+        classForm[dashboard.script] = result
+        return result
+    }
+
+    private func classView(_ dashboard: Dashboard, info: RemoteDashboard, key: InstanceKey) async -> RemoteDashboardView {
+        do {
+            let instance = try await instance(for: dashboard, key: key)
+            if let failure = instance.failure {
+                // The failure is shown once. The next view starts the dashboard again.
+                discard(key)
+                return RemoteDashboardView(dashboard: info, error: failure, updated: Date())
+            }
+            let rendered = try await instance.render(data: store.data(key.id))
+            return RemoteDashboardView(dashboard: summary(store.dashboard(key.id) ?? dashboard), root: rendered.root, updated: Date())
+        } catch {
+            discard(key)
+            return RemoteDashboardView(dashboard: info, error: error.localizedDescription, updated: Date())
+        }
+    }
+
+    private func instance(for dashboard: Dashboard, key: InstanceKey) async throws -> DashboardInstance {
+        let allowed = store.allowed(key.id)
+        if let existing = instances[key] {
+            if existing.script == dashboard.script, existing.allowed == allowed, !existing.isClosed { return existing }
+            discard(key)
+        }
+        if let task = opening[key] { return try await task.value }
+        let instance = DashboardInstance(script: dashboard.script, allowed: allowed, host: runtimeHost(),
+                                         stepDeadline: stepDeadline, minTimerMilliseconds: minTimerMilliseconds)
+        instance.onChange { [weak self] in
+            Task { @MainActor in self?.instanceChanged(key) }
+        }
+        let data = store.data(key.id)
+        let task = Task { @MainActor in
+            try await instance.start(data: data)
+            return instance
+        }
+        opening[key] = task
+        closedWhileOpening.remove(key)
+        defer { opening[key] = nil; closedWhileOpening.remove(key) }
+        do {
+            let started = try await task.value
+            if closedWhileOpening.remove(key) != nil {
+                started.close()
+                throw DashboardInstance.Failed(message: "the dashboard was closed")
+            }
+            instances[key] = started
+            return started
+        } catch {
+            instance.close()
+            throw error
+        }
+    }
+
+    /// `cx.notify()` ran, or the instance failed: every client that has this dashboard open asks for the view again.
+    private func instanceChanged(_ key: InstanceKey) {
+        guard instances[key] != nil else { return }
+        changes.send()
+        store.events?.publish(.dashboardsChanged, id: key.id)
+    }
+
+    private func discard(_ key: InstanceKey) {
+        if opening[key] != nil { closedWhileOpening.insert(key) }
+        instances.removeValue(forKey: key)?.close()
+    }
+
+    /// The dashboard was closed in this session. Its instance stops, with its timers and async work.
+    package func close(_ id: String, session: String = DashboardsAPI.macSession) {
+        discard(InstanceKey(id: id, session: session))
+    }
+
+    /// Stops every instance of a session, for a phone that went to the background or disconnected.
+    package func closeAll(session: String) {
+        for key in instances.keys where key.session == session { discard(key) }
+    }
+
+    /// How many instances are running. For tests.
+    package var openInstances: Int { instances.count }
 
     // MARK: Counts
 

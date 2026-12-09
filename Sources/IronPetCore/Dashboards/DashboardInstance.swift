@@ -1,0 +1,210 @@
+import Foundation
+import IronPetKit
+
+/// One open class dashboard: `export default class extends Dashboard { init(ctx, cx) {...}; render(ctx) {...} }`.
+///
+/// The instance owns a script context and a thread for as long as the dashboard is open. `init` runs once, the fields the class
+/// sets live on `this`, and `cx.timer.every`, `cx.timer.after` and `cx.spawn` keep running until `close()`. `cx.notify()` tells the
+/// owner (`onChange`) that the view should be drawn again; the owner then calls `render`. Every step (a render, a handler, a timer
+/// callback, each async continuation) has its own time limit. A step that goes over, or throws, ends the instance: its timers stop and
+/// `failure` holds the reason.
+///
+/// Nothing is shared between instances. Two open dashboards, or one dashboard open twice, are separate contexts.
+package final class DashboardInstance: @unchecked Sendable {
+    package struct Failed: Error, LocalizedError {
+        package let message: String
+        package var errorDescription: String? { message }
+    }
+
+    private let lock = NSCondition()
+    private var commands: [Command] = []
+
+    private struct Command {
+        var run: () -> Void
+        /// Called instead of `run` when the instance closes first, so no caller waits forever.
+        var cancel: () -> Void
+    }
+    private var closed = false
+    private var nextDue: Date?
+    private var sandbox: DashboardRuntime.Sandbox?
+    private var failureMessage: String?
+    private var changeHandler: (@Sendable () -> Void)?
+
+    package let script: String
+    package let allowed: Set<String>
+    private let host: DashboardRuntime.Host
+    private let stepDeadline: TimeInterval
+    private let minTimerMilliseconds: Int
+
+    package init(script: String, allowed: Set<String>, host: DashboardRuntime.Host,
+                 stepDeadline: TimeInterval = DashboardRuntime.stepDeadline, minTimerMilliseconds: Int = DashboardRuntime.minTimerMilliseconds) {
+        self.script = script
+        self.allowed = allowed
+        self.host = host
+        self.stepDeadline = stepDeadline
+        self.minTimerMilliseconds = minTimerMilliseconds
+    }
+
+    /// Called on the instance's thread after a step ran `cx.notify()`, and once when the instance fails. Set before `start`.
+    package func onChange(_ handler: @escaping @Sendable () -> Void) {
+        lock.lock()
+        changeHandler = handler
+        lock.unlock()
+    }
+
+    package var failure: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return failureMessage
+    }
+
+    package var isClosed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return closed
+    }
+
+    // MARK: Entry points
+
+    /// Loads the script and runs `init(ctx, cx)` once. Throws when the script does not load or `init` fails.
+    package func start(data: [String: Any]) async throws {
+        spawnThread()
+        try await run { instance in
+            let sandbox = try DashboardRuntime.Sandbox(script: instance.script, data: data, allowed: instance.allowed, host: instance.host,
+                                                       deadline: instance.stepDeadline, effectsEnabled: false,
+                                                       minTimerMilliseconds: instance.minTimerMilliseconds)
+            guard sandbox.isClass else { throw Failed(message: "this dashboard is not a class that extends Dashboard") }
+            instance.sandbox = sandbox
+            _ = try instance.step { try sandbox.evaluate("__start()") }
+        }
+    }
+
+    /// Draws the view again with the dashboard's current saved data. The instance's fields and timers stay as they are.
+    package func render(data: [String: Any]) async throws -> DashboardRuntime.Rendered {
+        try await run { instance in
+            guard let sandbox = instance.sandbox else { throw Failed(message: "the dashboard is not running") }
+            let dataText = (try? JSONSerialization.data(withJSONObject: data)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            let text = try instance.step {
+                _ = try sandbox.evaluate("(globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText))), 'ok')")
+                return try sandbox.evaluate("__render()")
+            }
+            return try DashboardRuntime.decodeRendered(text, logs: sandbox.logs)
+        }
+    }
+
+    /// Runs the handler a view named, with `cx`, and returns what it asked for.
+    package func click(handler: String) async throws -> DashboardRuntime.Clicked {
+        try await run { instance in
+            guard let sandbox = instance.sandbox else { throw Failed(message: "the dashboard is not running") }
+            let text = try instance.step {
+                sandbox.enableEffects()
+                defer { sandbox.enableEffects(false) }
+                _ = try sandbox.evaluate("(__effects.length = 0, __patch = {}, 'ok')")
+                return try sandbox.evaluate("__click(\(DashboardRuntime.jsonStringLiteral(handler)))")
+            }
+            return try DashboardRuntime.decodeClicked(text, logs: sandbox.logs)
+        }
+    }
+
+    /// Stops the timers and async work and releases the context. Safe to call more than once.
+    package func close() {
+        lock.lock()
+        closed = true
+        changeHandler = nil
+        lock.broadcast()
+        lock.unlock()
+    }
+
+    // MARK: Thread
+
+    private func spawnThread() {
+        let thread = Thread { [self] in loop() }
+        thread.stackSize = 8 * 1024 * 1024
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    private func run<T>(_ body: @escaping (DashboardInstance) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let queued = enqueue(run: { [self] in
+                if let message = failure {
+                    continuation.resume(throwing: Failed(message: message))
+                    return
+                }
+                do { continuation.resume(returning: try body(self)) } catch {
+                    let message = DashboardRuntime.Sandbox.describe(error)
+                    fail(message)
+                    continuation.resume(throwing: Failed(message: message))
+                }
+            }, cancel: { continuation.resume(throwing: Failed(message: "the dashboard was closed")) })
+            if !queued { continuation.resume(throwing: Failed(message: "the dashboard was closed")) }
+        }
+    }
+
+    private func enqueue(run: @escaping () -> Void, cancel: @escaping () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed else { return false }
+        commands.append(Command(run: run, cancel: cancel))
+        lock.broadcast()
+        return true
+    }
+
+    private func loop() {
+        while true {
+            lock.lock()
+            while !closed, commands.isEmpty, !(nextDue.map { $0 <= Date() } ?? false) {
+                if let due = nextDue { _ = lock.wait(until: due) } else { lock.wait() }
+            }
+            if closed {
+                let pending = commands
+                commands.removeAll()
+                lock.unlock()
+                for command in pending { command.cancel() }
+                break
+            }
+            let command = commands.isEmpty ? nil : commands.removeFirst()
+            lock.unlock()
+            if let command { command.run() } else { runDueTimers() }
+        }
+        sandbox = nil
+    }
+
+    private func runDueTimers() {
+        guard let sandbox, failure == nil else { return }
+        do { _ = try step { try sandbox.evaluate("__runDue()") } } catch { fail(DashboardRuntime.Sandbox.describe(error)) }
+    }
+
+    /// One step with its own time limit. Afterwards it reads what `cx.notify()`, an async failure and the timers did.
+    private func step(_ body: () throws -> String) throws -> String {
+        guard let sandbox else { throw Failed(message: "the dashboard is not running") }
+        sandbox.beginStep(deadline: stepDeadline)
+        let result: String
+        do { result = try body() } catch {
+            if sandbox.stepOver { throw Failed(message: "the script ran too long and was stopped") }
+            throw error
+        }
+        sandbox.beginStep(deadline: stepDeadline)
+        let status = try sandbox.evaluate("__status()")
+        if let object = (try? JSONSerialization.jsonObject(with: Data(status.utf8))) as? [String: Any] {
+            lock.lock()
+            let next = (object["next"] as? Double).flatMap { $0 >= 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
+            nextDue = next
+            let handler = changeHandler
+            lock.unlock()
+            if let message = object["failure"] as? String { throw Failed(message: message) }
+            if object["dirty"] as? Bool == true { handler?() }
+        }
+        return result
+    }
+
+    private func fail(_ message: String) {
+        lock.lock()
+        guard failureMessage == nil else { lock.unlock(); return }
+        failureMessage = message
+        nextDue = nil
+        let handler = changeHandler
+        lock.unlock()
+        handler?()
+    }
+}

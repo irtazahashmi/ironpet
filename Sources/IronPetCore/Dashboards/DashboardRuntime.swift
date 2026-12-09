@@ -40,6 +40,10 @@ package enum DashboardRuntime {
     package static let maxFetchBytes = 1024 * 1024
     package static let renderDeadline: TimeInterval = 15
     package static let clickDeadline: TimeInterval = 45
+    /// The limit for each step of a class dashboard's instance: a render, a handler, a timer callback and each async continuation.
+    package static let stepDeadline: TimeInterval = 15
+    package static let minTimerMilliseconds = 1000
+    package static let maxTimers = 50
 
     package struct Failure: Error, LocalizedError, Equatable {
         package init(message: String) { self.message = message }
@@ -144,9 +148,20 @@ package enum DashboardRuntime {
         }
     }
 
+    /// Whether the script's default export is a class that extends `Dashboard`. A script that does not load is not.
+    package static func isClass(_ script: String) async -> Bool {
+        (try? await onScriptThread {
+            try Sandbox(script: script, data: [:], allowed: [], host: Host(), deadline: 2, effectsEnabled: false).isClass
+        }) ?? false
+    }
+
     package static func renderBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, deadline: TimeInterval) throws -> Rendered {
         let sandbox = try Sandbox(script: script, data: data, allowed: allowed, host: host, deadline: deadline, effectsEnabled: false)
         let text = try sandbox.evaluate("__render()")
+        return try decodeRendered(text, logs: sandbox.logs)
+    }
+
+    package static func decodeRendered(_ text: String, logs: [String]) throws -> Rendered {
         guard text.utf8.count <= maxTreeBytes else { throw Failure(message: "the view is larger than \(maxTreeBytes / 1024) KiB") }
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let tree = object["tree"] else {
             throw Failure(message: "the view returned something that is not a component")
@@ -156,7 +171,7 @@ package enum DashboardRuntime {
             throw Failure(message: "the view returned something that is not a component")
         }
         let reported = (object["count"] as? Double).flatMap { $0.isFinite ? Int($0) : nil }
-        return Rendered(root: root, count: reported, logs: sandbox.logs)
+        return Rendered(root: root, count: reported, logs: logs)
     }
 
     package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, deadline: TimeInterval) throws -> Clicked {
@@ -166,13 +181,17 @@ package enum DashboardRuntime {
         sandbox.enableEffects()
         _ = try sandbox.evaluate("(__effects.length = 0, __patch = {}, 'ok')")
         let text = try sandbox.evaluate("__click(\(jsonStringLiteral(handler)))")
+        return try decodeClicked(text, logs: sandbox.logs)
+    }
+
+    package static func decodeClicked(_ text: String, logs: [String]) throws -> Clicked {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { throw Failure(message: "the handler returned nothing") }
         let patch = object["patch"] as? [String: Any] ?? [:]
         let effects = ((object["effects"] as? [[String: Any]]) ?? []).prefix(maxEffects).compactMap { entry -> Effect? in
             guard let kind = entry["kind"] as? String else { return nil }
             return Effect(kind: kind, value: entry["value"] as? String)
         }
-        return Clicked(patch: patch, effects: Array(effects), logs: sandbox.logs)
+        return Clicked(patch: patch, effects: Array(effects), logs: logs)
     }
 
     // MARK: Threads
@@ -205,7 +224,7 @@ package enum DashboardRuntime {
         return try result!.get()
     }
 
-    private static func jsonStringLiteral(_ text: String) -> String {
+    package static func jsonStringLiteral(_ text: String) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
         return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
     }
@@ -264,28 +283,36 @@ package enum DashboardRuntime {
 
     // MARK: Sandbox
 
-    private final class Sandbox {
+    /// The time one run of script code may take. A long-lived instance starts a new step for each render, click, timer and async continuation.
+    package final class StepClock: @unchecked Sendable { // Written only on the sandbox's own thread, read by its interrupt handler there.
+        var started = Date()
+        var limit: TimeInterval
+        init(limit: TimeInterval) { self.limit = limit }
+        var isOver: Bool { Date().timeIntervalSince(started) > limit }
+    }
+
+    package final class Sandbox {
         private let runtime: JSRuntime
         private let context: JSContext
-        private let started = Date()
-        private let limit: TimeInterval
+        private let clock: StepClock
         private var calls = 0
         private let allowed: Set<String>
         private let host: Host
         private var effectsEnabled: Bool
-        private(set) var logs: [String] = []
+        package private(set) var logs: [String] = []
 
-        init(script: String, data: [String: Any], allowed: Set<String>, host: Host, deadline: TimeInterval, effectsEnabled: Bool) throws {
+        package init(script: String, data: [String: Any], allowed: Set<String>, host: Host, deadline: TimeInterval, effectsEnabled: Bool,
+                     minTimerMilliseconds: Int = DashboardRuntime.minTimerMilliseconds) throws {
             guard script.utf8.count <= DashboardRuntime.maxScriptBytes else {
                 throw Failure(message: "the script is longer than \(DashboardRuntime.maxScriptBytes / 1024) KiB")
             }
-            limit = deadline
+            let clock = StepClock(limit: deadline)
+            self.clock = clock
             self.allowed = allowed
             self.host = host
             self.effectsEnabled = effectsEnabled
-            let started = self.started
             var options = JSRuntimeOptions(memoryLimit: DashboardRuntime.memoryLimit, enableStdModules: false, enableHelpers: false,
-                                           interruptHandler: { Date().timeIntervalSince(started) > deadline }, flushJobsAfterEval: true)
+                                           interruptHandler: { clock.isOver }, flushJobsAfterEval: true)
             options.enableStdModules = false
             guard let runtime = JSRuntime(options: options), let context = runtime.createContext() else {
                 throw Failure(message: "could not start the script engine")
@@ -294,16 +321,30 @@ package enum DashboardRuntime {
             self.context = context
             installHost()
             try evaluateSource(Self.prelude, type: .module, name: "prelude.js")
+            try evaluateSource("globalThis.__minTimer = \(minTimerMilliseconds);", type: .global, name: "prelude.js")
             let dataText = (try? JSONSerialization.data(withJSONObject: data)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             try evaluateSource("globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText)));", type: .global, name: "prelude.js")
             try evaluateSource(Self.rewrite(script), type: .global, name: "main.js")
             let kind = try evaluate("__shape()")
-            if kind != "ok" { throw Failure(message: kind) }
+            if kind != "ok", kind != "class" { throw Failure(message: kind) }
+            isClass = kind == "class"
         }
 
-        func enableEffects() { effectsEnabled = true }
+        /// True when the script's default export is a class that extends `Dashboard`.
+        package private(set) var isClass = false
 
-        private var remaining: TimeInterval { max(1, limit - Date().timeIntervalSince(started)) }
+        package func enableEffects(_ on: Bool = true) { effectsEnabled = on }
+
+        /// Starts a new step: the time limit and the host call count begin again.
+        package func beginStep(deadline: TimeInterval) {
+            clock.started = Date()
+            clock.limit = deadline
+            calls = 0
+        }
+
+        package var stepOver: Bool { clock.isOver }
+
+        private var remaining: TimeInterval { max(1, clock.limit - Date().timeIntervalSince(clock.started)) }
 
         /// The script's `export default` becomes an assignment, and an `import ... from "ironpet"` line is dropped: the components are
         /// globals. A script is one file with no other modules.
@@ -417,7 +458,7 @@ package enum DashboardRuntime {
             catch { throw Failure(message: Self.describe(error)) }
         }
 
-        func evaluate(_ expression: String) throws -> String {
+        package func evaluate(_ expression: String) throws -> String {
             do {
                 let value = try context.evaluate(expression, options: EvalOptions(type: .global, filename: "main.js", strict: true))
                 guard let text = value.string else { throw Failure(message: "the script returned no text") }
@@ -429,7 +470,7 @@ package enum DashboardRuntime {
             }
         }
 
-        private static func describe(_ error: Error) -> String {
+        package static func describe(_ error: Error) -> String {
             switch error as? JSError {
             case .interrupted?: return "the script ran too long and was stopped"
             case .exception(let message)?: return message.contains("interrupted") ? "the script ran too long and was stopped" : message
@@ -483,7 +524,7 @@ package enum DashboardRuntime {
               }
               if (typeof fn !== 'function') return undefined;
               __handlers.push(fn);
-              return "h" + (__handlers.length - 1);
+              return (globalThis.__generation > 0 ? "g" + globalThis.__generation : "") + "h" + (__handlers.length - 1);
             };
             const __str = (v) => (v === undefined || v === null) ? undefined : String(v);
             const __kids = (children) => (Array.isArray(children) ? children : [children]).filter(c => c !== undefined && c !== null && c !== false);
@@ -500,17 +541,67 @@ package enum DashboardRuntime {
             globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick) });
             globalThis.Divider = () => ({ type: "divider" });
             globalThis.Spacer = () => ({ type: "spacer" });
+            globalThis.Dashboard = class Dashboard {
+              init(ctx, cx) {}
+              render(ctx) { return Column([]); }
+            };
+            const __isClass = () => typeof globalThis.__default === "function" && globalThis.__default.prototype instanceof Dashboard;
             globalThis.__shape = () => {
               const d = globalThis.__default;
-              if (d === undefined) return "the script needs an export default: a function or an object with a view function";
+              if (d === undefined) return "the script needs an export default: a class that extends Dashboard, a function, or an object with a view function";
+              if (__isClass()) return typeof d.prototype.render === "function" ? "class" : "the dashboard class needs a render(ctx) method";
               if (typeof d === "function" || (d && typeof d.view === "function")) return "ok";
-              return "the default export must be a function or an object with a view function";
+              return "the default export must be a class that extends Dashboard, a function, or an object with a view function";
             };
             globalThis.__view = () => { const d = globalThis.__default; return typeof d === "function" ? d : d.view; };
+            globalThis.__dirty = false;
+            globalThis.__failure = null;
+            globalThis.__generation = 0;
+            const __timers = [];
+            const __fail = (e) => { if (globalThis.__failure === null) globalThis.__failure = String(e && e.message !== undefined ? e.message : e); };
+            // A handler or callback may be async. Its rejection is the dashboard's failure.
+            const __watch = (result) => { if (result && typeof result.then === "function") result.then(undefined, __fail); };
+            const __addTimer = (ms, fn, repeat) => {
+              if (typeof fn !== "function") throw new Error("a timer needs a function");
+              if (__timers.length >= \(DashboardRuntime.maxTimers)) throw new Error("too many timers (\(DashboardRuntime.maxTimers))");
+              const n = Math.max(globalThis.__minTimer, Number(ms) || 0);
+              __timers.push({ due: Date.now() + n, every: repeat ? n : 0, fn });
+            };
+            globalThis.__cx = {
+              notify() { globalThis.__dirty = true; },
+              timer: {
+                every(ms, fn) { __addTimer(ms, fn, true); },
+                after(ms, fn) { __addTimer(ms, fn, false); },
+              },
+              spawn(fn) { __watch(Promise.resolve().then(() => fn(globalThis.__cx))); },
+            };
+            globalThis.__nextDue = () => String(__timers.reduce((least, t) => (least < 0 || t.due < least ? t.due : least), -1));
+            globalThis.__runDue = () => {
+              const now = Date.now();
+              const due = __timers.filter(t => t.due <= now).sort((a, b) => a.due - b.due);
+              for (const t of due) { if (t.every > 0) t.due = now + t.every; else __timers.splice(__timers.indexOf(t), 1); }
+              for (const t of due) __watch(t.fn(__cx));
+              return "ok";
+            };
+            globalThis.__stopTimers = () => { __timers.length = 0; return "ok"; };
+            globalThis.__start = () => {
+              globalThis.__instance = new globalThis.__default();
+              __watch(__instance.init({ data: __data }, __cx));
+              return "ok";
+            };
+            // The state after a step: whether `cx.notify()` ran, a failure from an async step, and when the next timer is due.
+            globalThis.__status = () => {
+              const dirty = globalThis.__dirty;
+              globalThis.__dirty = false;
+              return JSON.stringify({ dirty, failure: globalThis.__failure, next: Number(__nextDue()) });
+            };
             globalThis.__render = () => {
               __handlers.length = 0;
               const ctx = { data: __data };
-              const tree = __view().call(__default, ctx);
+              const cls = __isClass();
+              if (cls && globalThis.__instance === undefined) throw new Error("this dashboard keeps state: open it to run it");
+              if (cls) globalThis.__generation += 1;
+              const tree = cls ? __instance.render(ctx) : __view().call(__default, ctx);
               if (tree === undefined || tree === null || typeof tree !== "object") throw new Error("the view must return a component such as Column([...])");
               let count;
               if (typeof __default === "object" && __default.count !== undefined) {
@@ -520,10 +611,14 @@ package enum DashboardRuntime {
               return JSON.stringify({ tree, count });
             };
             globalThis.__click = (id) => {
-              const index = Number(String(id).slice(1));
+              // A class dashboard's ids carry the render they came from, so a tap on an older view never runs another view's handler.
+              const text = String(id);
+              const named = /^g(\\d+)h(\\d+)$/.exec(text);
+              if (__isClass() && (!named || Number(named[1]) !== globalThis.__generation)) throw new Error("this button no longer exists");
+              const index = named ? Number(named[2]) : Number(text.slice(1));
               const fn = __handlers[index];
               if (typeof fn !== "function") throw new Error("this button no longer exists");
-              fn();
+              __watch(fn(__cx));
               return JSON.stringify({ patch: __patch, effects: __effects });
             };
             """

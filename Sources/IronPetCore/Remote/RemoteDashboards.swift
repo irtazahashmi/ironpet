@@ -13,12 +13,15 @@ package struct RemoteDashboards {
 
     package func list() -> [String: Any] { ["dashboards": RemoteWire.array(api.dashboards.list())] }
 
-    package func view(_ id: String) async throws -> [String: Any] { RemoteWire.object(try await api.dashboards.view(id)) }
+    package func view(_ id: String) async throws -> [String: Any] { RemoteWire.object(try await api.dashboards.view(id, session: DashboardsAPI.remoteSession)) }
 
     package func click(_ id: String, _ body: [String: Any]) async throws -> [String: Any] {
         guard let handler = body["handler"] as? String, !handler.isEmpty else { throw RemoteFailure.invalid("handler is required") }
-        return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler)))
+        return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler), session: DashboardsAPI.remoteSession))
     }
+
+    /// A phone closed the dashboard or went to the background. Its instance, with the timers and async work, stops.
+    package func close(_ id: String) { api.dashboards.close(id, session: DashboardsAPI.remoteSession) }
 
     package func approve(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
         try api.dashboards.approve(id, tokens: try Self.tokens(body))

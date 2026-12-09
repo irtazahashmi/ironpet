@@ -88,6 +88,7 @@ public enum APIPath {
     public static func dashboard(_ id: String) -> String { "/v1/dashboards/\(id)" }
     public static func dashboardView(_ id: String) -> String { "/v1/dashboards/\(id)/view" }
     public static func dashboardClick(_ id: String) -> String { "/v1/dashboards/\(id)/click" }
+    public static func dashboardClose(_ id: String) -> String { "/v1/dashboards/\(id)/close" }
     public static func dashboardApprove(_ id: String) -> String { "/v1/dashboards/\(id)/approve" }
     public static func dashboardDeny(_ id: String) -> String { "/v1/dashboards/\(id)/deny" }
     public static let automations = "/v1/automations"

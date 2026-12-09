@@ -78,6 +78,13 @@ final class DashboardViewModel: SocketModel {
         if let current = await read({ try await self.client.dashboardView(id: self.id) }) { view = current }
     }
 
+    /// The screen closed or the app went to the background: the Mac stops this dashboard's instance and its timers. `start()` opens it again.
+    override func stop() {
+        super.stop()
+        let client = client, id = id
+        Task { try? await client.closeDashboard(id: id) }
+    }
+
     override func handle(_ event: RemoteEvent) async {
         // The id is the dashboard that changed. An event with no id reads every dashboard again.
         if event.kind == RemoteEvent.dashboardsChanged, event.id == nil || event.id == id {

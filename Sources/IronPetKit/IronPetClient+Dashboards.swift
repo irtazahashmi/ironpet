@@ -11,6 +11,9 @@ extension IronPetClient {
         try await post(RemoteDashboardClick.self, APIPath.dashboardClick(id), json: ["handler": handler])
     }
 
+    /// Tells the Mac the dashboard is no longer open on this phone, so a class dashboard's instance stops with its timers.
+    public func closeDashboard(id: String) async throws { try await post(APIPath.dashboardClose(id)) }
+
     /// Approves what the dashboard asks for. `tokens` is the `pendingTokens` the person saw. The Mac refuses with a conflict when the
     /// request changed since, and the phone shows the new one.
     public func approveDashboard(id: String, tokens: [String]) async throws -> RemoteDashboard {

@@ -37,6 +37,8 @@ struct DashboardPage: View {
         }
         .onReceive(dashboards.objectWillChange.debounce(for: .milliseconds(200), scheduler: RunLoop.main)) { _ in generation += 1 }
         .task(id: "\(id)#\(generation)") { await reload() }
+        // A class dashboard's instance, with its timers, runs only while its page is open.
+        .onDisappear { dashboards.close(id) }
     }
 
     private func page(_ dashboard: RemoteDashboard) -> some View {
