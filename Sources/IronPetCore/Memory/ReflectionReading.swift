@@ -151,7 +151,8 @@ package enum ReflectionAgent {
         let backend = ACPBackend(agent: agent, spawner: spawner)
         backend.restricted = !chatTools
         if chatTools {
-            backend.excludedMCPServers = ["ironpet"]
+            // ironpet's own server stays, on the review endpoint that serves and accepts only its read-only tools.
+            backend.mcpServers = MCPEndpoint.reviewScoped(ACPBackend.defaultMCPServers())
             backend.preferredMode = mode
         }
         backend.usageFeature = feature
