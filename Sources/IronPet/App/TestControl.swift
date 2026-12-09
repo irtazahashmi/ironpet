@@ -204,6 +204,7 @@ final class TestControl {
         case ("POST", "/test/stream-reply"):
             // Grows one assistant reply by `tokens` words, as a streamed turn does.
             let tokens = max(0, min((body["tokens"] as? Int) ?? 2000, 100_000))
+            let pause = UInt64(max(1, min((body["intervalMs"] as? Int) ?? 5, 1000))) * 1_000_000
             chat.items.append(.init(kind: .assistant("")))
             let id = chat.items[chat.items.count - 1].id
             Task { @MainActor in
@@ -212,7 +213,19 @@ final class TestControl {
                     text += "tok\(i) "
                     guard let index = chat.items.firstIndex(where: { $0.id == id }) else { return }
                     chat.items[index].kind = .assistant(text)
-                    try? await Task.sleep(nanoseconds: 5_000_000)
+                    try? await Task.sleep(nanoseconds: pause)
+                }
+            }
+            return Self.encode(["ok": true])
+        case ("POST", "/test/type"):
+            // Appends `count` characters to the draft, one every `interval` seconds, through the model as typing does. For
+            // measuring the cost of a key press when real key events cannot be posted.
+            let count = max(0, min((body["count"] as? Int) ?? 30, 10_000))
+            let interval = max(0.001, (body["interval"] as? Double) ?? 0.5)
+            Task { @MainActor in
+                for i in 0..<count {
+                    chatModel.input += String(UnicodeScalar(UInt8(97 + i % 26)))
+                    try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
                 }
             }
             return Self.encode(["ok": true])

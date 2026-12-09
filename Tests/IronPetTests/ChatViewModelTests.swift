@@ -43,6 +43,9 @@ final class ChatViewModelTests: XCTestCase {
         await settle()
         deliver[0](.assistant(" there"))
         await settle()
+        // The window's copy shows a streamed update after at most a frame, so a burst of tokens is one redraw.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await settle()
         let texts = h.model.items.compactMap { item -> String? in if case .assistant(let t) = item.kind { return t } else { return nil } }
         XCTAssertEqual(texts, ["Hi there"], "the streamed reply is one message in the copy, not one per chunk")
         XCTAssertTrue(h.model.isRunning)
@@ -50,6 +53,25 @@ final class ChatViewModelTests: XCTestCase {
         await settle()
         XCTAssertFalse(h.model.isRunning)
         XCTAssertEqual(h.model.items.map(\.id), h.session.items.map(\.id))
+    }
+
+    func testABurstOfStreamedTokensRedrawsTheCopyFewerTimesThanItHasTokens() async throws {
+        await h.type("hello")
+        await settle()
+        deliver[0](.assistant("t0"))
+        await settle()
+        var changes = 0
+        let watch = h.model.objectWillChange.sink { changes += 1 }
+        for i in 1...40 {
+            deliver[0](.assistant(" t\(i)"))
+            await Task.yield()
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await settle()
+        watch.cancel()
+        let texts = h.model.items.compactMap { item -> String? in if case .assistant(let t) = item.kind { return t } else { return nil } }
+        XCTAssertEqual(texts.first, (0...40).map { "t\($0)" }.joined(separator: " "), "the newest text always arrives")
+        XCTAssertLessThan(changes, 40, "changes: \(changes)")
     }
 
     func testReadsAreForgottenOnceTheyFinish() async {

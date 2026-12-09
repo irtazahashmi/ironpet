@@ -267,8 +267,9 @@ extension EnvironmentValues {
 final class ChatTextView: NSTextView {
     /// The message this view shows, set by `MarkdownTextView`. Nil outside the transcript.
     var messageID: UUID?
-    private var version = 0
-    private var measured: (width: CGFloat?, version: Int, size: CGSize)?
+    /// Sizes measured for the current text, by proposed width (nil is no limit, stored as -1). SwiftUI asks with several
+    /// widths per layout pass, so a single entry made each ask lay the text out again. A new text clears it.
+    private var measured: [CGFloat: CGSize] = [:]
 
     /// A TextKit 2 text view with no insets, so its text lines up with the SwiftUI views around it.
     static func make() -> ChatTextView {
@@ -299,20 +300,22 @@ final class ChatTextView: NSTextView {
         let selection = selectedRange()
         storage.setAttributedString(content)
         if selection.length > 0, NSMaxRange(selection) <= storage.length { setSelectedRange(selection) }
-        version += 1
+        measured.removeAll(keepingCapacity: true)
         needsDisplay = true
     }
 
     /// The size the text needs at `width`. A nil width means no limit. Cached, because SwiftUI asks often.
     func fittingSize(forWidth width: CGFloat?) -> CGSize {
-        if let measured, measured.width == width, measured.version == version { return measured.size }
+        let key = width ?? -1
+        if let cached = measured[key] { return cached }
         guard let layout = textLayoutManager, let container = textContainer else { return .zero }
         container.size = NSSize(width: width ?? 100_000, height: CGFloat.greatestFiniteMagnitude)
         layout.ensureLayout(for: layout.documentRange)
         let used = layout.usageBoundsForTextContainer
         // Takes the whole proposed width: the used width leaves out the indents, so a narrower view would clip.
         let size = CGSize(width: width ?? ceil(used.maxX), height: ceil(used.height))
-        measured = (width, version, size)
+        if measured.count >= 8 { measured.removeAll(keepingCapacity: true) }
+        measured[key] = size
         return size
     }
 
