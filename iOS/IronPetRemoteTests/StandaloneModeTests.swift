@@ -349,6 +349,16 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertFalse(found.hasPrefix("Nothing"))
     }
 
+    /// #794: the answers are facts of the `me` page, not pages of their own, and a changed answer replaces its fact.
+    func testTheAnswersToAboutYouAreFactsOfTheMePage() throws {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        XCTAssertEqual(agent.saveAboutYou([.days: AboutYouAnswer(picks: ["Meetings and email"])]), 1)
+        XCTAssertEqual(agent.saveAboutYou([.days: AboutYouAnswer(picks: ["Coding"])]), 1)
+        let pages = try agent.memory.pages()
+        XCTAssertEqual(pages.map(\.id), ["me"])
+        XCTAssertEqual(pages.first?.facts, [AboutYouAnswer(picks: ["Coding"]).fact(for: .days)])
+    }
+
     private func plan(reachable: Bool, agents: [NewChatPlan.Agent] = [], phoneOn: Bool) -> [NewChatPlan.Option] {
         NewChatPlan.options(macReachable: reachable, macName: "MacBook", macChatName: "Ghost", macAgents: agents, phoneAgentOn: phoneOn, phoneName: "iPhone 17")
     }

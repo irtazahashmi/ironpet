@@ -141,7 +141,10 @@ private struct StandaloneTables {
             try db.execute("DELETE FROM standalone_memory_entities WHERE id = ?", [id])
             return
         }
-        let values = record.values
+        var values = record.values
+        for field in ["aliases", "identifiers", "name"] where values.keys.contains(field) {
+            values[field] = try SyncLog.combined(db, SyncLog.memoryEntity, id, field, winner: values[field] ?? nil)
+        }
         // A ref another page has here stays with that page.
         let ref = try Self.text(values["ref"] ?? nil).flatMap { ref in
             try db.rows("SELECT 1 FROM standalone_memory_entities WHERE ref = ? AND id <> ?", [ref, id]).isEmpty ? ref : nil

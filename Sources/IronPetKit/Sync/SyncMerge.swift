@@ -180,7 +180,12 @@ package enum SyncMerge {
                 write(key, change.version, "null")
             case .set:
                 let key = Key(type, id, change.field)
-                guard !final(type, id), newer(key, change.version) else { continue }
+                guard !final(type, id) else { continue }
+                guard newer(key, change.version) else {
+                    // A lost write of a field that combines every device's value still changes the page.
+                    if SyncLog.unions(type, id, change.field) { touch(Record(type, id)) }
+                    continue
+                }
                 write(key, change.version, change.value)
             case .append:
                 guard let entry = change.entry, !final(type, id) else { continue }

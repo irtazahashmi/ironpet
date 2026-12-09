@@ -169,6 +169,8 @@ final class StandaloneAgentModel {
         meetingAudio = PhoneMeetingAudio(directory: directory.appendingPathComponent("standalone-meeting-audio", isDirectory: true), database: database)
         recordings = MeetingRecordingQueue(folder: directory.appendingPathComponent("standalone-recordings", isDirectory: true))
         memory = LocalMemory(database: database)
+        // Pages that earlier versions wrote as "About me: <question>" move into the `me` page.
+        memory.moveAboutMePages()
         inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(database: database))
         openLastConversation()
     }
@@ -340,14 +342,15 @@ final class StandaloneAgentModel {
         switch role { case .user: .user; case .assistant: .assistant; case .tool: .tool; case .error: .error }
     }
 
-    /// Saves what the user said about themselves as memory pages the agent reads later.
+    /// Saves what the user said about themselves as facts of the `me` page, the page the Mac keeps for the user, so pairing joins the
+    /// two. Pages that earlier versions wrote as "About me: <question>" move into it first. Returns how many answers are on the page.
     func saveAboutYou(_ answers: [AboutYouQuestion: AboutYouAnswer]) -> Int {
-        var saved = 0
-        for question in AboutYouQuestion.allCases {
-            guard let answer = answers[question], !answer.isEmpty else { continue }
-            if !memory.write(title: "About me: \(question.rawValue)", body: answer.fact(for: question)).isEmpty { saved += 1 }
+        memory.moveAboutMePages()
+        let facts = AboutYouQuestion.allCases.compactMap { question -> (lead: String, fact: String)? in
+            guard let answer = answers[question], !answer.isEmpty else { return nil }
+            return (question.memoryLead, answer.fact(for: question))
         }
-        return saved
+        return memory.saveAboutYou(facts) ?? 0
     }
 
     // MARK: Voice and meetings

@@ -350,6 +350,17 @@ extension SyncLogWriter {
         guard let row = try db.rows("SELECT \(columns.joined(separator: ", ")) FROM memory_entities WHERE id = ?", [id]).first else {
             return try delete(SyncLog.memoryEntity, id)
         }
+        // An alias or identifier the list had in the log and the row no longer has was removed here. The removal is an entry of its own,
+        // so it holds against a device that still lists the item.
+        for (column, value) in zip(columns, row) where column == "aliases" || column == "identifiers" {
+            guard let before = try SyncLog.members(db, SyncLog.memoryEntity, id, column) else { continue }
+            let kept = Set(((value as? String) ?? "").split(separator: "\n").map { SyncLog.memberKey(String($0)) })
+            for item in before where !kept.contains(SyncLog.memberKey(item)) {
+                let key = SyncLog.memberKey(item)
+                try append(SyncLog.memoryEntity, id, field: SyncLog.removalField(column), entry: SyncLog.removalEntry(id, column, key),
+                           value: SyncLog.json(["text": item, "at": Date().timeIntervalSince1970]), replaceable: true, rowAgent: nil)
+            }
+        }
         try set(SyncLog.memoryEntity, id, Array(zip(columns, row)), rowAgent: nil)
         // A fact the user unpinned, or edited while pinned, so no node's scan pins it again. Replaceable, because Forget Everything leaves
         // the entry's version behind: unpinning the fact again later must log it again, newer than the page's delete. Migration 609's

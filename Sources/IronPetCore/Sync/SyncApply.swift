@@ -390,7 +390,10 @@ private struct SyncTables {
     /// A deleted page forgets its facts and links, and goes when no fact in its history refers to it, as `deletePage` does. Its
     /// facts' search documents follow: dropped when it goes, retitled when it is renamed.
     private func memoryEntity(_ id: String) throws {
-        let (values, deleted) = try fields(SyncLog.memoryEntity, id)
+        var (values, deleted) = try fields(SyncLog.memoryEntity, id)
+        for field in ["aliases", "identifiers", "name"] where values.keys.contains(field) {
+            values[field] = try SyncLog.combined(db, SyncLog.memoryEntity, id, field, winner: values[field] ?? nil)
+        }
         // A ref another page has here stays with that page.
         let ref = try Self.text(values["ref"] ?? nil).flatMap { ref in
             try db.rows("SELECT 1 FROM memory_entities WHERE ref = ? AND id <> ?", [ref, id]).isEmpty ? ref : nil
