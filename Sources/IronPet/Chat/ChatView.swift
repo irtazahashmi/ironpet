@@ -105,7 +105,7 @@ struct ChatView: View {
                 }
             }
         }
-        .glassBar(.bottom) { composer }
+        .glassBar(.bottom) { DraftObserver(draft: session.draft) { composer } }
         .frame(minWidth: Self.minimumSize.width, maxWidth: .infinity,
                minHeight: Self.minimumSize.height, maxHeight: .infinity)
         // The window has a hidden, transparent title bar; without this its 28pt safe area sits empty above the header.
@@ -2010,6 +2010,15 @@ struct PetAvatar: View {
 
 private struct Hairline: View {
     var body: some View { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1) }
+}
+
+/// Re-renders `content` when the draft changes, so the composer follows each keystroke while `ChatView` does not: its transcript
+/// lays out every message, which in a long chat takes longer than a keystroke may.
+private struct DraftObserver<Content: View>: View {
+    @ObservedObject var draft: ChatDraft
+    @ViewBuilder var content: () -> Content
+
+    var body: some View { content() }
 }
 
 private struct Keycap: View {
