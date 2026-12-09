@@ -234,12 +234,18 @@ public final class IronPetClient: @unchecked Sendable {
     /// A file a reply named, from the folder the Mac chat works in: the start of a text file, an image or a PDF. It throws the Mac's reason,
     /// such as "the Mac only previews files inside the folders its chat works in".
     /// `thread` names the thread the phone reads the path in, so a file that thread mentions outside those folders is allowed too.
-    public func filePreview(path: String, thread: String? = nil, agentId: String? = nil) async throws -> RemoteFilePreview {
+    /// `bytes` asks for part of a file with a `Range` header. The Mac honours it for a video only, and answers 206 with the part and the
+    /// file's size in `totalBytes`. A video asked for without a range comes back as its first part.
+    public func filePreview(path: String, thread: String? = nil, agentId: String? = nil, bytes: Range<Int>? = nil) async throws -> RemoteFilePreview {
         // Every character but the unreserved ones is escaped, so a `+` or `&` in a file name reaches the Mac as it is.
         let value = path.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")) ?? path
-        let (data, response) = try await performWithResponse(request("GET", APIPath.filePreview, encodedQuery: "path=" + value + Self.encodedQuery(thread: thread, agentId: agentId)))
+        var headers: [String: String] = [:]
+        if let bytes, !bytes.isEmpty { headers["Range"] = "bytes=\(bytes.lowerBound)-\(bytes.upperBound - 1)" }
+        let (data, response) = try await performWithResponse(request("GET", APIPath.filePreview, encodedQuery: "path=" + value + Self.encodedQuery(thread: thread, agentId: agentId), headers: headers))
         let type = response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
-        return RemoteFilePreview(path: path, contentType: type, data: data, truncated: response.value(forHTTPHeaderField: "X-Ironpet-Truncated") == "1")
+        // `Content-Range: bytes 0-1023/52428800` ends with the file's size.
+        let total = response.statusCode == 206 ? response.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last.flatMap { Int($0) } : nil
+        return RemoteFilePreview(path: path, contentType: type, data: data, truncated: response.value(forHTTPHeaderField: "X-Ironpet-Truncated") == "1", totalBytes: total)
     }
 
     /// The entries of a folder a reply named, under the access rules of `filePreview`. A Mac that predates the route answers with an error that

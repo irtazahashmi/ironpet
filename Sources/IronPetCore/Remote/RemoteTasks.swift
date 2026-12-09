@@ -6,6 +6,8 @@ package struct RemoteFailure: Error, Equatable {
     package var status: Int
     package var code: String
     package var message: String
+    /// Headers the answer carries besides the JSON body, such as `Content-Range` on a 416.
+    package var headers: [String: String] = [:]
 
     package static func invalid(_ message: String) -> RemoteFailure { RemoteFailure(status: 400, code: "invalid", message: message) }
 
@@ -21,10 +23,11 @@ package struct RemoteFailure: Error, Equatable {
         }
     }
 
-    package init(status: Int, code: String, message: String) {
+    package init(status: Int, code: String, message: String, headers: [String: String] = [:]) {
         self.status = status
         self.code = code
         self.message = message
+        self.headers = headers
     }
 
     /// Turns what a call to `IronPetAPI` throws into a failure.

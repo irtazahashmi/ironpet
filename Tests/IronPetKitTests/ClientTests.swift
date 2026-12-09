@@ -125,6 +125,20 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(image.data, Data([1, 2, 3]))
     }
 
+    func testFilePreviewOfAVideoAnswersOnePartWithTheFilesSize() async throws {
+        let client = paired()
+        server.setFilePreview(Data(0..<100), path: "/Users/dev/demo-app/clip.mp4", contentType: "video/mp4")
+
+        let part = try await client.filePreview(path: "/Users/dev/demo-app/clip.mp4", bytes: 10..<20)
+        XCTAssertTrue(part.isVideo)
+        XCTAssertNil(part.text, "a video is never read as text")
+        XCTAssertEqual(part.data, Data(10..<20))
+        XCTAssertEqual(part.totalBytes, 100)
+        let first = try await client.filePreview(path: "/Users/dev/demo-app/clip.mp4", bytes: 0..<1)
+        XCTAssertEqual(first.data.count, 1)
+        XCTAssertEqual(first.totalBytes, 100)
+    }
+
     func testFilePreviewThrowsTheMacsReasonForAPathItRefuses() async throws {
         let client = paired()
         do {

@@ -1,13 +1,15 @@
 import Foundation
 import IronPetKit
 
-/// A file the phone asked to preview: a text file's first bytes, an image or a PDF.
+/// A file the phone asked to preview: a text file's first bytes, an image, a PDF or one part of a video.
 package struct FilePreview: Equatable {
     package var data: Data
     package var contentType: String
     package var name: String
     /// True when a text file was longer than `RemoteFilePreview.maxTextBytes` and `data` holds only its start.
     package var truncated: Bool
+    /// Set for a video: `data` holds only these bytes of the file, and the route answers 206.
+    package var byteRange: ByteRange? = nil
 }
 
 /// One entry of a folder the phone asked to list.
@@ -116,8 +118,8 @@ package enum RemoteFilePreview {
         return FolderListing(path: folder.path, entries: entries)
     }
 
-    /// Reads the preview of `file`: an image up to `maxImageBytes`, or the start of a text file.
-    package static func read(_ file: URL) throws -> FilePreview {
+    /// Reads the preview of `file`: an image up to `maxImageBytes`, the start of a text file, or for a video the part `rangeHeader` asks for.
+    package static func read(_ file: URL, rangeHeader: String? = nil) throws -> FilePreview {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else {
             throw RemoteFailure(status: 404, code: "not_found", message: "there is no such file on the Mac")
@@ -128,6 +130,11 @@ package enum RemoteFilePreview {
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { throw unsupported }
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
         guard let size else { throw RemoteFailure(status: 404, code: "not_found", message: "the Mac cannot read this file") }
+
+        if let type = RemoteVideoPreview.contentType(for: file) {
+            let part = try RemoteVideoPreview.read(file, size: size, rangeHeader: rangeHeader)
+            return FilePreview(data: part.data, contentType: type, name: file.lastPathComponent, truncated: false, byteRange: part.range)
+        }
 
         if file.pathExtension.lowercased() == "pdf" {
             guard size <= maxPDFBytes else { throw RemoteFailure(status: 413, code: "too_large", message: "the PDF is too large to send to the phone") }
@@ -154,7 +161,8 @@ package enum RemoteFilePreview {
         return FilePreview(data: data, contentType: "text/plain; charset=utf-8", name: file.lastPathComponent, truncated: truncated)
     }
 
-    private static var unsupported: RemoteFailure {
-        RemoteFailure(status: 415, code: "unsupported", message: "the phone previews text files, images and PDFs only")
+    /// The 415 an unplayable file gets. It names every type the phone shows, so the sheet can tell the reader what to open instead.
+    package static var unsupported: RemoteFailure {
+        RemoteFailure(status: 415, code: "unsupported", message: "the phone previews text files, images, PDFs and videos (mp4, mov and m4v) only")
     }
 }

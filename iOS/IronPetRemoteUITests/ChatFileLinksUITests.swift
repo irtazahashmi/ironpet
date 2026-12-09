@@ -1,3 +1,4 @@
+import AVFoundation
 import IronPetKit
 import UIKit
 import XCTest
@@ -35,7 +36,8 @@ final class ChatFileLinksUITests: XCTestCase {
         bubble.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
     }
 
-    private func openChat() {
+    /// `video` adds the two video replies. They stay out of the other tests, because more messages scroll the first ones off the screen.
+    private func openChat(video: Bool = false) {
         // One path at the start of each reply. Some simulator runtimes do not expose a link inside a Text as an element, so a test taps
         // the start of the message when `app.links` has nothing, and that is where the path is.
         server.chat.items = [
@@ -47,6 +49,12 @@ final class ChatFileLinksUITests: XCTestCase {
             RemoteChatItem(id: "m-6", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/docs/guide.pdf is the guide."),
             RemoteChatItem(id: "m-7", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/README.md is the readme."),
         ]
+        if video {
+            server.chat.items += [
+                RemoteChatItem(id: "m-8", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/demo.mp4 is the recording."),
+                RemoteChatItem(id: "m-9", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/broken.mp4 is the other one."),
+            ]
+        }
         server.chat.state = "done"
         let size = CGSize(width: 240, height: 120)
         let png = UIGraphicsImageRenderer(size: size).pngData { context in
@@ -66,6 +74,9 @@ final class ChatFileLinksUITests: XCTestCase {
         }
         server.setFilePreview(pdf, path: "/Users/dev/demo-app/docs/guide.pdf", contentType: "application/pdf")
         server.setFilePreview(Data("# Readme title\n\n- first item\n- second item\n\nSee [the site](https://example.com).\n\n```swift\nlet x = 1\n```\n".utf8), path: "/Users/dev/demo-app/README.md")
+        if let clip = try? Self.makeMP4(seconds: 3) { server.setFilePreview(clip, path: "/Users/dev/demo-app/demo.mp4", contentType: "video/mp4") }
+        // Bytes that are not a video: the Mac sends them as one, and the player fails to open them.
+        server.setFilePreview(Data(repeating: 7, count: 4096), path: "/Users/dev/demo-app/broken.mp4", contentType: "video/mp4")
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
@@ -113,7 +124,61 @@ final class ChatFileLinksUITests: XCTestCase {
         tapPath(in: "m-5", "/Users/dev/demo-app/blob.bin")
         let error = app.staticTexts["file-preview-error"]
         XCTAssertTrue(error.appears(timeout: 10))
-        XCTAssertEqual(error.label, "The phone previews text files, images and PDFs only.")
+        XCTAssertEqual(error.label, "The phone previews text files, images, PDFs and videos (mp4, mov and m4v) only.")
+        app.buttons["file-preview-done"].tap()
+    }
+
+    /// A small H.264 clip of a colour that changes each frame, so the player has something to show.
+    private static func makeMP4(seconds: Int) throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB, kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<(seconds * 10) {
+            while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.01) }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32ARGB, nil, &buffer)
+            guard let buffer else { continue }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let base = CVPixelBufferGetBaseAddress(buffer) {
+                let shade = UInt8((frame * 8) % 256)
+                memset(base, Int32(shade), CVPixelBufferGetBytesPerRow(buffer) * 180)
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 10))
+        }
+        input.markAsFinished()
+        let done = DispatchSemaphore(value: 0)
+        writer.finishWriting { done.signal() }
+        done.wait()
+        return try Data(contentsOf: url)
+    }
+
+    func testAVideoPlaysInTheSheetAndItsSharePreviewIsThere() {
+        openChat(video: true)
+        XCTAssertTrue(app.staticTexts["bubble-m-9"].appears(timeout: 20))
+        tapPath(in: "m-8", "/Users/dev/demo-app/demo.mp4")
+        XCTAssertTrue(app.otherElements["file-preview-video"].appears(timeout: 15))
+        XCTAssertTrue(app.buttons["file-preview-share"].appears(timeout: 5), "Share stays in the toolbar for a video")
+        XCTAssertFalse(app.staticTexts["file-preview-error"].exists)
+        Thread.sleep(forTimeInterval: 2)
+        attach("file-8-video")
+        app.buttons["file-preview-done"].tap()
+    }
+
+    func testAVideoThePlayerCannotOpenSaysSoInTheSheet() {
+        openChat(video: true)
+        XCTAssertTrue(app.staticTexts["bubble-m-9"].appears(timeout: 20))
+        tapPath(in: "m-9", "/Users/dev/demo-app/broken.mp4")
+        let error = app.staticTexts["file-preview-error"]
+        XCTAssertTrue(error.appears(timeout: 20))
+        XCTAssertTrue(error.label.contains("video"), error.label)
+        attach("file-9-video-error")
         app.buttons["file-preview-done"].tap()
     }
 

@@ -769,6 +769,32 @@ final class RemoteChatTests: XCTestCase {
         XCTAssertTrue(chat.recents.contains { secret.path.hasPrefix($0.resolvingSymlinksInPath().path + "/") }, "the test needs a recent folder that holds the outside file: \(chat.recents)")
     }
 
+    func testAVideoIsServedInRangesWithTheSameAuthAndRoots() async throws {
+        let (project, outside) = try previewFolders()
+        let bytes = Data((0..<2000).map { UInt8($0 % 251) })
+        let clip = project.appendingPathComponent("clip.mov")
+        try bytes.write(to: clip)
+        let hidden = outside.appendingPathComponent("secret.mp4")
+        try bytes.write(to: hidden)
+        let encoded = clip.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? clip.path
+
+        let part = try await h.request("GET", "/v1/files/preview?path=\(encoded)", token: token, headers: ["Range": "bytes=100-199"])
+        XCTAssertEqual(part.status, 206)
+        XCTAssertEqual(part.headers["content-type"], "video/quicktime")
+        XCTAssertEqual(part.headers["content-range"], "bytes 100-199/2000")
+        XCTAssertEqual(part.headers["accept-ranges"], "bytes")
+        XCTAssertEqual(part.data, bytes.subdata(in: 100..<200))
+
+        let bad = try await h.request("GET", "/v1/files/preview?path=\(encoded)", token: token, headers: ["Range": "bytes=5000-"])
+        XCTAssertEqual(bad.status, 416)
+        XCTAssertEqual(bad.headers["content-range"], "bytes */2000")
+
+        let noToken = try await h.request("GET", "/v1/files/preview?path=\(encoded)", token: "wrong", headers: ["Range": "bytes=0-9"])
+        XCTAssertEqual(noToken.status, 401)
+        let refused = try await preview(hidden.path)
+        XCTAssertEqual(refused.status, 403, "a video outside the chat's folders is refused like any file")
+    }
+
     func testWithNoFolderOpenNothingIsPreviewed() async throws {
         let (project, _) = try previewFolders()
         let file = project.appendingPathComponent("a.txt")
@@ -828,7 +854,7 @@ final class RemoteChatTests: XCTestCase {
         try Data([0x50, 0x4B, 0, 3, 4]).write(to: binary)
         let notText = try await preview(binary.path)
         XCTAssertEqual(notText.status, 415)
-        XCTAssertTrue(message(notText).contains("text files, images and PDFs"))
+        XCTAssertTrue(message(notText).contains("text files, images, PDFs and videos"))
 
         let folder = try await preview(project.appendingPathComponent("src").path)
         XCTAssertEqual(folder.status, 400)

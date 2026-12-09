@@ -312,9 +312,9 @@ package struct RemoteChat {
     /// and, for Claude, the directories its settings add. The scratch folder of a general question is not one, and neither are the recent
     /// folders, which can be as wide as a home folder. See `ChatPreviewRoots` and `RemoteFilePreview`.
     /// A file the thread named by `thread` mentions is also allowed, by its exact path. A thread that does not exist mentions nothing.
-    package func filePreview(path: String, thread: String? = nil) async throws -> FilePreview {
+    package func filePreview(path: String, thread: String? = nil, rangeHeader: String? = nil) async throws -> FilePreview {
         let file = try await resolvePreview(path: path, thread: thread)
-        return try await Task.detached { try RemoteFilePreview.read(file) }.value
+        return try await Task.detached { try RemoteFilePreview.read(file, rangeHeader: rangeHeader) }.value
     }
 
     /// The entries of a folder a reply named, under the same access rules and with the same refusals as `filePreview`.
