@@ -6,9 +6,10 @@ import XCTest
 @MainActor
 private final class FakeRecorder: RoomRecording {
     private(set) var isRecording = false
+    var startFailure: String?
     private(set) var starts = 0
     private(set) var stops = 0
-    func start() { starts += 1; isRecording = true }
+    func start() { starts += 1; isRecording = startFailure == nil }
     func stop() { stops += 1; isRecording = false }
 }
 
@@ -23,6 +24,13 @@ private final class ScriptedMic: MicSource {
     }
     func stop() { continuation?.finish() }
     func emit(_ pcm: Data) { continuation?.yield(pcm) }
+}
+
+private final class RefusedMic: MicSource {
+    var onFailure: (@Sendable (String) -> Void)?
+    var onInterrupted: (@Sendable (String) -> Void)?
+    func start() async throws -> AsyncStream<Data> { throw MicError.denied }
+    func stop() {}
 }
 
 @MainActor
@@ -235,5 +243,76 @@ final class RoomRecordingIntentTests: XCTestCase {
         _ = try await off.perform()
         XCTAssertEqual(recorder.stops, 1)
         XCTAssertTrue(SetRoomRecordingIntent() is any AudioRecordingIntent)
+    }
+
+    // S1, S3, S4: no tabs registered, the mode's fallback recorder runs the request.
+    func testTheFallbackRecorderStartsAndStopsWithoutTabs() async throws {
+        let recorder = FakeRecorder()
+        RecordingLaunch.shared.fallback = { recorder }
+        let started = await RecordingLaunch.shared.toggle()
+        XCTAssertEqual(started, true)
+        XCTAssertEqual(recorder.starts, 1)
+        let stopped = await RecordingLaunch.shared.toggle()
+        XCTAssertEqual(stopped, false)
+        XCTAssertEqual(recorder.stops, 1)
+    }
+
+    // S2: the Control Center path takes the fallback too.
+    func testTheControlSetsTheStateThroughTheFallback() async throws {
+        let recorder = FakeRecorder()
+        RecordingLaunch.shared.fallback = { recorder }
+        let on = await RecordingLaunch.shared.set(true)
+        XCTAssertEqual(on, true)
+        let off = await RecordingLaunch.shared.set(false)
+        XCTAssertEqual(off, false)
+    }
+
+    // A recorder the tabs registered wins over the fallback.
+    func testARegisteredRecorderWinsOverTheFallback() async throws {
+        let tabs = FakeRecorder(), other = FakeRecorder()
+        RecordingLaunch.shared.recorder = tabs
+        RecordingLaunch.shared.fallback = { other }
+        _ = await RecordingLaunch.shared.toggle()
+        XCTAssertEqual(tabs.starts, 1)
+        XCTAssertEqual(other.starts, 0)
+    }
+
+    // S5: a refused microphone gives its own reason, and no recorder gives the generic text.
+    func testAFailedStartNamesTheMicrophone() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { RefusedMic() }, activity: FakeActivity(), control: state())
+        RecordingLaunch.shared.fallback = { recorder }
+        let result = await RecordingLaunch.shared.toggle()
+        XCTAssertNil(result)
+        guard case .failed(let reason) = RecordingIntentError.current else { return XCTFail("expected a failure with a reason") }
+        XCTAssertTrue(reason.contains("microphone"))
+    }
+
+    func testNoRecorderAtAllGivesTheGenericError() async throws {
+        RecordingLaunch.timeout = .milliseconds(20)
+        let result = await RecordingLaunch.shared.toggle()
+        XCTAssertNil(result)
+        guard case .notReady = RecordingIntentError.current else { return XCTFail("expected notReady") }
+    }
+
+    // S3, S4: a paired phone with no tabs and no Mac answering records to the queue on disk and keeps the audio for later.
+    func testAPairedPhoneWithNoTabsRecordsToTheQueueWithoutTheMac() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("paired"))
+        let mic = ScriptedMic()
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: FakeActivity(), control: state())
+        RecordingLaunch.shared.fallback = { recorder }
+        _ = await RecordingLaunch.shared.toggle()
+        try await wait { recorder.state == .recording }
+        mic.emit(Data(repeating: 1, count: 3200))
+        _ = await RecordingLaunch.shared.toggle()
+        try await wait { recorder.state == .idle }
+        XCTAssertEqual(queue.pending.count, 1, "the audio waits on the phone until the Mac is back")
+        XCTAssertEqual(queue.pending.first?.stopped, true)
+    }
+
+    // The tabs and the launch path must share one recorder per queue.
+    func testOneRecorderServesTheSameQueue() throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("shared"))
+        XCTAssertTrue(MeetingRecorder.shared(for: queue) === MeetingRecorder.shared(for: queue))
     }
 }

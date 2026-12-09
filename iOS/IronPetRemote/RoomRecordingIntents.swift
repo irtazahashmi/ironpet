@@ -6,8 +6,17 @@ import WidgetKit
 @MainActor
 protocol RoomRecording: AnyObject {
     var isRecording: Bool { get }
+    /// True between `start()` and the microphone running or failing.
+    var isStarting: Bool { get }
+    /// Why the last start failed, in words for the person. Nil when it did not fail.
+    var startFailure: String? { get }
     func start()
     func stop()
+}
+
+extension RoomRecording {
+    var isStarting: Bool { false }
+    var startFailure: String? { nil }
 }
 
 /// Whether a room recording runs, kept where the widget extension can read it. The recorder writes it on every change. The Live Activity
@@ -39,14 +48,23 @@ struct RecordingControlState {
 
 /// Hands a start or stop request from the system (the Action button, a control, the lock screen) to the recorder of the running app.
 ///
-/// The intent can run before the tabs exist, because the system launches the app in the background for it. The request then waits
-/// until the tabs register the recorder, or until the timeout passes.
+/// The intent can run before any view exists, because the system launches the app in the background for it. So the request does not
+/// wait for the tabs. When no tabs registered a recorder, `fallback` names the recorder of the current mode: the phone's own recorder
+/// when the app runs on its own, or the recorder of the paired Mac's queue. A Mac that is offline does not matter, because the audio
+/// is on the phone's disk before anything is sent.
 @MainActor
 final class RecordingLaunch {
     static let shared = RecordingLaunch()
 
-    /// How long a request waits for the tabs to come up. An unpaired app never registers a recorder.
+    /// How long a request waits for a recorder when there is no fallback.
     static var timeout: Duration = .seconds(10)
+    /// How long a request waits for the microphone to start before it reports the start as running.
+    static var startTimeout: Duration = .seconds(3)
+
+    /// The recorder of the current mode, used when the tabs registered none. Set when the app starts.
+    var fallback: (@MainActor () -> RoomRecording?)?
+    /// Why the last request returned nil. Nil when no recorder was available at all.
+    private(set) var lastFailure: String?
 
     /// Set by the tabs, cleared when they go away.
     var recorder: RoomRecording? {
@@ -65,25 +83,41 @@ final class RecordingLaunch {
     func reset() {
         recorder = nil
         running = nil
+        fallback = nil
+        lastFailure = nil
     }
 
-    /// Starts the recording when idle and stops it when it runs. Returns the state afterwards, or nil when no recorder registered in time.
+    /// Starts the recording when idle and stops it when it runs. Returns the state afterwards, or nil when no recorder was available or
+    /// the microphone did not start (`lastFailure` has the reason).
     func toggle() async -> Bool? { await apply { !$0.isRecording } }
 
-    /// Brings the recording to `wanted`. Returns the state afterwards, or nil when no recorder registered in time.
+    /// Brings the recording to `wanted`. Returns the state afterwards, or nil as `toggle()` does.
     func set(_ wanted: Bool) async -> Bool? { await apply { _ in wanted } }
 
     private func apply(_ wanted: (RoomRecording) -> Bool) async -> Bool? {
+        lastFailure = nil
         guard let recorder = await available() else { return nil }
         let target = wanted(recorder)
         if target != recorder.isRecording {
-            if recorder.isRecording { recorder.stop() } else { recorder.start() }
+            if recorder.isRecording {
+                recorder.stop()
+            } else {
+                recorder.start()
+                // The microphone starts a moment later. A refusal (no access, a call) must reach the person, not vanish.
+                let deadline = ContinuousClock.now + Self.startTimeout
+                while recorder.isStarting, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+                if !recorder.isRecording, !recorder.isStarting, let failure = recorder.startFailure {
+                    lastFailure = failure
+                    return nil
+                }
+            }
         }
         return target
     }
 
     private func available() async -> RoomRecording? {
         if let current = current() { return current }
+        if fallback != nil { return nil }
         let id = UUID()
         let timer = Task { [weak self] in
             try? await Task.sleep(for: Self.timeout)
@@ -98,7 +132,7 @@ final class RecordingLaunch {
     private func current() -> RoomRecording? {
         if let running, running.isRecording { return running }
         running = nil
-        return recorder
+        return recorder ?? fallback?()
     }
 
     private func flush() {
@@ -109,10 +143,21 @@ final class RecordingLaunch {
 }
 
 enum RecordingIntentError: Error, CustomLocalizedStringResourceConvertible {
+    /// No recorder was available.
     case notReady
+    /// The recorder tried and the microphone did not start. The text is the reason.
+    case failed(String)
+
+    /// The error for a request that returned nil.
+    @MainActor static var current: RecordingIntentError {
+        RecordingLaunch.shared.lastFailure.map(RecordingIntentError.failed) ?? .notReady
+    }
 
     var localizedStringResource: LocalizedStringResource {
-        "IronPet could not start recording. Open the app and check that it is paired with your Mac."
+        switch self {
+        case .notReady: "IronPet could not start recording. Open the app and try again."
+        case .failed(let reason): "IronPet could not start recording. \(reason)"
+        }
     }
 }
 
@@ -123,12 +168,12 @@ enum RecordingIntentError: Error, CustomLocalizedStringResourceConvertible {
 struct ToggleRoomRecordingIntent: AudioRecordingIntent {
     static let title: LocalizedStringResource = "Start IronPet recording"
     // App Store Connect rejects intent metadata that names an Apple product (ITMS-90626), so no "Mac" or "iPhone" here.
-    static let description = IntentDescription("Records the room and sends the audio to your computer as a meeting. Run it again to stop.")
+    static let description = IntentDescription("Records the room and saves the audio as a meeting. Run it again to stop.")
     static let openAppWhenRun = false
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard await RecordingLaunch.shared.toggle() != nil else { throw RecordingIntentError.notReady }
+        guard await RecordingLaunch.shared.toggle() != nil else { throw RecordingIntentError.current }
         return .result()
     }
 }
@@ -147,7 +192,7 @@ struct SetRoomRecordingIntent: SetValueIntent, AudioRecordingIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard await RecordingLaunch.shared.set(value) != nil else { throw RecordingIntentError.notReady }
+        guard await RecordingLaunch.shared.set(value) != nil else { throw RecordingIntentError.current }
         return .result()
     }
 }
