@@ -97,6 +97,48 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(StandaloneSettings(defaults: defaults).routing.chat.model, "gpt-new", "a model changed in Settings is not replaced again")
     }
 
+    private func phoneAgent(paired: Bool, defaults custom: UserDefaults? = nil) -> StandaloneAgentModel {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: custom ?? defaults), directory: directory)
+        agent.macDevices = { paired ? [self.device] : [] }
+        return agent
+    }
+
+    /// #793 S1: with a paired computer the phone agent switch asks for no pet, and phone sessions show the computer's pet.
+    func testAPairedPhoneAsksForNoPetAndShowsTheComputersPet() {
+        let agent = phoneAgent(paired: true)
+        agent.phoneAgentEnabled = true
+        XCTAssertFalse(agent.asksForPet)
+        agent.database.setPet(SyncedPet(id: "bunny", name: "Bunny"))
+        agent.mergeLegacyPet()
+        XCTAssertEqual(agent.pet, SyncedPet(id: "bunny", name: "Bunny"))
+    }
+
+    /// #793 S3: an unpaired phone still asks for a pet, and the pet it picks is the shared one.
+    func testAnUnpairedPhoneStillAsksForAPet() {
+        let agent = phoneAgent(paired: false)
+        agent.phoneAgentEnabled = true
+        XCTAssertTrue(agent.asksForPet)
+        XCTAssertEqual(agent.pet, .ghost)
+        agent.choosePet(id: "panda", name: "Pan")
+        XCTAssertEqual(agent.pet, SyncedPet(id: "panda", name: "Pan"))
+        XCTAssertEqual(agent.database.pet, SyncedPet(id: "panda", name: "Pan"), "the pick is the pet other devices read")
+    }
+
+    /// #793 S2: the pet this phone picked before pairing shows until a computer's pet arrives, then it is replaced and the setting is gone.
+    func testTheComputersPetReplacesThePetStoredBeforePairing() {
+        defaults.set("ghost", forKey: StandaloneSettings.petKey)
+        defaults.set("Ghost", forKey: StandaloneSettings.petNameKey)
+        let agent = phoneAgent(paired: true)
+        XCTAssertEqual(agent.pet, .ghost, "the stored pet shows while no computer has synced")
+        XCTAssertNotNil(StandaloneSettings(defaults: defaults).legacyPet)
+        agent.database.setPet(SyncedPet(id: "bunny", name: "Bunny"))
+        agent.mergeLegacyPet()
+        XCTAssertEqual(agent.pet, SyncedPet(id: "bunny", name: "Bunny"))
+        XCTAssertNil(StandaloneSettings(defaults: defaults).legacyPet)
+        XCTAssertNil(defaults.string(forKey: StandaloneSettings.petKey))
+        XCTAssertNil(defaults.string(forKey: StandaloneSettings.petNameKey))
+    }
+
     /// #703 S4: an item the old Phone agent queued while the Mac was away reaches the Mac's inbox when the Mac answers.
     func testAnItemTheOldPhoneAgentQueuedIsDeliveredWhenTheMacAnswers() async throws {
         let queue = MemoryInboxQueueStore([QueuedInboxItem(id: "phone-1", title: "Call Anna")])

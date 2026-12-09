@@ -42,7 +42,7 @@ struct PhoneSessionChatView: View {
 
     var body: some View {
         let chat = agent.phoneChat
-        ChatView(model: chat, avatar: avatar, petName: agent.settings.petName, showChats: { showsHistory = true }, openSettings: agent.canChat ? nil : openSettings)
+        ChatView(model: chat, avatar: avatar, petName: agent.pet.name, showChats: { showsHistory = true }, openSettings: agent.canChat ? nil : openSettings)
             .environment(voice)
             .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent, sync: sync, macChat: macChat) }
             .onAppear {
@@ -52,7 +52,7 @@ struct PhoneSessionChatView: View {
                 voice.hasComposerContent = { chat.hasComposerContent }
                 voice.hasEarlierMessages = { chat.hasEarlierMessages }
                 chat.isVoiceMode = { voice.voiceModeOn }
-                avatar = StandalonePet.bundled().first { $0.id == agent.settings.petID }?.face
+                avatar = StandalonePet.bundled().first { $0.id == agent.pet.id }?.face
                 // A tool line that ran on a Mac says so, as in a session of a computer.
                 chat.ranOnLabels = sync.sessionDevices(thisDevice: PhoneDeviceName().current).ranOnLabels(sessionOwner: nil)
                 agent.speech.refresh()
@@ -96,7 +96,7 @@ struct SyncedSessionView: View {
             TextField("Message", text: .constant(""), axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder)
                 .disabled(true).padding(12).accessibilityIdentifier("standalone-input")
         }
-        .navigationTitle(agent.settings.petName)
+        .navigationTitle(agent.pet.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -168,7 +168,7 @@ struct MacSessionChatView: View {
     }
 
     var body: some View {
-        ChatView(model: model, petName: agent.settings.petName, showChats: { showsChats = true })
+        ChatView(model: model, petName: agent.pet.name, showChats: { showsChats = true })
             .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync, macChat: macChat) }
             .onDisappear { agent.sessionChats.release(session: sessionID) }
             .accessibilityIdentifier("mac-session-chat")

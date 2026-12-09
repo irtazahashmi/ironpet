@@ -47,15 +47,17 @@ struct StandaloneSettings {
         nonmutating set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.progressKey) }
     }
 
-    /// The chosen pet's id and the name the user gave it. Ghost is the default, as on the Mac.
-    var petID: String {
-        get { defaults.string(forKey: Self.petKey) ?? "ghost" }
-        nonmutating set { defaults.set(newValue, forKey: Self.petKey) }
+    /// The pet this phone picked before the pet was shared (`standalone.pet`, `standalone.petName`). Nil when it has none or it was merged.
+    var legacyPet: SyncedPet? {
+        guard defaults.string(forKey: Self.petKey) != nil || defaults.string(forKey: Self.petNameKey) != nil else { return nil }
+        let id = defaults.string(forKey: Self.petKey) ?? "ghost"
+        let name = defaults.string(forKey: Self.petNameKey).flatMap { $0.isEmpty ? nil : $0 } ?? "Ghost"
+        return SyncedPet(id: id, name: name)
     }
 
-    var petName: String {
-        get { defaults.string(forKey: Self.petNameKey).flatMap { $0.isEmpty ? nil : $0 } ?? "Ghost" }
-        nonmutating set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.petNameKey) }
+    func clearLegacyPet() {
+        defaults.removeObject(forKey: Self.petKey)
+        defaults.removeObject(forKey: Self.petNameKey)
     }
 
     /// The speech model, spoken replies and dictation language.
@@ -83,6 +85,8 @@ final class StandaloneAgentModel {
     private(set) var inboxCount = 0
     /// The agent on this phone is on. Chats on the phone and the phone in the new chat choice exist only while it is.
     var phoneAgentEnabled: Bool { didSet { settings.phoneAgentEnabled = phoneAgentEnabled } }
+    /// The pet every device shows: the synced `pet` record, else the pet this phone picked before it was shared, else Ghost.
+    private(set) var pet: SyncedPet = .ghost
     /// A session of another device opened from the Chats list (sync step 4d). The phone runs no turn in it: it shows the session read-only,
     /// or as a chat with the Mac that runs it while that Mac is reachable. The phone's own open conversation stays as it was underneath.
     private(set) var syncedSession: StoredConversation?
@@ -173,6 +177,7 @@ final class StandaloneAgentModel {
         memory.moveAboutMePages()
         inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(database: database))
         openLastConversation()
+        mergeLegacyPet()
     }
 
     /// The files of the standalone phone: its database with the change log, the JSON files it imported or has yet to import, and the
@@ -194,6 +199,29 @@ final class StandaloneAgentModel {
     static func ready(_ config: AgentConfig, keys: any AgentKeyStoring) -> Bool {
         guard keys.hasKey(for: config.provider), !config.model.isEmpty else { return false }
         return config.provider != .compatible || ChatCompletionsAdapter.endpoint(baseURL: config.baseURL) != nil
+    }
+
+    // MARK: Pet
+
+    /// A phone with no computer paired picks its own pet. With one, the computer's pet is the pet and nothing is asked.
+    var asksForPet: Bool { macDevices().isEmpty }
+
+    /// The user picked a pet on an unpaired phone. It becomes the shared pet, so a computer paired later takes the newer of the two.
+    func choosePet(id: String, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = SyncedPet(id: id, name: trimmed.isEmpty ? SyncedPet.ghost.name : trimmed)
+        database.setPet(next)
+        settings.clearLegacyPet()
+        pet = next
+    }
+
+    /// Reads the pet again after a sync brought a computer's, and merges the pet this phone stored before the pet was shared.
+    func mergeLegacyPet() {
+        if let legacy = settings.legacyPet {
+            let synced = database.peers.all().contains { $0.lastSuccess != nil }
+            if database.mergeLegacyPet(legacy, computerSynced: !macDevices().isEmpty && synced) { settings.clearLegacyPet() }
+        }
+        pet = database.pet ?? settings.legacyPet ?? .ghost
     }
 
     // MARK: Settings
@@ -412,7 +440,7 @@ final class StandaloneAgentModel {
         let tools = makeTools() + macTools.tools
         let hasApps = composio.isSignedIn
         return AgentLoop(transport: transport, keys: keys, tools: tools,
-                         system: PhoneAgentPrompt.system(skills: PhoneAgentSkills.bundled, name: settings.petName, standalone: true, apps: hasApps, macs: macTools.promptNote))
+                         system: PhoneAgentPrompt.system(skills: PhoneAgentSkills.bundled, name: pet.name, standalone: true, apps: hasApps, macs: macTools.promptNote))
     }
 
     private func apply(_ event: AgentLoopEvent) {

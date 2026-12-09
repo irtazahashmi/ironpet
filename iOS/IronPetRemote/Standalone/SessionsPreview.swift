@@ -47,6 +47,12 @@ struct SessionsPreview: View {
                 agent = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory)
             }
             sync = StandaloneSync(model: app, database: agent.database)
+            agent.macDevices = { [app] in app.syncDevices }
+            // The computer's pet, as a sync brought it (`--preview-mac-pet bunny:Bunny`).
+            if let pet = value("--preview-mac-pet")?.split(separator: ":", maxSplits: 1).map(String.init), pet.count == 2 {
+                agent.database.setPet(SyncedPet(id: pet[0], name: pet[1]))
+                agent.mergeLegacyPet()
+            }
             let now = Date()
             let seen = arguments.contains("--preview-mac-unreachable") ? now.addingTimeInterval(-600) : now
             try? agent.database.peers.recordSuccess(SyncPeerRecord(nodeID: SessionsPreview.macA, name: "MacBook Pro", kind: .mac, direction: .outbound,
@@ -116,7 +122,10 @@ struct SessionsPreview: View {
 
     var body: some View {
         let seeded = Self.seeded
-        if ProcessInfo.processInfo.arguments.contains("--preview-meetings") {
+        if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
+            // Settings of a phone paired with a computer.
+            NavigationStack { PhoneOwnSettingsView(app: seeded.app, agent: seeded.agent, sync: seeded.sync) }
+        } else if ProcessInfo.processInfo.arguments.contains("--preview-meetings") {
             // The Meetings screen on its own, with the sample meetings of `seedMeetings`.
             NavigationStack { StandaloneMeetingsView(agent: seeded.agent, sync: seeded.sync) }
         } else {

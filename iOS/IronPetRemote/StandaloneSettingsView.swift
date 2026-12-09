@@ -26,8 +26,8 @@ struct PhoneSettingsSections: View {
         self.sync = sync
         _routing = State(initialValue: agent.routing)
         _separateSummary = State(initialValue: agent.routing.summary != nil)
-        _petID = State(initialValue: agent.settings.petID)
-        _petName = State(initialValue: agent.settings.petName)
+        _petID = State(initialValue: agent.pet.id)
+        _petName = State(initialValue: agent.pet.name)
         _about = State(initialValue: agent.settings.aboutYou)
         _keepRecordings = State(initialValue: agent.database.keepRecordings)
     }
@@ -67,7 +67,14 @@ struct PhoneSettingsSections: View {
                 VoiceSettingsRows(agent: agent)
                 MeetingProcessingSection(agent: agent, sync: sync)
                 // The pet and the answers to About you were steps of the setup. They are settings now, changed whenever you like.
-                StandalonePetStep(petID: $petID, petName: $petName, pets: pets)
+                if agent.asksForPet {
+                    StandalonePetStep(petID: $petID, petName: $petName, pets: pets)
+                } else {
+                    // A paired computer has the pet. This phone shows it and asks for none.
+                    Section("Pet") {
+                        LabeledContent("Name", value: agent.pet.name).accessibilityIdentifier("shared-pet-name")
+                    }
+                }
                 aboutYouSections
             }
             Section {
@@ -86,7 +93,9 @@ struct PhoneSettingsSections: View {
             agent.removeExpiredAudio()
         }
         .onChange(of: petID) { _, _ in savePet() }
-        .onChange(of: petName) { _, _ in savePet() }
+        // The name is logged for sync when the user finishes it, not on every keystroke.
+        .onSubmit { savePet() }
+        .onDisappear { savePet() }
         .onChange(of: routing) { _, _ in save() }
         .onChange(of: separateSummary) { _, _ in save() }
         .task {
@@ -128,8 +137,8 @@ struct PhoneSettingsSections: View {
     }
 
     private func savePet() {
-        agent.settings.petID = petID
-        agent.settings.petName = petName
+        guard agent.asksForPet, !petName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, petID != agent.pet.id || petName != agent.pet.name else { return }
+        agent.choosePet(id: petID, name: petName)
     }
 
     private func save() {

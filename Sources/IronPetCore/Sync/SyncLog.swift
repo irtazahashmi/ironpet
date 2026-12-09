@@ -66,11 +66,6 @@ extension SyncLog {
         },
     ]
 
-    /// Logs the pet's name and sprite as the user's change. Only a field whose value differs from the logged one becomes a change.
-    package static func logPet(_ db: Database.Connection, name: String, sprite: String?, now: Date = Date()) throws {
-        try log(db, Snapshot(type: pet, id: pet, fields: [("name", name), ("sprite", sprite)]), agent: nil, now: now)
-    }
-
     /// The entry id of an unpinned fact: unique across pages, since entry ids are.
     static func unpinnedEntry(_ page: String, _ key: String) -> String { page + "|" + key }
 
