@@ -8,6 +8,11 @@ import Observation
 final class DashboardsModel: SocketModel {
     private(set) var dashboards: [RemoteDashboard] = []
 
+    /// The dashboards the phone synced. They show, as the Mac last had them, when the paired Mac does not answer.
+    @ObservationIgnored var local: LocalDashboards?
+    /// True while the list comes from the phone's copy. A Mac that answers again turns it off.
+    private(set) var showsLocal = false
+
     /// What the dashboards add to the More tab's badge: the counts they show.
     var badge: Int { dashboards.compactMap(\.count).reduce(0, +) }
 
@@ -22,8 +27,15 @@ final class DashboardsModel: SocketModel {
         let list = await read { () async throws -> [RemoteDashboard] in
             do { return try await self.client.dashboards() } catch ClientError.api(_, _, _), ClientError.invalidResponse { return [] }
         }
-        guard let list else { return }
-        dashboards = list
+        if let list {
+            showsLocal = false
+            dashboards = list
+        } else if let local, lastError.map(RequestRetry.isTransient) ?? false {
+            // The Mac did not answer. The list is what the phone synced, until it does.
+            dashboards = (try? local.list()) ?? []
+            showsLocal = true
+            loaded = true
+        }
     }
 
     override func handle(_ event: RemoteEvent) async {
@@ -63,6 +75,10 @@ final class DashboardsModel: SocketModel {
 final class DashboardViewModel: SocketModel {
     let id: String
     private(set) var view: RemoteDashboardView?
+    /// The phone's copy of the dashboards. When the Mac does not answer, the last view it rendered shows from here, read-only.
+    @ObservationIgnored var local: LocalDashboards?
+    /// True while `view` is the phone's copy of the Mac's last view. Taps do nothing then.
+    private(set) var showsLocal = false
     /// What the last tap said went wrong, in the Mac's words.
     var notice: String?
     /// The chat tab opens when a tap sent the pet a prompt.
@@ -75,7 +91,14 @@ final class DashboardViewModel: SocketModel {
     }
 
     override func reload() async {
-        if let current = await read({ try await self.client.dashboardView(id: self.id) }) { view = current }
+        if let current = await read({ try await self.client.dashboardView(id: self.id) }) {
+            showsLocal = false
+            view = current
+        } else if let local, lastError.map(RequestRetry.isTransient) ?? false, let saved = try? local.view(id) {
+            view = saved
+            showsLocal = true
+            loaded = true
+        }
     }
 
     override func handle(_ event: RemoteEvent) async {
@@ -86,6 +109,8 @@ final class DashboardViewModel: SocketModel {
     }
 
     func tap(_ handler: String) async {
+        // The copy of a view has no Mac behind it. A tap sends no request and shows no error.
+        guard !showsLocal else { return }
         guard let result = await run({ try await self.client.dashboardClick(id: self.id, handler: handler) }) else { return }
         notice = result.error
         for effect in result.effects {

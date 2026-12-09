@@ -73,6 +73,14 @@ public final class StandaloneDatabase: @unchecked Sendable {
                 """)
             try LocalMeetingStore.logAll(db)
         },
+        // The dashboards other devices sync: the manifest fields the list shows, and the last view a Mac rendered (`view`, the tree as JSON
+        // text, NULL when none fits the 512 KB limit) with when it was rendered. The phone never runs a dashboard's script.
+        .init(644, "phone: dashboards synced from other devices, with the last view a Mac rendered") { db in
+            try db.script("""
+                CREATE TABLE standalone_dashboards(id TEXT PRIMARY KEY, title TEXT NOT NULL, icon TEXT NOT NULL, color TEXT NOT NULL,
+                                                   count_flag INTEGER NOT NULL DEFAULT 0, view TEXT, viewed_at TEXT, ordinal INTEGER NOT NULL);
+                """)
+        },
     ] + SyncPeerStore.summaryMigrations
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
