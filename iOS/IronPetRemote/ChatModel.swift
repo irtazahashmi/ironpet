@@ -345,10 +345,18 @@ final class ChatModel: SocketModel {
         guard hasOlderHistory, !loadingOlder, let oldest = items.first?.id else { return }
         loadingOlder = true
         defer { loadingOlder = false }
-        guard let page = await read(retriesTimeouts: false, { try await self.client.chat(limit: Self.pageSize, before: oldest, agentId: self.agentId) }) else { return }
+        let older: (items: [RemoteChatItem], hasMore: Bool?)
+        if let sessionID, !sessionOpen {
+            // A saved session is not the Mac's open chat, so its older pages come from the thread route.
+            guard let page = await read(retriesTimeouts: false, { try await self.client.chatThread(id: sessionID, limit: Self.pageSize, before: oldest, agentId: self.agentId) }) else { return }
+            older = (page.items, page.hasMore)
+        } else {
+            guard let page = await read(retriesTimeouts: false, { try await self.client.chat(limit: Self.pageSize, before: oldest, agentId: self.agentId) }) else { return }
+            older = (page.items, page.hasMore)
+        }
         let shown = Set(items.map(\.id))
-        items = page.items.filter { !shown.contains($0.id) } + items
-        hasOlderHistory = page.hasMore ?? false
+        items = older.items.filter { !shown.contains($0.id) } + items
+        hasOlderHistory = older.hasMore ?? false
     }
 
     /// A reload after a burst of `chat.state` events. It waits until the events stop, so a turn that changes the state many times reads
@@ -392,7 +400,7 @@ final class ChatModel: SocketModel {
                 cursor = nil
             } else {
                 sessionOpen = false
-                guard let saved = await read({ try await self.client.chatThread(id: id, agentId: self.agentId) }) else { return false }
+                guard let saved = await read({ try await self.client.chatThread(id: id, limit: Self.pageSize, agentId: self.agentId) }) else { return false }
                 var page = fresh
                 page.threadID = id
                 page.title = saved.thread.title
@@ -411,14 +419,22 @@ final class ChatModel: SocketModel {
                 page.forms = []
                 page.queue = []
                 page.background = []
-                page.items = saved.items
-                page.hasMore = false
+                // A reload of the session already shown keeps the older pages the user scrolled up to, and puts the newest page after them.
+                var merged = saved.items
+                var older = saved.hasMore ?? false
+                if snapshot?.threadID == id, let first = saved.items.first, let at = items.firstIndex(where: { $0.id == first.id }), at > 0 {
+                    merged = Array(items[..<at]) + saved.items
+                    older = hasOlderHistory
+                }
+                page.items = merged
+                // A Mac that ignores `limit` sent the whole thread and no `has_more`, so there is nothing older to ask for.
+                page.hasMore = older
                 page.epoch = nil
                 page.seq = nil
                 page.delta = nil
                 snapshot = page
-                items = saved.items
-                hasOlderHistory = false
+                items = merged
+                hasOlderHistory = older
                 fullReads += 1
                 etag = newETag
             }
@@ -1198,7 +1214,10 @@ final class ChatModel: SocketModel {
         if let list = await run({ try await self.client.chatThreads(agentId: self.agentId) }) { threads = list }
     }
 
-    func thread(_ id: String) async -> RemoteChatThreadDetail? { await run { try await self.client.chatThread(id: id, agentId: self.agentId) } }
+    /// One page of a saved session for the thread reader: the newest messages, or the ones before `before`.
+    func thread(_ id: String, before: String? = nil) async -> RemoteChatThreadDetail? {
+        await run { try await self.client.chatThread(id: id, limit: Self.pageSize, before: before, agentId: self.agentId) }
+    }
 
     /// Makes a saved thread the Mac's chat. Returns true when the Mac did it; a 409 sets `conflictMessage` and returns false.
     @discardableResult

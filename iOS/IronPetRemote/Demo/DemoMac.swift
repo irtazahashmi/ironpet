@@ -343,7 +343,10 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
         case ("GET", 2, "threads"): return ok(ChatThreadListResponse(threads: threads))
         case ("GET", 3, "threads"):
             guard let thread = threads.first(where: { $0.id == id }) else { return fail(404, "not_found", "That chat is gone.") }
-            return ok(RemoteChatThreadDetail(thread: thread, items: DemoData.threadItems(thread.id, now: now())))
+            let all = DemoData.threadItems(thread.id, now: now())
+            guard let limit = r.value("limit").flatMap(Int.init) else { return ok(RemoteChatThreadDetail(thread: thread, items: all)) }
+            let end = r.value("before").map { id in all.firstIndex { $0.id == id } ?? 0 } ?? all.count
+            return ok(RemoteChatThreadDetail(thread: thread, items: Array(all[max(0, end - limit)..<end]), hasMore: end - limit > 0))
         case ("POST", 3, "current") where id == "messages":
             let text = (r.json["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let files = (r.json["upload_ids"] as? [String] ?? []).compactMap { uploads[$0] }

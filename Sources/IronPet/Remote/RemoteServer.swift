@@ -751,12 +751,17 @@ final class RemoteServer {
         do { return Self.json(status, try await body(api, device)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
+    /// The `limit` query value of a paged chat read, clamped to 1...200. Nil when the request names none.
+    nonisolated private static func pageLimit(_ query: [String: [String]]) -> Int? {
+        RemoteChat.clampLimit(query["limit"]?.first)
+    }
+
     /// The shared chat and uploads (phase 3).
     private func addChatRoutes(to router: Router<RemoteContext>) {
         router.get("/v1/chat/current") { [self] request, context in
             // `limit` and `before` page the thread (newest first, then older). Without `limit` the whole thread comes back.
             let query = Self.query(request)
-            let limit = query["limit"]?.first.flatMap { Int($0) }.map { min(max($0, 1), 200) }
+            let limit = Self.pageLimit(query)
             let before = query["before"]?.first
             // `after` is the `seq` of an earlier answer and `epoch` the launch it came from: only what changed since comes back.
             let after = query["after"]?.first.flatMap { Int($0) }
@@ -788,7 +793,10 @@ final class RemoteServer {
         }
         router.get("/v1/chat/threads/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
-            return await self.chat(context, request) { try await $0.thread(id) }
+            // The same `limit` and `before` as `/v1/chat/current`: a thread comes back a page at a time.
+            let query = Self.query(request)
+            let limit = Self.pageLimit(query), before = query["before"]?.first
+            return await self.chat(context, request) { try await $0.thread(id, limit: limit, before: before) }
         }
         router.post("/v1/chat/current/messages") { [self] request, context in
             HopLog.mark("mac.receive")
