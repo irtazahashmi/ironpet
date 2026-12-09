@@ -98,6 +98,9 @@ final class StandaloneUITests: XCTestCase {
         XCTAssertTrue(element(app, "pet-mochi").exists, "the pets are offered in Settings")
         element(app, "pet-mochi").tap()
         let name = app.textFields["pet-name"]
+        // The list is lazy and the Meeting processing section above the pets makes it longer, so the name field is off screen on a
+        // smaller phone until the list is scrolled to it.
+        for _ in 0..<6 where !name.exists { app.swipeUp() }
         XCTAssertTrue(name.appears(timeout: 5))
         name.tap()
         name.press(forDuration: 1.0)
