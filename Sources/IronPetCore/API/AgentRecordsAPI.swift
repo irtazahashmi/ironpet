@@ -120,6 +120,13 @@ package final class AgentRecordsAPI {
     /// Whether the pet can be removed. The first pet always stays, so the last one left is never removable.
     package func canRemove(_ id: String) -> Bool { !AgentRegistry.isAgentOne(id) && list().count > 1 && registry.get(id) != nil }
 
+    /// Copies agent 1's name and sprite into the settings when they differ. A sync that brought another Mac's pet writes agent 1, and
+    /// this brings `config.json` along. The settings change then finds agent 1 equal and logs nothing.
+    package func adoptSyncedPet(into settings: SettingsAPI) {
+        guard let agent = chatAgent, agent.name != settings.config.pet.name || agent.pet != settings.config.pet.sprite else { return }
+        settings.update { $0.pet = Config.Pet(name: agent.name, sprite: agent.pet) }
+    }
+
     /// Copies the pet's name and sprite from the settings onto agent 1 when they differ.
     package func mirror(pet: Config.Pet) {
         guard let agent = chatAgent, agent.name != pet.name || agent.pet != pet.sprite else { return }

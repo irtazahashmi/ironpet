@@ -72,7 +72,7 @@ private struct SyncTables {
 
     /// Pages before the claims on them, and items before nothing else, as the log orders them. A deleted page comes after the claims,
     /// so a claim that moved off it (a page merge) is moved before the delete invalidates what is left on the page.
-    private static let order = [SyncLog.agent, SyncLog.inboxItem, SyncLog.notification, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.memoryLink]
+    private static let order = [SyncLog.agent, SyncLog.pet, SyncLog.inboxItem, SyncLog.notification, SyncLog.memoryEntity, SyncLog.memoryClaim, SyncLog.memoryLink]
 
     mutating func write() throws {
         let rank = Dictionary(uniqueKeysWithValues: Self.order.enumerated().map { ($1, $0) })
@@ -84,6 +84,7 @@ private struct SyncTables {
             case SyncLog.inboxItem: try inboxItem(record.id)
             case SyncLog.notification: try notification(record.id)
             case SyncLog.agent: try agent(record.id)
+            case SyncLog.pet: try pet()
             case SyncLog.memoryEntity:
                 try memoryEntity(record.id)
                 try indexClaims(where: "entity", record.id)
@@ -358,6 +359,17 @@ private struct SyncTables {
                 """, args)
             try bumpCounter(number)
         }
+    }
+
+    /// The pet record, written onto this node's agent 1. The app copies agent 1 to `config.json` once the apply is done
+    /// (`IronPetAPI.syncedChanges`). The pet is never deleted.
+    private func pet() throws {
+        let (values, _) = try fields(SyncLog.pet, SyncLog.pet)
+        var set: [String: Database.Value] = [:]
+        if let name = Self.text(values["name"] ?? nil), !name.isEmpty { set["name"] = name }
+        // A null sprite is the bundled Ghost, so the key stays with a nil value.
+        if values.keys.contains("sprite") { set.updateValue(Self.text(values["sprite"] ?? nil), forKey: "pet") }
+        try update("agents", key: "id", AgentID.default.rawValue, ["name", "pet"], set)
     }
 
     /// Keeps the counter at or above every number in use, so an agent made here later does not take a synced agent's number.

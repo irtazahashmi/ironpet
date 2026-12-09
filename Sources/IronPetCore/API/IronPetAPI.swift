@@ -333,6 +333,7 @@ package final class IronPetAPI {
         meetings.removeExpiredAudio()
         notifications.reload()
         agentRecords?.registry.changes.send()
+        agentRecords?.adoptSyncedPet(into: settings)
         applySyncedFiles()
         runMeetingProcessing()
     }

@@ -39,6 +39,9 @@ package enum SyncLog {
     /// A setting every device shares, by its group (`meetings`). Each setting is a field that holds its value, so the newest edit wins on
     /// every device. Only settings listed in `KeepRecordings` and its siblings are logged here.
     package static let settings = "settings"
+    /// The pet every Mac shows, under the id `pet`: its `name` and `sprite` (null is the bundled Ghost). A Mac logs it when the user
+    /// changes the pet in Settings, and every Mac takes the newest value of each field.
+    package static let pet = "pet"
 
     // MARK: Deletes
 

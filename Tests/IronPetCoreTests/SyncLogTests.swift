@@ -39,7 +39,7 @@ final class SyncLogTests: XCTestCase {
     func testFreshDatabase() async throws {
         let database = try fresh()
         XCTAssertEqual(database.schemaVersion, AppMigrations.latestVersion)
-        XCTAssertEqual(AppMigrations.latestVersion, 640)
+        XCTAssertEqual(AppMigrations.latestVersion, 642)
         let tables = try database.read { try $0.rows("SELECT name FROM sqlite_master WHERE type = 'table'") }.compactMap { $0[0] as? String }
         for table in ["sync_changes", "sync_versions", "sync_clock"] { XCTAssertTrue(tables.contains(table), table) }
         let clock = try database.read { try $0.rows("SELECT node_id, sequence FROM sync_clock") }
@@ -326,7 +326,10 @@ final class SyncLogTests: XCTestCase {
         let agents = AgentRegistry(database: database)
         let count = try changes(database).count
         try agents.update(AgentRegistry.chatAgentID, AgentRecordPatch(name: "Casper"))
-        let new = Array(try changes(database).dropFirst(count))
+        let all = Array(try changes(database).dropFirst(count))
+        // The rename also logs the pet record, which has its own tests (`SyncPetTests`).
+        XCTAssertEqual(Set(all.filter { $0.recordType == SyncLog.pet }.map(\.field)), ["name", "sprite"])
+        let new = all.filter { $0.recordType == SyncLog.agent }
         XCTAssertEqual(Set(new.map(\.field)), ["name", "updated"])
         XCTAssertTrue(new.allSatisfy { $0.recordID == "\(try! node(database))/agent_default" })
         XCTAssertTrue(new.allSatisfy { $0.agentID == "\(try! node(database))/agent_default" }, "agent 1 has one id in the log")

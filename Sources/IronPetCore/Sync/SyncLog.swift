@@ -55,7 +55,21 @@ extension SyncLog {
             guard var log = try SyncLogWriter(db, now: Date()) else { return }
             try log.flush(agent: nil)
         },
+        // A Mac that customised its pet before the record existed logs it once, so a pairing has a value to compare. The bundled
+        // defaults log nothing: a pet the user chose wins over an untouched one. The agent's last edit time stands in for the time of
+        // the change, so the Mac whose pet changed last wins, not the Mac that updated last.
+        .init(642, "sync: log the pet as one record") { db in
+            guard let row = try db.rows("SELECT name, pet, updated FROM agents WHERE id = ?", [AgentID.default.rawValue]).first,
+                  let name = row[0] as? String, name != "Ghost" || row[1] != nil else { return }
+            let edited = (row[2] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date()
+            try logPet(db, name: name, sprite: row[1] as? String, now: min(edited, Date()))
+        },
     ]
+
+    /// Logs the pet's name and sprite as the user's change. Only a field whose value differs from the logged one becomes a change.
+    package static func logPet(_ db: Database.Connection, name: String, sprite: String?, now: Date = Date()) throws {
+        try log(db, Snapshot(type: pet, id: pet, fields: [("name", name), ("sprite", sprite)]), agent: nil, now: now)
+    }
 
     /// The entry id of an unpinned fact: unique across pages, since entry ids are.
     static func unpinnedEntry(_ page: String, _ key: String) -> String { page + "|" + key }
