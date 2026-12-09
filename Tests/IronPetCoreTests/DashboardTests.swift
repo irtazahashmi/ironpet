@@ -427,7 +427,7 @@ final class DashboardTests: XCTestCase {
 
     // MARK: Phone routes
 
-    func testThePhoneListsViewsAndChangesTheIconButNeverApproves() async throws {
+    func testThePhoneListsViewsAndChangesTheIcon() async throws {
         let rig = try ContractRig()
         let remote = RemoteDashboards(api: rig.api)
         _ = try rig.api.dashboards.create(CreateDashboardRequest(id: "work", title: "Work", icon: "briefcase", count: true, script: countScript))
@@ -442,6 +442,107 @@ final class DashboardTests: XCTestCase {
         XCTAssertThrowsError(try remote.setAppearance("work", [:]))
         XCTAssertThrowsError(try remote.setAppearance("missing", ["icon": "star"]))
         do { _ = try await remote.click("work", [:]); XCTFail("a click needs a handler") } catch {}
+    }
+
+    // MARK: Phone approval
+
+    private let focusScript = "export default { view() { return Column([Button({ label: 'Focus', onClick: () => ironpet.run('herdr-app', ['do', 'agent.focus']) })]); } };"
+
+    private func pendingRig(_ ran: Counter = Counter()) throws -> (rig: ContractRig, remote: RemoteDashboards) {
+        let rig = try ContractRig()
+        rig.api.dashboards.host = DashboardRuntime.Host(run: { _, _, _ in ran.value += 1; return CommandResult(code: 0, stdout: "") })
+        _ = try rig.api.dashboards.create(CreateDashboardRequest(id: "focus", title: "Focus", capabilities: .init(run: ["herdr-app do agent.focus"]), script: focusScript))
+        return (rig, RemoteDashboards(api: rig.api))
+    }
+
+    private func click(_ api: DashboardsAPI) async throws -> RemoteDashboardClick {
+        let view = try await api.view("focus")
+        let action = try XCTUnwrap(view.root?.children?.first?.action)
+        return try await api.click(DashboardClickRequest(id: "focus", handler: action))
+    }
+
+    // S1 (Mac side): the list carries the pending tokens the phone shows and sends back.
+    func testThePhoneListShowsThePendingRequest() throws {
+        let (_, remote) = try pendingRig()
+        let item = try XCTUnwrap((remote.list()["dashboards"] as? [[String: Any]])?.first)
+        XCTAssertEqual(item["approval"] as? String, "pending")
+        XCTAssertEqual(item["pending_tokens"] as? [String], ["run:herdr-app do agent.focus"])
+        XCTAssertEqual(item["decided"] as? Bool, false)
+        let row = try XCTUnwrap((item["capabilities"] as? [[String: Any]])?.first)
+        XCTAssertEqual(row["title"] as? String, "Run commands")
+        XCTAssertTrue((row["detail"] as? String ?? "").contains("herdr-app do agent.focus"))
+    }
+
+    // S2: the phone's approve reaches the store for the shown set and the dashboard's call then runs.
+    func testApprovingOnThePhoneLetsTheDashboardRun() async throws {
+        let ran = Counter()
+        let (rig, remote) = try pendingRig(ran)
+        let before = try await click(rig.api.dashboards)
+        XCTAssertNotNil(before.error, "refused before the decision")
+        XCTAssertEqual(ran.value, 0)
+        let answer = try remote.approve("focus", ["tokens": ["run:herdr-app do agent.focus"]])
+        XCTAssertEqual(answer["approval"] as? String, "approved")
+        XCTAssertEqual(rig.api.dashboards.store.allowed("focus"), ["run:herdr-app do agent.focus"])
+        let after = try await click(rig.api.dashboards)
+        XCTAssertNil(after.error)
+        XCTAssertEqual(ran.value, 1)
+    }
+
+    // S3: Deny is recorded, the Mac is not pending any more, and the call keeps failing as not approved.
+    func testDenyingOnThePhoneKeepsTheCommandOffAndEndsTheRequest() async throws {
+        let ran = Counter()
+        let (rig, remote) = try pendingRig(ran)
+        let answer = try remote.deny("focus", ["tokens": ["run:herdr-app do agent.focus"]])
+        XCTAssertEqual(answer["approval"] as? String, "approved", "nothing is pending, so no one is asked again")
+        XCTAssertEqual(rig.api.dashboards.store.undecided("focus"), [])
+        XCTAssertEqual(rig.api.dashboards.store.allowed("focus"), [])
+        let result = try await click(rig.api.dashboards)
+        XCTAssertTrue(try XCTUnwrap(result.error).contains("not an approved command"))
+        XCTAssertEqual(ran.value, 0)
+    }
+
+    // S5: a decision on a list that is not the pending one changes nothing, and an edit that widens the set asks again for the new token only.
+    func testAPhoneDecisionOnAStaleOrWiderListIsRefused() throws {
+        let (rig, remote) = try pendingRig()
+        let api = rig.api.dashboards
+        XCTAssertThrowsError(try remote.approve("focus", [:]), "a decision without the list it showed is refused")
+        XCTAssertThrowsError(try remote.approve("focus", ["tokens": ["run:herdr-app do agent.focus", "run:rm -rf"]]))
+        XCTAssertThrowsError(try remote.approve("focus", ["tokens": [String]()]))
+        XCTAssertThrowsError(try remote.deny("focus", ["tokens": ["run:something else"]]))
+        XCTAssertEqual(api.store.allowed("focus"), [])
+        XCTAssertEqual(api.store.undecided("focus"), ["run:herdr-app do agent.focus"])
+        _ = try remote.approve("focus", ["tokens": ["run:herdr-app do agent.focus"]])
+        try api.update(UpdateDashboardRequest(id: "focus", capabilities: .init(run: ["herdr-app do agent.focus", "herdr-app do agent.close"])))
+        let item = try XCTUnwrap((remote.list()["dashboards"] as? [[String: Any]])?.first)
+        XCTAssertEqual(item["pending_tokens"] as? [String], ["run:herdr-app do agent.close"])
+        XCTAssertEqual(item["decided"] as? Bool, true)
+        // The phone still holds the old list, which is no longer the pending one.
+        XCTAssertThrowsError(try remote.approve("focus", ["tokens": ["run:herdr-app do agent.focus"]]))
+        XCTAssertThrowsError(try remote.approve("focus", ["tokens": ["run:herdr-app do agent.close", "run:herdr-app do agent.focus"]]))
+        XCTAssertEqual(api.store.allowed("focus"), ["run:herdr-app do agent.focus"])
+        _ = try remote.approve("focus", ["tokens": ["run:herdr-app do agent.close"]])
+        XCTAssertEqual(api.store.allowed("focus"), ["run:herdr-app do agent.focus", "run:herdr-app do agent.close"])
+    }
+
+    // A capability the user denied earlier is not approved by a later Approve on a new one.
+    func testApprovingAWidenedRequestKeepsAnEarlierDenialOff() throws {
+        let (rig, remote) = try pendingRig()
+        let api = rig.api.dashboards
+        _ = try remote.deny("focus", ["tokens": ["run:herdr-app do agent.focus"]])
+        try api.update(UpdateDashboardRequest(id: "focus", capabilities: .init(run: ["herdr-app do agent.focus", "herdr-app do agent.close"])))
+        _ = try remote.approve("focus", ["tokens": ["run:herdr-app do agent.close"]])
+        XCTAssertEqual(api.store.allowed("focus"), ["run:herdr-app do agent.close"])
+    }
+
+    // S4 (store side): the Mac's sheet closes when the pending list empties, which a phone decision does through the same change signal.
+    func testAPhoneDecisionFiresTheChangeTheMacSheetWatches() throws {
+        let (rig, remote) = try pendingRig()
+        var fired = 0
+        let token = rig.api.dashboards.changes.observe { fired += 1 }
+        _ = try remote.approve("focus", ["tokens": ["run:herdr-app do agent.focus"]])
+        XCTAssertGreaterThan(fired, 0)
+        withExtendedLifetime(token) {}
+        XCTAssertEqual(rig.api.dashboards.list().first?.approval, "approved")
     }
 
     func testADeletedDashboardRefusesAutomationPosts() async throws {

@@ -11,6 +11,12 @@ final class DashboardsModel: SocketModel {
     /// What the dashboards add to the More tab's badge: the counts they show.
     var badge: Int { dashboards.compactMap(\.count).reduce(0, +) }
 
+    /// Dashboards that wait for a decision. The More tab's badge counts them as well, like the automations that wait for Approve.
+    var waitingForApproval: [RemoteDashboard] { dashboards.filter { $0.approval == "pending" } }
+
+    /// What the last Approve or Deny said went wrong, in the Mac's words. A conflict means the request changed after it was shown.
+    private(set) var decisionNotice: String?
+
     override func reload() async {
         // A Mac that is older than this phone has no dashboards route. The list is empty for it, not a failed read.
         let list = await read { () async throws -> [RemoteDashboard] in
@@ -22,6 +28,25 @@ final class DashboardsModel: SocketModel {
 
     override func handle(_ event: RemoteEvent) async {
         if event.kind == RemoteEvent.dashboardsChanged { debouncer.run("dashboards") { [weak self] in await self?.reload() } }
+    }
+
+    /// Approves exactly what the dashboard showed. The Mac refuses a list that is no longer the pending one, and the phone then shows the new one.
+    func approve(_ dashboard: RemoteDashboard) async { await decide(dashboard) { try await self.client.approveDashboard(id: dashboard.id, tokens: dashboard.pendingTokens) } }
+
+    func deny(_ dashboard: RemoteDashboard) async { await decide(dashboard) { try await self.client.denyDashboard(id: dashboard.id, tokens: dashboard.pendingTokens) } }
+
+    private func decide(_ dashboard: RemoteDashboard, _ call: @escaping () async throws -> RemoteDashboard) async {
+        decisionNotice = nil
+        var conflict = false
+        let result = await run { () async throws -> RemoteDashboard? in
+            do { return try await call() } catch ClientError.api(let status, _, _) where status == 409 { conflict = true; return nil }
+        }
+        if let updated = result ?? nil, let index = dashboards.firstIndex(where: { $0.id == updated.id }) {
+            dashboards[index] = updated
+        } else {
+            if conflict { decisionNotice = "This request changed on the Mac. Look at it again before you decide." }
+            await reload()
+        }
     }
 
     /// Picks another icon or colour. The Mac applies it and every client follows.

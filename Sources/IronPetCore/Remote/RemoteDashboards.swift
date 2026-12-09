@@ -2,8 +2,9 @@ import Foundation
 import IronPetKit
 
 /// The dashboard routes, as calls on `IronPetAPI.dashboards`. The Mac runs every script, so a phone gets a finished view and sends
-/// back the id of the handler a tap runs. A phone can change a dashboard's icon and colour. It cannot approve capabilities: that
-/// stays a decision made on the Mac.
+/// back the id of the handler a tap runs. A phone can change a dashboard's icon and colour, and approve or deny the capabilities it
+/// shows as pending. The decision carries the token list the phone showed, and the store refuses it when that is not the list the
+/// Mac would show now.
 @MainActor
 package struct RemoteDashboards {
     package init(api: IronPetAPI) { self.api = api }
@@ -17,6 +18,27 @@ package struct RemoteDashboards {
     package func click(_ id: String, _ body: [String: Any]) async throws -> [String: Any] {
         guard let handler = body["handler"] as? String, !handler.isEmpty else { throw RemoteFailure.invalid("handler is required") }
         return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler)))
+    }
+
+    package func approve(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
+        try api.dashboards.approve(id, tokens: try Self.tokens(body))
+        return try summary(id)
+    }
+
+    package func deny(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
+        try api.dashboards.deny(id, tokens: try Self.tokens(body))
+        return try summary(id)
+    }
+
+    /// A decision without the list the user saw is refused, so a stale or scripted call cannot approve more than was shown.
+    private static func tokens(_ body: [String: Any]) throws -> Set<String> {
+        guard let list = body["tokens"] as? [String] else { throw RemoteFailure.invalid("tokens is required: the list the request showed") }
+        return Set(list)
+    }
+
+    private func summary(_ id: String) throws -> [String: Any] {
+        guard let updated = api.dashboards.list().first(where: { $0.id == id }) else { throw APIError.notFound("no dashboard \(id)") }
+        return RemoteWire.object(updated)
     }
 
     package func setAppearance(_ id: String, _ body: [String: Any]) throws -> [String: Any] {

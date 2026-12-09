@@ -57,6 +57,7 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
     private var pets = DemoData.pets
     private var dashboard = DemoData.dashboard
     private var dashboardChecked = false
+    private var pendingDashboard: RemoteDashboard? = DemoData.pendingDashboard
     private var assets: [RemoteAsset] = []
     private var assetData: [String: Data] = [:]
     private var uploads: [String: String] = [:]
@@ -513,8 +514,27 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
 
     // MARK: Dashboards
 
+    /// The demo's request to add a dashboard. Like the Mac, it refuses a decision that does not carry the list it shows.
+    private func pendingDashboardRoute(_ r: Request, _ pending: RemoteDashboard) -> DemoResponse {
+        switch (r.method, r.part(2)) {
+        case ("GET", "view"): return ok(RemoteDashboardView(dashboard: pending, root: DashboardNode(type: "text", text: "Nothing runs until you approve."), updated: now()))
+        case ("POST", "approve"), ("POST", "deny"):
+            guard (r.json["tokens"] as? [String]).map(Set.init) == Set(pending.pendingTokens) else { return fail(409, "conflict", "The request changed.") }
+            var decided = pending
+            decided.approval = "approved"
+            decided.pendingTokens = []
+            decided.decided = true
+            decided.capabilities = decided.capabilities.map { var row = $0; row.isNew = false; return row }
+            pendingDashboard = decided
+            later { self.publish(RemoteEvent.dashboardsChanged, id: pending.id) }
+            return ok(decided)
+        default: return notFound()
+        }
+    }
+
     private func dashboards(_ r: Request) -> DemoResponse {
-        guard r.parts.count > 1 else { return r.get ? ok(DashboardListResponse(dashboards: [dashboard])) : notFound() }
+        guard r.parts.count > 1 else { return r.get ? ok(DashboardListResponse(dashboards: [dashboard] + (pendingDashboard.map { [$0] } ?? []))) : notFound() }
+        if let pending = pendingDashboard, r.parts[1] == pending.id { return pendingDashboardRoute(r, pending) }
         guard r.parts[1] == dashboard.id else { return fail(404, "not_found", "That dashboard is gone.") }
         switch (r.method, r.part(2)) {
         case ("GET", "view"): return ok(DemoData.dashboardView(checked: dashboardChecked, now: now()))

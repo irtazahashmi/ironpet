@@ -53,6 +53,22 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["more-settings"].appears(timeout: 5), "back on the More list")
     }
 
+    /// A dashboard that asks to run a command shows its request on its screen and a badge in More. Approve clears both.
+    func testAPendingDashboardIsApprovedFromThePhone() {
+        startDemo()
+        openTab("More")
+        XCTAssertTrue(any("dashboard-pending-demo-dash-focus").appears(timeout: 10), "the list marks the dashboard that waits")
+        attach("dashboard-pending-list")
+        app.buttons["dashboard-demo-dash-focus"].tap()
+        XCTAssertTrue(any("dashboard-approval").appears(timeout: 10), "the request shows on the dashboard's screen")
+        XCTAssertTrue(containing("herdr-app do agent.focus").appears(timeout: 5), "it names the command prefix")
+        XCTAssertTrue(app.buttons["dashboard-deny"].exists)
+        attach("dashboard-approval")
+        app.buttons["dashboard-approve"].tap()
+        XCTAssertTrue(any("dashboard-approval").vanishes(timeout: 10), "Approve ends the request")
+        attach("dashboard-approved")
+    }
+
     func testEveryTabShowsSampleDataAndTheButtonsAnswer() {
         startDemo()
 

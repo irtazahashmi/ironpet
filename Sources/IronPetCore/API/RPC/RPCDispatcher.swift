@@ -305,8 +305,14 @@ package final class RPCDispatcher {
             try dashboards.setAppearance(id: p.id, icon: p.icon, color: p.color, agent: .default)
         }
         addVoid("dashboards.delete", "none", params: "ID") { (p: ID) in try dashboards.delete(p.id) }
-        addVoid("dashboards.approve", "none", params: "ID") { (p: ID) in try dashboards.approve(p.id) }
-        addVoid("dashboards.deny", "none", params: "ID") { (p: ID) in try dashboards.deny(p.id) }
+        add("dashboards.approve", "POST /v1/dashboards/:id/approve", params: "DashboardDecisionRequest", result: "RemoteDashboard") { (p: DashboardDecisionRequest) in
+            try dashboards.approve(p.id, tokens: p.tokens.map(Set.init))
+            return try dashboards.summary(p.id)
+        }
+        add("dashboards.deny", "POST /v1/dashboards/:id/deny", params: "DashboardDecisionRequest", result: "RemoteDashboard") { (p: DashboardDecisionRequest) in
+            try dashboards.deny(p.id, tokens: p.tokens.map(Set.init))
+            return try dashboards.summary(p.id)
+        }
         add("dashboards.view", "GET /v1/dashboards/:id/view", params: "ID", result: "RemoteDashboardView") { (p: ID) in try await dashboards.view(p.id) }
         add("dashboards.click", "POST /v1/dashboards/:id/click", params: "DashboardClickRequest", result: "RemoteDashboardClick") { (p: DashboardClickRequest) in
             try await dashboards.click(p)

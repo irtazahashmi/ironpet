@@ -134,12 +134,17 @@ struct DashboardPage: View {
     private func reload() async {
         guard let current = try? await dashboards.view(id) else { return }
         view = current
+        // Decided elsewhere, such as on the iPhone: nothing is left to ask here.
+        if Self.closesApproval(current.dashboard) { showApproval = false }
         // The first time a dashboard that asks for something is opened, or after an edit adds a request, ask once.
         if current.dashboard.approval == "pending", !asked.contains(signature(current.dashboard)) {
             asked.insert(signature(current.dashboard))
             await openApproval()
         }
     }
+
+    /// The approval sheet has nothing left to ask once no capability is pending.
+    static func closesApproval(_ dashboard: RemoteDashboard) -> Bool { dashboard.approval != "pending" }
 
     private func signature(_ d: RemoteDashboard) -> String { d.capabilities.filter(\.isNew).map(\.kind).joined(separator: ",") + "|" + d.capabilities.map(\.kind).joined(separator: ",") }
 
@@ -177,10 +182,10 @@ struct DashboardPage: View {
 
     @ViewBuilder private func approvalSheet(_ dashboard: RemoteDashboard) -> some View {
         DashboardApprovalSheet(dashboard: dashboard, decidedBefore: detail?.decided ?? false, onApprove: {
-            try? dashboards.approve(id)
+            try? dashboards.approve(id, tokens: Set(dashboard.pendingTokens))
             showApproval = false
         }, onDeny: {
-            try? dashboards.deny(id)
+            try? dashboards.deny(id, tokens: Set(dashboard.pendingTokens))
             showApproval = false
         })
     }
