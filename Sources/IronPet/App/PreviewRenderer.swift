@@ -204,6 +204,17 @@ enum PreviewRenderer {
         ConfigStore.shared.usePreview(screenConfig)
         render(list(sessions, tasks: tasks, on: .inbox), to: dir, "inbox")
         render(list(sessions, tasks: tasks, on: .inbox), to: dir, "inbox-light", scheme: .light)
+        // The three groupings. The choice lives in a throwaway suite, so the preview never changes the user's own.
+        let groupingSuite = UserDefaults(suiteName: "ironpet-previews-grouping") ?? .standard
+        InboxView.groupingDefaults = groupingSuite
+        for mode in InboxGroupingMode.allCases {
+            InboxGroupingStore(defaults: groupingSuite, key: InboxGroupingStore.macKey).mode = mode
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(list(sessions, tasks: tasks, on: .inbox, height: 780), to: dir, "inbox-group-\(mode.rawValue)" + suffix, scheme: scheme)
+            }
+        }
+        groupingSuite.removePersistentDomain(forName: "ironpet-previews-grouping")
+        InboxView.groupingDefaults = .standard
         // The add form, and the edit form of an item with labels.
         let usedLabels = TaskSuggestion.labelsInUse(tasks.suggestions)
         render(InboxEditPage(editor: .add, form: InboxEditForm(), usedLabels: usedLabels, onSave: { _ in nil }, onCancel: {})
@@ -1473,6 +1484,14 @@ enum PreviewRenderer {
         return root
     }
 
+    /// `yyyy-MM-dd` for a day relative to today, in the local time zone.
+    static func isoDay(daysFromNow days: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date())
+    }
+
     static func sampleTasks() -> TasksAPI {
         var clock = Date()
         let store = TaskStore(database: Database.open(path: nil, migrations: AppMigrations.all).database, now: { clock })
@@ -1494,13 +1513,23 @@ enum PreviewRenderer {
         store.file(TaskSuggestion.Draft(key: "scan:c", title: "Write the RFC for moving prompts out of Langfuse",
                                         url: URL(string: "https://docs.example.com/rfc")), agent: .capture,
                    sourceRef: TaskStore.refText(["ref": "capture:1", "reason": "Found by the inbox scan in the text on the user's screen"]) ?? "")
+        clock = Date().addingTimeInterval(-9 * 86400)
+        store.file(TaskSuggestion.Draft(key: "scan:e", title: "Read the vendor contract before Monday"), agent: .chat, sourceRef: chatRef)
+        clock = Date().addingTimeInterval(-30 * 3600)
+        store.file(TaskSuggestion.Draft(key: "scan:f", title: "Ask Priya about the staging access"), agent: .chat, sourceRef: chatRef)
         clock = Date().addingTimeInterval(-7200)
         store.file(TaskSuggestion.Draft(key: "scan:d", title: "Answer the permission prompt blocking the agent"), agent: .chat, sourceRef: chatRef)
         // Tasks the user added by hand, and a label on a meeting's item, for the Inbox's label filter and edit form.
         clock = Date().addingTimeInterval(-120)
-        _ = try? store.addByHand(title: "Register the car", notes: "Bring the insurance papers.", due: "2026-12-07", labels: ["car", "errands"])
+        _ = try? store.addByHand(title: "Register the car", notes: "Bring the insurance papers.", due: Self.isoDay(daysFromNow: -1), labels: ["car", "errands"])
         if let meetingItem = store.suggestions.first(where: { $0.title.hasPrefix("Share the load test") }) {
             _ = try? store.edit(meetingItem.id, title: meetingItem.title, notes: meetingItem.notes, due: meetingItem.due, labels: ["work"])
+        }
+        // Due dates in each bucket, and older added dates, for the Inbox's grouping by date.
+        for (prefix, days) in [("Reply to Sam", 0), ("Decide whether", 1), ("Write the RFC", 3), ("Test the V-Bucks", 30)] {
+            if let item = store.suggestions.first(where: { $0.title.hasPrefix(prefix) }) {
+                _ = try? store.edit(item.id, title: item.title, notes: item.notes, due: Self.isoDay(daysFromNow: days), labels: item.labels)
+            }
         }
         clock = Date()
         if let done = store.suggestions.first(where: { $0.title.hasPrefix("Answer the permission") }) {

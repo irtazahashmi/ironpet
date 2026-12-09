@@ -8,6 +8,11 @@ extension TaskSuggestion {
         InboxGrouping.group(items, kind: { $0.originKind.rawValue }, created: \.created, tie: \.id)
     }
 
+    /// The open items grouped the way `mode` says. See `InboxGrouping.group`.
+    package static func groups(_ items: [TaskSuggestion], mode: InboxGroupingMode, now: Date = Date(), calendar: Calendar = .current) -> [InboxGroup<TaskSuggestion>] {
+        InboxGrouping.group(items, mode: mode, now: now, calendar: calendar, kind: { $0.originKind.rawValue }, due: \.due, created: \.created, tie: \.id)
+    }
+
     /// The chat thread the item came from: the first chat source, or the reference the item was filed with.
     package var chatThread: String? {
         for source in sources where source.kind == .chat {

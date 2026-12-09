@@ -26,6 +26,12 @@ struct InboxView: View {
     @State private var editor: InboxEditor?
     /// Only items with this label show. Nil shows all.
     @State private var labelFilter: String?
+    /// How the open items are grouped. The Mac keeps its own choice under `InboxGroupingStore.macKey`.
+    @State private var grouping: InboxGroupingMode
+
+    /// Where the choice is kept. `--render-previews` points this at a throwaway suite so it never writes the user's choice.
+    nonisolated(unsafe) static var groupingDefaults = UserDefaults.standard
+    private static var groupingStore: InboxGroupingStore { InboxGroupingStore(defaults: groupingDefaults, key: InboxGroupingStore.macKey) }
 
     enum Content: Equatable { case unavailable, empty, list }
 
@@ -42,7 +48,8 @@ struct InboxView: View {
     static func resolvedKey(_ record: ResolvedSuggestion) -> String { "resolved:\(record.id):\(record.resolved.timeIntervalSince1970)" }
 
     init(tasks: TasksAPI, review: ReviewAPI? = nil, needsYou: NeedsYouAPI? = nil, focus: Binding<String?> = .constant(nil), onOpenMeeting: @escaping (String) -> Void,
-         onOpenChat: @escaping (String) -> Void = { _ in }) {
+         onOpenChat: @escaping (String) -> Void = { _ in }, grouping: InboxGroupingMode? = nil) {
+        self._grouping = State(initialValue: grouping ?? Self.groupingStore.mode)
         self.tasks = tasks
         self.review = review
         self.needsYou = needsYou
@@ -153,8 +160,30 @@ struct InboxView: View {
             if !tasks.suggestions.isEmpty {
                 Text("\(tasks.suggestions.count) open").scaledFont(13).foregroundStyle(.secondary)
             }
+            groupingMenu
         }
         .lineLimit(1)
+    }
+
+    /// The By source, By date and No grouping choice. It saves the pick, so the Inbox opens the same way after a restart.
+    private var groupingMenu: some View {
+        Menu {
+            Picker("Group", selection: Binding(get: { grouping }, set: { grouping = $0; Self.groupingStore.mode = $0 })) {
+                ForEach(InboxGroupingMode.allCases, id: \.self) { mode in
+                    Label(mode.title, systemImage: mode.symbol).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label(grouping.title, systemImage: grouping.symbol)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .scaledFont(.caption)
+        .help("Group the items by source or by date, or show one list")
+        .accessibilityLabel("Group the Inbox")
+        .accessibilityValue(grouping.title)
     }
 
     // MARK: Item page
@@ -207,17 +236,27 @@ struct InboxView: View {
             } else {
                 ListScroll {
                     ForEach(groups, id: \.kind) { group in
-                        InboxGroupHeader(symbol: group.symbol, title: group.title, count: group.items.count)
-                        ForEach(group.items) { item in
-                            InboxRow(item: item, onDone: { done(item) }, onRemove: { remove(item) }, onOpenURL: open(_:),
-                                     onShow: { nav.open(Self.openKey(item)) }, onAutomate: automation(for: item),
-                                     wideAction: wideActions)
+                        if grouping.showsHeadings {
+                            InboxGroupHeader(symbol: group.symbol, title: group.title, count: group.items.count)
+                        }
+                        if group.added.isEmpty {
+                            ForEach(group.items) { row($0) }
+                        } else {
+                            ForEach(group.added, id: \.title) { run in
+                                InboxAddedHeader(title: run.title, count: run.items.count)
+                                ForEach(run.items) { row($0) }
+                            }
                         }
                     }
                     if !shownResolved.isEmpty { resolvedSection }
                 }
             }
         }
+    }
+
+    private func row(_ item: TaskSuggestion) -> some View {
+        InboxRow(item: item, onDone: { done(item) }, onRemove: { remove(item) }, onOpenURL: open(_:),
+                 onShow: { nav.open(Self.openKey(item)) }, onAutomate: automation(for: item), wideAction: wideActions)
     }
 
     @ViewBuilder private var resolvedSection: some View {
@@ -241,9 +280,16 @@ struct InboxView: View {
     }
 
     private var groups: [InboxGroup<TaskSuggestion>] {
-        TaskSuggestion.groups(TaskSuggestion.filter(tasks.suggestions, label: labelFilter).filter {
+        Self.groups(tasks.suggestions, label: labelFilter, search: search, mode: grouping)
+    }
+
+    /// The open items that pass the label filter and the search, grouped the way `mode` says. The filters run before the grouping, so
+    /// changing the mode never brings back an item they hide.
+    static func groups(_ items: [TaskSuggestion], label: String?, search: String, mode: InboxGroupingMode, now: Date = Date(),
+                       calendar: Calendar = .current) -> [InboxGroup<TaskSuggestion>] {
+        TaskSuggestion.groups(TaskSuggestion.filter(items, label: label).filter {
             ListSearch.matches(search, in: [$0.title, $0.notes] + $0.labels)
-        })
+        }, mode: mode, now: now, calendar: calendar)
     }
 
     private var resolved: [ResolvedSuggestion] { tasks.resolvedToday() }
@@ -375,6 +421,26 @@ enum InboxTime {
 }
 
 // MARK: - Rows
+
+/// The small heading of a run inside No due date: "Yesterday 2". Quieter than a group heading.
+private struct InboxAddedHeader: View {
+    let title: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+            Text("\(count)").foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+        }
+        .scaledFont(11.5)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
 
 private struct InboxGroupHeader: View {
     let symbol: String

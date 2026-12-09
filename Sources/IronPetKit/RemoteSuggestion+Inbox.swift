@@ -15,6 +15,11 @@ extension RemoteSuggestion {
         InboxGrouping.group(items, kind: \.groupKind, created: \.created, tie: \.id)
     }
 
+    /// The groups for the chosen mode. See `InboxGrouping.group`.
+    public static func groups(_ items: [RemoteSuggestion], mode: InboxGroupingMode, now: Date = Date(), calendar: Calendar = .current) -> [InboxGroup<RemoteSuggestion>] {
+        InboxGrouping.group(items, mode: mode, now: now, calendar: calendar, kind: \.groupKind, due: \.due, created: \.created, tie: \.id)
+    }
+
     /// The address the Open button opens. Nil when the item has none, and then there is no button.
     public var openURL: URL? {
         guard let url, let link = URL(string: url), ["http", "https"].contains(link.scheme?.lowercased() ?? ""), link.host?.isEmpty == false else { return nil }
