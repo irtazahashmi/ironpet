@@ -137,11 +137,11 @@ enum PreviewRenderer {
         let meetingLibrary = MeetingLibrary(root: sampleMeetings())
         meetingLibrary.reload()
         let meetings = MeetingsAPI(recorder: MeetingController(), library: meetingLibrary)
-        func list(_ sessions: SessionStore, tasks: TasksAPI, on section: IronPetSection? = nil, height: CGFloat = 560) -> some View {
+        func list(_ sessions: SessionStore, tasks: TasksAPI, on section: IronPetSection? = nil, height: CGFloat = 560, needsYou: NeedsYouAPI? = nil) -> some View {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
             model.section = section ?? IronPetSection.needingAttention(agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks)
             return IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(chat),
-                                     meetings: meetings, actions: .none)
+                                     meetings: meetings, needsYou: needsYou, actions: .none)
                 .frame(width: 780, height: height).panel()
         }
         render(list(sessions, tasks: tasks, on: .chat), to: dir, "window-chat")
@@ -214,6 +214,18 @@ enum PreviewRenderer {
         }
         let noTasks = TasksAPI(store: TaskStore(database: Database.open(path: nil, migrations: TaskStore.migrations).database))
         render(list(sessions, tasks: noTasks, on: .inbox), to: dir, "inbox-empty")
+        // The live Needs you list: a Herdr terminal, an agent at a prompt and two pull requests.
+        let needsYou = NeedsYouAPI(sample: [
+            NeedsYouEntry(id: "terminal:t17y", kind: .terminal(address: "t17y"), title: "#780 inbox logic / feat/780-needs-you-list", detail: "claude-code in ironpet"),
+            NeedsYouEntry(id: "session:claude:7", kind: .agentPrompt(sessionID: "claude:7"), title: "billing-service", detail: "Claude Code, Allow rm -rf build/?"),
+            NeedsYouEntry(id: "pr:acme/app#412", kind: .pullRequestToMerge, title: "Cache the sprite sheets", detail: "acme/app#412, Green, ready to merge",
+                          url: URL(string: "https://github.com/acme/app/pull/412")),
+            NeedsYouEntry(id: "pr:acme/api#97", kind: .pullRequestToReview, title: "Retry failed webhooks", detail: "acme/api#97, Asks for your review",
+                          url: URL(string: "https://github.com/acme/api/pull/97")),
+        ])
+        render(list(sessions, tasks: tasks, on: .inbox, needsYou: needsYou), to: dir, "inbox-needs-you")
+        render(list(sessions, tasks: tasks, on: .inbox, needsYou: needsYou), to: dir, "inbox-needs-you-light", scheme: .light)
+        render(list(sessions, tasks: noTasks, on: .inbox, needsYou: needsYou), to: dir, "inbox-needs-you-empty")
 
         // Today, from the same sample stores plus a meeting on the last weekday and a few agent turns from today.
         let briefSource = BriefSource(sessions: sessions, signals: signals, meetingsRoot: sampleBriefMeetings(),

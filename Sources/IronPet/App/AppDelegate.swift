@@ -783,6 +783,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         brief = source
         pet.brief = model
         pet.review = api.review
+        pet.needsYou = api.needsYou
         service.digest = { kind, a, slot in source.brief(BriefRequest(kind: kind, weekdays: kind == .brief ? a.trigger.weekdays : nil, day: slot)) }
         service.showDigest = { [weak self] brief, a, _ in
             self?.announcer.brief(brief, automation: a) { [weak self] in

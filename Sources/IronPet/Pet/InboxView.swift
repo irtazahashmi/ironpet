@@ -11,6 +11,8 @@ struct InboxView: View {
     @ObservedObject var tasks: TasksAPI
     /// Set where the weekly review exists: the items it filed get an "Automate this" button.
     var review: ReviewAPI?
+    /// Set where the live Needs you list can read agents and pull requests. Nil hides it.
+    var needsYou: NeedsYouAPI?
     let onOpenMeeting: (String) -> Void
     var onOpenChat: (String) -> Void = { _ in }
     /// Set when a memory page's Inbox list opened an item: the item's id. The view opens it and clears this.
@@ -39,10 +41,11 @@ struct InboxView: View {
     /// The key a resolved item has: a later item can reuse the id of a resolved one, so the time is part of it.
     static func resolvedKey(_ record: ResolvedSuggestion) -> String { "resolved:\(record.id):\(record.resolved.timeIntervalSince1970)" }
 
-    init(tasks: TasksAPI, review: ReviewAPI? = nil, focus: Binding<String?> = .constant(nil), onOpenMeeting: @escaping (String) -> Void,
+    init(tasks: TasksAPI, review: ReviewAPI? = nil, needsYou: NeedsYouAPI? = nil, focus: Binding<String?> = .constant(nil), onOpenMeeting: @escaping (String) -> Void,
          onOpenChat: @escaping (String) -> Void = { _ in }) {
         self.tasks = tasks
         self.review = review
+        self.needsYou = needsYou
         self._focus = focus
         self.onOpenMeeting = onOpenMeeting
         self.onOpenChat = onOpenChat
@@ -190,6 +193,9 @@ struct InboxView: View {
             if let reason = tasks.unavailable {
                 DatabaseBanner(reason: reason)
             }
+            if let needsYou {
+                NeedsYouSection(api: needsYou, onOpenURL: open(_:))
+            }
             let content = Self.content(unavailable: tasks.unavailable != nil, isEmpty: tasks.suggestions.isEmpty && resolved.isEmpty)
             if content == .unavailable {
                 Spacer()
@@ -263,6 +269,99 @@ struct InboxView: View {
     private func remove(_ item: TaskSuggestion) { try? tasks.remove(RemoveSuggestionRequest(id: item.id), agent: nil) }
 
     private func open(_ url: URL) { NSWorkspace.shared.open(url) }
+}
+
+// MARK: - Needs you
+
+/// The live list above the inbox items: agents that wait for the user and pull requests that wait for a merge or a review. It is built
+/// from live state while the Inbox is open and shows nothing when there is nothing, or when `hc` and `gh` are missing.
+struct NeedsYouSection: View {
+    @ObservedObject var api: NeedsYouAPI
+    let onOpenURL: (URL) -> Void
+
+    @State private var showAll = false
+
+    /// Rows shown before "Show more".
+    static let preview = 5
+
+    var body: some View {
+        let entries = api.entries
+        Group {
+            if !entries.isEmpty {
+                let visible = showAll ? entries : Array(entries.prefix(Self.preview))
+                VStack(alignment: .leading, spacing: 6) {
+                    InboxGroupHeader(symbol: "bell.badge", title: "Needs you", count: entries.count)
+                    ForEach(visible) { entry in
+                        NeedsYouRow(entry: entry, onOpen: { open(entry) })
+                    }
+                    if entries.count > visible.count {
+                        Button("Show \(entries.count - visible.count) more") { showAll = true }
+                            .buttonStyle(.link).scaledFont(12.5).padding(.horizontal, 2)
+                    }
+                }
+                .padding(.horizontal, ListScreenMetrics.gutter)
+                .padding(.top, 12)
+                .padding(.bottom, 2)
+                .listColumn()
+            }
+        }
+        .onAppear { api.start() }
+        .onDisappear { api.stop() }
+    }
+
+    private func open(_ entry: NeedsYouEntry) {
+        if let url = entry.url { onOpenURL(url) } else { api.focus(entry) }
+    }
+}
+
+private struct NeedsYouRow: View {
+    let entry: NeedsYouEntry
+    let onOpen: () -> Void
+
+    @State private var hovering = false
+
+    private var symbol: String {
+        switch entry.kind {
+        case .terminal, .agentPrompt: return "terminal"
+        case .pullRequestToMerge: return "arrow.triangle.merge"
+        case .pullRequestToReview: return "eye"
+        }
+    }
+
+    private var action: String {
+        switch entry.kind {
+        case .terminal, .agentPrompt: return "Focus"
+        case .pullRequestToMerge, .pullRequestToReview: return "Open"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).scaledFont(13).foregroundStyle(.secondary).frame(width: 16).accessibilityHidden(true)
+            Text(entry.title).scaledFont(13, weight: .medium).lineLimit(1)
+            Text(entry.detail).scaledFont(12).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+            Spacer(minLength: 8)
+            Button(action: onOpen) {
+                HStack(spacing: 3) {
+                    Text(action)
+                    Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .controlSize(.small)
+            .buttonStyle(.bordered)
+            .help(entry.url == nil ? "Bring the terminal to the front" : "Open the pull request")
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 30)
+        .padding(.vertical, 3)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(hovering ? 0.09 : 0.05)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: onOpen)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(entry.title), \(entry.detail)")
+        .accessibilityAction(named: action, onOpen)
+    }
 }
 
 // MARK: - Time

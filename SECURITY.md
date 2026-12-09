@@ -83,6 +83,7 @@ On the iPhone, a tapped record id asks the paired Mac for that record over the s
 ## What ironpet reads
 
 - `~/.config/gh/hosts.yml` and the `gh` CLI, only with GitHub alerts on (off by default).
+- The `gh` CLI, `hc` and `herdr-app`, for the Needs you list in the Inbox, only while the Inbox is open and without a setting. `hc ls --label hr.status=needs-you --json` runs every 5 seconds and lists Herdr terminals. One `gh api graphql` call at most every 60 seconds asks GitHub, as the account `gh` is signed in to, for the titles, links and check state of your open pull requests and of those that request your review. Nothing is stored, and the pull request link opens only when it starts with `https`. Focus runs `herdr-app do agent.focus --terminal <address>` with an address of letters and digits as one argument and no shell.
 - `~/.ironpet/sentry.json` and its Keychain token, only after you've configured Sentry.
 - Cursor's `storage.json` and iTerm2 via AppleScript, to find the project you're working in.
 - `~/.t3/userdata/environment-id`, only when you press Open on a session that ran in T3 Code, to build its `t3code://` link.

@@ -13,6 +13,19 @@ ironpet has no task list. If you tell your pet in the chat what you did, it can 
 
 An item has a title, optional notes (shown as the description), a due date and labels, and links to every source it came from (a meeting, a mail or an issue URL).
 
+## Needs you
+
+On the Mac, a **Needs you** list sits above the items while the Inbox is open. It shows what waits for you right now:
+
+- A Herdr terminal labelled `hr.status=needs-you`. **Focus** brings that terminal to the front.
+- A watched coding agent that stopped at a question or a permission prompt. **Focus** jumps to its terminal or editor.
+- One of your open pull requests that is green, mergeable, not a draft, not waiting for changes or a review, and has no auto-merge. **Open** shows it on GitHub.
+- An open pull request that asks you for a review.
+
+Needs you is never stored and no review run builds it. ironpet reads `hc ls --label hr.status=needs-you --json` every 5 seconds and runs one `gh api graphql` call at most every 60 seconds, only while the Inbox is open. An entry goes away on the next read after its state changes: the label is removed, the agent continues, the pull request merges or you give the review. The list shows 5 entries and a "Show more" button for the rest.
+
+If `hc` or `gh` is not installed, not signed in or fails, ironpet leaves that part out and the rest of the Inbox works as before. The list needs no setting. Pull requests come from the account `gh` is signed in to on its default host.
+
 ## Add and edit a task
 
 **Add task** in the Inbox's top right corner opens a form with a title, a description, a due date and labels. The title is required, so **Add task** stays disabled while it is empty. The due date is optional and can be set, changed and cleared. A label is free text. Type one and press Return, or click a label that is already on another item. Labels keep the case you typed and are compared without it, so "Car" and "car" are one label. An item has up to 10 labels of up to 40 characters.
