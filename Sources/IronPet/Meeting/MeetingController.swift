@@ -89,6 +89,10 @@ final class MeetingController: ObservableObject {
     /// Shows the one-time consent notice; true to go on. `--test-mode` skips it.
     var confirmConsent: () -> Bool = { MeetingController.askConsent() }
     var runningApps: () -> [AudioApp] = { AudioApps.running() }
+    /// Whether this Mac transcribes and summarises the meeting it records (sync step 7e). False on a Mac that is not the job host: the
+    /// recording is only kept, and the job host fetches its audio through sync and makes the text. Read when a recording starts.
+    var processesHere: () -> Bool = { true }
+    private var processingHere = true
     /// The panel appears and disappears with the phase.
     var onSummaryReady: ((URL) -> Void)?
     var onOpenInChat: (([URL]) -> Void)?
@@ -269,6 +273,7 @@ final class MeetingController: ObservableObject {
             return fail("Could not create \(folder.path): \(error.localizedDescription)")
         }
         reset()
+        processingHere = processesHere()
         let started = generation
         // A title given at the start, such as a calendar event's, is the accepted title from the first second.
         if let title { try? MeetingSuggestions.setTitle(title, in: folder) }
@@ -443,7 +448,7 @@ final class MeetingController: ObservableObject {
 
     private func chunkClosed(_ info: ChunkInfo) {
         guard folder != nil, phase == .recording || phase == .finishing else { return }
-        if info.silent {
+        if info.silent || !processingHere {
             jobs.append(MeetingJob(chunk: info, state: .done))
         } else {
             jobs.append(MeetingJob(chunk: info, state: .waiting(attempts: 0, lastError: nil, notBefore: Date())))
@@ -560,7 +565,8 @@ final class MeetingController: ObservableObject {
     // MARK: Transcript
 
     private func writeTranscript() {
-        guard let folder, let startedAt else { return }
+        // A recording left to the job host has no transcript here, not even the header: a transcript on disk is read as this Mac's own work.
+        guard processingHere, let folder, let startedAt else { return }
         let missed = jobs.compactMap { job -> MissedRange? in
             guard case .failed(let reason) = job.state else { return nil }
             return MissedRange(track: job.chunk.track, start: job.chunk.offset,
@@ -657,6 +663,12 @@ final class MeetingController: ObservableObject {
     // MARK: Summary
 
     private func conclude() {
+        // Left for the job host: no transcript or summary is made here, and the log gets the recording as it is.
+        guard processingHere else {
+            SyncFiles.shared?.scheduleMeetings(meetingsRoot)
+            setPhase(.done)
+            return
+        }
         // A last pass over the whole meeting, so a voice recognised late is named in the early chunks too.
         if !speakerTable.speakers.isEmpty {
             let remap = speakerTable.relink(store: voiceStore.candidates)

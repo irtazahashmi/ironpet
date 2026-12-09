@@ -61,7 +61,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
         // `ref` is the id the change log knows a meeting by, the same on every device (the row's id is the recording's). `recorder` is the
         // node id of the device that recorded it, `transcript` the text of one another device recorded (it has no lines here). Meetings the
         // phone already has are its own, and are logged again, under their new ref, so the log holds the recorder.
-        .init(640, "phone: the device that recorded each meeting, its title and the transcript of a synced one") { db in
+        .init(641, "phone: the device that recorded each meeting, its title and the transcript of a synced one") { db in
             try db.script("""
                 ALTER TABLE standalone_meetings ADD COLUMN recorder TEXT;
                 ALTER TABLE standalone_meetings ADD COLUMN title TEXT;
@@ -121,6 +121,10 @@ public final class StandaloneDatabase: @unchecked Sendable {
         }
         importLegacyFiles(from: directory, step: importStep)
     }
+
+    /// The node id of the job host as this phone knows it: the Mac that recorded itself as host, otherwise the lowest of the Macs it
+    /// knows. Nil when it knows no Mac.
+    public var jobHostNode: String? { JobHost.hostNode(database, thisNode: nil) }
 
     /// Why the file could not be opened, when the phone runs on memory only.
     public var unavailableReason: String? { database.unavailableReason }

@@ -51,6 +51,10 @@ public struct LocalMeeting: Codable, Equatable, Identifiable, Sendable {
     /// `transcript.md` of a meeting another device recorded, as that device logged it. Such a meeting has no `lines` or `speakers` here.
     public var syncedTranscript: String?
 
+    /// A meeting this phone recorded and has not processed: no text, no summary and no reason for none. It waits for the device that
+    /// processes it, which sends the text back through sync.
+    public var isWaiting: Bool { lines.isEmpty && summary == nil && summaryError == nil && syncedTranscript == nil }
+
     public init(id: String, startedAt: Date, duration: TimeInterval, lines: [Line], speakers: [Speaker], summary: String? = nil, summaryError: String? = nil,
                 recorder: String? = nil, ref: String? = nil, title: String? = nil, syncedTranscript: String? = nil) {
         self.id = id; self.startedAt = startedAt; self.duration = duration; self.lines = lines; self.speakers = speakers
@@ -79,7 +83,7 @@ public final class LocalMeetingStore: @unchecked Sendable {
 
     public init(database: StandaloneDatabase) { self.database = database.database }
 
-    private static let columns = "id, started_at, duration, lines, speakers, summary, summary_error, recorder, title, transcript, ref"
+    static let columns = "id, started_at, duration, lines, speakers, summary, summary_error, recorder, title, transcript, ref"
 
     public func meetings() -> [LocalMeeting] {
         do {
@@ -177,9 +181,9 @@ public final class LocalMeetingStore: @unchecked Sendable {
         "meeting_" + (0..<6).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
     }
 
-    /// Logs every meeting again, under its `ref`, so the log has the fields of this version (migration 640). Before this version a
+    /// Logs every meeting again, under its `ref`, so the log has the fields of this version (migration 641). Before this version a
     /// meeting was logged under its recording id, which no other device could match with its own meeting: that record is deleted.
-    static func logAll(_ db: Database.Connection) throws {
+    static func logAll(_ db: Database.Connection, columns: String = LocalMeetingStore.columns) throws {
         for row in try db.rows("SELECT \(columns) FROM standalone_meetings") {
             if let id = row[0] as? String, try !db.rows("SELECT 1 FROM sync_changes WHERE record_type = ? AND record_id = ? LIMIT 1", [SyncLog.meeting, id]).isEmpty {
                 try SyncLog.logDelete(db, SyncLog.meeting, id, agent: .default)
@@ -191,10 +195,14 @@ public final class LocalMeetingStore: @unchecked Sendable {
 
     /// `summary_error` is a message for this phone's screen and is not logged.
     static func snapshot(_ meeting: LocalMeeting, ref: String, recorder: String) -> SyncLog.Snapshot {
-        SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [
+        var fields: [(String, Database.Value)] = [
             ("recorder", recorder), ("started_at", meeting.startedAt.timeIntervalSince1970), ("duration", meeting.duration),
-            ("title", meeting.title), ("transcript", meeting.transcript), ("summary", meeting.summary),
-        ])
+            ("title", meeting.title), ("transcript", meeting.isWaiting ? nil : meeting.transcript), ("summary", meeting.summary),
+        ]
+        // The marker of a meeting this phone processed. A waiting meeting, and one another device processed (its text came by sync),
+        // leave the field to the device that claimed it.
+        if !meeting.isWaiting, meeting.syncedTranscript == nil { fields.append((MeetingProcessing.processedByField, recorder)) }
+        return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
     }
 
     static func meeting(_ row: [Database.Value]) -> LocalMeeting? {
@@ -249,7 +257,13 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     private let language: @Sendable () -> DictationLanguage
     private let audio: PhoneMeetingAudio?
     private let audioEncoder: (any MeetingAudioEncoding)?
+    private let place: @Sendable () async -> MeetingProcessingSetting.Choice
 
+    /// `place` says where a recording is processed (step 7e). It is read for every chunk and again when the recording ends, and the
+    /// answer at the end decides: a chunk that was only stored is transcribed then when the phone processes the meeting itself, and a
+    /// chunk that was transcribed is ignored when the job host does. `.jobHost` leaves the text to the job host, which fetches the compressed
+    /// audio through sync, and so applies only when `audio` and `audioEncoder` are given: without a copy of the audio nothing could be
+    /// handed over, and the phone processes the meeting itself.
     /// `audio` and `audioEncoder`, when both are given, make the processor keep a compressed copy of each recording for sync (step 7c): the
     /// chunks stay until the meeting is saved, then become one file. Without them the chunks go as soon as they are transcribed.
     /// `voiceKey` returns the 32 bytes that encrypt the stored voices, or nil when the Keychain refuses. Without a key no voice is
@@ -258,8 +272,10 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
                 makeSummarizer: @escaping @Sendable () -> MeetingSummarizer?, voicesURL: URL? = nil,
                 voiceKey: (@Sendable () -> Data?)? = nil, voices sharedVoices: StandaloneVoices? = nil,
                 language: @escaping @Sendable () -> DictationLanguage = { .automatic },
-                audio: PhoneMeetingAudio? = nil, audioEncoder: (any MeetingAudioEncoding)? = nil) {
+                audio: PhoneMeetingAudio? = nil, audioEncoder: (any MeetingAudioEncoding)? = nil,
+                place: @escaping @Sendable () async -> MeetingProcessingSetting.Choice = { .thisPhone }) {
         work = directory
+        self.place = place
         self.audio = audio
         self.audioEncoder = audioEncoder
         self.meetings = meetings
@@ -277,6 +293,9 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         }
     }
 
+    /// The recording goes to the job host: the phone chose it, and the audio can be kept for the host to fetch.
+    private func handsOver() async -> Bool { await place() == .jobHost && audio != nil && audioEncoder != nil }
+
     public func sendRecordingChunk(id: String, index: Int, data: Data) async throws {
         let folder = work.appendingPathComponent(id, isDirectory: true)
         let result = folder.appendingPathComponent(String(format: "chunk-%06d.json", index))
@@ -286,6 +305,12 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         try data.write(to: wav, options: .atomic)
         let keeping = audio != nil && audioEncoder != nil
         defer { if !keeping { try? FileManager.default.removeItem(at: wav) } }
+        // Left for the job host: the chunk is only kept, and becomes the compressed file when the meeting is saved.
+        if await handsOver() { return }
+        try await transcribeChunk(wav: wav, data: data, result: result)
+    }
+
+    private func transcribeChunk(wav: URL, data: Data, result: URL) async throws {
         let segments = try await transcriber.transcribe(samples: PCMSamples.floats(fromWAV: data), language: language())
         // A chunk the diarizer cannot read keeps its text and loses only the labels.
         let chunk = try? await diarizer?.diarize(wav: wav)
@@ -299,9 +324,25 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         // Checked first, so a retry while the database is unavailable makes no summary request.
         guard meetings.isAvailable else { throw AgentError("The meeting could not be saved on the phone.") }
         let folder = work.appendingPathComponent(id, isDirectory: true)
+        if await handsOver() {
+            // No text yet: the meeting is saved as waiting, and the job host (`MeetingProcessingHost`) fills it in after the audio syncs.
+            let waiting = LocalMeeting(id: id, startedAt: startedAt, duration: Double(count * MeetingRecordingFormat.chunkSeconds), lines: [], speakers: [])
+            guard meetings.save(waiting) else { throw AgentError("The meeting could not be saved on the phone.") }
+            keepAudio(of: id, chunks: count, in: folder)
+            try? FileManager.default.removeItem(at: folder)
+            return
+        }
         var table = MeetingSpeakerTable()
         var lines: [MeetingLine] = []
         let candidates = voices?.candidates ?? []
+        // The setting changed while the recording went on: chunks that were only stored are transcribed now.
+        for index in 0..<count {
+            let result = folder.appendingPathComponent(String(format: "chunk-%06d.json", index))
+            let wav = folder.appendingPathComponent(String(format: "chunk-%06d.wav", index))
+            if !FileManager.default.fileExists(atPath: result.path), let data = try? Data(contentsOf: wav) {
+                try await transcribeChunk(wav: wav, data: data, result: result)
+            }
+        }
         for index in 0..<count {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent(String(format: "chunk-%06d.json", index))),
                   let chunk = try? JSONDecoder().decode(ChunkResult.self, from: data) else { continue }

@@ -255,7 +255,12 @@ extension StandaloneTables {
         }
         let values = record.values
         if let stored = try db.rows("SELECT recorder FROM standalone_meetings WHERE ref = ?", [ref]).first {
-            let columns = (stored[0] as? String) == node ? ["title"] : ["recorder", "started_at", "duration", "title", "transcript", "summary"]
+            // A meeting this phone recorded takes the transcript and summary of the device that processed it (`MeetingProcessing`), and
+            // only when that is another device. One this phone processed keeps its own lines.
+            let processedElsewhere = Self.text(values[MeetingProcessing.processedByField] ?? nil).map { $0 != node } ?? false
+            let columns = (stored[0] as? String) == node
+                ? (processedElsewhere ? ["title", "transcript", "summary"] : ["title"])
+                : ["recorder", "started_at", "duration", "title", "transcript", "summary"]
             let present = columns.filter { values.keys.contains($0) && (($0 != "started_at" && $0 != "duration") || Self.number(values[$0] ?? nil) != nil) }
             guard !present.isEmpty else { return }
             try db.execute("UPDATE standalone_meetings SET \(present.map { "\($0) = ?" }.joined(separator: ", ")) WHERE ref = ?",

@@ -5,7 +5,7 @@ import IronPetKit
 /// (`SyncFiles.mark`), and `apply` writes the merged meeting into a folder under the meetings folder.
 ///
 /// A meeting another device recorded gets a folder with its title, transcript and summary and no audio chunks. Nothing here starts a
-/// transcript or a summary: the meeting is not recorded here, so there is no audio to process. A meeting this Mac recorded keeps its
+/// transcript or a summary: `MeetingProcessingHost` does, for the meetings designated to this Mac that have audio here. A meeting this Mac recorded keeps its
 /// files and takes only a title from the log. A deleted meeting's folder goes to the Trash, whichever device recorded it.
 ///
 /// The stamp of each folder written here is kept (`SyncFiles.keep`), and `SyncFiles.meeting` logs only the title of a meeting another
@@ -16,6 +16,13 @@ package enum SyncedMeetings {
         package var changed: [String] = []
         /// The folders that went to the Trash.
         package var removed: [URL] = []
+        /// The summaries written into a folder in this pass, for the job host's scan of the meeting's action items.
+        package var summaries: [Summary] = []
+    }
+
+    package struct Summary: Equatable {
+        package var folder: URL
+        package var text: String
     }
 
     /// Writes each meeting another node changed into its folder under `root`. Runs on the caller's thread; the app calls `schedule`.
@@ -53,7 +60,11 @@ package enum SyncedMeetings {
             } else {
                 continue
             }
-            write(merged, in: folder, includingTexts: !recordedHere)
+            // A meeting this Mac recorded takes the texts too when another device processed it (`MeetingProcessing`).
+            let processedElsewhere = (merged.value(MeetingProcessing.processedByField) as? String).map { $0 != node } ?? false
+            if let text = write(merged, in: folder, includingTexts: !recordedHere || processedElsewhere) {
+                result.summaries.append(Summary(folder: folder, text: text))
+            }
             if recordedHere {
                 // The folder may hold a summary this Mac wrote and has not logged yet; keeping its stamp would hide it from the catch-up.
                 log.meeting(folder)
@@ -93,24 +104,29 @@ package enum SyncedMeetings {
     }
 
     /// The title always; the transcript and summary only for a meeting another device recorded. A field no device logged is left as it
-    /// is, and one logged as `null` removes its file.
-    private static func write(_ merged: SyncFiles.Merged, in folder: URL, includingTexts: Bool) {
+    /// is, and one logged as `null` removes its file. Returns the summary when this call wrote a new one.
+    private static func write(_ merged: SyncFiles.Merged, in folder: URL, includingTexts: Bool) -> String? {
         if merged.fields["title"] != nil {
             let title = (merged.value("title") as? String) ?? ""
             if MeetingSuggestions.title(in: folder) != title.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
                 try? MeetingSuggestions.setTitle(title, in: folder)
             }
         }
-        guard includingTexts else { return }
+        guard includingTexts else { return nil }
+        var summary: String?
         for (field, file) in SyncFiles.meetingFiles where field != "title" {
             guard merged.fields[field] != nil else { continue }
             let url = folder.appendingPathComponent(file)
             if let text = merged.value(field) as? String {
-                if (try? String(contentsOf: url, encoding: .utf8)) != text { try? text.write(to: url, atomically: true, encoding: .utf8) }
+                if (try? String(contentsOf: url, encoding: .utf8)) != text {
+                    try? text.write(to: url, atomically: true, encoding: .utf8)
+                    if field == "summary", !text.isEmpty { summary = text }
+                }
             } else {
                 try? FileManager.default.removeItem(at: url)
             }
         }
+        return summary
     }
 
     /// The Trash, as deleting a meeting here does, so the audio of a meeting this Mac recorded can be got back.

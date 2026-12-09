@@ -11,6 +11,7 @@ struct StandaloneSettings {
     static let petKey = "standalone.pet"
     static let petNameKey = "standalone.petName"
     static let phoneAgentKey = "phoneAgent.enabled"
+    static let meetingProcessingKey = "meetings.processing"
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
@@ -33,6 +34,12 @@ struct StandaloneSettings {
         guard defaults.object(forKey: phoneAgentKey) == nil else { return }
         let wasStandalone = defaults.string(forKey: "usage-mode") == "standalone" || defaults.data(forKey: routingKey) != nil
         defaults.set(wasStandalone || hadStandaloneData, forKey: phoneAgentKey)
+    }
+
+    /// Where this phone's meetings are processed. It stays on this phone: the meeting record carries the choice to other devices.
+    var meetingProcessing: MeetingProcessingSetting.Choice {
+        get { defaults.string(forKey: Self.meetingProcessingKey).flatMap(MeetingProcessingSetting.Choice.init(rawValue:)) ?? .jobHost }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.meetingProcessingKey) }
     }
 
     var onboarding: OnboardingProgress? {
@@ -81,6 +88,8 @@ final class StandaloneAgentModel {
     private(set) var syncedSession: StoredConversation?
     /// What the phone does with speech. Changing it saves it, and the next recording or reply uses it.
     var voiceSettings: PhoneVoiceSettings { didSet { settings.voice = voiceSettings } }
+    /// Where this phone's meetings are processed. `processingSetting` says whether the phone itself is offered.
+    var meetingProcessing: MeetingProcessingSetting.Choice { didSet { settings.meetingProcessing = meetingProcessing } }
 
     @ObservationIgnored let keys: any AgentKeyStoring
     @ObservationIgnored let composio: PhoneComposioModel
@@ -148,6 +157,7 @@ final class StandaloneAgentModel {
         self.calendar = calendar
         routing = settings.routing
         voiceSettings = settings.voice
+        meetingProcessing = settings.meetingProcessing
         phoneAgentEnabled = settings.phoneAgentEnabled
         self.directory = directory
         self.speech = speech ?? SpeechModelsModel()
@@ -353,6 +363,15 @@ final class StandaloneAgentModel {
             respond: { [weak self] text in await self?.run(text) ?? "" })
     }
 
+    /// The setting for where meetings are processed, with what is installed on this phone now. The summariser counts when the summary
+    /// model's provider has a key.
+    func processingSetting(hostName: String?) -> MeetingProcessingSetting {
+        let summary = routing.summary ?? routing.chat
+        let models = MeetingProcessingSetting.Models(speechToText: speech.transcriptionReady, diarizer: speech.speakerLabelsReady,
+                                                     speakerEmbedding: speech.speakerLabelsReady, summariser: keys.hasKey(for: summary.provider))
+        return MeetingProcessingSetting(chosen: meetingProcessing, models: models, hostName: hostName, hostKnown: database.jobHostNode != nil)
+    }
+
     /// Turns the recordings that wait into meetings. Chunks wait until the speech model is downloaded.
     func meetingProcessor() -> LocalMeetingProcessor {
         let settings = settings, keys = keys, transport = transport
@@ -360,8 +379,13 @@ final class StandaloneAgentModel {
             directory: directory.appendingPathComponent("standalone-meeting-work", isDirectory: true), meetings: meetings,
             transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
             makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
-            voices: voices, language: { settings.voice.dictationLanguage }, audio: meetingAudio, audioEncoder: AACMeetingAudio())
+            voices: voices, language: { settings.voice.dictationLanguage }, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
+            // Read when each chunk arrives and when the recording ends: the setting at the end decides.
+            place: { [weak self] in await MainActor.run { self?.processingSetting(hostName: nil).effective ?? .thisPhone } })
     }
+
+    /// Whether recordings wait for the speech model on this phone. They do not when the job host processes them.
+    var processesMeetingsHere: Bool { processingSetting(hostName: nil).effective == .thisPhone }
 
     /// The tools of the phone agent. The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.
     func makeTools() -> [any AgentTool] {

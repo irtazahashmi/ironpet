@@ -339,6 +339,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         meeting.onOpenInChat = { [weak self] files in self?.openMeetingInChat(files) }
         meetings.onDeleted = { folder in EntityMemoryStore.shared.index.removeMeeting(folder) }
+        // The job host files the action items of a summary another device made. A first sync of old meetings files nothing: only a
+        // meeting from the last two days is read.
+        meetings.onSyncedSummary = { [weak self] folder, text in
+            guard let started = MeetingLibrary.date(folderName: folder.lastPathComponent), started.timeIntervalSinceNow > -2 * 86_400 else { return }
+            self?.suggestTasks(fromSummary: text, meeting: folder)
+        }
         meetings.regenerator.onReplaced = { [weak self] replaced in
             self?.memorySawMeeting(replaced.folder, agent: replaced.agent)
             self?.meetings.reload()
@@ -504,6 +510,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         timers.append(Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.api.meetings.removeExpiredAudio() }
         })
+        api.attach(meetingProcessing: database, decode: { try AACMeetingAudio.decode($0) })
+        meeting.processesHere = { [weak self] in self?.api?.runsJobs ?? true }
         pet.agents = api.agents
         chatModel = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events)
         chatModel.voice.voiceKey = voiceKey

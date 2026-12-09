@@ -120,9 +120,18 @@ package final class SyncFiles: @unchecked Sendable {
         guard let recorder, recorder == node, let started = MeetingLibrary.date(folderName: folder.lastPathComponent) else {
             return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [("title", texts["title"] ?? nil)])
         }
+        // Another device processed this meeting: its transcript and summary are the log's, and a file this Mac has not written yet must
+        // not log them as missing.
+        let claimed = (try? database.read { try MeetingProcessing.fields($0, ref: ref)?.processedBy }) ?? nil
         var fields: [(String, Database.Value)] = [("recorder", recorder), ("started_at", started.timeIntervalSince1970)]
         if let duration = MeetingDuration.of(folder: folder) { fields.append(("duration", duration)) }
+        if let claimed, claimed != node {
+            fields.append(("title", texts["title"] ?? nil))
+            return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
+        }
         for (field, _) in Self.meetingFiles { fields.append((field, texts[field] ?? nil)) }
+        // A transcript on disk is this Mac's own work, so it is the claim, unless the log has one already.
+        if claimed == nil, texts["transcript"] != nil { fields.append((MeetingProcessing.processedByField, node)) }
         return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
     }
 

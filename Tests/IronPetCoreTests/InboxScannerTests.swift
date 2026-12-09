@@ -208,6 +208,14 @@ final class InboxScannerTests: XCTestCase {
         await waitIdle()
     }
 
+    func testAMeetingSummaryOnAMacThatIsNotTheJobHostFilesNothing() async {
+        config = Config.Tasks(inboxScan: false)
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna","due":"2026-12-11"}]}"#)]
+        scanner.runsJobs = { false }
+        await summarize()
+        XCTAssertEqual(tasks.suggestions, [], "the job host files it, from the summary it made or received")
+    }
+
     func testAFinishedMeetingFilesTheUsersItemWithTheMeetingAsSourceAndTheDueDate() async {
         config = Config.Tasks(inboxScan: false)
         answers = [.success(#"{"items":[{"title":"Send the deck to Anna","due":"2026-12-11"}]}"#)]

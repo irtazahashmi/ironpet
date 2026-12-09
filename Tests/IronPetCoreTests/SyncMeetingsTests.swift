@@ -110,6 +110,21 @@ final class SyncMeetingsTests: XCTestCase {
         XCTAssertEqual(try phone.changes().filter { $0.nodeID == phone.nodeID }, [], "the phone logs nothing it applied")
     }
 
+    func testASummaryFromAnotherDeviceIsReportedOnceForTheJobHostsScan() async throws {
+        let a = try mac("a")
+        let phone = phone()
+        LocalMeetingStore(database: phone).save(phoneMeeting())
+        let batch = try phone.changes()
+        try a.database.write { try SyncLog.apply($0, batch) }
+
+        let first = SyncedMeetings.apply(root: a.root, log: a.log, discard: { try? FileManager.default.removeItem(at: $0) })
+        XCTAssertEqual(first.summaries.map(\.text), ["Ship on Friday."])
+
+        try a.database.write { try SyncLog.apply($0, batch) }
+        let second = SyncedMeetings.apply(root: a.root, log: a.log, discard: { try? FileManager.default.removeItem(at: $0) })
+        XCTAssertEqual(second.summaries, [], "the same summary is not scanned again")
+    }
+
     // MARK: S2, a phone meeting on the Mac
 
     func testAPhoneMeetingShowsOnTheMacWithItsTextAndNoAudio() async throws {

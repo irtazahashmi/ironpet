@@ -66,6 +66,8 @@ package final class MeetingLibrary {
     package let regenerator = MeetingRegenerator()
     /// Called with the folder after a meeting went to the Trash, so its text leaves the memory index.
     package var onDeleted: ((URL) -> Void)?
+    /// A summary another device made was written into a meeting's folder. The app hands it to the inbox scan, which only the job host runs.
+    package var onSyncedSummary: ((URL, String) -> Void)?
     package let root: URL
     /// Names the device that recorded each meeting, by meeting id (the folder's name). The default reads the recorders from the change log
     /// and the names from the devices; a preview or a test sets its own.
@@ -129,6 +131,7 @@ package final class MeetingLibrary {
     /// meeting deleted here does.
     package func syncedChanges(_ result: SyncedMeetings.Result) {
         for folder in result.removed { onDeleted?(folder) }
+        for summary in result.summaries { onSyncedSummary?(summary.folder, summary.text) }
         reload()
     }
 

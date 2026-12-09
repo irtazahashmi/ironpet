@@ -305,7 +305,7 @@ final class StandaloneDatabaseTests: XCTestCase {
         let changes = try database.changes()
         let ref = try XCTUnwrap(store.meetings().first?.ref)
         XCTAssertTrue(changes.allSatisfy { $0.recordType == "meeting" && $0.recordID == ref && $0.op == .set })
-        XCTAssertEqual(changes.map(\.field), ["recorder", "started_at", "duration", "title", "transcript", "summary", "summary"])
+        XCTAssertEqual(changes.map(\.field), ["recorder", "started_at", "duration", "title", "transcript", "summary", "processed_by", "summary"])
         XCTAssertEqual(changes.first?.value, SyncLog.json(try XCTUnwrap(database.nodeID)), "the recording device is this phone")
         XCTAssertEqual(changes.first { $0.field == "transcript" }?.value, SyncLog.json(meeting.transcript))
         XCTAssertEqual(changes.last?.value, #""Ship on Friday.""#)

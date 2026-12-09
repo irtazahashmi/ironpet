@@ -146,7 +146,8 @@ package final class InboxScanner {
     /// Queues the user's own action items of a finished or regenerated meeting summary. It does not wait for the schedule and
     /// reads nothing when `tasks.meetingSuggestions` is off. A regenerated summary adds nothing twice, because each item's id follows its wording.
     package func scanMeeting(folder: URL, summary: String, agent: String) {
-        guard automatic, config().meetingSuggestions, !Self.ownItems(summary).isEmpty else { return }
+        // Only the job host files a meeting's action items, so a meeting seen on two Macs adds each item once.
+        guard automatic, runsJobs(), config().meetingSuggestions, !Self.ownItems(summary).isEmpty else { return }
         enqueue(.meeting(folder: folder, summary: summary, agent: agent))
     }
 

@@ -65,6 +65,7 @@ struct PhoneSettingsSections: View {
                 }
                 ComposioSection(model: agent.composio)
                 VoiceSettingsRows(agent: agent)
+                MeetingProcessingSection(agent: agent, sync: sync)
                 // The pet and the answers to About you were steps of the setup. They are settings now, changed whenever you like.
                 StandalonePetStep(petID: $petID, petName: $petName, pets: pets)
                 aboutYouSections

@@ -26,7 +26,7 @@ final class StandaloneMeetingsModel {
 
     /// Runs the waiting chunks through the speech models. Only one run goes at a time.
     func process() {
-        guard !draining, agent.speech.transcriptionReady else { reload(); return }
+        guard !draining, agent.speech.transcriptionReady || !agent.processesMeetingsHere else { reload(); return }
         draining = true
         processing = true
         let processor = agent.meetingProcessor()
@@ -36,7 +36,7 @@ final class StandaloneMeetingsModel {
             processing = false
             reload()
             // A chunk that arrived during the run waits for the next one.
-            if agent.speech.transcriptionReady, !agent.recordings.pending.isEmpty, !recorder.isRecording { process() }
+            if agent.speech.transcriptionReady || !agent.processesMeetingsHere, !agent.recordings.pending.isEmpty, !recorder.isRecording { process() }
         }
     }
 
@@ -63,7 +63,7 @@ final class StandaloneMeetingsModel {
         return .waiting(device: device ?? "the recording device")
     }
 
-    var needsModel: Bool { !agent.speech.transcriptionReady && (waiting > 0 || recorder.isRecording) }
+    var needsModel: Bool { agent.processesMeetingsHere && !agent.speech.transcriptionReady && (waiting > 0 || recorder.isRecording) }
 }
 
 /// The device that recorded a meeting, as the phone's chat history shows the device of a session. This phone for a meeting it recorded.
@@ -107,7 +107,8 @@ struct StandaloneMeetingsView: View {
                                 Text(meeting.startedAt.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
                             }
                             if let device = meetingDevice(meeting, devices) { SessionCaption(device: device, parts: []) }
-                            Text(meeting.summary.map { String($0.prefix(90)) } ?? meeting.summaryError ?? "").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                            Text(meeting.summary.map { String($0.prefix(90)) } ?? meeting.summaryError ?? waitingText(meeting)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                                .accessibilityIdentifier(meeting.isWaiting ? "meeting-waiting" : "meeting-preview")
                         }
                     }
                 }
@@ -120,6 +121,13 @@ struct StandaloneMeetingsView: View {
         .onAppear { model.reload(); model.process(); devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current) }
         .onChange(of: sync.revision) { model.reload(); devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current) }
         .accessibilityIdentifier("standalone-meetings")
+    }
+
+    /// A meeting the phone recorded and the host has not processed yet says which Mac it waits for, and whether that Mac is reachable.
+    private func waitingText(_ meeting: LocalMeeting) -> String {
+        guard meeting.isWaiting, let devices, let node = agent.database.jobHostNode else { return "" }
+        let host = devices.device(node)
+        return MeetingProcessingSetting.waitingNotice(hostName: host.name, reachable: host.state == .reachable)
     }
 
     private var recordButton: some View {

@@ -183,6 +183,13 @@ package final class MeetingsAPI {
 
     package func reload() { library.reload() }
 
+    /// The processing of synced audio on this Mac (step 7e), with the transcriber and summary agent Regenerate uses.
+    package func processing(decode: @escaping @Sendable (URL) throws -> [Float]) -> MeetingProcessingMac {
+        let audio = audio
+        return MeetingProcessingMac(root: library.root, regenerator: library.regenerator,
+                                    isActive: { audio.activeFolder?.standardizedFileURL.path == $0.standardizedFileURL.path }, decode: decode)
+    }
+
     /// Writes the meetings other devices recorded into their folders, off the main thread, and reloads the list afterwards.
     package func applySynced() {
         SyncedMeetings.schedule(root: library.root) { [weak library] result in library?.syncedChanges(result) }

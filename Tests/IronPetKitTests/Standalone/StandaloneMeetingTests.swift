@@ -58,7 +58,9 @@ final class StandaloneMeetingTests: XCTestCase {
 
     private func processor(transport: ScriptedTransport? = nil, routing: ModelRouting = ModelRouting(chat: AgentConfig(provider: .anthropic, model: "chat-model")),
                            diarizer: (any SpeakerDiarizing)? = nil, voices: Bool = false,
-                           keepingAudio: Bool = false) -> (LocalMeetingProcessor, LocalMeetingStore) {
+                           keepingAudio: Bool = false,
+                           place: MeetingProcessingSetting.Choice = .thisPhone,
+                           live: (@Sendable () async -> MeetingProcessingSetting.Choice)? = nil) -> (LocalMeetingProcessor, LocalMeetingStore) {
         let database = StandaloneDatabase(directory: directory)
         let store = LocalMeetingStore(database: database)
         let key = Data(repeating: 7, count: 32)
@@ -76,7 +78,7 @@ final class StandaloneMeetingTests: XCTestCase {
             },
             voicesURL: voicesURL, voiceKey: voiceKey,
             audio: keepingAudio ? PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: database) : nil,
-            audioEncoder: keepingAudio ? AACMeetingAudio() : nil)
+            audioEncoder: keepingAudio ? AACMeetingAudio() : nil, place: live ?? { place })
         return (processor, store)
     }
 
@@ -154,6 +156,60 @@ final class StandaloneMeetingTests: XCTestCase {
         XCTAssertEqual(database.keepRecordings, .month)
         database.keepRecordings = .week
         XCTAssertEqual(StandaloneDatabase(directory: directory).keepRecordings, .week)
+    }
+
+    /// Step 7e: a phone set to the job host runs no model. The meeting is saved waiting, with its audio kept for the host to fetch.
+    func testARecordingLeftToTheJobHostIsSavedWaitingWithItsAudioAndRunsNoModel() async throws {
+        let transport = ScriptedTransport([summaryReply])
+        let (processor, store) = processor(transport: transport, keepingAudio: true, place: .jobHost)
+        let (queue, _) = try recording(chunks: 2)
+        _ = await queue.drain(using: processor)
+        let meeting = try XCTUnwrap(store.meetings().first)
+        XCTAssertTrue(meeting.isWaiting)
+        XCTAssertTrue(meeting.lines.isEmpty)
+        XCTAssertEqual(transport.requests.count, 0, "no summary request")
+        let ref = try XCTUnwrap(meeting.ref)
+        XCTAssertTrue(PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: StandaloneDatabase(directory: directory)).hasAudio(ref: ref))
+        XCTAssertTrue(queue.pending.isEmpty)
+    }
+
+    /// The setting at the end of the recording decides: chunks stored for the host are transcribed on the phone when the user switched to it.
+    func testSwitchingToThePhoneDuringARecordingTranscribesTheStoredChunks() async throws {
+        final class Calls: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func next() -> Int { lock.lock(); defer { lock.unlock() }; count += 1; return count }
+        }
+        let calls = Calls()
+        // Two chunks arrive with the Mac chosen, and the recording ends with the phone chosen.
+        let (processor, store) = processor(transport: nil, keepingAudio: true, live: { calls.next() <= 2 ? .jobHost : .thisPhone })
+        let (queue, _) = try recording(chunks: 2)
+        _ = await queue.drain(using: processor)
+        let meeting = try XCTUnwrap(store.meetings().first)
+        XCTAssertFalse(meeting.isWaiting)
+        XCTAssertEqual(meeting.lines.map(\.start), [1, 16, 31, 46], "both stored chunks are in the transcript")
+    }
+
+    /// The other way: chunks transcribed on the phone, then the Mac is chosen. The meeting waits for the host and keeps its audio.
+    func testSwitchingToTheMacDuringARecordingLeavesAWaitingMeeting() async throws {
+        final class Calls: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func next() -> Int { lock.lock(); defer { lock.unlock() }; count += 1; return count }
+        }
+        let calls = Calls()
+        let (processor, store) = processor(transport: nil, keepingAudio: true, live: { calls.next() <= 2 ? .thisPhone : .jobHost })
+        let (queue, _) = try recording(chunks: 2)
+        _ = await queue.drain(using: processor)
+        XCTAssertTrue(try XCTUnwrap(store.meetings().first).isWaiting)
+    }
+
+    /// Without a copy of the audio nothing can be handed over, so the phone processes the meeting itself.
+    func testARecordingIsProcessedOnThePhoneWhenItCannotKeepTheAudio() async throws {
+        let (processor, store) = processor(transport: nil, keepingAudio: false, place: .jobHost)
+        let (queue, _) = try recording(chunks: 1)
+        _ = await queue.drain(using: processor)
+        XCTAssertFalse(try XCTUnwrap(store.meetings().first).lines.isEmpty)
     }
 
     func testAMeetingWithoutAModelKeepsItsTranscriptAndSaysWhyThereIsNoSummary() async throws {

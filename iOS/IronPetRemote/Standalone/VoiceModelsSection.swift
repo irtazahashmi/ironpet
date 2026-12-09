@@ -93,3 +93,41 @@ struct VoiceSettingsRows: View {
         VoiceModelRows(models: agent.speech, allowsRemove: true)
     }
 }
+
+/// Where this phone's meetings are made into transcripts and summaries: on this iPhone, or on the Mac that runs the background jobs.
+/// "On this iPhone" is offered only when every model it needs is installed, and says which one is missing when it is not.
+struct MeetingProcessingSection: View {
+    @Bindable var agent: StandaloneAgentModel
+    let sync: StandaloneSync
+
+    private var devices: PhoneSessionDevices { sync.sessionDevices(thisDevice: PhoneDeviceName().current) }
+    private var hostName: String? { agent.database.jobHostNode.map { devices.device($0).name } }
+    private var setting: MeetingProcessingSetting { agent.processingSetting(hostName: hostName) }
+
+    var body: some View {
+        let setting = setting
+        Section {
+            choiceRow(.thisPhone, title: "On this iPhone", detail: setting.phoneDetail, enabled: setting.phoneOffered, setting: setting)
+            choiceRow(.jobHost, title: setting.hostLabel, detail: "The Mac makes the transcript and summary and sends them back.", enabled: true, setting: setting)
+        } header: {
+            Text("Meeting processing")
+        } footer: {
+            Text("Each meeting is processed once, on the device you pick here.")
+        }
+    }
+
+    private func choiceRow(_ choice: MeetingProcessingSetting.Choice, title: String, detail: String, enabled: Bool, setting: MeetingProcessingSetting) -> some View {
+        Button { agent.meetingProcessing = choice } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(enabled ? Color.primary : Color.secondary)
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if setting.effective == choice { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }
+        }
+        .disabled(!enabled)
+        .accessibilityIdentifier("meeting-processing-\(choice.rawValue)")
+    }
+}
