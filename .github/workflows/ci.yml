@@ -278,10 +278,17 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ios-products
           path: ${{ runner.temp }}/artifact
+
+      - name: Boot the simulator
+        run: scripts/ios_boot_simulator.sh
 
       - name: Unit tests
         run: |
@@ -308,7 +315,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     steps:
-      # The checkout is only for scripts/ios_ui_shards.py, which holds the shard lists.
+      # The checkout is for scripts/ios_boot_simulator.sh and scripts/ios_ui_shards.py (the shard lists).
       - uses: actions/checkout@v4
         with:
           sparse-checkout: scripts
@@ -317,6 +324,9 @@ jobs:
         with:
           name: ios-products
           path: ${{ runner.temp }}/artifact
+
+      - name: Boot the simulator
+        run: scripts/ios_boot_simulator.sh
 
       - name: UI tests, shard ${{ matrix.shard }}
         run: |
