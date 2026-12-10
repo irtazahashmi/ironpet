@@ -25,6 +25,17 @@ final class ChatFindTests: XCTestCase {
         XCTAssertEqual(matches.map(\.item), [items[0].id, items[1].id, items[2].id, items[2].id, items[2].id, items[2].id, items[4].id])
     }
 
+    /// S8: the model counts every match in the items it holds, whether or not a row is built for them.
+    func testCountsEveryMatchInAThousandItems() {
+        var thousand: [ChatSession.Item] = (0..<1000).map { .init(kind: $0 % 2 == 0 ? .user("Question \($0)") : .assistant("Answer \($0)")) }
+        for index in [3, 250, 251, 900] { thousand[index].kind = .assistant("The needle is in message \(index)") }
+        thousand[251].kind = .assistant("needle and another Needle")
+        let matches = ChatFind.matches(query: "needle", in: thousand)
+        XCTAssertEqual(matches.count, 5)
+        XCTAssertEqual(matches.map(\.item), [thousand[3].id, thousand[250].id, thousand[251].id, thousand[251].id, thousand[900].id])
+        XCTAssertEqual(ChatFind.label(query: "needle", count: matches.count, index: 0), "1 of 5")
+    }
+
     func testMarkdownMarkersAreNotSearchable() {
         let items: [ChatSession.Item] = [.init(kind: .assistant("**bold** and `code`"))]
         XCTAssertTrue(ChatFind.matches(query: "**", in: items).isEmpty)

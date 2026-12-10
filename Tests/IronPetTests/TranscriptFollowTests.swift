@@ -108,7 +108,8 @@ final class TranscriptFollowTests: XCTestCase {
         guard let scroll = scrollView(panel), let doc = scroll.documentView else { return (0, 0) }
         let v = scroll.contentView.bounds
         let top = doc.isFlipped ? v.minY : doc.bounds.maxY - v.maxY
-        return (top, doc.bounds.height - v.height - top)
+        // From the real end: the composer's inset below the last row counts as part of the scroll range.
+        return (top, doc.bounds.height + scroll.contentInsets.bottom - v.height - top)
     }
 
     private func wheel(_ panel: NSPanel, toFraction f: CGFloat) {
@@ -116,8 +117,10 @@ final class TranscriptFollowTests: XCTestCase {
         for _ in 0..<600 {
             guard let doc = scroll.documentView else { return }
             let v = scroll.contentView.bounds
-            let offset = doc.isFlipped ? v.minY : doc.bounds.maxY - v.maxY
-            let delta = (doc.bounds.height - v.height) * f - offset
+            // The scroll range includes the room under the header and the composer.
+            let insets = scroll.contentInsets
+            let offset = (doc.isFlipped ? v.minY : doc.bounds.maxY - v.maxY) + insets.top
+            let delta = (doc.bounds.height + insets.top + insets.bottom - v.height) * f - offset
             if abs(delta) < 40 { break }
             let step = Int32(max(-3000, min(3000, delta)))
             guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -step, wheel2: 0, wheel3: 0),
@@ -266,27 +269,22 @@ final class TranscriptFollowTests: XCTestCase {
         XCTAssertLessThan(biggestChange, 1500, "the content height jumped while rows updated")
     }
 
-    /// Reaching the top of the rendered rows loads the next page of older ones and keeps the reader on the same row: the
-    /// offset grows by the height the new rows added.
-    func testScrollingToTheTopLoadsOlderRowsAndKeepsTheReadersRow() throws {
-        let (_, panel) = open(items: mixedThread(turns: 200))
-        let scroll = try XCTUnwrap(scrollView(panel))
-        let startHeight = try XCTUnwrap(scroll.documentView).bounds.height
-        var grown: (before: CGFloat, after: CGFloat)?
-        for _ in 0..<120 {
-            let before = try XCTUnwrap(scroll.documentView).bounds.height
-            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 500, wheel2: 0, wheel3: 0),
-                  let event = NSEvent(cgEvent: cg) else { break }
-            scroll.scrollWheel(with: event)
-            spin(0.1)
-            let after = try XCTUnwrap(scroll.documentView).bounds.height
-            if after > before + 2000 { grown = (before, after); break }
-        }
-        let heights = try XCTUnwrap(grown, "older rows were not loaded at the top (content stayed \(Int(startHeight)) pt)")
-        spin(0.8)
-        let offset = position(panel).top
+    /// Older rows arriving at the front of the chat, as a page loaded at the top does, must not move the reader off their row.
+    func testOlderRowsPrependedAtTheTopKeepTheReadersRow() throws {
+        let all = mixedThread(turns: 200)
+        let older = Array(all.prefix(300))
+        let (session, panel) = open(items: Array(all.dropFirst(300)))
+        wheel(panel, toFraction: 0.3)
+        func topIndex() -> UUID? { ChatView.topRowForTesting }
+        let row = try XCTUnwrap(topIndex(), "no top row reported")
+        let before = try XCTUnwrap(scrollView(panel)?.documentView).bounds.height
+        session.items = older + session.items
+        spin(1.5)
+        let after = try XCTUnwrap(scrollView(panel)?.documentView).bounds.height
+        let now = topIndex()
         panel.close()
-        XCTAssertEqual(offset, heights.after - heights.before, accuracy: 400, "the reader was not kept on the row they were reading")
+        XCTAssertGreaterThan(after, before + 2000, "the older rows were not added")
+        XCTAssertEqual(now, row, "the reader was not kept on the row they were reading")
     }
 
     func testSendingJumpsToBottom() throws {

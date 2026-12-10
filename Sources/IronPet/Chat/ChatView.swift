@@ -26,26 +26,12 @@ struct ChatView: View {
     @State private var showSettings = false
     @State private var correction: WordCorrection?
     @State private var follow = TranscriptFollowState()
-    @State private var topRowID: UUID?
     @State private var scrollActivity = ScrollActivity()
-    @State private var lastContentHeight: CGFloat = 0
+    @State private var transcriptController = TranscriptController()
+    @State private var entryCache = TranscriptEntryCache()
     @State private var lastItemID: UUID?
     @State private var lastContentKey = ""
-    @State private var settleScroll: DispatchWorkItem?
-    @State private var lastGap: CGFloat = 0
-    @State private var lastWidth: CGFloat = 0
-    @State private var resizing = false
-    @State private var resizeWasPinned = true
-    @State private var resizeAnchor: UUID?
-    @State private var resizeEnd: DispatchWorkItem?
-    @State private var visibleRows = VisibleRows()
-    @State private var blankGuard = BlankViewportGuard()
-    @State private var blankCheck: DispatchWorkItem?
-    @State private var lastViewportHeight: CGFloat = 0
-    /// How many of the newest items the transcript renders. A resumed session can hold thousands.
-    @State private var shownItems = TranscriptGroup.pageSize
-    @State private var loadingEarlier = false
-    @State private var offsetFromTop: CGFloat = 0
+    @Environment(\.textScale) private var textScale
     /// Long user messages the reader expanded. View state only, not saved with the thread.
     @State private var expandedMessages: Set<UUID> = []
     @State private var findQuery = ""
@@ -81,6 +67,8 @@ struct ChatView: View {
     nonisolated(unsafe) static var blankRepairsForTesting = 0
     /// How many times a transcript row was built. Tests assert that a streamed update builds the changed row, not all of them.
     nonisolated(unsafe) static var rowBuildsForTesting = 0
+    /// How many times the reader reached the top of the loaded rows. Tests assert it grows when scrolled up and stays 0 at the end.
+    nonisolated(unsafe) static var loadEarlierCallsForTesting = 0
 
     var body: some View {
         if settingsOnly { settingsPopover } else { chat.environment(\.petAvatar, session.avatar) }
@@ -336,249 +324,145 @@ struct ChatView: View {
     }
 
     private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                // A plain stack: a lazy stack estimates the height of rows it has not laid out, and with the reply text an AppKit
-                // view whose height is only known once shown, every row appended at the end made it re-estimate and move the
-                // offset. The window is small, so every row in it has an exact height.
-                VStack(alignment: .leading, spacing: 10) {
-                    if hiddenItems > 0 {
-                        Button("Show earlier messages (\(hiddenItems))") { loadEarlier(proxy) }
-                            .buttonStyle(.plain)
-                            .pointerCursor()
-                            .scaledFont(11.5)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .trackVisible("earlier", in: visibleRows) { checkBlank(proxy) }
-                    }
-                    let highlights = findHighlights
-                    ForEach(groupedItems, id: \.id) { group in
-                        // A row re-renders only when its own value changed: a streamed token or a keystroke elsewhere in
-                        // the chat leaves the other rows alone, however many are on screen.
-                        EquatableRow(key: rowKey(group, highlights: highlights)) { groupView(group, highlights: highlights) }
-                            .equatable()
-                            .id(group.id).trackVisible(group.id, in: visibleRows) { checkBlank(proxy) }
-                    }
-                    if session.showsTyping {
-                        TypingIndicator().id("typing").trackVisible("typing", in: visibleRows) { checkBlank(proxy) }
-                    }
-                    ForEach(session.approvals) { approval in approvalCard(approval).id(approval.id).trackVisible(approval.id, in: visibleRows) { checkBlank(proxy) } }
-                    ForEach(session.forms) { pending in ElicitationCard(session: session, pending: pending).id(pending.id).trackVisible(pending.id, in: visibleRows) { checkBlank(proxy) } }
-                    if let agent = session.runtimeOffer { (session.agent.id == BuiltinAgent.id ? AnyView(BuiltinAgentCard(session: session)) : AnyView(runtimeCard(agent))).id("runtime").trackVisible("runtime", in: visibleRows) { checkBlank(proxy) } }
-                    if !session.signInOptions.isEmpty { signInCard.id("signin").trackVisible("signin", in: visibleRows) { checkBlank(proxy) } }
-                    Color.clear.frame(height: 1).id("bottom")
+        // A table behind a representable: it makes views only for the rows near the viewport and recycles them as the reader scrolls.
+        // The safe area is passed in as insets, so rows scroll under the header and the composer.
+        GeometryReader { geo in
+            let list = transcriptList
+            TranscriptList(tail: list.tail, sharedPrefix: list.sharedPrefix, base: list.base, generation: list.generation, fullEntries: list.full,
+                           environment: TranscriptEnvironment(textScale: textScale, avatar: session.avatar),
+                           insets: geo.safeAreaInsets, controller: transcriptController, activity: scrollActivity,
+                           isPinned: { follow.pinned },
+                           onMetrics: { metrics, userDriven in scrollMetricsChanged(metrics, userDriven: userDriven) })
+                .ignoresSafeArea()
+        }
+        .frame(maxHeight: .infinity)
+        .softScrollEdges()
+        .overlay(alignment: .bottom) {
+            if follow.newBelow {
+                Button {
+                    follow.jumpedToLatest()
+                    scrollToEnd()
+                } label: {
+                    Label("Jump to latest", systemImage: SharedSymbols.jumpToLatest)
+                        .scaledFont(11.5, weight: .medium)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .chromeGlass(in: Capsule())
                 }
-                .scrollTargetLayout()
-                .chatColumn(maxWidth: Self.columnWidth, padding: 14)
-                .background(ScrollObserver(activity: scrollActivity) { metrics, userDriven in
-                    scrollMetricsChanged(metrics, userDriven: userDriven, proxy: proxy)
-                })
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .padding(.bottom, 8)
+                .transition(.opacity)
+                .accessibilityIdentifier("jump-to-latest")
             }
-            // The top row only matters while the reader is away from the end: it keeps their row in place as content
-            // arrives and is where a resize puts them back. At the end it is nil, because a stale row would pull the
-            // view away from the bottom each time scrollTo put it there.
-            .scrollPosition(id: Binding(get: { follow.pinned ? nil : topRowID },
-                                        set: { ChatView.topRowForTesting = $0; if !follow.pinned { topRowID = $0 } }), anchor: .top)
-            .frame(maxHeight: .infinity)
-            .softScrollEdges()
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in widthChanged(width, proxy: proxy) }
-            .onAppear { visibleRows.attached = true }
-            .onDisappear { visibleRows.attached = false; blankCheck?.cancel() }
-            .overlay(alignment: .bottom) {
-                if follow.newBelow {
-                    Button {
-                        follow.jumpedToLatest()
-                        scrollToEnd(proxy)
-                    } label: {
-                        Label("Jump to latest", systemImage: SharedSymbols.jumpToLatest)
-                            .scaledFont(11.5, weight: .medium)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .chromeGlass(in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .pointerCursor()
-                    .padding(.bottom, 8)
-                    .transition(.opacity)
-                    .accessibilityIdentifier("jump-to-latest")
+        }
+        .onChange(of: scrollKey) {
+            // Streaming only follows the end while the reader is there. Sending a message always jumps to it.
+            // Only a new user message typed here jumps. While the agent works the last item stays that message,
+            // and every status change must not drag a reader who scrolled up back down.
+            let last = session.items.last
+            var readerSent = false
+            if last?.id != lastItemID, case .user = last?.kind, last?.origin == nil { readerSent = true }
+            lastItemID = last?.id
+            let contentKey = "\(session.items.count)-\(session.approvals.count)-\(session.forms.count)-\(lastAssistantLength)"
+            follow.contentArrived(readerSent: readerSent, newContent: contentKey != lastContentKey)
+            lastContentKey = contentKey
+            // With the find bar on a match, the view stays on it; only sending jumps away.
+            guard follow.pinned, currentFindMatch == nil || readerSent else { return }
+            scrollToEnd()
+        }
+        .onAppear {
+            lastItemID = session.items.last?.id
+            lastContentKey = "\(session.items.count)-\(session.approvals.count)-\(session.forms.count)-\(lastAssistantLength)"
+            scrollToEnd()
+        }
+        .onChange(of: findScrollTick) { revealCurrentMatch() }
+        .overlay { selectionButton }
+        .onAppear(perform: installSelectionMonitor)
+        .onDisappear {
+            if let monitor = selectionMonitor { NSEvent.removeMonitor(monitor); selectionMonitor = nil }
+            if let observer = selectionObserver { NotificationCenter.default.removeObserver(observer); selectionObserver = nil }
+            hoverTracker.refresh?.cancel()
+            selectionAsk = nil
+        }
+        .onChange(of: jumpTick) { if let request = jumpTick { jump(to: request.target) } }
+    }
+
+    private func scrollToEnd() {
+        scrollActivity.noteProgrammaticScroll()
+        transcriptController.scrollToEnd()
+    }
+
+    /// The table reports each scroll. Only a change that is not the app's own and not a re-wrap can unpin the reader.
+    private func scrollMetricsChanged(_ metrics: ScrollMetrics, userDriven: Bool) {
+        var next = follow
+        next.geometryChanged(distanceFromBottom: Double(metrics.distanceFromBottom), userDriven: userDriven)
+        if next != follow { follow = next }
+        loadEarlierIfAtTop(metrics)
+    }
+
+    /// Reaching the top of the loaded rows asks for the next older page. Only a reader who is away from the end is at the top:
+    /// a chat shorter than two viewports has its first row in view already and asks nothing. When rows arrive above, the table
+    /// keeps the reader on the row they were reading.
+    private func loadEarlierIfAtTop(_ metrics: ScrollMetrics) {
+        let offsetFromTop = metrics.contentHeight - metrics.viewportHeight - metrics.distanceFromBottom
+        guard !follow.pinned, offsetFromTop < 120, metrics.contentHeight > metrics.viewportHeight * 2 else { return }
+        loadEarlier()
+    }
+
+    /// The entry point that fetches the page of messages older than the first loaded one from the store. Issue 806 fills it in;
+    /// until then every message the chat holds is already in the table, so there is nothing to fetch.
+    func loadEarlier() {
+        ChatView.loadEarlierCallsForTesting += 1
+    }
+
+    /// The rows of the table: every group of items the chat holds, then the cards at the end. The groups come from a cache that
+    /// rebuilds only the groups a change touches and the ones after them.
+    private var transcriptList: (tail: [TranscriptEntry], sharedPrefix: Int, base: Int, generation: Int, full: () -> [TranscriptEntry]) {
+        let highlights = findHighlights
+        let context = TranscriptEntryCache.Context(
+            finds: highlights, highlighted: highlightedID, expanded: expandedMessages,
+            deviceOnline: session.sessionDevice?.access == .online, voiceRetry: session.voiceRetryItem,
+            speaking: config.config.speech.canSpeak ? session.speakingID : nil, canSpeak: config.config.speech.canSpeak)
+        let result = entryCache.update(items: session.items, context: context) { group in
+            var entry = TranscriptEntry(id: group.id, key: rowKey(group, highlights: highlights),
+                                        content: { AnyView(groupView(group, highlights: highlights)) })
+            switch group {
+            case .tools(let items):
+                entry.fixedHeight = 16 + 22 * CGFloat(items.count)
+            case .item(let item):
+                switch item.kind {
+                case .user(let text): entry.characters = text.utf8.count; entry.fixedHeight = 40
+                case .assistant(let text): entry.characters = text.utf8.count; entry.fixedHeight = 34
+                case .screenshot: entry.fixedHeight = 120
+                case .error(let text): entry.characters = text.utf8.count; entry.fixedHeight = 50
+                case .notice(let text): entry.characters = text.utf8.count; entry.fixedHeight = 28
+                case .form, .tool: entry.fixedHeight = 80
                 }
             }
-            .onChange(of: scrollKey) {
-                // Streaming only follows the end while the reader is there. Sending a message always jumps to it.
-                // Only a new user message typed here jumps. While the agent works the last item stays that message,
-                // and every status change must not drag a reader who scrolled up back down.
-                let last = session.items.last
-                var readerSent = false
-                if last?.id != lastItemID, case .user = last?.kind, last?.origin == nil { readerSent = true }
-                lastItemID = last?.id
-                let contentKey = "\(session.items.count)-\(session.approvals.count)-\(session.forms.count)-\(lastAssistantLength)"
-                follow.contentArrived(readerSent: readerSent, newContent: contentKey != lastContentKey)
-                lastContentKey = contentKey
-                // With the find bar on a match, the view stays on it; only sending jumps away.
-                guard follow.pinned, currentFindMatch == nil || readerSent else { return }
-                scrollToEnd(proxy)
-            }
-            .onAppear {
-                lastItemID = session.items.last?.id
-                lastContentKey = "\(session.items.count)-\(session.approvals.count)-\(session.forms.count)-\(lastAssistantLength)"
-                scrollToEnd(proxy)
-            }
-            .onChange(of: findScrollTick) { revealCurrentMatch(proxy) }
-            .overlay { selectionButton }
-            .onAppear(perform: installSelectionMonitor)
-            .onDisappear {
-                if let monitor = selectionMonitor { NSEvent.removeMonitor(monitor); selectionMonitor = nil }
-                if let observer = selectionObserver { NotificationCenter.default.removeObserver(observer); selectionObserver = nil }
-                hoverTracker.refresh?.cancel()
-                selectionAsk = nil
-            }
-            .onChange(of: jumpTick) { if let request = jumpTick { jump(to: request.target, proxy) } }
-            // A new chat or another thread starts with the default window again.
-            .onChange(of: session.items.first?.id) { shownItems = TranscriptGroup.pageSize }
-            // A reader who scrolled up keeps the same first row when rows arrive; at the end the window slides.
-            .onChange(of: session.items.count) { old, new in if new > old, !follow.pinned { shownItems += new - old } }
+            return entry
         }
-    }
-
-    /// Reaching the top of the rendered rows adds the next page of older ones, and puts the reader back on the row they
-    /// were looking at, because the new rows push it down. Rows shorter than two viewports have the "Show earlier" button
-    /// in view already, so a reader near their top is not moved.
-    private func loadEarlierIfAtTop(_ proxy: ScrollViewProxy) {
-        guard hiddenItems > 0, !follow.pinned, !resizing, !loadingEarlier, offsetFromTop < 120, lastContentHeight > lastViewportHeight * 2 else { return }
-        loadEarlier(proxy)
-    }
-
-    private func loadEarlier(_ proxy: ScrollViewProxy) {
-        guard hiddenItems > 0 else { return }
-        let anchor = topRowID ?? groupedItems.first?.id
-        loadingEarlier = true
-        shownItems += TranscriptGroup.pageSize
-        // The new rows exist after this render; put the anchor row back at the top, then allow the next page.
-        DispatchQueue.main.async {
-            if let anchor { scrollActivity.noteProgrammaticScroll(); proxy.scrollTo(anchor, anchor: .top) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { loadingEarlier = false }
+        var cards: [TranscriptEntry] = []
+        if session.showsTyping {
+            cards.append(TranscriptEntry(id: "typing", key: nil, fixedHeight: 28, content: { AnyView(TypingIndicator()) }))
         }
-    }
-
-    private func scrollToEnd(_ proxy: ScrollViewProxy) {
-        scrollActivity.noteProgrammaticScroll()
-        proxy.scrollTo("bottom", anchor: .bottom)
-    }
-
-    private func scrollMetricsChanged(_ metrics: ScrollMetrics, userDriven: Bool, proxy: ScrollViewProxy) {
-        let grew = metrics.contentHeight != lastContentHeight
-        lastContentHeight = metrics.contentHeight
-        lastViewportHeight = metrics.viewportHeight
-        checkBlank(proxy)
-        offsetFromTop = metrics.contentHeight - metrics.viewportHeight - metrics.distanceFromBottom
-        loadEarlierIfAtTop(proxy)
-        // While a width change re-wraps the rows, the offset moves because the heights do, not because the reader scrolled.
-        follow.geometryChanged(distanceFromBottom: Double(metrics.distanceFromBottom), userDriven: userDriven && !resizing)
-        // Rows below the viewport only have estimated heights, so the end moves as they are measured.
-        lastGap = metrics.distanceFromBottom
-        if follow.pinned, topRowID != nil { topRowID = nil }
-        guard follow.pinned, !userDriven, !resizing, grew, metrics.distanceFromBottom > CGFloat(TranscriptFollowState.bottomTolerance) else { return }
-        settleAtEnd(proxy, attempt: 0)
-    }
-
-    /// Re-anchors once when the viewport shows no row although the content is taller than it. Waits for layout to settle
-    /// first, because rows report their visibility a pass after the offset changes.
-    private func checkBlank(_ proxy: ScrollViewProxy) {
-        blankCheck?.cancel()
-        if visibleRows.hasVisible { blankGuard.rowsVisible(); return }
-        scheduleBlankCheck(proxy, confirming: false, after: 0.15)
-    }
-
-    /// A first look finds the viewport empty; a second one 0.4 s later must find it still empty, or it was only the
-    /// initial layout or a scroll in flight, when rows have not yet reported their visibility.
-    private func scheduleBlankCheck(_ proxy: ScrollViewProxy, confirming: Bool, after delay: TimeInterval) {
-        let work = DispatchWorkItem {
-            if visibleRows.hasVisible { blankGuard.rowsVisible(); return }
-            guard visibleRows.attached, !resizing, !session.items.isEmpty,
-                  lastViewportHeight > 0, lastContentHeight > lastViewportHeight else { return }
-            guard confirming else {
-                scheduleBlankCheck(proxy, confirming: true, after: 0.4)
-                return
-            }
-            guard blankGuard.shouldReanchor(visibleRows: 0, hasRows: true, contentHeight: lastContentHeight,
-                                            viewportHeight: lastViewportHeight, distanceFromBottom: lastGap) else { return }
-            ChatView.blankRepairsForTesting += 1
-            NSLog("IronPet: chat transcript viewport was blank (content %.0f, viewport %.0f, pinned %d); re-anchoring",
-                  lastContentHeight, lastViewportHeight, follow.pinned ? 1 : 0)
-            if !follow.pinned, let top = topRowID {
-                scrollActivity.noteProgrammaticScroll()
-                proxy.scrollTo(top, anchor: .top)
-            } else {
-                scrollToEnd(proxy)
-                escalateBlankRepair(proxy)
-            }
+        for approval in session.approvals {
+            cards.append(TranscriptEntry(id: approval.id, key: nil, fixedHeight: 140, content: { AnyView(approvalCard(approval)) }))
         }
-        blankCheck = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    /// The bottom marker sits where the estimated height puts it. A selectable text row is an AppKit view whose height is
-    /// only known once it is shown, so the estimate can end past the last real row and the jump lands in empty space.
-    /// If the viewport is still empty after the jump, this shows rows a little above the end first, which corrects the
-    /// estimate, and then jumps to the end again.
-    private func escalateBlankRepair(_ proxy: ScrollViewProxy) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-            let groups = groupedItems
-            guard !visibleRows.hasVisible, visibleRows.attached, !resizing, follow.pinned, groups.count > 1 else { return }
-            ChatView.blankRepairsForTesting += 1
-            scrollActivity.noteProgrammaticScroll()
-            proxy.scrollTo(groups[groups.count * 3 / 4].id, anchor: .center)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                guard !resizing else { return }
-                // The jump above is the app's own scroll, so the reader is still at the end.
-                follow.jumpedToLatest()
-                scrollToEnd(proxy)
-                settleAtEnd(proxy, attempt: 0)
-            }
+        for pending in session.forms {
+            cards.append(TranscriptEntry(id: pending.id, key: nil, fixedHeight: 140, content: { AnyView(ElicitationCard(session: session, pending: pending)) }))
         }
-    }
-
-    /// Scrolling realizes rows, which changes the estimated height, which would scroll again. So this jumps once after
-    /// the changes pause, and checks a few times that the jump reached the real end, which estimates can leave short.
-    private func settleAtEnd(_ proxy: ScrollViewProxy, attempt: Int) {
-        settleScroll?.cancel()
-        let work = DispatchWorkItem {
-            guard follow.pinned, !resizing else { return }
-            if lastGap > CGFloat(TranscriptFollowState.bottomTolerance) { scrollToEnd(proxy) }
-            if attempt < 3 { settleAtEnd(proxy, attempt: attempt + 1) }
+        if let agent = session.runtimeOffer {
+            cards.append(TranscriptEntry(id: "runtime", key: nil, fixedHeight: 120, content: {
+                session.agent.id == BuiltinAgent.id ? AnyView(BuiltinAgentCard(session: session)) : AnyView(runtimeCard(agent))
+            }))
         }
-        settleScroll = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
-    }
-
-    /// A width change re-wraps every row, and rows off screen only have estimated heights, so the scroll position would
-    /// land at the top. The first change of a resize remembers where the reader was, and each frame puts it back.
-    private func widthChanged(_ width: CGFloat, proxy: ScrollViewProxy) {
-        defer { lastWidth = width }
-        guard lastWidth > 0, abs(width - lastWidth) > 0.5 else { return }
-        if !resizing {
-            resizing = true
-            resizeWasPinned = follow.pinned
-            resizeAnchor = topRowID
+        if !session.signInOptions.isEmpty {
+            cards.append(TranscriptEntry(id: "signin", key: nil, fixedHeight: 120, content: { AnyView(signInCard) }))
         }
-        restoreScroll(proxy)
-        resizeEnd?.cancel()
-        let end = DispatchWorkItem {
-            restoreScroll(proxy)
-            // Layout settles one pass later; only then are the bottom marker and top row trustworthy again.
-            DispatchQueue.main.async { restoreScroll(proxy); resizing = false }
-        }
-        resizeEnd = end
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: end)
-    }
-
-    private func restoreScroll(_ proxy: ScrollViewProxy) {
-        scrollActivity.noteProgrammaticScroll()
-        if resizeWasPinned {
-            proxy.scrollTo("bottom", anchor: .bottom)
-        } else if let id = resizeAnchor {
-            proxy.scrollTo(id, anchor: .top)
-        }
+        // Taken now, not when the table asks: a later evaluation of the body may have moved the cache on by then.
+        let all = entryCache.all
+        return (Array(result.tail) + cards, result.sharedPrefix, result.base, result.generation, { all + cards })
     }
 
     // MARK: Find
@@ -669,17 +553,20 @@ struct ChatView: View {
         findIndex = nil
     }
 
-    /// Scrolls the row holding the current match into view, first widening the window over an older one.
-    private func revealCurrentMatch(_ proxy: ScrollViewProxy) {
-        guard let match = currentFindMatch, let position = session.items.firstIndex(where: { $0.id == match.item }) else { return }
-        let needed = session.items.count - position
-        if needed > shownItems {
-            shownItems = needed + TranscriptGroup.pageSize / 3
-            // The older rows join the stack on the next render, so scroll once they exist.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { scrollToMatch(match, proxy) }
-            return
-        }
-        scrollToMatch(match, proxy)
+    /// The one way to scroll the transcript to a find match: the table scrolls to the row holding the current match, builds
+    /// it if it was not on screen, and the row draws the highlight from `findHighlights`. A row that is not in the table
+    /// yet (an older page that is still loading) is scrolled to as soon as it arrives.
+    func revealCurrentMatch() {
+        guard let match = currentFindMatch else { return }
+        reveal(itemID: match.item, anchor: .center)
+    }
+
+    /// Scrolls to the row that holds the item. A match is somewhere in the history, so streaming must not pull the view back to the end.
+    private func reveal(itemID: UUID, anchor: TranscriptAnchor) {
+        let target = groupedItems.first { group in group.items.contains { $0.id == itemID } }?.id ?? itemID
+        follow.leftTheEnd()
+        scrollActivity.noteProgrammaticScroll()
+        transcriptController.scroll(to: target, anchor: anchor)
     }
 
     /// Which message the pointer is over. A plain object, not state, so moving the pointer does not re-render the transcript.
@@ -821,41 +708,14 @@ struct ChatView: View {
     }
 
     /// Scrolls to the original message of a quote and highlights it briefly. Nothing happens when it is gone.
-    private func jump(to id: UUID, _ proxy: ScrollViewProxy) {
-        guard let position = session.items.firstIndex(where: { $0.id == id }) else { return }
-        let needed = session.items.count - position
-        let scroll = {
-            follow.leftTheEnd()
-            scrollActivity.noteProgrammaticScroll()
-            proxy.scrollTo(id, anchor: .center)
-            highlightedID = id
-            highlightClear?.cancel()
-            let clear = DispatchWorkItem { highlightedID = nil }
-            highlightClear = clear
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: clear)
-        }
-        if needed > shownItems {
-            shownItems = needed + TranscriptGroup.pageSize / 3
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: scroll)
-        } else {
-            scroll()
-        }
-    }
-
-    private func scrollToMatch(_ match: ChatFind.Match, _ proxy: ScrollViewProxy) {
-        let target = groupedItems.first { group in
-            switch group {
-            case .item(let item): return item.id == match.item
-            case .tools(let items): return items.contains { $0.id == match.item }
-            }
-        }?.id
-        guard let target else { return }
-        // A match is somewhere in the history, so streaming must not pull the view back to the end.
-        follow.leftTheEnd()
-        scrollActivity.noteProgrammaticScroll()
-        proxy.scrollTo(target, anchor: .center)
-        // Rows below the viewport only have estimated heights, so settle once layout has caught up.
-        DispatchQueue.main.async { scrollActivity.noteProgrammaticScroll(); proxy.scrollTo(target, anchor: .center) }
+    private func jump(to id: UUID) {
+        guard session.items.contains(where: { $0.id == id }) else { return }
+        reveal(itemID: id, anchor: .center)
+        highlightedID = id
+        highlightClear?.cancel()
+        let clear = DispatchWorkItem { highlightedID = nil }
+        highlightClear = clear
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: clear)
     }
 
     private var scrollKey: String {
@@ -868,12 +728,7 @@ struct ChatView: View {
     }
 
     private var groupedItems: [TranscriptGroup] {
-        let start = TranscriptGroup.windowStart(session.items, limit: shownItems)
-        return TranscriptGroup.make(session.items[start...])
-    }
-
-    private var hiddenItems: Int {
-        TranscriptGroup.windowStart(session.items, limit: shownItems)
+        TranscriptGroup.make(session.items[...])
     }
 
     /// Everything but the action closures that decides how `group` draws. Equal keys mean the row draws the same.
@@ -1922,23 +1777,11 @@ enum TranscriptGroup {
         }
     }
 
-    /// Items rendered at first, and added each time the reader reaches the top of the rendered rows.
-    static let pageSize = 150
-
     var id: UUID {
         switch self {
         case .item(let item): return item.id
         case .tools(let items): return items[0].id
         }
-    }
-
-    /// Where the rendered window of the newest `limit` items starts. It never splits a run of tool steps.
-    static func windowStart(_ items: [ChatItem], limit: Int) -> Int {
-        let base = max(0, items.count - limit)
-        var start = base
-        // Pull in the rest of a run that straddles the boundary, but never more than `limit` extra items.
-        while start > 0, base - start < limit, case .tool = items[start].kind, case .tool = items[start - 1].kind { start -= 1 }
-        return start
     }
 
     static func make(_ items: ArraySlice<ChatItem>) -> [TranscriptGroup] {
@@ -2210,33 +2053,6 @@ private struct SlashPopup: View {
         .padding(6)
         .chromeGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
-    }
-}
-
-/// The rows that currently intersect the transcript viewport. A class so that changes do not invalidate the view.
-final class VisibleRows {
-    private var ids = Set<AnyHashable>()
-    /// False once the transcript has left the screen; closing the chat removes every row and is not a blank viewport.
-    var attached = false
-    var hasVisible: Bool { !ids.isEmpty }
-    var count: Int { ids.count }
-    func set(_ id: AnyHashable, visible: Bool) { if visible { ids.insert(id) } else { ids.remove(id) } }
-}
-
-private extension View {
-    /// Reports whether this row intersects the scroll view's viewport. `emptied` runs when the last visible row leaves.
-    func trackVisible(_ id: AnyHashable, in rows: VisibleRows, emptied: @escaping () -> Void) -> some View {
-        onGeometryChange(for: Bool.self, of: { proxy in
-            guard let viewport = proxy.bounds(of: .scrollView) else { return false }
-            return proxy.frame(in: .scrollView).intersects(CGRect(origin: .zero, size: viewport.size))
-        }) { visible in
-            rows.set(id, visible: visible)
-            if !rows.hasVisible { emptied() }
-        }
-        .onDisappear {
-            rows.set(id, visible: false)
-            if !rows.hasVisible { emptied() }
-        }
     }
 }
 

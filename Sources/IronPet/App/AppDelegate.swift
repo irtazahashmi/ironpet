@@ -1615,8 +1615,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     guard let scroll = scrolls.max(by: { ($0.documentView?.bounds.height ?? 0) < ($1.documentView?.bounds.height ?? 0) }), let doc = scroll.documentView else { return [String: Any]() }
                     let visible = scroll.contentView.bounds
                     if let fraction {
-                        let maxTop = max(0, doc.bounds.height - visible.height)
-                        scroll.contentView.scroll(to: NSPoint(x: visible.minX, y: maxTop * fraction))
+                        // The range includes the room under the header and the composer when the scroll view has insets.
+                        let insets = scroll.contentInsets
+                        let range = max(0, doc.bounds.height + insets.top + insets.bottom - visible.height)
+                        scroll.contentView.scroll(to: NSPoint(x: visible.minX, y: range * fraction - insets.top))
                         scroll.reflectScrolledClipView(scroll.contentView)
                     }
                     let now = scroll.contentView.bounds
