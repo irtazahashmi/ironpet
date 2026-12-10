@@ -106,6 +106,8 @@ struct ChatView: View {
         }
         .onChange(of: findQuery) { scheduleFind() }
         .onChange(of: session.findOpen) { if !session.findOpen { resetFind() } }
+        .onChange(of: session.testFind) { runTestFind() }
+        .onChange(of: session.status.threadID) { findThreadChanged() }
         .onChange(of: scrollKey) { if session.findOpen { scheduleStreamRecompute() } }
         .onDrop(of: [.fileURL], isTargeted: Binding(get: { session.fileDragActive }, set: { session.fileDragActive = $0 })) { providers in
             for provider in providers {
@@ -410,10 +412,11 @@ struct ChatView: View {
         loadEarlier()
     }
 
-    /// The entry point that fetches the page of messages older than the first loaded one from the store. Issue 806 fills it in;
-    /// until then every message the chat holds is already in the table, so there is nothing to fetch.
+    /// The entry point that fetches the page of messages older than the first loaded one from the store. The model makes one request
+    /// at a time and none once the thread has nothing older; the table keeps the reader on their row when the rows arrive above.
     func loadEarlier() {
         ChatView.loadEarlierCallsForTesting += 1
+        Task { @MainActor in await session.loadEarlier() }
     }
 
     /// The rows of the table: every group of items the chat holds, then the cards at the end. The groups come from a cache that
@@ -487,7 +490,8 @@ struct ChatView: View {
         let work = DispatchWorkItem {
             activeQuery = findQuery
             recomputeFind(keepCurrent: false)
-            findScrollTick += 1
+            searchStoredMatches()
+            jumpToFind()
         }
         findDebounce = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
@@ -507,7 +511,7 @@ struct ChatView: View {
 
     /// Recounts after the query or the transcript changed. A streaming reply keeps the current match in place.
     private func recomputeFind(keepCurrent: Bool) {
-        let matches = ChatFind.matches(query: activeQuery, in: session.items)
+        let matches = session.matches(for: activeQuery)
         // A new query restarts at the first match even when the set of matches did not change.
         guard matches != findMatches || !keepCurrent else {
             if !keepCurrent { findIndex = matches.isEmpty ? nil : 0 }
@@ -519,6 +523,14 @@ struct ChatView: View {
         findIndex = ChatFind.reconcile(current: previous, previousIndex: previousIndex, in: matches)
     }
 
+    /// `/test/find` in test mode: opens the bar, types the query and steps, as the keys do.
+    private func runTestFind() {
+        guard let request = session.testFind else { return }
+        session.findOpen = true
+        if let query = request.query { findQuery = query }
+        for _ in 0..<max(request.steps, 0) { stepFind(1) }
+    }
+
     private func stepFind(_ delta: Int) {
         // A pending debounce would replace the matches right after stepping, so apply the typed query first.
         if findQuery != activeQuery {
@@ -526,12 +538,45 @@ struct ChatView: View {
             activeQuery = findQuery
             recomputeFind(keepCurrent: false)
             if delta < 0, !findMatches.isEmpty { findIndex = findMatches.count - 1 }
-            findScrollTick += 1
+            searchStoredMatches()
+            jumpToFind()
             return
         }
         guard let next = ChatFind.step(from: findIndex, count: findMatches.count, by: delta) else { return }
         findIndex = next
-        findScrollTick += 1
+        jumpToFind()
+    }
+
+    /// Another thread opened with find open: the matches are the new thread's, from its window and from its store.
+    private func findThreadChanged() {
+        guard session.findOpen, !activeQuery.isEmpty else { return }
+        Task { @MainActor in
+            await session.settle()
+            recomputeFind(keepCurrent: false)
+            searchStoredMatches()
+        }
+    }
+
+    /// Counts the query in the saved thread, which holds messages the window does not, and recounts when the answer arrives. The
+    /// current match stays while it exists.
+    private func searchStoredMatches() {
+        let query = activeQuery
+        guard session.hasEarlier, !query.isEmpty else { return }
+        Task { @MainActor in
+            await session.searchStore(query)
+            guard query == activeQuery else { return }
+            recomputeFind(keepCurrent: true)
+        }
+    }
+
+    /// Scrolls to the current match. A match in a message the window does not hold loads the page around it first, so the row exists
+    /// when `revealCurrentMatch` looks for it.
+    private func jumpToFind() {
+        guard let match = currentFindMatch, !session.items.contains(where: { $0.id == match.item }) else { findScrollTick += 1; return }
+        Task { @MainActor in
+            _ = await session.load(through: match.item)
+            findScrollTick += 1
+        }
     }
 
     private func closeFind() {

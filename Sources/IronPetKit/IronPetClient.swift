@@ -337,6 +337,24 @@ public final class IronPetClient: @unchecked Sendable {
         return try await get(RemoteChatThreadDetail.self, APIPath.chatThread(id), query: query)
     }
 
+    /// Every match of `query` in the whole chat, or in the saved session `thread`, counted by the Mac from its store. A Mac from before
+    /// this route answers 404 and the caller searches the messages it holds.
+    public func chatFind(query: String, thread: String? = nil, agentId: String? = nil) async throws -> [RemoteChatFind.Match] {
+        var items = Self.agentQuery(agentId)
+        items.append(URLQueryItem(name: "q", value: query))
+        if let thread { items.append(URLQueryItem(name: "thread", value: thread)) }
+        return try await get(RemoteChatFindResult.self, APIPath.chatFind, query: items).matches
+    }
+
+    /// The messages from a few above `through` up to `before`, oldest first, and whether older ones remain. For a jump to a match.
+    public func chatAround(through: String, before: String, thread: String? = nil, agentId: String? = nil) async throws -> RemoteChatAround {
+        var items = Self.agentQuery(agentId)
+        items.append(URLQueryItem(name: "through", value: through))
+        items.append(URLQueryItem(name: "before", value: before))
+        if let thread { items.append(URLQueryItem(name: "thread", value: thread)) }
+        return try await get(RemoteChatAround.self, APIPath.chatAround, query: items)
+    }
+
     /// The agents of the Mac, enabled or not, in the order the Mac lists them (agent 1 first). A Mac from before several agents has no
     /// such route and answers 404, so the caller treats a failure as "agent 1 only".
     public func agentRecords() async throws -> [RemoteAgentRecord] { try await get(AgentRecordListResponse.self, APIPath.agentRecords).agents }

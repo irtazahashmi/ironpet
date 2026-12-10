@@ -99,7 +99,7 @@ final class SeveralAgentsTests: XCTestCase {
         await settle()
 
         func assistantTexts(_ id: String?) async throws -> [String] {
-            try await api.chat(for: id).messages().compactMap { if case .assistant(let text) = $0.kind { text } else { nil } }
+            try await api.chat(for: id).messages().items.compactMap { if case .assistant(let text) = $0.kind { text } else { nil } }
         }
         let a = try await assistantTexts(nil)
         let b = try await assistantTexts(agentB.id)

@@ -64,10 +64,10 @@ final class AgentOwnerTests: XCTestCase {
 
     func testAThreadSavedWithoutAnOwnerWritesNoOwnerField() async throws {
         ThreadStore.save(ChatThread(id: "plain", title: "t", workspace: "/tmp", updatedAt: Date(), items: [], agent: "cursor"))
-        let text = try String(contentsOf: ThreadStore.directory.appendingPathComponent("plain.json"), encoding: .utf8)
+        let text = try String(contentsOf: ThreadStore.directory.appendingPathComponent("plain.d/header.json"), encoding: .utf8)
         XCTAssertFalse(text.contains("agentId"))
         ThreadStore.save(ChatThread(id: "owned", title: "t", workspace: "/tmp", updatedAt: Date(), items: [], agent: "cursor", agentId: "agent_two"))
-        XCTAssertTrue(try String(contentsOf: ThreadStore.directory.appendingPathComponent("owned.json"), encoding: .utf8).contains("\"agentId\":\"agent_two\""))
+        XCTAssertTrue(try String(contentsOf: ThreadStore.directory.appendingPathComponent("owned.d/header.json"), encoding: .utf8).contains("\"agentId\":\"agent_two\""))
         XCTAssertEqual(ThreadStore.all(agent: "agent_two").map(\.id), ["owned"])
         XCTAssertEqual(ThreadStore.all(agent: "agent_default").map(\.id), ["plain"])
     }

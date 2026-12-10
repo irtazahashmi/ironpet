@@ -363,6 +363,64 @@ final class SyncChatsTests: XCTestCase {
         XCTAssertNotNil(ThreadStore.load("run-a"), "pruning leaves another device's runs alone")
     }
 
+    /// #806 S4: a thread in the format before paging (items inline in its file) and one in the paged format both reach the other Mac, and
+    /// each Mac pages what it received.
+    func testAnOldFormatThreadAndAPagedOneSyncBothWays() async throws {
+        let oldItems = (0..<3).map { ChatSession.Item(kind: .user("old \($0)")) }
+        var old = thread("old-format", oldItems)
+        old.storedCount = nil
+        try FileManager.default.createDirectory(at: ThreadStore.directory, withIntermediateDirectories: true)
+        try ThreadStore.encoder.encode(old).write(to: ThreadStore.legacyFile("old-format"))
+        a.files.catchUpThreads(a.threads)
+        a.files.wait()
+        let pagedItems = (0..<120).map { ChatSession.Item(kind: .assistant("paged \($0)")) }
+        on(b)
+        ThreadStore.save(thread("paged-b", pagedItems))
+        try await syncB()
+        on(b)
+        XCTAssertEqual(ThreadStore.load("old-format")?.items.map(\.id), oldItems.map(\.id), "the old file's items reached the other Mac, in order")
+        XCTAssertEqual(ThreadStore.tail("old-format")?.owner, a.node)
+        XCTAssertEqual(applyOnA(), ["paged-b"])
+        on(a)
+        let received = try XCTUnwrap(ThreadStore.tail("paged-b"))
+        XCTAssertEqual(received.storedCount, 120)
+        XCTAssertEqual(received.items.map(\.id), pagedItems.suffix(ThreadStore.pageSize).map(\.id))
+        XCTAssertEqual(received.owner, b.node)
+        XCTAssertEqual(ThreadStore.load("old-format")?.items.map(\.id), oldItems.map(\.id), "reading split the old file and lost nothing")
+    }
+
+    /// #806 S4: deleting a thread that is still a single old-format file logs the delete, although the log holds it by that file's path.
+    func testDeletingAnOldFormatThreadLogsTheDelete() throws {
+        var old = thread("old-gone", [ChatSession.Item(kind: .user("old"))])
+        old.storedCount = nil
+        try FileManager.default.createDirectory(at: ThreadStore.directory, withIntermediateDirectories: true)
+        try ThreadStore.encoder.encode(old).write(to: ThreadStore.legacyFile("old-gone"))
+        a.files.catchUpThreads(a.threads)
+        a.files.wait()
+        ThreadStore.delete("old-gone")
+        ThreadStore.logRemoval("old-gone", in: a.files)
+        a.files.wait()
+        XCTAssertEqual(try a.database.read { try SyncLog.chat($0, "old-gone") }?.deleted, true)
+    }
+
+    /// #806 S4, S5: a save of the newest page logs the messages that changed, not the thread again.
+    func testAWindowSaveLogsOnlyTheMessagesThatChanged() throws {
+        let all = (0..<200).map { ChatSession.Item(kind: .assistant("message \($0)")) }
+        ThreadStore.save(thread("long", all))
+        a.files.wait()
+        let logged = try chatChanges(a.database, node: a.node, id: "long").count
+        var window = try XCTUnwrap(ThreadStore.tail("long", track: true))
+        window.items[window.items.count - 1].kind = .assistant("edited")
+        window.items.append(.init(kind: .user("new")))
+        window.updatedAt = Date()
+        ThreadStore.save(window)
+        a.files.wait()
+        let after = try chatChanges(a.database, node: a.node, id: "long")
+        XCTAssertEqual(after.count - logged, 2, "the edited message and the new one")
+        let texts = after.suffix(2).map(\.value)
+        XCTAssertTrue(texts.contains { $0.contains("edited") } && texts.contains { $0.contains("new") })
+    }
+
     /// Decision 8: only the device that owns a session deletes it. A delete of B's session that another node logged (an older phone, or
     /// a Mac that removed its copy) reaches A and B and changes nothing: both keep the session, and B's later messages still arrive.
     /// B's own delete removes it on A and on the phone.
@@ -400,8 +458,9 @@ final class SyncChatsTests: XCTestCase {
 
         // B deletes it: gone on A and on the phone.
         on(b)
-        try FileManager.default.removeItem(at: ThreadStore.file("b-own"))
-        b.files.removed(ThreadStore.file("b-own"))
+        let url = ThreadStore.file("b-own")
+        try FileManager.default.removeItem(at: ThreadStore.folder("b-own"))
+        b.files.removed(url)
         b.files.wait()
         try await syncB()
         applyOnA()

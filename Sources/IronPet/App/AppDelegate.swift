@@ -299,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.onSay = { [weak self] text in self?.announcer.say(text) }
         pet.onTellGhost = { [weak self] text in self?.sendToChat(text, show: true, title: "Tasks", busyBody: "Send it to the chat?") }
         pet.onOpenThread = { [weak self] id in
-            guard let self, let thread = ThreadStore.load(id) else { return }
+            guard let self, let thread = ThreadStore.header(id) else { return }
             self.chat.open(thread)
             self.showChat()
         }
@@ -786,7 +786,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func openJob(_ id: String) {
         guard let jobs, let job = jobs.job(id) else { return pet.showWindow(.agents) }
         jobs.showApprovals(id)
-        guard let thread = job.thread.flatMap(ThreadStore.load) else { return pet.showWindow(.agents) }
+        guard let thread = job.thread.flatMap(ThreadStore.header) else { return pet.showWindow(.agents) }
         chat.open(thread)
         showChat()
     }
@@ -823,8 +823,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         EntityMemoryStore.shared = store
         MemoryMigration.run(into: store)
         let index = store.index
-        ThreadStore.didSave = { [index] thread in index.indexThread(thread) }
-        store.index.backfill(threads: { ThreadStore.recent(limit: .max, automationLimit: 0) }, meetings: Paths.meetings)
+        ThreadStore.didSave = { [index] thread, removed in index.indexThread(thread, removed: removed) }
+        store.index.backfill(threads: { ThreadStore.recent(limit: .max, automationLimit: 0, items: true) }, meetings: Paths.meetings)
         let reflector = MemoryReflector(store: store, index: store.index, spawner: platform.processes)
         reflector.automatic = !TestControl.isEnabled
         reflector.runsJobs = jobGate
@@ -886,7 +886,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 .map { JournalTaskLine(title: $0.title, at: $0.resolved, detail: $0.reason) }
         }
         sources.chat = { range in
-            ThreadStore.recent(limit: 50, automationLimit: 0, localOnly: true).filter { !$0.isAutomationRun && $0.job == nil }.flatMap { thread in
+            ThreadStore.recent(limit: 50, automationLimit: 0, localOnly: true, items: true).filter { !$0.isAutomationRun && $0.job == nil }.flatMap { thread in
                 thread.items.compactMap { item -> JournalChatLine? in
                     guard case .user(let text) = item.kind, item.origin != ChatSession.automationOrigin, let at = item.date, range.contains(at) else { return nil }
                     return JournalChatLine(at: at, text: text)
@@ -1605,7 +1605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     return CGRect(x: frame.minX, y: screen.frame.height - frame.maxY, width: frame.width, height: frame.height)
                 },
                 openSession: { [weak self] id in self?.openSession(id) },
-                scrollChat: { [weak self] fraction, path in
+                scrollChat: { [weak self] fraction, path, wheel in
                     // The transcript is the tallest scroll view; the composer's text view has one too.
                     @MainActor func find(_ view: NSView?) -> [NSScrollView] {
                         guard let view else { return [] }
@@ -1614,6 +1614,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     let scrolls = find(self?.pet.window.contentView)
                     guard let scroll = scrolls.max(by: { ($0.documentView?.bounds.height ?? 0) < ($1.documentView?.bounds.height ?? 0) }), let doc = scroll.documentView else { return [String: Any]() }
                     let visible = scroll.contentView.bounds
+                    // A wheel step of `wheel` pixels (positive scrolls up) sent to the transcript as the mouse would, for a reader's scroll.
+                    if let wheel, let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(wheel), wheel2: 0, wheel3: 0),
+                       let event = NSEvent(cgEvent: cg) {
+                        scroll.scrollWheel(with: event)
+                    }
                     if let fraction {
                         // The range includes the room under the header and the composer when the scroll view has insets.
                         let insets = scroll.contentInsets

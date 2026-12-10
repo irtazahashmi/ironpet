@@ -346,7 +346,13 @@ package final class RPCDispatcher {
         let chat = api.chat
         add("chat.snapshot", "GET /v1/chat/current", params: "AgentScopeRequest", result: "ChatSnapshot") { (p: AgentScopeRequest) in try api.chat(for: p.agentId).snapshot() }
         add("chat.status", "none", params: "AgentScopeRequest", result: "ChatStatus") { (p: AgentScopeRequest) in await try api.chat(for: p.agentId).status() }
-        add("chat.messages", "none", params: "AgentScopeRequest", result: "[ChatItem]") { (p: AgentScopeRequest) in await try api.chat(for: p.agentId).messages() }
+        add("chat.messages", "none", params: "ChatMessagesRequest", result: "ChatPage") { (p: ChatMessagesRequest) in
+            try await api.chat(for: p.agentId).messages(before: p.before, limit: p.limit)
+        }
+        add("chat.find", "GET /v1/chat/find", params: "ChatFindRequest", result: "[ChatFindMatch]") { (p: ChatFindRequest) in
+            await try api.chat(for: p.agentId).findMatches(query: p.query, thread: p.thread, messagesOnly: p.messagesOnly ?? false)
+                .map { ChatFindMatch(item: $0.item.uuidString, segment: $0.segment, occurrence: $0.occurrence) }
+        }
         add("chat.threads", "GET /v1/chat/threads", params: "AgentScopeRequest", result: "[ChatThreadInfo]") { (p: AgentScopeRequest) in try await chat.threads(agentId: p.agentId) }
         add("chat.send", "POST /v1/chat/current/messages", params: "SendChatRequest", result: "ChatSendResult") { (p: SendChatRequest) in try await api.chat(for: p.agentId).send(p) }
         add("chat.stop", "POST /v1/chat/current/stop", params: "AgentScopeRequest", result: "ChatStopResult") { (p: AgentScopeRequest) in await try api.chat(for: p.agentId).stop() }

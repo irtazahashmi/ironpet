@@ -100,3 +100,59 @@ public enum RemoteChatFind {
         return result
     }
 }
+
+/// The answer of `GET /v1/chat/find`: every match in the whole chat.
+public struct RemoteChatFindResult: Decodable, Equatable, Sendable {
+    public var matches: [RemoteChatFind.Match]
+
+    public init(matches: [RemoteChatFind.Match]) { self.matches = matches }
+
+    private enum CodingKeys: String, CodingKey { case matches }
+
+    private struct Wire: Decodable {
+        var itemID: String
+        var segment: Int
+        var occurrence: Int
+
+        private enum CodingKeys: String, CodingKey { case itemID = "item_id", segment, occurrence }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        matches = try c.decode([Wire].self, forKey: .matches).map { RemoteChatFind.Match(itemID: $0.itemID, segment: $0.segment, occurrence: $0.occurrence) }
+    }
+}
+
+/// The answer of `GET /v1/chat/around`.
+public struct RemoteChatAround: Codable, Equatable, Sendable {
+    public var items: [RemoteChatItem]
+    public var hasMore: Bool
+
+    public init(items: [RemoteChatItem], hasMore: Bool) { self.items = items; self.hasMore = hasMore }
+
+    private enum CodingKeys: String, CodingKey { case items, hasMore = "has_more" }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent(Lossy<RemoteChatItem>.self, forKey: .items)?.elements ?? []
+        hasMore = try c.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(items, forKey: .items)
+        try c.encode(hasMore, forKey: .hasMore)
+    }
+}
+
+extension RemoteChatFind {
+    /// The matches in the whole chat, for a phone that holds only its newest page. `stored` is what the Mac counted over its store: the
+    /// ones in messages the phone does not hold come first, since the messages it does not hold are the oldest, then the ones in the
+    /// loaded `items`. Without `stored` (a Mac from before the route, or the answer not here yet) only the loaded messages count.
+    public static func matches(query: String, in items: [RemoteChatItem], stored: [Match]?, hasOlder: Bool) -> [Match] {
+        let loaded = matches(query: query, in: items)
+        guard hasOlder, let stored else { return loaded }
+        let held = Set(items.map(\.id))
+        return Array(stored.prefix { !held.contains($0.itemID) }) + loaded
+    }
+}

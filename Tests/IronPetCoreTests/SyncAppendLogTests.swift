@@ -381,7 +381,7 @@ final class SyncAppendLogTests: XCTestCase {
         XCTAssertEqual(entries.count, Set(entries).count)
 
         // A thread file removed while the log missed it is logged as deleted.
-        try FileManager.default.removeItem(at: ThreadStore.directory.appendingPathComponent("thread-1.json"))
+        try FileManager.default.removeItem(at: ThreadStore.directory.appendingPathComponent("thread-1.d"))
         files.catchUp(threads: ThreadStore.directory, meetings: meetings)
         XCTAssertEqual(try changes(database, after: last).map(\.op), [.delete])
     }

@@ -57,6 +57,10 @@ public enum APIPath {
     /// The entries of a folder a reply named, by absolute path in the `path` query item. A Mac without this route answers 404.
     public static let fileList = "/v1/files/list"
     public static let chatThreads = "/v1/chat/threads"
+    /// Find over the whole chat, counted from the Mac's store.
+    public static let chatFind = "/v1/chat/find"
+    /// The messages from an old one up to a given one, for a jump to a match the phone has not loaded.
+    public static let chatAround = "/v1/chat/around"
     public static func chatThread(_ id: String) -> String { "/v1/chat/threads/\(id)" }
     /// POST a message into a session by id. The Mac opens the session first when it is not open (sync step 4).
     public static func chatThreadMessages(_ id: String) -> String { "/v1/chat/threads/\(id)/messages" }

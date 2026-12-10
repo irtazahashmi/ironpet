@@ -19,7 +19,9 @@ package struct ChatThread: Codable, Identifiable {
         previousSessions: [String]? = nil,
         handoff: String? = nil,
         agentId: String? = nil,
-        owner: String? = nil
+        owner: String? = nil,
+        storedCount: Int? = nil,
+        windowStart: Int = 0
     ) {
         self.id = id
         self.title = title
@@ -37,6 +39,8 @@ package struct ChatThread: Codable, Identifiable {
         self.handoff = handoff
         self.agentId = agentId
         self.owner = owner
+        self.storedCount = storedCount
+        self.windowStart = windowStart
     }
 
     package let id: String
@@ -77,9 +81,18 @@ package struct ChatThread: Codable, Identifiable {
     /// file: it tells the change log to wait for the final text of that item (decision 5 of sync step 4).
     package var streaming: UUID? = nil
 
+    /// How many items the thread holds in the store. Nil in a file written before paging (format 1), which holds every item inline in
+    /// `items`. A file with a count holds its items in chunk files (`ThreadStore`), and `items` in the header file is empty.
+    package var storedCount: Int? = nil
+
+    /// For a save: the index in the stored thread of `items[0]`. `items` is then the newest items of the thread, and the saved
+    /// ones before it stay as they are. Not written to the file.
+    package var windowStart = 0
+
     private enum CodingKeys: String, CodingKey {
         case id, title, workspace, updatedAt, items, agent, automation, automationName, runs, job, voice, session, previousSessions, handoff,
              agentId, owner
+        case storedCount = "count"
     }
 
     /// The owning agent's id, with a missing one read as agent 1.
@@ -116,42 +129,24 @@ extension ChatThread {
 package enum ThreadStore {
     /// A variable so tests can point it at a temp folder.
     package nonisolated(unsafe) static var directory = Paths.root.appendingPathComponent("threads")
-    /// Called after each save, for the memory index. Set once at launch on the main thread, before any thread is saved.
-    package nonisolated(unsafe) static var didSave: ((ChatThread) -> Void)?
+    /// Called after each save, for the memory index, with the thread's header and only the items that were added or changed, and the
+    /// ids of the items that are gone. Set once at launch on the main thread, before any thread is saved.
+    package nonisolated(unsafe) static var didSave: ((_ thread: ChatThread, _ removed: [UUID]) -> Void)?
 
-    private static let encoder: JSONEncoder = {
+    static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         return e
     }()
 
-    private static let decoder: JSONDecoder = {
+    static let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
         return d
     }()
 
-    package static func save(_ thread: ChatThread) {
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try encoder.encode(thread).write(to: file(thread.id), options: .atomic)
-            // After the file: when the log write fails, the next launch's catch-up logs the file.
-            SyncFiles.shared?.thread(thread, file: file(thread.id))
-            didSave?(thread)
-        } catch {
-            NSLog("ironpet: could not save thread \(thread.id): \(error)")
-        }
-    }
-
-    /// How many files `load` and `all` decoded. Tests read it to check that a save does not decode a thread.
-    package nonisolated(unsafe) static var decodeCount = 0
-
-    package static func load(_ id: String) -> ChatThread? {
-        decodeCount += 1
-        return (try? Data(contentsOf: file(id))).flatMap(decode)
-    }
-
-    /// A thread file's contents as a thread. Nil for a file that is not one, such as a thread saved before ACP.
+    /// A thread file's contents as a thread. Nil for a file that is not one, such as a thread saved before ACP. A thread saved with
+    /// paging has no items here (`ChatThread.storedCount`); `hydrate` reads them.
     package static func decode(_ data: Data) -> ChatThread? {
         try? decoder.decode(ChatThread.self, from: data)
     }
@@ -177,11 +172,11 @@ package enum ThreadStore {
     /// `synced` adds the threads of other devices to an `agent`'s, whatever agent runs them there: agent 1's chat lists them (sync
     /// step 4c), since no agent of this Mac owns them.
     package static func recent(limit: Int = 15, automationLimit: Int = 5, agent: String? = nil, localOnly: Bool = false,
-                               synced: Bool = false) -> [ChatThread] {
+                               synced: Bool = false, items withItems: Bool = false) -> [ChatThread] {
         var automations = 0
         let node = localNode
         let wanted = agent.map(AgentOwner.id)
-        return all()
+        return all(items: withItems)
             .filter { thread in
                 let local = thread.isOwned(by: node)
                 if localOnly && !local { return false }
@@ -202,14 +197,24 @@ package enum ThreadStore {
         Array(all().filter { $0.voice == true }.prefix(limit))
     }
 
-    /// Every thread, newest first. With `agent`, only the threads that agent owns.
-    package static func all(agent: String? = nil) -> [ChatThread] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        return files
-            .filter { $0.pathExtension == "json" }
+    /// Every thread, newest first. With `agent`, only the threads that agent owns. A thread has no items unless `items` is true: a list
+    /// of threads reads each header only, and a scan that reads the text asks for them.
+    package static func all(agent: String? = nil, items withItems: Bool = false) -> [ChatThread] {
+        return headerFiles()
             .compactMap { (try? Data(contentsOf: $0)).flatMap { try? decoder.decode(ChatThread.self, from: $0) } }
             .filter { thread in agent.map { thread.ownerAgentID == AgentOwner.id($0) } ?? true }
             .sorted { $0.updatedAt > $1.updatedAt }
+            .map { withItems ? hydrate($0) : headerOnly($0) }
+    }
+
+    /// A thread as a list holds it: its fields and its count, no items. A thread in the old format has its items inline, so they are
+    /// dropped here and the chat that opens it reads its newest page, which splits the file.
+    private static func headerOnly(_ thread: ChatThread) -> ChatThread {
+        guard thread.storedCount == nil else { return thread }
+        var header = thread
+        header.storedCount = thread.items.count
+        header.items = []
+        return header
     }
 
     /// This Mac's node id, for telling its own threads from synced ones. Nil without a change log, where every thread is this Mac's.
@@ -221,18 +226,55 @@ package enum ThreadStore {
     /// Deletes this automation's oldest threads beyond the newest `keep`. Threads synced from another device are that device's.
     package static func prune(automation id: String, keep: Int) {
         for thread in all().filter({ $0.automation == id && isLocal($0) }).dropFirst(keep) {
-            try? FileManager.default.removeItem(at: file(thread.id))
-            SyncFiles.shared?.removed(file(thread.id), agent: AgentID(thread.ownerAgentID))
+            delete(thread.id)
+            logRemoval(thread.id, agent: AgentID(thread.ownerAgentID))
         }
     }
 
     /// The newest thread of this Mac that holds runs of this automation. Another device's runs of a synced automation are not
     /// continued here.
     package static func latest(automation id: String) -> ChatThread? {
-        all().first { $0.automation == id && isLocal($0) }
+        all().first { $0.automation == id && isLocal($0) }.map(hydrate)
     }
 
+    /// The header file of a thread, inside its folder. The change log keeps a thread under this path.
     package static func file(_ id: String) -> URL {
-        directory.appendingPathComponent("\(id.replacingOccurrences(of: "/", with: "_")).json")
+        folder(id).appendingPathComponent("header.json")
+    }
+
+    /// Where the release before paging kept a thread, every item inline. A build from before the change lists only these files, so a
+    /// thread saved with paging leaves none: that build never sees it, and cannot delete or overwrite it.
+    package static func legacyFile(_ id: String) -> URL {
+        directory.appendingPathComponent("\(name(id)).json")
+    }
+
+    /// Logs the delete of a thread whose files `delete` removed. The log holds a thread by the path it was logged from: the single file of
+    /// the old format until the thread is split, then its header.
+    package static func logRemoval(_ id: String, in log: SyncFiles? = SyncFiles.shared, agent: AgentID = .default) {
+        log?.removed(legacyFile(id), agent: agent)
+        log?.removed(file(id), agent: agent)
+    }
+
+    /// The folder that holds a thread's header and chunk files.
+    static func folder(_ id: String) -> URL {
+        directory.appendingPathComponent("\(name(id)).d", isDirectory: true)
+    }
+
+    private static func name(_ id: String) -> String { id.replacingOccurrences(of: "/", with: "_") }
+
+    /// The file that holds each thread's fields: the header inside its folder, or the old single file for a thread not split yet. A
+    /// thread that has both is read from its header; the single file is a leftover of a build from before the change.
+    static func headerFiles(in directory: URL = directory) -> [URL] {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        var byName: [String: URL] = [:]
+        for url in entries where url.pathExtension == "json" { byName[url.deletingPathExtension().lastPathComponent] = url }
+        for url in entries where url.pathExtension == "d" {
+            let header = url.appendingPathComponent("header.json")
+            let name = url.deletingPathExtension().lastPathComponent
+            guard FileManager.default.fileExists(atPath: header.path) else { continue }
+            if let single = byName[name] { absorb(single: single, header: header) }
+            byName[name] = header
+        }
+        return Array(byName.values)
     }
 }

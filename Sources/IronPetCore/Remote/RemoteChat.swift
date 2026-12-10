@@ -162,7 +162,7 @@ package struct RemoteChat {
             let items = snapshot.messages.filter { changed.contains($0.id.uuidString) && isVisible($0) }
             return build(snapshot, items, hasMore: false, includeHasMore: false)
         }
-        guard let tail = tail(of: snapshot.messages, limit: limit, before: before) else { return build(snapshot, [], hasMore: false) }
+        guard let tail = tail(of: snapshot.messages, limit: limit, before: before, earlier: snapshot.earlier, thread: snapshot.status.threadID) else { return build(snapshot, [], hasMore: false) }
         return build(snapshot, tail.items, hasMore: tail.hasMore)
     }
 
@@ -173,24 +173,16 @@ package struct RemoteChat {
 
     /// The newest `limit` visible messages of `messages` (`defaultLimit` without one), or the `limit` before the message `before` names,
     /// and whether older visible ones exist. Nil when `before` names no message, so a phone never merges a page it cannot place.
-    package nonisolated static func tail(of messages: [ChatItem], limit: Int?, before: String?) -> (items: [ChatItem], hasMore: Bool)? {
-        let size = limit ?? defaultLimit
-        // Walk back from the end so a read of the newest page does not touch the older thousands.
-        var end = messages.count
+    package nonisolated static func tail(of messages: [ChatItem], limit: Int?, before: String?, earlier: Int = 0, thread: String? = nil)
+        -> (items: [ChatItem], hasMore: Bool)? {
+        let id: UUID?
         if let before {
-            guard let index = messages.firstIndex(where: { $0.id.uuidString == before }) else { return nil }
-            end = index
+            guard let parsed = UUID(uuidString: before) else { return nil }
+            id = parsed
+        } else {
+            id = nil
         }
-        var page: [ChatItem] = []
-        var start = end
-        while start > 0, page.count < size {
-            start -= 1
-            if isVisible(messages[start]) { page.append(messages[start]) }
-        }
-        page.reverse()
-        var hasMore = false
-        while start > 0 { start -= 1; if isVisible(messages[start]) { hasMore = true; break } }
-        return (page, hasMore)
+        return ThreadStore.page(window: messages, earlier: earlier, thread: thread, before: id, limit: limit ?? defaultLimit, visible: isVisible)
     }
 
     private nonisolated static func build(_ snapshot: ChatSnapshot, _ page: [ChatItem], hasMore: Bool, includeHasMore: Bool = true) -> [String: Any] {
@@ -337,11 +329,9 @@ package struct RemoteChat {
     private func resolvePreview(path: String, thread: String?) async throws -> URL {
         let options = await chat.options()
         let roots = ChatPreviewRoots.compute(folder: options.folder, agentId: options.agent.id)
-        var items: [ChatItem] = []
-        if let thread, !thread.isEmpty {
-            if await chat.status().threadID == thread { items = await chat.messages() } else { items = (try? await chat.thread(thread).items) ?? [] }
-        }
-        return try RemoteFilePreview.resolve(path, roots: roots, mentioned: RemoteFilePreview.mentionedPaths(in: items))
+        var mentioned: [String] = []
+        if let thread, !thread.isEmpty { mentioned = await chat.mentionedPaths(thread: thread) }
+        return try RemoteFilePreview.resolve(path, roots: roots, mentioned: mentioned)
     }
 
     private static var unknownMessage: RemoteFailure { RemoteFailure(status: 404, code: "not_found", message: "no message with this id") }
@@ -356,11 +346,38 @@ package struct RemoteChat {
     /// A saved thread to read, one page at a time like `current`: the newest `limit` visible messages (`defaultLimit` without one), or
     /// the `limit` before the message `before` names, with `has_more`. An unknown `before` gives no items.
     package func thread(_ id: String, limit: Int? = nil, before: String? = nil) async throws -> [String: Any] {
-        let found = try await chat.thread(id)
+        var cursor: UUID?
+        if let before {
+            guard let parsed = UUID(uuidString: before) else { return try await Self.emptyPage(chat.thread(id, limit: 1).info) }
+            cursor = parsed
+        }
+        let found = try await chat.thread(id, before: cursor, limit: limit ?? Self.defaultLimit, visible: Self.isVisible)
         var object = Self.json(found.info)
-        let tail = Self.tail(of: found.items, limit: limit, before: before)
-        object["items"] = (tail?.items ?? []).map(Self.json)
-        object["has_more"] = tail?.hasMore ?? false
+        object["items"] = (found.page?.items ?? []).map(Self.json)
+        object["has_more"] = found.page?.hasMore ?? false
+        return object
+    }
+
+    /// Every match of `query` in the whole open chat, or in the saved thread `thread`, as the phone's find counts them: the messages a
+    /// person or the agent wrote. The phone holds only a page of a long chat, so the Mac counts the rest from the store.
+    package func find(query: String, thread: String? = nil) async -> [String: Any] {
+        let matches = await chat.findMatches(query: query, thread: thread, messagesOnly: true)
+        return ["count": matches.count,
+                "matches": matches.map { ["item_id": $0.item.uuidString, "segment": $0.segment, "occurrence": $0.occurrence] as [String: Any] }]
+    }
+
+    /// The messages from a few above `through` up to `before`, for a phone that holds the newest page and jumps to an old match. It
+    /// answers like a page: `items`, and `has_more` for what is older still. An id that is not in the chat gives no items.
+    package func around(through: String, before: String, thread: String? = nil) async -> [String: Any] {
+        guard let item = UUID(uuidString: through), let cursor = UUID(uuidString: before),
+              let page = await chat.messages(through: item, before: cursor, thread: thread) else { return ["items": [] as [Any], "has_more": false] }
+        return ["items": page.items.filter(Self.isVisible).map(Self.json), "has_more": page.hasMore]
+    }
+
+    private nonisolated static func emptyPage(_ info: ChatThreadInfo) -> [String: Any] {
+        var object = json(info)
+        object["items"] = [] as [Any]
+        object["has_more"] = false
         return object
     }
 
@@ -395,7 +412,7 @@ package struct RemoteChat {
         let outcome = try await send(body)["outcome"] as? String ?? ChatSendOutcome.sent.rawValue
         // A message that started a turn is the newest user item. A queued one has no item until its turn comes.
         let itemID = outcome == ChatSendOutcome.sent.rawValue
-            ? await chat.messages().last { if case .user = $0.kind { true } else { false } }?.id.uuidString : nil
+            ? (try? await chat.messages(limit: 5))?.items.last { if case .user = $0.kind { true } else { false } }?.id.uuidString : nil
         return RemoteSendAck(clientID: clientID, outcome: outcome, itemID: itemID, seq: api.events.lastSeq)
     }
 
@@ -404,7 +421,7 @@ package struct RemoteChat {
     /// A thread this Mac runs, for a route that names it by id: 404 when there is none, 403 `read_only` when another device runs it.
     /// A synced thread is only read on this Mac (`ChatSession.isLocalThread`), so nothing can send into it here.
     package static func ownedThread(_ id: String) throws -> ChatThread {
-        guard let thread = ThreadStore.load(id) else { throw RemoteFailure(status: 404, code: "not_found", message: "no chat with this id") }
+        guard let thread = ThreadStore.header(id) else { throw RemoteFailure(status: 404, code: "not_found", message: "no chat with this id") }
         guard ThreadStore.isLocal(thread) else {
             throw RemoteFailure(status: 403, code: "read_only", message: "This chat runs on another device. It is read-only on this Mac.")
         }
@@ -449,8 +466,7 @@ package struct RemoteChat {
     /// as it is now, another one from its file. The chat must be made with `init(thread:)`.
     package func file(thread id: String, item: String) async throws -> (data: Data, contentType: String, name: String) {
         guard let uuid = UUID(uuidString: item) else { throw Self.unknownMessage }
-        let items = await chat.status().threadID == id ? await chat.messages() : (ThreadStore.load(id)?.items ?? [])
-        guard let found = items.first(where: { $0.id == uuid }) else { throw Self.unknownMessage }
+        guard let found = try? await chat.message(uuid, thread: id) else { throw Self.unknownMessage }
         return try await Self.image(of: found)
     }
 

@@ -69,7 +69,7 @@ package enum RecordReaders {
             },
             .chat: { key in
                 guard let chat = chat() else { return .failure(RecordError(message: "chat is not available")) }
-                do { return .success(object(try await chat.thread(key).info)) } catch {
+                do { return .success(object(try await chat.thread(key, limit: 1).info)) } catch {
                     return .failure(RecordError(message: (error as? APIError)?.message ?? "no chat with id \(key)"))
                 }
             },
@@ -79,8 +79,7 @@ package enum RecordReaders {
                 guard let slash = key.firstIndex(of: "/") else { return .failure(RecordError(message: "\(key) is not a message")) }
                 let thread = String(key[..<slash]), item = String(key[key.index(after: slash)...])
                 do {
-                    let items = try await chat.thread(thread).items
-                    guard let found = items.first(where: { $0.id.uuidString == item }) else {
+                    guard let id = UUID(uuidString: item), let found = try? await chat.message(id, thread: thread) else {
                         return .failure(RecordError(message: "no message with id \(key)"))
                     }
                     return .success(object(found))

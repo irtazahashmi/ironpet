@@ -128,6 +128,35 @@ class ChatFindUITests: XCTestCase {
         XCTAssertGreaterThan(orange, 200, "the current match is highlighted (orange pixels: \(orange))")
     }
 
+    /// 120 messages of which the phone holds the newest 50. "zebra" is only in m-30, which the phone never read. The Mac counts it from
+    /// its store, and stepping to it loads the page around it, scrolls the list to it and highlights it.
+    func testAMatchInAMessageThePhoneNeverLoadedIsCountedFromTheMacAndScrolledTo() {
+        let now = Date()
+        server.chat.items = (1...120).map { n in
+            RemoteChatItem(id: "m-\(n)", kind: n % 2 == 0 ? "assistant" : "user", date: now, text: n == 30 ? "The zebra crossed the road" : "Message \(n) of a long chat")
+        }
+        server.chat.state = "done"
+        openChat()
+        XCTAssertTrue(app.descendants(matching: .any)["bubble-\(bubbleID("m-120"))"].appears(timeout: 20))
+        XCTAssertFalse(app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"].exists, "the phone holds only the newest page")
+
+        app.buttons["chat-more-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["chat-find-button"].tap()
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.appears(timeout: 10))
+        field.typeText("zebra")
+        // The count comes from the Mac's store, since the loaded messages hold no match.
+        expectLabel(app.staticTexts["find-label"], "1 of 1")
+        XCTAssertGreaterThanOrEqual(server.findReads, 1, "the Mac was asked to count")
+        XCTAssertTrue(server.requests.contains { $0.path == "/v1/chat/around" }, "the page around the match was read")
+        let match = app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"]
+        XCTAssertTrue(match.appears(timeout: 15), "the list scrolled to the row of the match")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: match.frame.midX, y: match.frame.midY)), "the match is on screen, at \(match.frame)")
+        attach("find-unloaded-match")
+        let orange = orangePixels(in: app.screenshot().image, frame: match.frame)
+        XCTAssertGreaterThan(orange, 200, "the current match is highlighted (orange pixels: \(orange))")
+    }
+
     /// How many pixels of the frame are the orange of the current match.
     private func orangePixels(in image: UIImage, frame: CGRect) -> Int {
         guard let cg = image.cgImage else { return 0 }

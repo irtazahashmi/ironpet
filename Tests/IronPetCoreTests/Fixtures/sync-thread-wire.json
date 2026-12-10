@@ -1,0 +1,100 @@
+[
+  {
+    "entry" : "",
+    "field" : "agent",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "\"claude\""
+  },
+  {
+    "entry" : "",
+    "field" : "agent_id",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "\"agent_default\""
+  },
+  {
+    "entry" : "",
+    "field" : "automation",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "null"
+  },
+  {
+    "entry" : "",
+    "field" : "automation_name",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "null"
+  },
+  {
+    "entry" : "00000000-0000-0000-0000-000000000001",
+    "field" : "items",
+    "op" : "append",
+    "record" : "wire-thread",
+    "value" : "{\"date\":\"2026-09-21T14:13:20Z\",\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":{\"user\":{\"_0\":\"Fix the login\"}}}"
+  },
+  {
+    "entry" : "00000000-0000-0000-0000-000000000002",
+    "field" : "items",
+    "op" : "append",
+    "record" : "wire-thread",
+    "value" : "{\"date\":\"2026-09-21T14:13:20Z\",\"id\":\"00000000-0000-0000-0000-000000000002\",\"kind\":{\"tool\":{\"_0\":\"Read main.swift\",\"ok\":true}}}"
+  },
+  {
+    "entry" : "00000000-0000-0000-0000-000000000003",
+    "field" : "items",
+    "op" : "append",
+    "record" : "wire-thread",
+    "value" : "{\"date\":\"2026-09-21T14:13:20Z\",\"id\":\"00000000-0000-0000-0000-000000000003\",\"kind\":{\"assistant\":{\"_0\":\"Done.\\n\\n- one\\n- two\"}}}"
+  },
+  {
+    "entry" : "00000000-0000-0000-0000-000000000004",
+    "field" : "items",
+    "op" : "append",
+    "record" : "wire-thread",
+    "value" : "{\"date\":\"2026-09-21T14:13:20Z\",\"id\":\"00000000-0000-0000-0000-000000000004\",\"kind\":{\"error\":{\"_0\":\"Rate limited\"}}}"
+  },
+  {
+    "entry" : "00000000-0000-0000-0000-000000000005",
+    "field" : "items",
+    "op" : "append",
+    "record" : "wire-thread",
+    "value" : "{\"date\":\"2026-09-21T14:13:20Z\",\"id\":\"00000000-0000-0000-0000-000000000005\",\"kind\":{\"notice\":{\"_0\":\"Folder changed\\nfrom a to b\"}}}"
+  },
+  {
+    "entry" : "",
+    "field" : "job",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "null"
+  },
+  {
+    "entry" : "",
+    "field" : "owner",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "\"<node>\""
+  },
+  {
+    "entry" : "",
+    "field" : "title",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "\"Fix the login\""
+  },
+  {
+    "entry" : "",
+    "field" : "voice",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "null"
+  },
+  {
+    "entry" : "",
+    "field" : "workspace",
+    "op" : "set",
+    "record" : "wire-thread",
+    "value" : "\"\\/tmp\\/work\""
+  }
+]

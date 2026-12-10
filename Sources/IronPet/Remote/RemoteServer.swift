@@ -804,6 +804,18 @@ final class RemoteServer {
             let limit = Self.pageLimit(query), before = query["before"]?.first
             return await self.chat(context, request) { try await $0.thread(id, limit: limit, before: before) }
         }
+        // Find over the whole chat, or over the saved thread in `thread`, counted from the store: the phone holds only a page of it.
+        router.get("/v1/chat/find") { [self] request, context in
+            let query = Self.query(request)
+            let text = query["q"]?.first ?? "", thread = query["thread"]?.first
+            return await self.chat(context, request) { await $0.find(query: text, thread: thread) }
+        }
+        // The messages from a few above `through` up to `before`, so a phone that holds the newest page can show an old match.
+        router.get("/v1/chat/around") { [self] request, context in
+            let query = Self.query(request)
+            let through = query["through"]?.first ?? "", before = query["before"]?.first ?? "", thread = query["thread"]?.first
+            return await self.chat(context, request) { await $0.around(through: through, before: before, thread: thread) }
+        }
         router.post("/v1/chat/current/messages") { [self] request, context in
             HopLog.mark("mac.receive")
             let body = try await Self.object(request, context)

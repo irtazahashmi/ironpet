@@ -321,7 +321,8 @@ The open chat with Ghost.
 |---|---|---|---|
 | `chat.answerForm` | `AnswerFormRequest` | `null` | `POST /v1/chat/forms/:id` |
 | `chat.decide` | `DecideApprovalRequest` | `null` | `POST /v1/chat/approvals/:id` |
-| `chat.messages` | `AgentScopeRequest` | `[ChatItem]` | none |
+| `chat.find` | `ChatFindRequest` | `[ChatFindMatch]` | `GET /v1/chat/find` |
+| `chat.messages` | `ChatMessagesRequest` | `ChatPage` | none |
 | `chat.newChat` | `AgentScopeRequest` | `null` | `POST /v1/chat/new` |
 | `chat.openThread` | `ChatOpenRequest` | `null` | `POST /v1/chat/open/:id` |
 | `chat.send` | `SendChatRequest` | `ChatSendResult` | `POST /v1/chat/current/messages` |
@@ -715,6 +716,8 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/sync/meetings/:ref/audio/state` | none |
 | `PUT /v1/sync/meetings/:ref/audio` | none |
 | `GET /v1/chat/current` | `chat.snapshot` |
+| `GET /v1/chat/find` | `chat.find` |
+| `GET /v1/chat/around` | none |
 | `GET /v1/chat/messages/:id` | none |
 | `GET /v1/chat/messages/:id/file` | none |
 | `GET /v1/files/preview` | none |
@@ -813,6 +816,19 @@ which answer it `403`, since the sync runs from the Mac that pasted the link. Re
   before that message. An unknown `before` returns no items. The answer always has `has_more`, which says whether older messages exist.
 - A request with no `limit` gets the newest 200 messages (`RemoteChat.defaultLimit`), not the whole thread. A phone from before paging
   showed the whole thread and now shows the newest 200 of it. A newer phone sends `limit` itself.
+
+**Reading a long chat.** No read returns a whole transcript. The Mac opens a saved thread on its newest page and keeps the older messages in its
+store (`<id>.d/header.json` holds the thread's fields and `count`, and `<id>.d/` holds the messages in files of 50). `chat.messages` takes the same
+cursor as the routes: `limit` (1 to 200, 50 without one) and `before` (a message id), and answers `ChatPage`, `{items, hasMore}`. An unknown
+`before` is `notFound`. `GET /v1/chat/threads/:id` reads a saved thread the same way.
+
+- `GET /v1/chat/find?q=<text>&thread=<id>` counts a search over the whole open chat, or over the saved thread `thread`, from the Mac's store
+  instead of the page the phone holds. It answers `{count, matches: [{item_id, segment, occurrence}]}` in reading order, over the messages a
+  person or the agent wrote. `chat.find` answers the same matches as `[ChatFindMatch]` and, with `messagesOnly` false, also searches tool
+  steps, notices and forms, as the Mac's window does.
+- `GET /v1/chat/around?through=<id>&before=<id>&thread=<id>` answers `{items, has_more}`: the messages from a few above `through` up to
+  `before`, for a phone that holds the newest page and jumps to an old match. An id that is not in the chat gives no items. `thread` is
+  optional.
 
 **Reading only what changed.** Every answer carries `epoch` (names the Mac launch) and `seq` (the last event it covers). A phone that sends them back as `epoch` and `after` gets `delta: true` and in `items` only the messages that were added or edited after that event, in thread order, with no `has_more`. If the Mac cannot honour the cursor (another launch, a gap in the event buffer, or a change with no message id such as a removal) it answers the newest page with `reset: true`, as for a read with no cursor. A Mac that does not know these parameters ignores them and answers a page, so an older Mac still works. The phone keeps the shown messages, replaces each id it already has and appends new ones.
 

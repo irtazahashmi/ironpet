@@ -540,6 +540,12 @@ package final class ChatSession {
     package private(set) var agentSessionID: String?
     /// Writes the thread in the background, a moment after the last change.
     package var threadSaver = ThreadSaver.shared
+    /// The index in the saved thread of `items[0]`. The chat holds the newest items of a long thread, and the saved ones before it stay
+    /// in the store until a client asks for them (`page`). Zero when the chat holds the whole thread.
+    package private(set) var windowStart = 0
+    /// Whether the saved thread has items older than the ones this chat holds.
+    package var hasEarlierItems: Bool { windowStart > 0 }
+
     /// The saved file of the open thread without its items, kept so a save does not read it again.
     private var earlierCache: (id: String, thread: ChatThread?)?
     /// The open thread without its items, as the last save left it.
@@ -659,9 +665,23 @@ package final class ChatSession {
 
     package func removeItem(_ id: UUID) { items.removeAll { $0.id == id } }
 
+    /// The item with this id: one the chat holds, or a saved one before them, read from the store.
+    package func item(_ id: UUID) -> Item? {
+        if let held = items.first(where: { $0.id == id }) { return held }
+        guard windowStart > 0, let threadID, let position = ThreadStore.position(of: id, in: threadID), position < windowStart else { return nil }
+        return ThreadStore.items(threadID, from: position, to: position + 1)?.first
+    }
+
+    /// The `limit` items that `visible` accepts before the item `before` (the newest ones without it), oldest first, and whether older
+    /// ones exist. The items this chat holds come first, then the saved ones before them, read from the store: the older thousands are
+    /// never held. Nil when `before` names an item neither holds, so a client never merges a page it cannot place.
+    package func page(before: UUID?, limit: Int, visible: ((Item) -> Bool)? = nil) -> (items: [Item], hasMore: Bool)? {
+        ThreadStore.page(window: items, earlier: windowStart, thread: threadID, before: before, limit: limit, visible: visible)
+    }
+
     private func restoreLastChat() {
         let defaults = UserDefaults.standard
-        if let id = defaults.string(forKey: threadKey), let thread = ThreadStore.load(id) {
+        if let id = defaults.string(forKey: threadKey), let thread = ThreadStore.tail(id, track: true) {
             apply(thread.restoredAfterQuit(), reason: "restore after launch")
         }
     }
@@ -926,6 +946,7 @@ package final class ChatSession {
         stop()
         shutdownAgent()
         items = []
+        windowStart = 0
         threadID = nil
         threadOwner = nil
         remoteRunning = false
@@ -947,17 +968,20 @@ package final class ChatSession {
         shutdownAgent()
         // The history list holds titles only for the open thread. Its latest state may still be waiting to be written.
         threadSaver.flush()
-        apply(thread.items.isEmpty ? ThreadStore.load(thread.id) ?? thread : thread, reason: "opened from history")
+        // A thread without items, as the history list holds it, is read from the store: only its newest page. One that comes with its
+        // items (a thread of another device, or one a caller built) is shown as it is.
+        apply(thread.items.isEmpty ? ThreadStore.tail(thread.id, track: true) ?? thread : thread, reason: "opened from history")
     }
 
     private func apply(_ thread: ChatThread, reason: String) {
-        ChatLog.note("thread \(thread.id) loaded (\(thread.items.count) items), replacing thread \(threadID ?? "none"): \(reason)")
+        ChatLog.note("thread \(thread.id) loaded (\(thread.items.count) of \(thread.storedCount ?? thread.items.count) items), replacing thread \(threadID ?? "none"): \(reason)")
         // A thread of another device names that device's agent and folder: this Mac runs no turn in it, so its own chat keeps the
         // agent and folder the next local turn uses. The test is `isLocalThread`'s: only sync writes an owner into a thread file
         // here, so a thread with one is another device's also at launch, when agent 1's chat restores it before the log is open.
         let local = thread.owner.map { $0 == ThreadStore.localNode } ?? true
         if local, let saved = AgentCatalog.agent(id: thread.agent), saved != agent { select(saved) }
         items = thread.items
+        windowStart = thread.windowStart
         threadOwner = thread.owner
         remoteRunning = false
         threadID = thread.id
@@ -984,7 +1008,14 @@ package final class ChatSession {
     /// thread of another device: this Mac's own threads are never written from outside. Nothing is saved, as for any such thread.
     package func mirror(_ items: [Item], running: Bool, thread: String) {
         guard !isLocalThread, threadID == thread else { return }
-        if items != self.items { self.items = items }
+        if items != self.items {
+            // The other Mac sends its newest messages, which start elsewhere than the page this chat read from the store. The
+            // saved messages before the first one it sent are the earlier ones, so a page back does not repeat any message.
+            if items.first?.id != self.items.first?.id {
+                windowStart = items.first.flatMap { ThreadStore.position(of: $0.id, in: thread) } ?? 0
+            }
+            self.items = items
+        }
         remoteRunning = running
     }
 
@@ -1010,9 +1041,11 @@ package final class ChatSession {
         }.first ?? "Chat"
         let title = firstPrompt.count > 60 ? String(firstPrompt.prefix(57)) + "…" : firstPrompt
         var thread = ChatThread(id: threadID, title: title, workspace: workspace.path, updatedAt: Date(), items: items, agent: agent.id,
-                                agentId: ownerAgentID)
+                                agentId: ownerAgentID, windowStart: windowStart)
         // Continuing an automation's thread keeps it marked as one, and keeps its run count.
         let earlier = earlierThread(threadID)
+        // The first message is not in the items this chat holds, so the title the thread has stays.
+        if windowStart > 0, let earlier { thread.title = earlier.title }
         if let earlier, earlier.automation != nil {
             thread.title = earlier.title
             thread.automation = earlier.automation
@@ -1040,8 +1073,7 @@ package final class ChatSession {
     /// a turn does not decode the file. Values another writer changes later arrive through `apply` and `threadSaved`.
     private func earlierThread(_ id: String) -> ChatThread? {
         if let cached = earlierCache, cached.id == id { return cached.thread }
-        var thread = ThreadStore.load(id)
-        thread?.items = []
+        let thread = ThreadStore.header(id)
         earlierCache = (id, thread)
         return thread
     }
@@ -1072,6 +1104,7 @@ package final class ChatSession {
         })
         // Messages typed here that the job has not started on yet are not in its transcript.
         jobMessages.removeAll { sent.contains($0.sent) }
+        windowStart = thread.windowStart
         items = thread.items + jobMessages.map(\.item)
     }
 

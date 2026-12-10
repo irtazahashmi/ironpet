@@ -151,6 +151,30 @@ final class TelegramFormTests: XCTestCase {
         XCTAssertEqual(replies, [.decline])
     }
 
+    /// S2: the bridge reads the last message of the chat to tell how a form ended. In a 2,000 message chat that is one message of the
+    /// store's newest page, not the thread.
+    func testTheOutcomeOfAFormInALongChatIsReadFromOnePage() async throws {
+        let saved = ThreadStore.directory
+        ThreadStore.directory = FileManager.default.temporaryDirectory.appendingPathComponent("tg-long-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: ThreadStore.directory)
+            ThreadStore.directory = saved
+        }
+        let items = (0..<2000).map { ChatSession.Item(kind: $0 % 2 == 0 ? .user("message \($0)") : .assistant("reply \($0)")) }
+        ThreadStore.save(ChatThread(id: "tg-long", title: "Long", workspace: "/tmp", updatedAt: Date(), items: items, agent: "claude"))
+        try await chatAPI.openThread("tg-long")
+        XCTAssertEqual(session.windowStart, 1950)
+        await open(threeQuestions())
+        let decoded = ThreadStore.itemDecodeCount
+        let id = session.forms[0].id
+        session.setAnswer(form: id, field: "question_0", .one("a"))
+        session.submitForm(id)
+        await bridge.flush()
+        XCTAssertFalse(client.edits.isEmpty)
+        XCTAssertTrue(client.edits.allSatisfy { $0.text.hasSuffix("Answered on the Mac.") })
+        XCTAssertLessThanOrEqual(ThreadStore.itemDecodeCount - decoded, ThreadStore.chunkSize * 2, "no read of the whole thread")
+    }
+
     func testSubmittedOnTheMacSaysAnswered() async {
         await open(threeQuestions())
         let id = session.forms[0].id

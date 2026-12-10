@@ -468,6 +468,48 @@ package struct ChatCommandsRequest: Codable, Equatable {
     package var agent: String?
 }
 
+/// A page of the chat's messages: the newest `limit` (50 without one, 1 to 200), or the `limit` before the message `before` names.
+package struct ChatMessagesRequest: Codable, Equatable {
+    package init(agentId: String? = nil, before: String? = nil, limit: Int? = nil) {
+        self.agentId = agentId
+        self.before = before
+        self.limit = limit
+    }
+
+    package var agentId: String?
+    package var before: String?
+    package var limit: Int?
+}
+
+/// A search over the whole chat, or over the saved thread `thread`, not only the messages a window holds.
+package struct ChatFindRequest: Codable, Equatable {
+    package init(agentId: String? = nil, thread: String? = nil, query: String, messagesOnly: Bool? = nil) {
+        self.agentId = agentId
+        self.thread = thread
+        self.query = query
+        self.messagesOnly = messagesOnly
+    }
+
+    package var agentId: String?
+    package var thread: String?
+    package var query: String
+    /// True searches only what a person or the agent wrote, as the phone's find does. Left out, every row the Mac draws is searched.
+    package var messagesOnly: Bool?
+}
+
+/// One occurrence of a search: the message, the piece of text it renders and the number of the match inside that piece.
+package struct ChatFindMatch: Codable, Equatable {
+    package init(item: String, segment: Int, occurrence: Int) {
+        self.item = item
+        self.segment = segment
+        self.occurrence = occurrence
+    }
+
+    package var item: String
+    package var segment: Int
+    package var occurrence: Int
+}
+
 /// Which agent, model and folder the chat runs with, and what is blocking it.
 package struct ChatOptions: Codable, Equatable {
     package init(
@@ -523,6 +565,17 @@ package struct ChatOptions: Codable, Equatable {
 }
 
 /// Everything a client reads about the chat, at one moment.
+/// One page of messages, oldest first, and whether older ones exist.
+package struct ChatPage: Codable, Equatable {
+    package init(items: [ChatItem], hasMore: Bool) {
+        self.items = items
+        self.hasMore = hasMore
+    }
+
+    package var items: [ChatItem]
+    package var hasMore: Bool
+}
+
 package struct ChatSnapshot: Codable, Equatable {
     package init(
         status: ChatStatus,
@@ -533,8 +586,10 @@ package struct ChatSnapshot: Codable, Equatable {
         threads: [ChatThreadInfo],
         options: ChatOptions,
         background: [BackgroundItem] = [],
-        backgroundIndicator: BackgroundIndicator = .idle
+        backgroundIndicator: BackgroundIndicator = .idle,
+        earlier: Int = 0
     ) {
+        self.earlier = earlier
         self.status = status
         self.messages = messages
         self.approvals = approvals
@@ -556,6 +611,10 @@ package struct ChatSnapshot: Codable, Equatable {
     /// The background work list in display order, and what the capsule above the input shows for it.
     package var background: [BackgroundItem]
     package var backgroundIndicator: BackgroundIndicator
+    /// How many saved messages come before `messages`, which are only the newest ones of the thread. Not part of the wire format: a
+    /// client pages back with `ChatAPI.messages(before:limit:)`.
+    package var earlier = 0
+    package var hasEarlier: Bool { earlier > 0 }
 
     private enum CodingKeys: String, CodingKey { case status, messages, approvals, forms, queue, threads, options, background }
 
@@ -695,7 +754,7 @@ package final class ChatAPI {
     package func snapshot() -> ChatSnapshot {
         ChatSnapshot(status: currentStatus, messages: session.items, approvals: currentApprovals, forms: currentForms, queue: currentQueue,
                      threads: currentThreads, options: currentOptions,
-                     background: session.background.ordered, backgroundIndicator: session.background.indicator)
+                     background: session.background.ordered, backgroundIndicator: session.background.indicator, earlier: session.windowStart)
     }
 
     // MARK: Background work
@@ -723,16 +782,111 @@ package final class ChatAPI {
                    activity: session.activity, runStartedAt: session.runStartedAt, lastRunDuration: session.lastRunDuration)
     }
 
-    /// The open chat's messages, oldest first.
-    package func messages() async -> [ChatItem] { session.items }
+    /// How many messages a window reads when it opens a chat and for each step back.
+    package static let pageSize = ThreadStore.pageSize
+
+    /// How many messages the open chat holds in memory: the newest page and what came after it.
+    package var heldCount: Int { session.items.count }
+
+    /// A page of the open chat's messages, oldest first: the newest `limit` (50 without one), or the `limit` before the message `before`
+    /// names, with whether older ones exist. `limit` is held to 1 to 200, the cursor of `GET /v1/chat/current`. No client reads the
+    /// whole transcript: it pages back from the newest. A `before` that names no message of the chat is `notFound`.
+    package func messages(before: String? = nil, limit: Int? = nil) async throws -> ChatPage {
+        let size = min(max(limit ?? ThreadStore.pageSize, 1), 200)
+        return try await page(before: try before.map(Self.itemID), limit: size)
+    }
+
+    /// `messages` without the 200 cap, for the Mac window, which reads again as many messages as it shows. `visible` leaves out the
+    /// messages a client does not draw, so a page holds `limit` of the ones it shows.
+    package func page(before: UUID?, limit: Int, visible: (@Sendable (ChatItem) -> Bool)? = nil) async throws -> ChatPage {
+        // The window is copied here, on the main actor; the store reads the older messages on another thread.
+        let window = session.items, earlier = session.windowStart, thread = session.threadID
+        let page: (items: [ChatItem], hasMore: Bool)?
+        if earlier == 0 {
+            // The chat holds the whole thread: nothing is read from disk, so there is nothing to wait for.
+            page = ThreadStore.page(window: window, earlier: 0, thread: thread, before: before, limit: limit, visible: visible)
+        } else {
+            page = await Task.detached(priority: .userInitiated) {
+                ThreadStore.page(window: window, earlier: earlier, thread: thread, before: before, limit: limit, visible: visible)
+            }.value
+        }
+        guard let found = page else {
+            throw APIError.notFound("no message with id \"\(before?.uuidString ?? "")\"")
+        }
+        return ChatPage(items: found.items, hasMore: found.hasMore)
+    }
+
+    private static func itemID(_ text: String) throws -> UUID {
+        guard let id = UUID(uuidString: text) else { throw APIError.invalid("\"\(text)\" is not a message id") }
+        return id
+    }
 
     /// The message with this id as it is now, without a suspension point. The event socket reads it when it sends a `chat.item`.
-    package func currentItem(_ id: UUID) -> ChatItem? { session.items.first { $0.id == id } }
+    package func currentItem(_ id: UUID) -> ChatItem? { session.item(id) }
 
-    /// One message, for a client that heard a `chat.item` event with its id.
+    /// One message, for a client that heard a `chat.item` event with its id. An older message that is not loaded is read from the store.
     package func message(_ id: UUID) async throws -> ChatItem {
-        guard let item = session.items.first(where: { $0.id == id }) else { throw APIError.notFound("no message with id \"\(id.uuidString)\"") }
+        guard let item = session.item(id) else { throw APIError.notFound("no message with id \"\(id.uuidString)\"") }
         return item
+    }
+
+    /// The message `id` of the saved thread `thread`, or of the open chat when `thread` is nil or the open one.
+    package func message(_ id: UUID, thread: String?) async throws -> ChatItem {
+        guard let thread, thread != session.threadID else { return try await message(id) }
+        session.threadSaver.flush(id: thread)
+        guard ThreadStore.header(thread) != nil else { throw APIError.notFound("no thread with id \"\(thread)\"") }
+        guard let position = ThreadStore.position(of: id, in: thread), let item = ThreadStore.items(thread, from: position, to: position + 1)?.first else {
+            throw APIError.notFound("no message with id \"\(id.uuidString)\"")
+        }
+        return item
+    }
+
+    /// The absolute paths the text messages of the open chat or of a saved thread mention. The store streams the thread one chunk at a
+    /// time, so a long one is not held whole.
+    package func mentionedPaths(thread: String?) async -> [String] {
+        let id = thread ?? session.threadID
+        guard let id else { return RemoteFilePreview.mentionedPaths(in: session.items) }
+        session.threadSaver.flush(id: id)
+        var paths: [String] = []
+        ThreadStore.forEach(id) { paths += RemoteFilePreview.mentionedPaths(in: [$0]) }
+        return paths
+    }
+
+    /// Every match of `query` in the whole thread, in reading order, found by reading the saved thread a chunk at a time, so a chat
+    /// with only its newest page loaded still counts the old messages. The open chat is saved first. Nil `thread` is the open chat.
+    /// `messagesOnly` searches what a person or the agent wrote and nothing else, as the phone does; otherwise every row the Mac draws.
+    package func findMatches(query: String, thread: String? = nil, messagesOnly: Bool = false) async -> [ChatFind.Match] {
+        guard !query.isEmpty else { return [] }
+        let find: (ChatItem) -> [ChatFind.Match] = { messagesOnly ? ChatFind.messageMatches(query: query, in: $0) : ChatFind.matches(query: query, in: [$0]) }
+        guard let id = thread ?? session.threadID else { return session.items.flatMap(find) }
+        session.threadSaver.flush(id: id)
+        var found: [ChatFind.Match] = []
+        ThreadStore.forEach(id) { found += find($0) }
+        return found
+    }
+
+    /// The messages of the open chat from `context` messages above `item` up to the message `before`, oldest first, and whether
+    /// older ones remain. A window that holds the newest page asks for this to show an old match: it grows back to the match without
+    /// a gap. Nil when `item` or `before` is not in the thread, or `item` comes after `before`.
+    package func messages(through item: UUID, before: UUID, context: Int = 10, thread: String? = nil) async -> ChatPage? {
+        guard let id = thread ?? session.threadID else { return nil }
+        session.threadSaver.flush(id: id)
+        guard let target = ThreadStore.position(of: item, in: id) else { return nil }
+        let lower = max(0, target - context)
+        // For the open chat, `before` may be a message that is not saved yet, and the messages after the saved window are the chat's.
+        let held = id == session.threadID ? session.windowStart : Int.max
+        let upper: Int
+        if id == session.threadID, let index = session.items.firstIndex(where: { $0.id == before }) {
+            upper = session.windowStart + index
+        } else if let position = ThreadStore.position(of: before, in: id) {
+            upper = position
+        } else {
+            return nil
+        }
+        guard lower < upper else { return nil }
+        var items = ThreadStore.items(id, from: lower, to: min(upper, held)) ?? []
+        if upper > held { items += session.items.prefix(upper - held) }
+        return ChatPage(items: items, hasMore: lower > 0)
     }
 
     package func approvals() async -> [ChatApprovalInfo] { currentApprovals }
@@ -757,7 +911,7 @@ package final class ChatAPI {
     package func commands(_ request: ChatCommandsRequest = ChatCommandsRequest()) async throws -> [ChatCommandInfo] {
         var agentID = request.agent ?? session.agent.id
         if let thread = request.thread {
-            guard let saved = ThreadStore.load(thread) else { throw APIError.notFound("no thread with id \"\(thread)\"") }
+            guard let saved = ThreadStore.header(thread) else { throw APIError.notFound("no thread with id \"\(thread)\"") }
             agentID = saved.agent
         }
         guard AgentCatalog.agent(id: agentID) != nil else { throw APIError.notFound("no agent \"\(agentID)\"") }
@@ -926,7 +1080,7 @@ package final class ChatAPI {
         // The thread's latest state may still be waiting for its background write.
         session.threadSaver.flush(id: id)
         // Agent 1's chat lists the sessions of other devices too, whatever agent runs them there (sync step 4c).
-        guard let thread = ThreadStore.load(id),
+        guard let thread = ThreadStore.header(id),
               thread.ownerAgentID == session.ownerAgentID || (!ThreadStore.isLocal(thread) && session.ownerAgentID == AgentOwner.defaultID) else {
             throw APIError.notFound("no thread with id \"\(id)\"")
         }
@@ -961,7 +1115,7 @@ package final class ChatAPI {
                 if let client = ChatDevices.shared?.client(for: owner) {
                     let me = ChatSender(device: devices?.thisNode ?? "", kind: ChatSender.mac, name: devices?.thisName ?? "Mac")
                     // The session's own agent on that Mac, as sync wrote it into the thread file. Nil is that Mac's agent 1.
-                    let chat = RemoteSessionChat(threadID: id, agentID: ThreadStore.load(id)?.agentId, owner: owner, deviceName: device.name,
+                    let chat = RemoteSessionChat(threadID: id, agentID: ThreadStore.header(id)?.agentId, owner: owner, deviceName: device.name,
                                                  sender: me, client: client, session: session,
                                                  reconnect: { ChatDevices.shared?.client(for: owner) })
                     remote = chat
@@ -1010,21 +1164,24 @@ package final class ChatAPI {
     /// device is `readOnly`: only the device that owns a session deletes it (decision 8 of sync step 4). The open thread is closed first.
     package func deleteThread(_ id: String) async throws {
         session.threadSaver.flush(id: id)
-        guard let thread = ThreadStore.load(id) else { throw APIError.notFound("no thread with id \"\(id)\"") }
+        guard let thread = ThreadStore.header(id) else { throw APIError.notFound("no thread with id \"\(id)\"") }
         guard ThreadStore.isLocal(thread) else { throw APIError.unsupported("this chat runs on another device, which alone can delete it") }
         if session.threadID == id { session.newChat(reason: "the open chat was deleted") }
-        let url = ThreadStore.file(id)
-        try? FileManager.default.removeItem(at: url)
-        SyncFiles.shared?.removed(url, agent: AgentID(thread.ownerAgentID))
+        ThreadStore.delete(id)
+        ThreadStore.logRemoval(id, agent: AgentID(thread.ownerAgentID))
         session.refreshHistory()
     }
 
-    /// A saved thread to read, without opening it.
-    package func thread(_ id: String) async throws -> (info: ChatThreadInfo, items: [ChatItem]) {
+    /// A saved thread to read, without opening it, one page at a time like `messages`. A `before` that names no message of the thread
+    /// gives no page.
+    package func thread(_ id: String, before: UUID? = nil, limit: Int = ThreadStore.pageSize, visible: ((ChatItem) -> Bool)? = nil)
+        async throws -> (info: ChatThreadInfo, page: ChatPage?) {
         // The open thread's latest messages may still be waiting for their background write.
         session.threadSaver.flush(id: id)
-        guard let thread = ThreadStore.load(id) else { throw APIError.notFound("no thread with id \"\(id)\"") }
-        return (Self.info(thread, ref: records?.ref(.chat, id)), thread.items)
+        guard let thread = ThreadStore.header(id) else { throw APIError.notFound("no thread with id \"\(id)\"") }
+        let info = Self.info(thread, ref: records?.ref(.chat, id))
+        guard let found = ThreadStore.page(id, before: before, limit: limit, visible: visible) else { return (info, nil) }
+        return (info, ChatPage(items: found.items, hasMore: found.hasMore))
     }
 
     // MARK: Agent, model and folder
@@ -1074,6 +1231,8 @@ package final class ChatAPI {
     // MARK: Helpers
 
     private var title: String {
+        // The title of a chat the window holds from its first message is that message. For a longer one, the saved title.
+        if session.hasEarlierItems, let id = session.threadID, let saved = ThreadStore.header(id)?.title { return saved }
         guard let first = session.items.lazy.compactMap({ item -> String? in
             if case .user(let text) = item.kind { return text } else { return nil }
         }).first else { return "New chat" }

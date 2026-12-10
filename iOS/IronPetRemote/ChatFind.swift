@@ -10,6 +10,11 @@ final class ChatFindState {
         didSet { if query != oldValue { current = nil; index = nil } }
     }
     private(set) var matches: [RemoteChatFind.Match] = []
+    /// What the Mac counted over the whole chat for `storedQuery`, for the messages the phone does not hold. Nil until the answer comes,
+    /// and with a Mac from before the route.
+    private(set) var stored: [RemoteChatFind.Match]?
+    private var storedQuery = ""
+    private(set) var hasOlder = false
     private(set) var index: Int?
     private(set) var current: RemoteChatFind.Match?
     /// Counts each jump, so the field takes focus again when the reader opens find a second time.
@@ -31,10 +36,21 @@ final class ChatFindState {
         matches = []
     }
 
-    /// Recomputes the matches after the query or the transcript changed. The reader keeps the current match while it exists.
-    func update(_ items: [RemoteChatItem]) {
+    /// Keeps the Mac's count of the whole chat for `query`. A count for another query is dropped.
+    func setStored(_ matches: [RemoteChatFind.Match]?, for query: String) {
+        stored = matches
+        storedQuery = query
+    }
+
+    /// Forgets the Mac's count, as when another chat opens.
+    func clearStored() { stored = nil; storedQuery = "" }
+
+    /// Recomputes the matches after the query or the transcript changed. The reader keeps the current match while it exists. With
+    /// `hasOlder`, the chat holds messages the phone has not loaded, and the Mac's count covers them.
+    func update(_ items: [RemoteChatItem], hasOlder: Bool = false) {
         guard isOpen else { return }
-        matches = RemoteChatFind.matches(query: query, in: items)
+        self.hasOlder = hasOlder
+        matches = RemoteChatFind.matches(query: query, in: items, stored: storedQuery == query ? stored : nil, hasOlder: hasOlder)
         index = ChatFindText.reconcile(current: current, previousIndex: index, in: matches)
         current = index.map { matches[$0] }
     }
