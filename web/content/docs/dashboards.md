@@ -42,6 +42,44 @@ export default {
 
 `ctx.data` is the dashboard's saved data, and `count` feeds the number on the sidebar row.
 
+### A dashboard with state, timers or navigation
+
+A dashboard that remembers something (an open row, a search), refreshes on a timer or loads data in the background is a class that extends `Dashboard`. It is created when you open the dashboard and dropped when you close it. Its fields hold the state, and nothing is saved to the dashboard's data unless the script calls `ironpet.setData`.
+
+```js
+export default class extends Dashboard {
+  init(ctx, cx) {
+    this.open = null;
+    this.seconds = 0;
+    cx.timer.every(1000, (cx) => { this.seconds += 1; cx.notify(); });
+    cx.spawn(async (cx) => { this.items = await ironpet.inbox(); cx.notify(); });
+  }
+
+  render(ctx) {
+    if (this.open) {
+      return Column([
+        Heading(this.open.title),
+        Button({ label: "Back", onClick: (cx) => { this.open = null; cx.notify(); } }),
+      ]);
+    }
+    return Column([
+      Text(`Open for ${this.seconds} s`),
+      List((this.items ?? []).map((i) => ({ title: i.title, onClick: (cx) => { this.open = i; cx.notify(); } }))),
+    ]);
+  }
+}
+```
+
+- `init(ctx, cx)` runs once each time the dashboard opens. `render(ctx)` returns the view from `this` and `ctx.data`, and runs again when you call `cx.notify()` and when the saved data changes. A data change keeps the fields and does not run `init` again.
+- `cx.timer.every(ms, fn)` and `cx.timer.after(ms, fn)` run `fn(cx)`. The shortest interval is 1000 ms, and a smaller value is raised to it. A dashboard may have 50 timers.
+- `cx.spawn(async (cx) => { ... })` runs async work. Host calls such as `ironpet.run`, `ironpet.fetch` and `ironpet.inbox()` can be awaited inside it.
+- Click handlers receive `cx` too. Change fields, then call `cx.notify()`.
+- Each render, handler, timer callback and async step has 15 seconds. A step that goes over, or throws, stops the dashboard's timers and shows the error. Opening the dashboard again, or the refresh button, starts it again.
+- Every open dashboard has its own instance. Nothing is shared between dashboards, or between the Mac window and the phone.
+- The inbox and a prompt change things only inside a click handler, as before.
+
+Object dashboards (`export default { view, count }`) and plain functions keep working. They run again for each draw, so they cannot keep fields. The sidebar `count` is read from an object dashboard while it is closed. A class dashboard has no `count` yet.
+
 Layout follows CSS flexbox names and semantics, and more flexbox props (`shrink`, `basis`, `wrap`, `justify`, `align`, `gap`) will be added later under those names. `Row` and `Column` are the two directions of one flex container, so `grow` and `Spacer()` work along the main axis of both. A `Row` lays out like CSS flexbox. Children keep their natural width and sit from the leading edge. Pass `{ grow: true }` to a child's options (`Text`, `Card`, `Button`, `Chart`, `Table`, `Column`, `Row`) to give it an equal share of the leftover width. `Spacer()` pushes the children after it to the trailing edge. A `Stat` grows by default, so a row of stats is a row of equal columns, and `{ grow: false }` turns that off. When the children do not fit the width, the row stacks them vertically.
 
 ## What a dashboard can reach
@@ -90,4 +128,4 @@ Edit `main.js` or `manifest.json` in any editor and the dashboard reloads within
 
 ## On the iPhone
 
-The phone's More tab lists your dashboards at the top with the same icons, colours and counts, and draws the same view. The Mac runs the script, so the live view needs the Mac. When the Mac is off, the phone lists the dashboards it synced and opens the last view the Mac rendered, read-only, with a "Last updated" line. Buttons do nothing, and the icon, capabilities and approval wait for the Mac. A view over 512 KB is not synced, and that dashboard says no saved view is available. When the Mac is back, the screen shows the live view again. The phone can change the icon and read the capabilities; a request that waits for you shows on the dashboard's screen with every capability, the command prefixes and **Approve** and **Deny**, and the More tab shows a badge until you decide. The phone sends back the list it showed, and the Mac refuses it if an edit has widened the request since, so you see the new request first. Without the Mac there is nothing to decide on, so the phone shows the request read only. See [iPhone](/docs/iphone/).
+The phone's More tab lists your dashboards at the top with the same icons, colours and counts, and draws the same view. The Mac runs the script, so the live view needs the Mac. A class dashboard runs on the Mac while its screen is open on the phone. Leaving the screen or moving the app to the background stops it, and it starts again from `init` when you come back. When the Mac is off, the phone lists the dashboards it synced and opens the last view the Mac rendered, read-only, with a "Last updated" line. Buttons do nothing, and the icon, capabilities and approval wait for the Mac. A view over 512 KB is not synced, and that dashboard says no saved view is available. When the Mac is back, the screen shows the live view again. The phone can change the icon and read the capabilities; a request that waits for you shows on the dashboard's screen with every capability, the command prefixes and **Approve** and **Deny**, and the More tab shows a badge until you decide. The phone sends back the list it showed, and the Mac refuses it if an edit has widened the request since, so you see the new request first. Without the Mac there is nothing to decide on, so the phone shows the request read only. See [iPhone](/docs/iphone/).

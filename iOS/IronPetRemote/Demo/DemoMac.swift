@@ -544,6 +544,7 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
             startTurn(userText: "Give me a status on release 2.4", reply: "Release 2.4 is on track for Thursday: CI is green again, the notes are a draft and the staging certificate has 9 days left. This is a sample answer from the demo.")
             later { self.publish(RemoteEvent.dashboardsChanged, id: DemoData.dashboard.id) }
             return ok(RemoteDashboardClick(effects: [RemoteDashboardEffect(kind: "chat")]))
+        case ("POST", "close"): return ok()
         case ("PATCH", nil):
             if let icon = r.json["icon"] as? String { dashboard.icon = icon }
             if let color = r.json["color"] as? String { dashboard.color = color }

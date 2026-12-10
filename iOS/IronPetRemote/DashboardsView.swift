@@ -34,6 +34,7 @@ struct DashboardDetailView: View {
     @State private var model: DashboardViewModel
     @State private var pickingIcon = false
     @State private var showingCapabilities = false
+    @Environment(\.scenePhase) private var scenePhase
 
     init(list: DashboardsModel, id: String, makeModel: (String) -> DashboardViewModel) {
         self.list = list
@@ -84,6 +85,10 @@ struct DashboardDetailView: View {
         .sheet(isPresented: $showingCapabilities) { if let dashboard { DashboardCapabilitiesSheet(dashboard: dashboard) } }
         .task { model.start() }
         .onDisappear { model.stop() }
+        // A class dashboard's instance lives only while the screen is in front. Going to the background closes it, coming back opens a new one.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.stop() } else if phase == .active { model.start() }
+        }
     }
 }
 
