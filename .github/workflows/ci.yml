@@ -222,7 +222,8 @@ jobs:
     env:
       IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-    timeout-minutes: 30
+    # 45 minutes while the UI tests are slow on macos-26. The #808 test cuts bring the time back down.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -257,7 +258,8 @@ jobs:
     env:
       IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-    timeout-minutes: 30
+    # 45 minutes while the UI tests are slow on macos-26. The #808 test cuts bring the time back down.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
