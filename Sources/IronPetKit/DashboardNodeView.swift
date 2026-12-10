@@ -30,6 +30,18 @@ public extension DashboardColors {
     }
 }
 
+private struct DashboardMarkdownKey: EnvironmentKey {
+    static let defaultValue: ((String) -> AnyView)? = nil
+}
+
+public extension EnvironmentValues {
+    /// How a `markdown` node draws its text. The Mac sets its chat renderer and the iPhone sets the one its chat uses. Unset draws plain text.
+    var dashboardMarkdown: ((String) -> AnyView)? {
+        get { self[DashboardMarkdownKey.self] }
+        set { self[DashboardMarkdownKey.self] = newValue }
+    }
+}
+
 /// Draws a dashboard's view tree with native SwiftUI components. The Mac window and the iPhone app both use it, so a dashboard
 /// looks the same in both. `onAction` gets the id of the handler a click should run.
 public struct DashboardNodeView: View {
@@ -67,6 +79,8 @@ public struct DashboardNodeView: View {
             chart
         case "button":
             button
+        case "markdown":
+            markdown
         case "divider":
             Divider()
         default:
@@ -116,6 +130,13 @@ public struct DashboardNodeView: View {
         case "caption": Text(value).font(.system(size: 11 * scale)).foregroundStyle(node.tone == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(DashboardColors.tone(node.tone)))
         case "code": Text(value).font(.system(size: 12 * scale, design: .monospaced)).foregroundStyle(DashboardColors.tone(node.tone)).textSelection(.enabled)
         default: Text(value).font(.system(size: 13 * scale)).foregroundStyle(DashboardColors.tone(node.tone))
+        }
+    }
+
+    @ViewBuilder private var markdown: some View {
+        let value = node.text ?? ""
+        if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            DashboardMarkdownText(text: value, scale: scale)
         }
     }
 
@@ -199,6 +220,21 @@ public struct DashboardNodeView: View {
             }
             .buttonStyle(.bordered)
             .tint(node.tone == nil ? nil : DashboardColors.tone(node.tone))
+        }
+    }
+}
+
+/// The text of a `markdown` node, drawn by the renderer the app put in the environment.
+struct DashboardMarkdownText: View {
+    let text: String
+    let scale: CGFloat
+    @Environment(\.dashboardMarkdown) private var render
+
+    var body: some View {
+        if let render {
+            render(text).frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text(text).font(.system(size: 13 * scale)).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

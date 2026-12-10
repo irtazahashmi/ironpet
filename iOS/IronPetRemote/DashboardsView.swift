@@ -58,6 +58,7 @@ struct DashboardDetailView: View {
                     }
                 } else if let root = model.view?.root {
                     DashboardNodeView(node: root) { handler in Task { await model.tap(handler) } }
+                        .environment(\.dashboardMarkdown) { AnyView(MarkdownBody(text: $0)) }
                 } else if model.loaded {
                     ContentUnavailableView("Nothing to show", systemImage: "square.grid.2x2")
                 } else {

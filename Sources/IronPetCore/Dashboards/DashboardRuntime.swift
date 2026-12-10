@@ -539,6 +539,10 @@ package enum DashboardRuntime {
             globalThis.Table = (o) => ({ type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: (o.rows || []).map(r => r.map(String)) });
             globalThis.Chart = (o) => ({ type: "chart", grow: __grow(o), text: __str(o.title), chart: o.kind === "bar" ? "bar" : "line", points: (o.points || []).map(Number), labels: o.labels ? o.labels.map(String) : undefined, tone: __str(o.tone) });
             globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick) });
+            globalThis.Markdown = (arg) => {
+              const value = (arg !== null && typeof arg === "object") ? arg.text : arg;
+              return { type: "markdown", grow: (arg !== null && typeof arg === "object") ? __grow(arg) : undefined, text: value === undefined || value === null ? "" : String(value) };
+            };
             globalThis.Divider = () => ({ type: "divider" });
             globalThis.Spacer = () => ({ type: "spacer" });
             globalThis.Dashboard = class Dashboard {
