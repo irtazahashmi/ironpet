@@ -23,7 +23,7 @@ Each dashboard has a row in the sidebar, and an icon in the collapsed rail after
 A dashboard is code, in the shape of a Herdr mod. It lives in `~/.ironpet/dashboards/<id>/`:
 
 - **`manifest.json`** has the title, an SF Symbol `icon`, a `color`, `count` (whether the sidebar icon shows a number) and the `capabilities` the dashboard asks for.
-- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Stat`, `List`, `Table`, `Chart`, `Button`, `Divider`, `Spacer`) with click handlers. There are no web views and no HTML. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
+- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Stat`, `List`, `Table`, `Chart`, `Button`, `Divider`, `Spacer`) with click handlers. There are no web views and no HTML. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
 - **`storage.json`** is the dashboard's own saved data, a JSON object up to 256 KiB. It's separate from `ironpet.db`.
 
 A small `main.js`:
@@ -80,7 +80,9 @@ export default class extends Dashboard {
 
 Object dashboards (`export default { view, count }`) and plain functions keep working. They run again for each draw, so they cannot keep fields. The sidebar `count` is read from an object dashboard while it is closed. A class dashboard has no `count` yet.
 
-Layout follows CSS flexbox names and semantics, and more flexbox props (`shrink`, `basis`, `wrap`, `justify`, `align`, `gap`) will be added later under those names. `Row` and `Column` are the two directions of one flex container, so `grow` and `Spacer()` work along the main axis of both. A `Row` lays out like CSS flexbox. Children keep their natural width and sit from the leading edge. Pass `{ grow: true }` to a child's options (`Text`, `Card`, `Button`, `Chart`, `Table`, `Column`, `Row`) to give it an equal share of the leftover width. `Spacer()` pushes the children after it to the trailing edge. A `Stat` grows by default, so a row of stats is a row of equal columns, and `{ grow: false }` turns that off. When the children do not fit the width, the row stacks them vertically.
+Layout follows CSS flexbox names and semantics, and more flexbox props (`shrink`, `basis`, `wrap`, `justify`, `align`, `gap`) will be added later under those names. `Row` and `Column` are the two directions of one flex container, so `grow` and `Spacer()` work along the main axis of both. A `Row` lays out like CSS flexbox. Children keep their natural width and sit from the leading edge. Pass `{ grow: true }` to a child's options (`Text`, `Markdown`, `Card`, `Button`, `Chart`, `Table`, `Column`, `Row`) to give it an equal share of the leftover width. `Spacer()` pushes the children after it to the trailing edge. A `Stat` grows by default, so a row of stats is a row of equal columns, and `{ grow: false }` turns that off. When the children do not fit the width, the row stacks them vertically.
+
+`Markdown(text)` (or `Markdown({ text })`) draws formatted text the way chat draws a reply: headings, lists, code, tables and links. A link opens like a link in chat. An empty string draws nothing. Images and HTML in the text are not drawn.
 
 ## What a dashboard can reach
 

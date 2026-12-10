@@ -44,10 +44,10 @@ package enum DashboardMCP {
         Handlers get cx. Each render, handler, timer callback and async step has 15 seconds, and a step that throws or goes over stops the dashboard with the error shown. \
         Each open dashboard has its own instance, dropped when it closes. Fields are not saved; use ironpet.setData for what must survive. The object form above still works for a static view, and only it supports count.
         Components: Column(children), Row(children), Card({title, caption?, badge?, tone?, onClick?, children}), Text(text, {style?: "title|heading|caption|code", tone?}), \
-        Heading(text), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?}]), Table({columns, rows}), \
+        Heading(text), Markdown(text) or Markdown({text}) draws markdown the way chat does (headings, lists, code, links, tables), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?}]), Table({columns, rows}), \
         Chart({kind: "line"|"bar", points, labels?, title?}), Button({label, symbol?, tone?, onClick}), Divider(), Spacer(). tone is good, warn, bad or info. \
         Layout follows CSS flexbox names and semantics, and more props (shrink, basis, wrap, justify, align, gap) will be added; use those names. \
-        Row and Column are the two directions of one flex container, so grow and Spacer() work along the main axis of both. Row children keep their natural width and pack from the leading edge, like CSS flex: none. Pass {grow: true} in the options of a child (Text, Card, Button, Chart, Table, Column, Row) \
+        Row and Column are the two directions of one flex container, so grow and Spacer() work along the main axis of both. Row children keep their natural width and pack from the leading edge, like CSS flex: none. Pass {grow: true} in the options of a child (Text, Markdown, Card, Button, Chart, Table, Column, Row) \
         to give it an equal share of the leftover width, like flex: 1. Spacer() in a Row pushes the children after it to the trailing edge. Stat grows by default; {grow: false} stops it. \
         Values are strings in Stat, Table and badges; convert numbers with String().
         onClick is a function, or an object: {open: url}, {prompt: text}, {file: path}, {chat: true}, {setData: {...}}. Inside a function:

@@ -49,6 +49,7 @@ struct DashboardPage: View {
                     errorCard(error)
                 } else if let root = view?.root {
                     DashboardNodeView(node: root, scale: textScale, onAction: click)
+                        .environment(\.dashboardMarkdown) { AnyView(MarkdownView(text: $0)) }
                 } else {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40)
                 }

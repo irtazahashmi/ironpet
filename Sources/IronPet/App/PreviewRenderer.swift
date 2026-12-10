@@ -971,6 +971,15 @@ enum PreviewRenderer {
         guard (try? api.create(CreateDashboardRequest(id: "work", title: "Work", icon: "briefcase", color: "teal", count: true, script: sampleDashboardScript))) != nil else { return }
         _ = try? api.create(CreateDashboardRequest(id: "release", title: "Release", icon: "shippingbox", color: "orange", script: "export default { view() { return Column([]); } };"))
         let work = sampleDashboardApproval
+        // A Markdown node, drawn by the chat renderer.
+        let notes = DashboardNode(type: "column", children: [DashboardNode(type: "markdown", text: "# Notes\n- one\n- two\n\n`code`\n\n[site](https://ironpet.ai)")])
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            let view = DashboardNodeView(node: notes, onAction: { _ in })
+                .environment(\.dashboardMarkdown) { AnyView(MarkdownView(text: $0)) }
+                .padding(16).frame(width: 420, alignment: .leading)
+                .background(Color(nsColor: .windowBackgroundColor))
+            render(view, to: dir, "dashboard-markdown-\(suffix)", scheme: scheme)
+        }
         render(DashboardApprovalSheet(dashboard: work, decidedBefore: true, onApprove: {}, onDeny: {}).panel(), to: dir, "dashboard-approval")
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
