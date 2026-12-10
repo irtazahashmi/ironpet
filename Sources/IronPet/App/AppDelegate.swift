@@ -149,7 +149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var meetingBubbleHidden = false
     private lazy var callPrompt = CallPrompt(
         isEnabled: { ConfigStore.shared.config.meetings.enabled && ConfigStore.shared.config.meetings.offerToRecordCalls },
-        isBusy: { [weak self] in self?.meeting.isBusy ?? true })
+        isBusy: { [weak self] in self?.meeting.isBusy ?? true },
+        isRecording: { [weak self] in self?.meeting.phase == .recording })
     private var callMonitor: CallMonitor?
     /// Suggests recording a room meeting shortly before a calendar event with a location and no call link.
     private lazy var roomSuggester: RoomSuggester = {
@@ -1965,6 +1966,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func syncMeetingPanel() {
+        if callPrompt.phaseChanged() { announcer.bubbles.dismiss(Self.callBubbleID) }
         let bubbles = announcer.bubbles
         switch meeting.phase {
         case .idle:
@@ -2037,10 +2039,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let close: () -> Void = { [weak self] in self?.announcer.bubbles.dismiss(Self.callBubbleID) }
         let actions: [BubbleDraft.Button] = stop
             ? [.init("stop", "Stop recording", style: .primary) { [weak self] in
-                    self?.meeting.stop()
+                    if self?.callPrompt.stopPressed() == true { self?.meeting.stop() }
                     close()
                 },
-               .init("keep", "Keep recording") { close() }]
+               .init("keep", "Keep recording") { [weak self] in
+                    self?.callPrompt.stopOfferClosed()
+                    close()
+                }]
             : CallOffer.recordActions(
                 bundleID: bundleID, name: name, ignore: micIgnore,
                 record: { [weak self] in self?.recordCall(bundleID, name: name) },
