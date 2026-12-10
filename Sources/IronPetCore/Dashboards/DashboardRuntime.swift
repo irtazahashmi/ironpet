@@ -130,9 +130,9 @@ package enum DashboardRuntime {
     }
 
     /// Builds the view again, then runs the handler `handler` the view named, and returns what it asked for.
-    package static func click(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String,
+    package static func click(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil,
                               deadline: TimeInterval = clickDeadline) async throws -> Clicked {
-        try await onScriptThread { try clickBlocking(script: script, data: data, allowed: allowed, host: host, handler: handler, deadline: deadline) }
+        try await onScriptThread { try clickBlocking(script: script, data: data, allowed: allowed, host: host, handler: handler, value: value, deadline: deadline) }
     }
 
     /// Checks that the script parses and has a default export with a `view`. Nothing else runs.
@@ -174,13 +174,13 @@ package enum DashboardRuntime {
         return Rendered(root: root, count: reported, logs: logs)
     }
 
-    package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, deadline: TimeInterval) throws -> Clicked {
+    package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, deadline: TimeInterval) throws -> Clicked {
         // The view runs first, as it does for a render, with no effects and no inbox changes. Only the handler may act.
         let sandbox = try Sandbox(script: script, data: data, allowed: allowed, host: host, deadline: deadline, effectsEnabled: false)
         _ = try sandbox.evaluate("__render()")
         sandbox.enableEffects()
         _ = try sandbox.evaluate("(__effects.length = 0, __patch = {}, 'ok')")
-        let text = try sandbox.evaluate("__click(\(jsonStringLiteral(handler)))")
+        let text = try sandbox.evaluate("__click(\(jsonStringLiteral(handler)), \(valueArgument(value)))")
         return try decodeClicked(text, logs: sandbox.logs)
     }
 
@@ -223,6 +223,9 @@ package enum DashboardRuntime {
         done.wait()
         return try result!.get()
     }
+
+    /// The second argument of `__click`: the text of an input as a string literal, or `undefined` for a click.
+    package static func valueArgument(_ value: String?) -> String { value.map(jsonStringLiteral) ?? "undefined" }
 
     package static func jsonStringLiteral(_ text: String) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
@@ -529,6 +532,18 @@ package enum DashboardRuntime {
             const __str = (v) => (v === undefined || v === null) ? undefined : String(v);
             const __kids = (children) => (Array.isArray(children) ? children : [children]).filter(c => c !== undefined && c !== null && c !== false);
             const __grow = (o) => (o && (o.grow === true || o.grow === false)) ? o.grow : undefined;
+            // The change and submit handlers of an input get the text first and `cx` second. A click handler gets only `cx`, so
+            // `__click` calls every handler as `fn(cx, value)` and this wrapper turns the arguments around. A class dashboard keeps
+            // the ids of earlier renders in `__inputs`, because a person who types fast sends a character before the view with the
+            // new ids has come back.
+            globalThis.__inputs = {};
+            const __valueAction = (handler) => {
+              if (typeof handler !== 'function') return undefined;
+              const id = __action((cx, value) => handler(value === undefined ? "" : value, cx));
+              __inputs[id] = __handlers[__handlers.length - 1];
+              return id;
+            };
+            const __input = (type, o) => ({ type, grow: __grow(o), placeholder: __str(o.placeholder), value: o.value === undefined || o.value === null ? "" : String(o.value), action: __valueAction(o.onChange), submit: __valueAction(o.onSubmit) });
             globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), children: __kids(children) });
             globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), children: __kids(children) });
             globalThis.Card = (o) => ({ type: "card", grow: __grow(o), text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
@@ -539,6 +554,8 @@ package enum DashboardRuntime {
             globalThis.Table = (o) => ({ type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: (o.rows || []).map(r => r.map(String)) });
             globalThis.Chart = (o) => ({ type: "chart", grow: __grow(o), text: __str(o.title), chart: o.kind === "bar" ? "bar" : "line", points: (o.points || []).map(Number), labels: o.labels ? o.labels.map(String) : undefined, tone: __str(o.tone) });
             globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick) });
+            globalThis.TextField = (o) => __input("textfield", o || {});
+            globalThis.Search = (o) => __input("search", o || {});
             globalThis.Markdown = (arg) => {
               const value = (arg !== null && typeof arg === "object") ? arg.text : arg;
               return { type: "markdown", grow: (arg !== null && typeof arg === "object") ? __grow(arg) : undefined, text: value === undefined || value === null ? "" : String(value) };
@@ -604,7 +621,11 @@ package enum DashboardRuntime {
               const ctx = { data: __data };
               const cls = __isClass();
               if (cls && globalThis.__instance === undefined) throw new Error("this dashboard keeps state: open it to run it");
-              if (cls) globalThis.__generation += 1;
+              if (cls) {
+                globalThis.__generation += 1;
+                // Keep the input ids of the last 8 renders.
+                for (const id of Object.keys(__inputs)) { if (Number(/^g(\\d+)/.exec(id)[1]) < globalThis.__generation - 8) delete __inputs[id]; }
+              }
               const tree = cls ? __instance.render(ctx) : __view().call(__default, ctx);
               if (tree === undefined || tree === null || typeof tree !== "object") throw new Error("the view must return a component such as Column([...])");
               let count;
@@ -614,15 +635,20 @@ package enum DashboardRuntime {
               }
               return JSON.stringify({ tree, count });
             };
-            globalThis.__click = (id) => {
+            globalThis.__click = (id, value) => {
               // A class dashboard's ids carry the render they came from, so a tap on an older view never runs another view's handler.
+              // An input's handler may come from one of the last renders: it only stores the text.
               const text = String(id);
               const named = /^g(\\d+)h(\\d+)$/.exec(text);
-              if (__isClass() && (!named || Number(named[1]) !== globalThis.__generation)) throw new Error("this button no longer exists");
-              const index = named ? Number(named[2]) : Number(text.slice(1));
-              const fn = __handlers[index];
+              let fn;
+              if (__isClass() && (!named || Number(named[1]) !== globalThis.__generation)) {
+                fn = __inputs[text];
+              } else {
+                const index = named ? Number(named[2]) : Number(text.slice(1));
+                fn = __handlers[index];
+              }
               if (typeof fn !== "function") throw new Error("this button no longer exists");
-              __watch(fn(__cx));
+              __watch(fn(__cx, value));
               return JSON.stringify({ patch: __patch, effects: __effects });
             };
             """

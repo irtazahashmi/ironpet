@@ -92,15 +92,15 @@ package final class DashboardInstance: @unchecked Sendable {
         }
     }
 
-    /// Runs the handler a view named, with `cx`, and returns what it asked for.
-    package func click(handler: String) async throws -> DashboardRuntime.Clicked {
+    /// Runs the handler a view named, with `cx`, and returns what it asked for. `value` is the text of an input, for its change and submit handlers.
+    package func click(handler: String, value: String? = nil) async throws -> DashboardRuntime.Clicked {
         try await run { instance in
             guard let sandbox = instance.sandbox else { throw Failed(message: "the dashboard is not running") }
             let text = try instance.step {
                 sandbox.enableEffects()
                 defer { sandbox.enableEffects(false) }
                 _ = try sandbox.evaluate("(__effects.length = 0, __patch = {}, 'ok')")
-                return try sandbox.evaluate("__click(\(DashboardRuntime.jsonStringLiteral(handler)))")
+                return try sandbox.evaluate("__click(\(DashboardRuntime.jsonStringLiteral(handler)), \(DashboardRuntime.valueArgument(value)))")
             }
             return try DashboardRuntime.decodeClicked(text, logs: sandbox.logs)
         }

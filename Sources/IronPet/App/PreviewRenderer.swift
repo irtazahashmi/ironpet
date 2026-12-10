@@ -1002,6 +1002,7 @@ enum PreviewRenderer {
                     Stat({ label: "Working", value: "3", caption: "agents", tone: "info" }),
                     Stat({ label: "Failed CI", value: "1", caption: "pull requests", tone: "bad" }),
                   ]),
+                  Search({ placeholder: "Filter pull requests" }),
                   Card({ title: "Needs you", badge: "2", tone: "warn", children: [
                     List([
                       { title: "Fix the flaky login test", caption: "Claude Code in ironpet", badge: "Input", tone: "warn", symbol: "circle.fill" },
