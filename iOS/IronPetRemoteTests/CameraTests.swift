@@ -18,6 +18,22 @@ final class CameraTests: XCTestCase {
         XCTAssertFalse(asked)
     }
 
+    /// Moved from the UI test: the menu offers Take Photo where a camera exists, and a simulator without one hides it.
+    func testTheAttachMenuListsTakePhotoOnlyWhenACameraExists() {
+        let camera = CameraAccess(isAvailable: { true }, status: { .authorized }, requestAccess: { true })
+        let none = CameraAccess(isAvailable: { false }, status: { .denied }, requestAccess: { false })
+        XCTAssertEqual(AttachMenuRow.rows(canAttachFiles: true, camera: camera), [.photo, .file, .takePhoto])
+        XCTAssertEqual(AttachMenuRow.rows(canAttachFiles: true, camera: none), [.photo, .file])
+    }
+
+    /// The phone's own agent reads photos only, so its menu has no File row, with or without a camera.
+    func testTheAttachMenuHasNoFileRowForAnAgentThatReadsPhotosOnly() {
+        let camera = CameraAccess(isAvailable: { true }, status: { .authorized }, requestAccess: { true })
+        let none = CameraAccess(isAvailable: { false }, status: { .denied }, requestAccess: { false })
+        XCTAssertEqual(AttachMenuRow.rows(canAttachFiles: false, camera: camera), [.photo, .takePhoto])
+        XCTAssertEqual(AttachMenuRow.rows(canAttachFiles: false, camera: none), [.photo])
+    }
+
     func testNotDeterminedAsksTheSystemAndFollowsTheAnswer() async {
         var asked = 0
         let allowed = await access(.notDetermined, grants: true, asked: { asked += 1 }).canOpen()

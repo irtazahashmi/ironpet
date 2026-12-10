@@ -1,7 +1,8 @@
 import IronPetKit
 import XCTest
 
-/// The Automations, Meetings and Settings screens behind the More tab, against the mock Mac.
+/// The Automations and Meetings screens behind the More tab, against the mock Mac. Which automations wait for approval and what Settings
+/// patches are unit tests (`PhaseFourTests`).
 final class PhaseFourUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -35,33 +36,6 @@ final class PhaseFourUITests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-    }
-
-    // S6
-    func testAnAutomationThatNeedsApprovalSaysSoWithoutAButton() {
-        pairAndOpenMore("more-automations")
-        XCTAssertTrue(any("automation-water").appears(timeout: 20))
-        XCTAssertTrue(any("approval-ci-watch").appears(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Waiting for Approve on the Mac"].exists)
-        XCTAssertFalse(app.buttons["Approve"].exists)
-        XCTAssertFalse(app.buttons["Reject"].exists)
-        XCTAssertFalse(any("approval-water").exists, "an approved automation shows no waiting line")
-        attach("automations")
-
-        // The Mac reports that the other one now waits too: the row follows the event.
-        var changed = server.automations
-        changed[0].approval = "pending"
-        server.automations = changed
-        server.publish(RemoteEvent.automationNeedsApproval, id: "water")
-        XCTAssertTrue(any("approval-water").appears(timeout: 10))
-
-        // The detail has history and log, and no Approve either.
-        any("automation-ci-watch").tap()
-        XCTAssertTrue(any("detail-approval").appears(timeout: 10))
-        XCTAssertFalse(app.buttons["run-now"].exists, "a waiting automation cannot be run")
-        XCTAssertFalse(app.buttons["Approve"].exists)
-        XCTAssertTrue(app.buttons["pause-resume"].exists)
-        attach("automation-detail")
     }
 
     func testPausingAndTheNewAutomationRequestReachTheMac() {
@@ -108,21 +82,13 @@ final class PhaseFourUITests: XCTestCase {
         app.buttons["lock-meetings"].tap()
         XCTAssertTrue(app.buttons["unlock-meetings"].appears(timeout: 10), "locking shows the lock screen again")
         XCTAssertFalse(any("meeting-2026-11-14-1400").exists)
-    }
 
-    func testSettingsChangeOnlyWhatTheMacAllows() {
-        pairAndOpenMore("more-settings")
-        let toggle = app.switches["reminders-paused"]
-        XCTAssertTrue(toggle.appears(timeout: 20))
-        // The switch sits at the right end of its row. A tap in the middle of the row lands on the label.
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let patched = NSPredicate { _, _ in self.server.config.reminders.paused }
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: patched, object: nil)], timeout: 10)
-        XCTAssertEqual(result, .completed, "requests: \(server.requests.map(\.line)) value: \(String(describing: toggle.value))")
-        // The Chat text size section sits first, so the privacy rows are further down than the first screen.
-        for _ in 0..<4 where !app.buttons["meetings-off"].exists { app.swipeUp() }
+        // Settings only turns meetings off: the phone has no switch that turns them on.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let settings = app.buttons["more-settings"]
+        scrollUntilHittable(settings, in: app)
+        settings.tap()
+        scrollUntilHittable(app.buttons["meetings-off"], in: app)
         XCTAssertFalse(app.switches["meetings-enabled"].exists, "the phone has no switch that turns meetings on")
-        XCTAssertTrue(app.buttons["meetings-off"].exists)
-        attach("settings")
     }
 }

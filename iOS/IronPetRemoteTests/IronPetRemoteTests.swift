@@ -107,6 +107,17 @@ final class PairingModelTests: XCTestCase {
         XCTAssertNil(paired)
     }
 
+    /// Moved from the UI test: the pairing screen says the Mac denied the device, and the same words come from the client's error.
+    func testTheDeniedPairingSaysTheMacDeniedTheDevice() async {
+        server.outcome = .deny
+        let model = model()
+        model.submit(server.pairingLink)
+        await waitUntil { model.state == .denied }
+        XCTAssertEqual(PairingModel.deniedMessage, "The Mac denied this device.")
+        XCTAssertEqual(PairingModel.deniedMessage, ClientError.pairingDenied.errorDescription)
+        XCTAssertFalse(model.isBusy, "the pairing screen stays usable to try again")
+    }
+
     func testShowsWaitingWhileThePollIsPending() async {
         server.pendingPolls = 1000
         let model = model()

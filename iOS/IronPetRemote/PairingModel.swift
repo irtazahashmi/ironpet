@@ -13,6 +13,9 @@ final class PairingModel {
         case failed(String)
     }
 
+    /// What the pairing screen says when the Mac's owner pressed Deny.
+    static let deniedMessage = "The Mac denied this device."
+
     var linkText = ""
     private(set) var state: State = .idle
     @ObservationIgnored var pollInterval: Duration = .seconds(1)

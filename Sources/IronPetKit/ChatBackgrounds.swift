@@ -44,6 +44,21 @@ public enum ChatBackgrounds {
     ]
 
     public static func builtIn(_ id: String) -> BuiltIn? { builtIns.first { $0.id == id } }
+
+    /// One row of the background picker in the phone's Settings.
+    public struct PickerChoice: Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let isSelected: Bool
+    }
+
+    /// The rows of the phone's picker for the Mac's current choice: Default, every built-in, and Custom image once the Mac has one. The
+    /// row that matches `current` is the selected one. Choosing a photo is a separate button below them.
+    public static func pickerChoices(current: String) -> [PickerChoice] {
+        var rows = [(defaultID, "Default")] + builtIns.map { ($0.id, $0.name) }
+        if current == customID { rows.append((customID, "Custom image")) }
+        return rows.map { PickerChoice(id: $0.0, name: $0.1, isSelected: $0.0 == current) }
+    }
 }
 
 #if canImport(SwiftUI)

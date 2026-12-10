@@ -95,8 +95,7 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(containing("Fix the flaky checkout test").appears(timeout: 10), "the session's detail opens")
         attach("agent-detail")
         // The detail is a lazy list and the sample reply is long, so Ask sits below the fold.
-        for _ in 0..<5 where !app.buttons["ask-agent-button"].exists { app.swipeUp() }
-        XCTAssertTrue(app.buttons["ask-agent-button"].appears(timeout: 5))
+        scrollUntilHittable(app.buttons["ask-agent-button"], in: app)
         app.buttons["ask-agent-button"].tap()
         XCTAssertTrue(app.staticTexts["agent-notice"].appears(timeout: 10))
 
@@ -140,11 +139,19 @@ final class DemoModeUITests: XCTestCase {
         app.launchArguments.append("--force-dark")
         startDemo()
         XCTAssertTrue(any("pet-sprite").appears(timeout: 10))
-        sleep(2) // The sheet decodes after the first read; let it show before the screenshot.
+        // The sprite sheet decodes after the first read, and the mood line shows once the pet has loaded. Shoot after both.
+        XCTAssertTrue(any("pet-mood").appears(timeout: 10), "the pet has loaded")
         attach("pet-dark")
-        for tab in ["Chat", "Inbox", "Agents", "More"] {
+        // What each tab shows once its sample data has loaded, so the screenshot is never of a half-drawn screen.
+        let loaded: [(tab: String, marker: XCUIElement)] = [
+            ("Chat", app.textViews["chat-input"]),
+            ("Inbox", app.buttons["done-demo-in-1"]),
+            ("Agents", app.staticTexts["agents-section-needs-input"]),
+            ("More", app.buttons["more-alerts"]),
+        ]
+        for (tab, marker) in loaded {
             openTab(tab)
-            sleep(1)
+            XCTAssertTrue(marker.appears(timeout: 10), "the \(tab) tab shows its sample data")
             attach("\(tab.lowercased())-dark")
         }
         openTab("Pet")

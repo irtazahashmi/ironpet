@@ -89,7 +89,7 @@ struct PairingControls: View {
             .accessibilityIdentifier("pairing-status")
         case .denied:
             statusCard {
-                Label("The Mac denied this device.", systemImage: "xmark.octagon").foregroundStyle(.red)
+                Label(PairingModel.deniedMessage, systemImage: "xmark.octagon").foregroundStyle(.red)
             }
             .accessibilityIdentifier("pairing-denied")
         case .failed(let message):

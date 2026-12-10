@@ -1,7 +1,8 @@
 import IronPetKit
 import XCTest
 
-/// The Screen screen behind the More tab, against the mock Mac.
+/// The Screen screen behind the More tab, against the mock Mac. Pausing and the screen that is off for this phone are unit tests
+/// (`PhaseFiveTests`).
 final class PhaseFiveUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -54,22 +55,5 @@ final class PhaseFiveUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'review PR 4649'")).firstMatch.exists)
 
         XCTAssertGreaterThan(server.count("GET /v1/screen/search"), 0)
-    }
-
-    func testPausingFromThePhone() {
-        pairAndOpenScreen()
-        XCTAssertTrue(any("pause-15").appears(timeout: 20))
-        any("pause-15").tap()
-        let paused = NSPredicate { _, _ in self.server.count("POST /v1/screen/pause") == 1 }
-        wait(for: [XCTNSPredicateExpectation(predicate: paused, object: nil)], timeout: 10)
-        XCTAssertTrue(any("screen-notice").appears(timeout: 10))
-    }
-
-    func testAMacWithoutTheScopeExplainsWhereToTurnItOn() {
-        server.screenAllowed = false
-        pairAndOpenScreen()
-        XCTAssertTrue(any("screen-forbidden").appears(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Screen text is off for this phone"].exists)
-        XCTAssertFalse(any("screen-status").exists)
     }
 }
