@@ -23,7 +23,7 @@ Each dashboard has a row in the sidebar, and an icon in the collapsed rail after
 A dashboard is code, in the shape of a Herdr mod. It lives in `~/.ironpet/dashboards/<id>/`:
 
 - **`manifest.json`** has the title, an SF Symbol `icon`, a `color`, `count` (whether the sidebar icon shows a number) and the `capabilities` the dashboard asks for.
-- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Divider`, `Spacer`) with click handlers. There are no web views and no HTML. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
+- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Divider`, `Spacer`) with click handlers. There are no web views and no HTML. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
 - **`storage.json`** is the dashboard's own saved data, a JSON object up to 256 KiB. It's separate from `ironpet.db`.
 
 A small `main.js`:
@@ -109,6 +109,33 @@ export default class extends Dashboard {
 - A field takes the full width of a `Column`, and 200 points in a `Row`. Phones draw the same field with native text input and send the text to the Mac as they do on the Mac. Without the Mac the saved view is read-only, and typing does nothing.
 - A Mac or phone older than this release skips a field it does not know.
 
+
+### Sheets and confirmation
+
+`Sheet({ title, open, onClose, children })` shows its children in a sheet over the dashboard while `open` is true, on the Mac and on the iPhone. Closing the sheet with Done, Escape or a swipe runs `onClose(cx)`. The sheet hides when the person closes it, but the script's state does not change by itself, so `onClose` is where a class dashboard clears the field that opened it:
+
+```js
+export default class extends Dashboard {
+  render() {
+    return Column([
+      List(this.rows.map(r => ({ title: r.name, onClick: (cx) => { this.editing = r.id; cx.notify(); } }))),
+      Sheet({
+        title: "Detail", open: !!this.editing,
+        onClose: (cx) => { this.editing = null; cx.notify(); },
+        children: [Text(this.editing ?? "")],
+      }),
+    ]);
+  }
+}
+```
+
+`await ironpet.confirm(text)` asks the person in a dialog with OK and Cancel and resolves to `true` or `false`. It works in a handler of an object or class dashboard and inside `cx.spawn`. It needs no capability, and it throws when the view calls it, because drawing a view must not wait for a person. The dialog shows on the Mac or the iPhone that has the dashboard open. A question still open when the dashboard closes, or unanswered for ten minutes, resolves to `false`, and the time spent waiting does not count against the step's time limit.
+
+```js
+Button({ label: "Delete", onClick: async () => {
+  if (await ironpet.confirm("Delete it?")) ironpet.setData({ item: null });
+} })
+```
 
 ## What a dashboard can reach
 

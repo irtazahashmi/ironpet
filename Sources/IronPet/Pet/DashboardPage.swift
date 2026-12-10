@@ -61,6 +61,13 @@ struct DashboardPage: View {
         }
         .pageHeader(dashboard.title) { controls(dashboard) }
         .sheet(isPresented: $showApproval) { approvalSheet(dashboard) }
+        // A script waiting on `await ironpet.confirm(text)`. Both buttons answer it; the script goes on or stops.
+        .alert(view?.confirm?.text ?? "", isPresented: Binding(get: { view?.confirm != nil }, set: { _ in }), presenting: view?.confirm) { question in
+            Button("OK") { answer(question, yes: true) }
+            Button("Cancel", role: .cancel) { answer(question, yes: false) }
+        } message: { _ in
+            Text(dashboard.title)
+        }
         .confirmationDialog("Delete \(dashboard.title)?", isPresented: $confirmDelete) {
             Button("Delete dashboard", role: .destructive) { try? dashboards.delete(id, agent: nil) }
         } message: {
@@ -167,6 +174,11 @@ struct DashboardPage: View {
         clickError = result.error.map { DashboardClickError(message: $0) }
         showStack = false
         for effect in result.effects { perform(effect) }
+    }
+
+    private func answer(_ question: DashboardConfirm, yes: Bool) {
+        view?.confirm = nil
+        dashboards.answer(DashboardAnswerRequest(id: id, confirm: question.id, yes: yes))
     }
 
     private func perform(_ effect: RemoteDashboardEffect) {

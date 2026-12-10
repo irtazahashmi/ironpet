@@ -33,6 +33,7 @@ package final class DashboardInstance: @unchecked Sendable {
     package let script: String
     package let allowed: Set<String>
     private let host: DashboardRuntime.Host
+    private let gate: ConfirmGate
     private let stepDeadline: TimeInterval
     private let minTimerMilliseconds: Int
 
@@ -40,10 +41,30 @@ package final class DashboardInstance: @unchecked Sendable {
                  stepDeadline: TimeInterval = DashboardRuntime.stepDeadline, minTimerMilliseconds: Int = DashboardRuntime.minTimerMilliseconds) {
         self.script = script
         self.allowed = allowed
+        var host = host
+        let gate = ConfirmGate()
+        self.gate = gate
+        host.confirm = { gate.ask($0) }
         self.host = host
         self.stepDeadline = stepDeadline
         self.minTimerMilliseconds = minTimerMilliseconds
+        // A question appearing or going away is a change the owner should look at, as `cx.notify()` is.
+        gate.onChange { [weak self] in
+            guard let self else { return }
+            lock.lock()
+            let handler = changeHandler
+            lock.unlock()
+            handler?()
+        }
     }
+
+    /// What the script waits on: the question `await ironpet.confirm(text)` asked. The thread that runs the script is blocked until
+    /// `answer` or `close()`, so the owner reads this without queueing behind a render.
+    package var pendingConfirm: ConfirmGate.Question? { gate.pending }
+
+    /// Answers the pending question. False when it is not the pending one any more.
+    @discardableResult
+    package func answer(id: String, _ yes: Bool) -> Bool { gate.answer(id: id, yes) }
 
     /// Called on the instance's thread after a step ran `cx.notify()`, and once when the instance fails. Set before `start`.
     package func onChange(_ handler: @escaping @Sendable () -> Void) {
@@ -100,7 +121,8 @@ package final class DashboardInstance: @unchecked Sendable {
                 sandbox.enableEffects()
                 defer { sandbox.enableEffects(false) }
                 _ = try sandbox.evaluate("(__effects.length = 0, __patch = {}, 'ok')")
-                return try sandbox.evaluate("__click(\(DashboardRuntime.jsonStringLiteral(handler)), \(DashboardRuntime.valueArgument(value)))")
+                _ = try sandbox.evaluate("__click(\(DashboardRuntime.jsonStringLiteral(handler)), \(DashboardRuntime.valueArgument(value)))")
+                return try sandbox.evaluate("__outcome()")
             }
             return try DashboardRuntime.decodeClicked(text, logs: sandbox.logs)
         }
@@ -113,6 +135,8 @@ package final class DashboardInstance: @unchecked Sendable {
         changeHandler = nil
         lock.broadcast()
         lock.unlock()
+        // A question nobody answered resolves false, so the script's thread finishes its step and sees the close.
+        gate.close()
     }
 
     // MARK: Thread

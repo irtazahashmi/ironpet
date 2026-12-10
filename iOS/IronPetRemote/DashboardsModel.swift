@@ -118,6 +118,12 @@ final class DashboardViewModel: SocketModel {
     /// The Mac gets the texts of the fields one at a time, in the order they were typed.
     @ObservationIgnored let values = DashboardValueQueue()
 
+    /// The person answered the question the script waits on. The Mac carries on and tells this screen what changed.
+    func answer(_ question: DashboardConfirm, yes: Bool) async {
+        view?.confirm = nil
+        _ = await run({ try await self.client.dashboardAnswer(id: self.id, confirm: question.id, yes: yes) })
+    }
+
     func tap(_ handler: String, value: String? = nil) async {
         // The copy of a view has no Mac behind it. A tap sends no request and shows no error.
         guard !showsLocal else { return }

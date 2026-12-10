@@ -83,6 +83,13 @@ struct DashboardDetailView: View {
                     .accessibilityIdentifier("dashboard-menu")
             }
         }
+        .alert(model.view?.confirm?.text ?? "", isPresented: Binding(get: { model.view?.confirm != nil && !model.showsLocal }, set: { _ in }),
+               presenting: model.view?.confirm) { question in
+            Button("OK") { Task { await model.answer(question, yes: true) } }
+            Button("Cancel", role: .cancel) { Task { await model.answer(question, yes: false) } }
+        } message: { _ in
+            Text(dashboard?.title ?? "")
+        }
         .sheet(isPresented: $pickingIcon) { if let dashboard { DashboardIconSheet(list: list, dashboard: dashboard) } }
         .sheet(isPresented: $showingCapabilities) { if let dashboard { DashboardCapabilitiesSheet(dashboard: dashboard) } }
         .task { model.start() }

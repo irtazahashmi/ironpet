@@ -21,6 +21,14 @@ package struct RemoteDashboards {
         return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler, value: value), session: DashboardsAPI.remoteSession))
     }
 
+    /// A phone answered the question a script waits on. `accepted` is false when the question was not pending any more.
+    package func answer(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
+        guard let confirm = body["confirm"] as? String, !confirm.isEmpty, let yes = body["yes"] as? Bool else {
+            throw RemoteFailure.invalid("confirm and yes are required")
+        }
+        return ["accepted": api.dashboards.answer(DashboardAnswerRequest(id: id, confirm: confirm, yes: yes), session: DashboardsAPI.remoteSession)]
+    }
+
     /// A phone closed the dashboard or went to the background. Its instance, with the timers and async work, stops.
     package func close(_ id: String) { api.dashboards.close(id, session: DashboardsAPI.remoteSession) }
 

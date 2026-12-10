@@ -317,6 +317,9 @@ package final class RPCDispatcher {
         add("dashboards.click", "POST /v1/dashboards/:id/click", params: "DashboardClickRequest", result: "RemoteDashboardClick") { (p: DashboardClickRequest) in
             try await dashboards.click(p)
         }
+        add("dashboards.answer", "POST /v1/dashboards/:id/answer", params: "DashboardAnswerRequest", result: "Bool") { (p: DashboardAnswerRequest) in
+            dashboards.answer(p)
+        }
         addVoid("dashboards.close", "POST /v1/dashboards/:id/close", params: "ID") { (p: ID) in dashboards.close(p.id) }
         add("dashboards.data", "none", params: "ID", result: "DashboardData") { (p: ID) in try dashboards.data(p.id) }
         add("dashboards.post", "none", params: "DashboardPostRequest", result: "DashboardData") { (p: DashboardPostRequest) in try dashboards.post(p) }

@@ -4,10 +4,10 @@ import Foundation
 // nodes, so the phone draws it with native components and never runs the script. Keys are the snake_case ones `RemoteWire` writes.
 
 /// One element of a dashboard's view. `type` is one of `column`, `row`, `card`, `text`, `stat`, `list`, `item`, `table`,
-/// `chart`, `button`, `divider`, `markdown`, `textfield`, `search`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
+/// `chart`, `button`, `divider`, `markdown`, `textfield`, `search`, `sheet`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
-    /// The content of a `text`, the markdown source of a `markdown`, or the title of a `card`, `chart` or `item`.
+    /// The content of a `text`, the markdown source of a `markdown`, or the title of a `card`, `chart`, `item` or `sheet`.
     public var text: String?
     /// `title`, `heading`, `caption` or `code` for a `text`.
     public var style: String?
@@ -30,7 +30,7 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var labels: [String]?
     /// `line` or `bar`.
     public var chart: String?
-    /// The id of the handler a click runs, or for a `textfield` or `search` the one that runs on each change. A client sends it back to `dashboards.click`. Nil means the element does nothing.
+    /// The id of the handler a click runs, or for a `textfield` or `search` the one that runs on each change. A client sends it back to `dashboards.click`. Nil means the element does nothing. On a `sheet` it is the handler that runs when the person dismisses it; a `sheet` node exists only while the sheet is open.
     /// The `value` of a `textfield` or `search` is the text it shows.
     public var action: String?
     public var children: [DashboardNode]?
@@ -127,6 +127,13 @@ public struct DashboardListResponse: Codable, Equatable, Sendable {
     public init(dashboards: [RemoteDashboard]) { self.dashboards = dashboards }
 }
 
+/// A question the script asked with `await ironpet.confirm(text)`. The script waits until a client answers it with `dashboards.answer`.
+public struct DashboardConfirm: Codable, Equatable, Hashable, Sendable {
+    public var id: String
+    public var text: String
+    public init(id: String, text: String) { self.id = id; self.text = text }
+}
+
 /// What a dashboard looks like now: the tree its script built from its data, or the reason it could not.
 public struct RemoteDashboardView: Codable, Equatable, Sendable {
     public var dashboard: RemoteDashboard
@@ -134,9 +141,12 @@ public struct RemoteDashboardView: Codable, Equatable, Sendable {
     /// Why the script failed, in words for the person. Nil when `root` is set.
     public var error: String?
     public var updated: Date?
+    /// Set while the script waits for a yes or no. A client shows a confirmation dialog and sends the answer back. An older client
+    /// ignores the field, and the question then resolves false when the dashboard closes.
+    public var confirm: DashboardConfirm?
 
-    public init(dashboard: RemoteDashboard, root: DashboardNode? = nil, error: String? = nil, updated: Date? = nil) {
-        self.dashboard = dashboard; self.root = root; self.error = error; self.updated = updated
+    public init(dashboard: RemoteDashboard, root: DashboardNode? = nil, error: String? = nil, updated: Date? = nil, confirm: DashboardConfirm? = nil) {
+        self.dashboard = dashboard; self.root = root; self.error = error; self.updated = updated; self.confirm = confirm
     }
 }
 
