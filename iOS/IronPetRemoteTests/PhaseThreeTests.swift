@@ -44,6 +44,16 @@ final class ChatModelTests: XCTestCase {
         model.stop()
     }
 
+    /// Moved from ChatParityUITests, which opened the More menu to read the "Failed" subtitle after an error reply.
+    func testTheSubtitleNamesHowTheLastRunEnded() async {
+        for (state, word) in [("failed", "Failed"), ("done", "Done"), ("idle", "Idle")] {
+            server.chat.state = state
+            let model = await started()
+            XCTAssertEqual(model.subtitle, "Claude Code · demo-app · \(word)", "state \(state)")
+            model.stop()
+        }
+    }
+
     func testStreamedChunksEndWithTheFullText() async {
         let model = await started()
         var expected = ""

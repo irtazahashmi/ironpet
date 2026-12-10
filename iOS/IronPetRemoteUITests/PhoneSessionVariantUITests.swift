@@ -8,29 +8,12 @@ import XCTest
 /// - `ChatFormPagesUITests`: the questions are the Mac agent's elicitation forms, and the phone agent asks none.
 /// - `ChatCacheUITests`: it checks the saved copy of a Mac's chat that shows before the Mac answers. A phone chat has no remote to wait for.
 /// - `ChatFileLinksUITests`: it opens files through the Mac's `/v1/files` route, and the phone agent has no files.
-/// - `ChatOutboxUITests`: it queues messages while the Mac is unreachable, and the phone agent is always reachable.
-
-final class PhoneChatFindUITests: ChatFindUITests {
-    override var surface: ChatSurface { .phone }
-}
-
-final class PhoneChatSelectionUITests: ChatSelectionUITests {
-    override var surface: ChatSurface { .phone }
-}
-
-final class PhoneChatSwipeReplyUITests: ChatSwipeReplyUITests {
-    override var surface: ChatSurface { .phone }
-}
+/// - `ChatOutboxUITests` is gone: its flow is in `ChatSendStatesUITests`, and the phone agent is always reachable.
+///
+/// The variants of Find, Selection, SwipeReply, MenuKeyboard, Mermaid and TextSize are gone (#808). They drive the same view through
+/// the same data path as the computer's chat.
 
 final class PhoneChatPagingUITests: ChatPagingUITests {
-    override var surface: ChatSurface { .phone }
-}
-
-final class PhoneChatMenuKeyboardUITests: ChatMenuKeyboardUITests {
-    override var surface: ChatSurface { .phone }
-}
-
-final class PhoneChatMermaidUITests: ChatMermaidUITests {
     override var surface: ChatSurface { .phone }
 }
 
@@ -39,9 +22,5 @@ final class PhoneChatStreamingUITests: ChatStreamingUITests {
 }
 
 final class PhoneChatSendStatesUITests: ChatSendStatesUITests {
-    override var surface: ChatSurface { .phone }
-}
-
-final class PhoneChatTextSizeUITests: ChatTextSizeUITests {
     override var surface: ChatSurface { .phone }
 }

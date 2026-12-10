@@ -104,6 +104,17 @@ final class PhoneSessionChatTests: XCTestCase {
         XCTAssertEqual(chat.sessionDevice?.name, PhoneDeviceName().current)
     }
 
+    /// Moved from PhoneSessionChatUITests. A phone session's tool lines are labels such as "Reading memory", not commands, so the folded
+    /// row counts tools, and the three lines fold into one row.
+    func testAPhoneSessionsToolLabelsFoldIntoOneUsedNToolsRow() {
+        func tool(_ id: String, _ text: String) -> RemoteChatItem { RemoteChatItem(id: id, kind: "tool", date: Date(), text: text, ok: true) }
+        let steps = [tool("t1", "Reading memory"), tool("t2", "Reading the inbox"), tool("t3", "Working")]
+        XCTAssertEqual(ChatToolSteps.header(steps, expanded: false), "Used 3 tools")
+        let groups = RemoteTranscriptGroup.make([RemoteChatItem(id: "u", kind: "user", date: Date(), text: "Check the build")] + steps
+                                                + [RemoteChatItem(id: "a", kind: "assistant", date: Date(), text: "The build is green.")])
+        XCTAssertEqual(groups.map(\.id), ["u", "t1", "a"], "no row of its own for each tool call")
+    }
+
     /// S3: markdown reaches the shared row as the agent wrote it, so it renders as in a computer's session.
     func testMarkdownAndLinksArriveUnchanged() async throws {
         let reply = "See [the docs](https://example.com/auth) and `login()`.\n\n1. One\n2. Two"

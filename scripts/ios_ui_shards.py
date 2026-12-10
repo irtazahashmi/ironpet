@@ -15,16 +15,16 @@ import re
 import sys
 
 SHARDS = [
-    # Shard 1 (about 10 minutes of test time on CI)
-    ["BackgroundUITests", "CameraUITests", "ChatMermaidUITests", "ChatModeUITests", "DeviceSessionsUITests", "PhaseThreeUITests", "PhoneChatFindUITests", "PhoneSessionChatUITests", "StandaloneUITests"],
-    # Shard 2 (about 11 minutes of test time on CI)
-    ["ChatFileLinksUITests", "ChatSelectionUITests", "PhoneChatMermaidUITests", "PhoneChatSendStatesUITests"],
-    # Shard 3 (about 10 minutes of test time on CI)
-    ["AttachPhotoUITests", "BackgroundWorkUITests", "ChatCacheUITests", "ChatMenuKeyboardUITests", "ChatOutboxUITests", "ChatStreamingUITests", "ChatSwipeReplyUITests", "IronPetRemoteUITests", "MeetingAudioUITests", "MemoryUITests", "PasteUITests", "PhoneChatStreamingUITests", "PhoneChatTextSizeUITests", "VoiceRecordingUITests"],
-    # Shard 4 (about 10 minutes of test time on CI)
-    ["ChatFormPagesUITests", "ChatPagingUITests", "ChatTextSizeUITests", "NetworkStatesUITests", "PhaseFiveUITests", "PhaseFourUITests", "PhoneChatMenuKeyboardUITests", "PhoneChatPagingUITests", "PhoneChatSwipeReplyUITests", "ThreadPagingUITests"],
-    # Shard 5 (about 11 minutes of test time on CI)
-    ["ChatFindUITests", "ChatParityUITests", "ChatSendStatesUITests", "DemoModeUITests", "PhoneChatSelectionUITests"],
+    # Shard 1 (about 9 minutes of test time on CI)
+    ["BackgroundUITests", "ChatMermaidUITests", "ChatModeUITests", "DeviceSessionsUITests", "PhaseThreeUITests", "PhoneSessionChatUITests"],
+    # Shard 2 (about 7 minutes of test time on CI)
+    ["CameraUITests", "ChatFileLinksUITests", "ChatSelectionUITests", "PhaseFourUITests", "PhoneChatSendStatesUITests", "StandaloneUITests"],
+    # Shard 3 (about 9 minutes of test time on CI)
+    ["AttachPhotoUITests", "BackgroundWorkUITests", "ChatCacheUITests", "ChatMenuKeyboardUITests", "ChatStreamingUITests", "ChatSwipeReplyUITests", "IronPetRemoteUITests", "MeetingAudioUITests", "MemoryUITests", "PhoneChatStreamingUITests", "VoiceRecordingUITests"],
+    # Shard 4 (about 8 minutes of test time on CI)
+    ["ChatFormPagesUITests", "ChatPagingUITests", "ChatTextSizeUITests", "NetworkStatesUITests", "PhaseFiveUITests", "PhoneChatPagingUITests", "ThreadPagingUITests"],
+    # Shard 5 (about 8 minutes of test time on CI)
+    ["ChatFindUITests", "ChatParityUITests", "ChatSendStatesUITests", "DemoModeUITests", "PasteUITests"],
 ]
 
 TARGET = "IronPetRemoteUITests"

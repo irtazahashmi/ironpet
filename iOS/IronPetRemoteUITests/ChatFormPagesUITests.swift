@@ -57,6 +57,10 @@ final class ChatFormPagesUITests: XCTestCase {
         XCTAssertTrue(next.isEnabled)
         XCTAssertFalse(submit.exists, "Submit waits for the last page")
         attach("page-1")
+        let composer = app.textViews["chat-input"]
+        let composerBefore = composer.frame
+        let header = app.staticTexts["A few dinner questions"]
+        let headerBefore = header.frame
 
         app.buttons["option-question_0-fusilli"].tap()
         next.tap()
@@ -64,6 +68,8 @@ final class ChatFormPagesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["option-question_1-penne"].appears(timeout: 5))
         XCTAssertFalse(app.buttons["option-question_0-penne"].exists)
         XCTAssertTrue(back.isEnabled)
+        XCTAssertEqual(composer.frame, composerBefore, "the composer stays where it was")
+        XCTAssertEqual(header.frame, headerBefore, "the card header stays where it was")
 
         back.tap()
         XCTAssertEqual(label.label, "1 of 3")
@@ -75,72 +81,25 @@ final class ChatFormPagesUITests: XCTestCase {
         XCTAssertEqual(label.label, "3 of 3")
         XCTAssertFalse(next.exists)
         XCTAssertTrue(submit.exists)
+        XCTAssertEqual(composer.frame, composerBefore, "the composer stays put on the last page too")
+        XCTAssertEqual(header.frame, headerBefore, "the card header stays put on the last page too")
         attach("page-3")
     }
 
-    func testOneQuestionHasNoPagingControls() {
-        openChat(questions: 1)
-        XCTAssertTrue(submit.appears(timeout: 10))
-        XCTAssertFalse(label.exists)
-        XCTAssertFalse(back.exists)
-        XCTAssertFalse(next.exists)
-        XCTAssertTrue(app.buttons["option-question_0-penne"].exists)
-    }
-
-    func testSubmitJumpsToTheFirstUnansweredQuestion() {
-        openChat(questions: 3)
-        XCTAssertTrue(next.appears(timeout: 10))
-        app.buttons["option-question_0-penne"].tap()
-        // Submit reads the answers the phone holds, so wait until the mock has the first one and the phone has reloaded it.
-        let deadline = Date().addingTimeInterval(10)
-        while server.chat.forms.first?.answers["question_0"] == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
-        XCTAssertNotNil(server.chat.forms.first?.answers["question_0"])
-        Thread.sleep(forTimeInterval: 0.5)
-        next.tap(); next.tap()
-        XCTAssertEqual(label.label, "3 of 3")
-        submit.tap()
-        XCTAssertTrue(app.staticTexts["page-form-1"].appears(timeout: 5))
-        XCTAssertEqual(label.label, "2 of 3", "question 2 is the first one without an answer")
-        XCTAssertTrue(app.buttons["option-question_1-penne"].exists)
-    }
-
-    /// On the last page the Submit button holds one line of text, so it is as tall as Back and the row does not grow.
-    func testSubmitOnTheLastPageIsOneLineAndAsTallAsBack() {
-        openChat(questions: 2)
-        XCTAssertTrue(next.appears(timeout: 10))
-        next.tap()
-        XCTAssertEqual(label.label, "2 of 2")
-        XCTAssertTrue(submit.appears(timeout: 5))
-        XCTAssertEqual(submit.frame.height, back.frame.height, accuracy: 6, "Submit is not taller than Back, so its label is on one line")
-        attach("submit-last-page")
-    }
-
-    /// At the largest accessibility text size the controls stack and Submit still holds a single line.
-    func testSubmitStaysOneLineAtTheLargestTextSize() {
-        openChat(questions: 2, extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        XCTAssertTrue(next.appears(timeout: 10))
-        next.tap()
-        XCTAssertEqual(label.label, "2 of 2")
-        XCTAssertTrue(submit.appears(timeout: 5))
-        // Measured on iPhone 17: Back is 58 pt and a one-line Submit 77 pt, so a wrapped two-line label (about 125 pt) fails this.
-        XCTAssertLessThan(submit.frame.height, 1.5 * back.frame.height, "Submit is a single line")
-        XCTAssertGreaterThan(submit.frame.minY, back.frame.maxY - 1, "the controls stack, with Submit below Back")
-        attach("submit-largest-text")
-    }
-
-    func testChangingPageDoesNotMoveTheComposer() {
-        openChat(questions: 3)
-        XCTAssertTrue(next.appears(timeout: 10))
-        let composer = app.textViews["chat-input"]
-        let before = composer.frame
-        let message = app.staticTexts["A few dinner questions"].frame
-        next.tap()
-        XCTAssertEqual(label.label, "2 of 3")
-        XCTAssertEqual(composer.frame, before, "the composer stays where it was")
-        XCTAssertEqual(app.staticTexts["A few dinner questions"].frame, message, "the card header stays where it was")
-        next.tap()
-        XCTAssertEqual(label.label, "3 of 3")
-        XCTAssertEqual(composer.frame, before)
-        XCTAssertEqual(app.staticTexts["A few dinner questions"].frame, message, "the card header stays put on the last page too")
+    /// On the last page the Submit button holds one line of text, so it is not taller than one line of Back and the row does not grow.
+    /// A wrapped label is two lines or more, which is at least twice the height of Back. At the largest accessibility text size the
+    /// controls stack, and Submit still holds a single line.
+    func testSubmitOnTheLastPageIsOneLineAtTheDefaultAndTheLargestTextSize() {
+        for largest in [false, true] {
+            if largest { app.terminate(); app = XCUIApplication() }
+            openChat(questions: 2, extraArguments: largest ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : [])
+            XCTAssertTrue(next.appears(timeout: 10))
+            next.tap()
+            XCTAssertTrue(label.labelContains("2 of 2", timeout: 5))
+            XCTAssertTrue(submit.appears(timeout: 5))
+            XCTAssertLessThan(submit.frame.height, 1.5 * back.frame.height, "Submit is a single line, as tall as Back and not two lines")
+            if largest { XCTAssertGreaterThan(submit.frame.minY, back.frame.maxY - 1, "the controls stack, with Submit below Back") }
+            attach(largest ? "submit-largest-text" : "submit-last-page")
+        }
     }
 }

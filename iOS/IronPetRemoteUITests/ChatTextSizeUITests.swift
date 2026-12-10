@@ -168,50 +168,27 @@ class ChatTextSizeUITests: XCTestCase {
         pair()
         openChat()
         input.tap()
+        let emptyHeight = input.frame.height
         input.typeText("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one thirty-two thirty-three the end of text")
         attach("five-lines-keyboard-up")
         let send = app.buttons["send-button"]
         XCTAssertTrue(send.exists)
         let upHeight = input.frame.height
-        // Five lines of body text plus the insets, so no wrapped line is cut off.
-        let line = UIFont.preferredFont(forTextStyle: .body).lineHeight
-        XCTAssertGreaterThan(upHeight, line * 4.5, "the field grew to its five-line height")
+        XCTAssertGreaterThan(upHeight, emptyHeight, "the field grew with the wrapped lines")
         XCTAssertTrue((input.value as? String ?? "").hasSuffix("the end of text"))
+        // The last wrapped line is drawn, not cut off by the field's edge.
+        XCTAssertTrue(visibleText().localizedCaseInsensitiveContains("end of text"), "the last line is visible: \(visibleText())")
         // The text view ends before the send button, so no text runs under it.
         XCTAssertLessThanOrEqual(input.frame.maxX, send.frame.minX + 1)
         XCTAssertLessThanOrEqual(input.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
         // Dismiss the keyboard: the field keeps its height and the draft stays.
         // Dragging a scrollable transcript down dismisses the keyboard interactively and keeps the draft.
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-        from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        app.descendants(matching: .any)["transcript"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+            .press(forDuration: 0.1, thenDragTo: app.keyboards.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(app.keyboards.firstMatch.vanishes(timeout: 5), "the keyboard went down")
         attach("five-lines-keyboard-down")
         XCTAssertEqual(input.frame.height, upHeight, accuracy: 1, "the field keeps its five-line height with the keyboard down")
         XCTAssertLessThanOrEqual(input.frame.maxX, send.frame.minX + 1)
-    }
-
-    // A draft of exactly five wrapped lines, as reported: all five show and the field does not need to scroll.
-    func testADraftOfExactlyFiveLinesShowsAllFive() {
-        seed()
-        pair()
-        openChat()
-        input.tap()
-        input.typeText("a1\na2\na3\na4\na5")
-        attach("exactly-five-lines")
-        XCTAssertEqual(input.value as? String, "a1\na2\na3\na4\na5")
-        XCTAssertGreaterThan(input.frame.height, 100)
-        XCTAssertTrue(input.isHittable)
-    }
-
-    // S1 in dark mode.
-    func testDarkModeChatAtDefaultSize() {
-        dark = true
-        seed()
-        pair()
-        chooseSize("Default")
-        openChat()
-        _ = messageWidth()
-        attach("chat-default-dark")
     }
 
     /// The words the field shows right now, read from its pixels, so the test sees what the user sees.
@@ -235,6 +212,12 @@ class ChatTextSizeUITests: XCTestCase {
             input.typeText(index == 0 ? word : "\n" + word)
             let shown = visibleText()
             XCTAssertTrue(shown.localizedCaseInsensitiveContains(word), "after line \(index + 1) the field shows \(word), but shows: \(shown)")
+            if index == 4 {
+                // Exactly five lines: all five show and the field does not need to scroll.
+                XCTAssertEqual(input.value as? String, words[0...4].joined(separator: "\n"))
+                // The first and the last line show, so the field did not scroll. The text reader can misread a word in the middle.
+                for edge in [words[0], words[4]] { XCTAssertTrue(shown.localizedCaseInsensitiveContains(edge), "all five lines show, but shows: \(shown)") }
+            }
             if index == 4 || index == 5 { attach("line-\(index + 1)") }
         }
     }

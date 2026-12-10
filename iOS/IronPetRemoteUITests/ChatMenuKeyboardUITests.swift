@@ -55,7 +55,9 @@ class ChatMenuKeyboardUITests: XCTestCase {
         bubble.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Reply"].appears(timeout: 5), "the menu opens with the keyboard down")
         attach("menu-2-keyboard-down-menu")
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        // A tap outside the menu closes it. The selected tab's button is outside it and changes nothing else.
+        app.tabBars.buttons["Chat"].tap()
+        XCTAssertTrue(app.buttons["Reply"].vanishes(timeout: 5), "the menu closes")
 
         app.textViews["chat-input"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.appears(timeout: 10))

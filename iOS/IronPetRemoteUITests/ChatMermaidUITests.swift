@@ -1,8 +1,8 @@
 import IronPetKit
 import XCTest
 
-/// Mermaid diagrams in the chat: a valid one draws as a diagram, an invalid one shows its source, and a long chat scrolls with
-/// several diagrams in it. Screenshots go to the test attachments.
+/// Mermaid diagrams in the chat: a valid one draws as a diagram in light and dark. An invalid one shows its source, which MermaidTests
+/// covers. Screenshots go to the test attachments.
 class ChatMermaidUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -57,47 +57,17 @@ class ChatMermaidUITests: XCTestCase {
     private var diagram: XCUIElement { app.descendants(matching: .any)["mermaid-block"].firstMatch }
     private var codeBlock: XCUIElement { app.descendants(matching: .any)["code-block"].firstMatch }
 
-    // S1
-    func testAValidDiagramDrawsInLight() { validDiagram() }
-    func testAValidDiagramDrawsInDark() { dark = true; validDiagram() }
-
-    private func validDiagram() {
-        fixture([reply("m1", Self.valid)])
-        openChat()
-        XCTAssertTrue(diagram.appears(timeout: 30), "the diagram shows")
-        XCTAssertFalse(codeBlock.exists, "the source is not drawn next to it")
-        // It grows to the diagram's height: far taller than the 96 pt it starts with.
-        let deadline = Date().addingTimeInterval(20)
-        while diagram.frame.height <= 120, Date() < deadline { usleep(200_000) }
-        XCTAssertGreaterThan(diagram.frame.height, 120, "the block grows to the drawn diagram")
-        XCTAssertLessThanOrEqual(diagram.frame.maxX, app.frame.width, "a diagram that fits the screen does not run past it")
-        attach("mermaid-\(dark ? "dark" : "light")")
-    }
-
-    // S2
-    func testAnInvalidDiagramShowsItsSourceAsCode() {
-        fixture([reply("m1", Self.invalid)])
-        openChat()
-        XCTAssertTrue(codeBlock.appears(timeout: 30), "the source shows as a code block")
-        XCTAssertFalse(diagram.exists)
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'could not render'")).firstMatch.exists, "no error text")
-        attach("mermaid-invalid")
-    }
-
-    // S3
-    func testALongChatWithSeveralDiagramsScrolls() {
-        var items: [RemoteChatItem] = []
-        for n in 1...6 {
-            items.append(RemoteChatItem(id: "u\(n)", kind: "user", date: Date(), text: "diagram \(n)"))
-            items.append(reply("m\(n)", Self.valid.replacingOccurrences(of: "Done", with: "Done \(n)")))
+    // S1. Light, then dark on a relaunch. The unit tests in MermaidTests cover the invalid source, the natural height and scrolling back.
+    func testAValidDiagramDrawsInLightAndInDark() {
+        for isDark in [false, true] {
+            if isDark { app.terminate(); app = XCUIApplication() }
+            dark = isDark
+            fixture([reply("m1", Self.valid)])
+            openChat()
+            XCTAssertTrue(diagram.appears(timeout: 30), "the diagram shows")
+            XCTAssertFalse(codeBlock.exists, "the source is not drawn next to it")
+            XCTAssertLessThanOrEqual(diagram.frame.maxX, app.frame.width, "a diagram that fits the screen does not run past it")
+            attach("mermaid-\(dark ? "dark" : "light")")
         }
-        fixture(items)
-        openChat()
-        XCTAssertTrue(diagram.appears(timeout: 30))
-        let transcript = app.descendants(matching: .any)["transcript"].firstMatch
-        for _ in 0..<4 { transcript.swipeDown(velocity: .fast) }
-        for _ in 0..<4 { transcript.swipeUp(velocity: .fast) }
-        XCTAssertTrue(diagram.appears(timeout: 10), "a diagram is still there after scrolling to the top and back")
-        attach("mermaid-scrolled")
     }
 }
