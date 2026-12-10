@@ -67,13 +67,23 @@ class ChatSelectionUITests: XCTestCase {
         return view
     }
 
+    /// Long-presses on the first words of the first paragraph, 30 pt from the left edge and 14 pt from the top of the reply, where the press
+    /// lands on selectable text whatever the reply's height.
+    private func pressFirstWords(of text: XCUIElement) {
+        text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 30, dy: 14)).press(forDuration: 1.0)
+    }
+
     /// Long-presses the reply and chooses Select text in the message menu, which selects the run of paragraphs and list items.
     private func selectText() {
         let text = replyText()
-        // The first words of the first paragraph, where the press lands on selectable text.
-        text.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.04)).press(forDuration: 1.0)
         let select = entry("Select text")
-        XCTAssertTrue(select.appears(timeout: 5), "the message menu has Select text: \(app.debugDescription)")
+        // A long press on a slow runner can end before the menu opens, so press again, up to three times, and wait for the menu each time.
+        for _ in 1...3 where !select.exists {
+            pressFirstWords(of: text)
+            _ = select.appears(timeout: 8)
+        }
+        XCTAssertTrue(select.exists, "the message menu has Select text: \(app.debugDescription)")
+        select.becomesHittable(timeout: 5)
         select.tap()
     }
 
@@ -93,33 +103,33 @@ class ChatSelectionUITests: XCTestCase {
         return replyBar.exists
     }
 
-    // S1, S2
-    func testSelectionSpansParagraphsAndAsksAboutIt() {
+    // S1, S2, S3
+    func testSelectionSpansParagraphsAndAsksAboutItAndTheMessageMenuStillWorks() {
         openChat()
+        // The message menu opens and Copy works.
+        let text = replyText()
+        for _ in 1...3 where !entry("Reply").exists {
+            pressFirstWords(of: text)
+            _ = entry("Reply").appears(timeout: 8)
+        }
+        for title in ["Reply", "Copy", "Read Aloud", "Select text"] {
+            XCTAssertTrue(entry(title).appears(timeout: 5), "\(title) is in the message menu")
+        }
+        attach("selection-3-message-menu")
+        entry("Copy").tap()
+        XCTAssertTrue(entry("Copy").vanishes(timeout: 5), "the menu closes after Copy")
+
         selectText()
         attach("selection-1-all-selected")
         XCTAssertTrue(entry("Ask about this").appears(timeout: 5), "the menu of the selection offers Ask about this")
+        XCTAssertTrue(entry("Copy").exists, "Copy stays in the selection menu")
         XCTAssertTrue(askAboutThis(), "the composer replies to the message")
         let quoted = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'first paragraph' AND label CONTAINS 'alpha item'")).count
             + replyBar.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'first paragraph' AND label CONTAINS 'alpha item'")).count
         XCTAssertGreaterThan(quoted, 0, "the quote spans the paragraph and the list: \(replyBar.debugDescription)")
         attach("selection-2-reply-started")
         app.buttons["Cancel reply"].firstMatch.tap()
-        XCTAssertFalse(replyBar.exists)
-    }
-
-    // S3
-    func testTheMessageMenuStillOpensAndCopyWorks() {
-        openChat()
-        replyText().coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.04)).press(forDuration: 1.0)
-        for title in ["Reply", "Copy", "Read Aloud", "Select text"] {
-            XCTAssertTrue(entry(title).appears(timeout: 5), "\(title) is in the message menu")
-        }
-        attach("selection-3-message-menu")
-        entry("Copy").tap()
-        selectText()
-        XCTAssertTrue(entry("Copy").appears(timeout: 5), "Copy stays in the selection menu")
-        entry("Copy").tap()
+        XCTAssertTrue(replyBar.vanishes(timeout: 5))
     }
 
     // S5

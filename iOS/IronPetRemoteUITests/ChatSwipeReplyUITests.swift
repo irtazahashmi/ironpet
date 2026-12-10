@@ -87,20 +87,23 @@ class ChatSwipeReplyUITests: XCTestCase {
         XCTAssertFalse(replyBar.exists)
     }
 
-    /// Drags across the screen at the height of `element`, from `fromX` to `toX` points. The element's own frame can be wider than the screen.
+    /// Drags across the screen at the height of `element`, from `fromX` to `toX` as fractions of the screen width. The element's own frame can be wider than the screen.
     private func sweep(at element: XCUIElement, from fromX: CGFloat, to toX: CGFloat) {
         let window = app.windows.firstMatch
         let y = element.frame.midY / window.frame.height
-        window.coordinate(withNormalizedOffset: CGVector(dx: fromX / window.frame.width, dy: y))
-            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: toX / window.frame.width, dy: y)), withVelocity: .fast, thenHoldForDuration: 0)
+        window.coordinate(withNormalizedOffset: CGVector(dx: fromX, dy: y))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: toX, dy: y)), withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    /// The two sideways scroll views of the reply that holds a code block and a table, code first.
+    /// The two sideways scroll views of the reply that holds a code block and a table, code first. They are the scroll views inside the
+    /// reply's bubble, found by the bubble's identifier.
     private func blocks() -> (code: XCUIElement, table: XCUIElement) {
-        XCTAssertTrue(app.staticTexts["bubble-\(bubbleID("m-3"))"].exists || app.buttons["bubble-\(bubbleID("m-3"))"].appears(timeout: 20))
-        let found = app.scrollViews.allElementsBoundByIndex.filter { $0.frame.height < 90 && $0.frame.width > 250 && $0.frame.width < 330 }
-        XCTAssertEqual(found.count, 2, "a code block and a table: \(app.debugDescription)")
-        return (found[0], found[1])
+        let bubble = app.descendants(matching: .any)["bubble-\(bubbleID("m-3"))"].firstMatch
+        XCTAssertTrue(bubble.appears(timeout: 20), "bubble-\(bubbleID("m-3"))")
+        scrollUntilHittable(bubble, in: app.descendants(matching: .any)["transcript"].firstMatch)
+        let scrollViews = bubble.scrollViews
+        XCTAssertEqual(scrollViews.count, 2, "a code block and a table in the reply: \(bubble.debugDescription)")
+        return (scrollViews.element(boundBy: 0), scrollViews.element(boundBy: 1))
     }
 
     /// Where the scroll view's content starts. It moves left as the view scrolls right.
@@ -111,11 +114,11 @@ class ChatSwipeReplyUITests: XCTestCase {
         let (code, table) = blocks()
         for (name, block) in [("code", code), ("table", table)] {
             let start = contentX(block)
-            sweep(at: block, from: 330, to: 120)
+            sweep(at: block, from: 0.8, to: 0.3)
             XCTAssertLessThan(contentX(block), start - 40, "a left swipe on the \(name) scrolls it")
             if name == "code" { attach("swipe-4-code-scrolled") }
             XCTAssertFalse(replyBar.exists, "a left swipe on the \(name) is not a reply")
-            sweep(at: block, from: 80, to: 330)
+            sweep(at: block, from: 0.2, to: 0.8)
             XCTAssertFalse(replyBar.appears(timeout: 1.5), "a right swipe on the \(name) is not a reply")
             XCTAssertGreaterThan(contentX(block), start - 20, "the \(name) is back at its start")
         }

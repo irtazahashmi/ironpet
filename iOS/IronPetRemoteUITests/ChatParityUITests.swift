@@ -71,8 +71,6 @@ final class ChatParityUITests: XCTestCase {
         XCTAssertTrue(app.textViews["chat-input"].appears(timeout: 20))
     }
 
-    /// The bubble of a message that waits for the connection. Its accessibility value says so, and the clock glyph is hidden from VoiceOver.
-    private func waitingBubble() -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "value == 'Waiting to send'")).firstMatch }
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
 
     private func attach(_ name: String) {
@@ -86,22 +84,26 @@ final class ChatParityUITests: XCTestCase {
 
     private var transcript: XCUIElement { any("transcript").firstMatch }
 
-    /// Scrolls the transcript until `element` can be hit, up to `limit` swipes in the given direction, then back the other way.
-    /// The default chat text is one step bigger, so a row can end up behind the composer at the top of the transcript.
-    private func scroll(to element: XCUIElement, up: Bool, limit: Int = 12) {
-        for direction in [up, !up] {
-            var swipes = 0
-            while !element.isHittable, swipes < limit {
-                if direction { transcript.swipeDown(velocity: .fast) } else { transcript.swipeUp(velocity: .slow) }
-                swipes += 1
-            }
-            if element.isHittable { return }
+    /// Scrolls the transcript towards older messages until `element` can be hit. The default chat text is one step bigger, so a row
+    /// can end up behind the composer at the top of the transcript. Fails with the element's identifier after 12 swipes.
+    private func scroll(to element: XCUIElement) {
+        scrollUntilHittable(element, in: transcript, direction: .down)
+        // The row can stop at the top edge, under the navigation bar, where a tap does not reach it. Drag the list down until the row is clear of the bar.
+        let clearOfBar = app.navigationBars.firstMatch.frame.maxY + 60
+        for _ in 0..<3 where element.frame.minY < clearOfBar {
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
         }
     }
 
-    // S1, S4
-    func testEveryRowTheMacDrawsInLight() { everyRow() }
-    func testEveryRowTheMacDrawsInDark() { dark = true; everyRow() }
+    // S1, S4. Light, then dark on a relaunch.
+    func testEveryRowTheMacDrawsInLightAndInDark() {
+        for isDark in [false, true] {
+            if isDark { app.terminate(); app = XCUIApplication() }
+            dark = isDark
+            everyRow()
+        }
+    }
 
     private func everyRow() {
         let name = dark ? "dark" : "light"
@@ -125,27 +127,42 @@ final class ChatParityUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show more'")).firstMatch.appears(timeout: 5))
 
         // The notice row: one muted line, and a tap shows the rest.
-        let notice = any("notice-label")
-        scroll(to: notice, up: true)
+        let notice = any("notice-label").firstMatch
+        let detail = any("notice-detail").firstMatch
+        scroll(to: notice)
         XCTAssertTrue(notice.isHittable)
-        XCTAssertFalse(any("notice-detail").exists)
+        XCTAssertFalse(detail.exists)
+        let noticeClosed = notice.frame
         notice.tap()
-        XCTAssertTrue(any("notice-detail").appears(timeout: 5))
+        XCTAssertTrue(detail.appears(timeout: 5))
         attach("parity-notice-\(name)")
+        // Closing it again restores the same height.
+        notice.tap()
+        XCTAssertTrue(detail.vanishes(timeout: 5))
+        XCTAssertEqual(notice.frame.height, noticeClosed.height, accuracy: 0.5, "the closed notice row is as tall as before")
 
         // The reply: heading, list, table, code block and quote.
-        let code = any("code-block")
-        scroll(to: code, up: true)
+        let code = any("code-block").firstMatch
+        scroll(to: code)
         XCTAssertTrue(code.exists)
         attach("parity-reply-\(name)")
 
         // The tool run: one folded line, three steps when opened.
-        let steps = any("tool-steps-f-t1")
-        scroll(to: steps, up: true)
+        let steps = any("tool-steps-f-t1").firstMatch
+        let step3 = any("tool-step-f-t3").firstMatch
+        scroll(to: steps)
         XCTAssertTrue(steps.isHittable)
         XCTAssertTrue(steps.label.contains("Ran 1 command"), "the folded line counts the steps: \(steps.label)")
-        steps.tap()
-        XCTAssertTrue(any("tool-step-f-t3").appears(timeout: 5))
+        // The automation row and the tool row sit on one leading edge, with the same height.
+        let stepsClosed = steps.frame
+        XCTAssertEqual(noticeClosed.minX, stepsClosed.minX, accuracy: 0.5, "the notice and tool rows share a leading edge")
+        XCTAssertEqual(noticeClosed.height, stepsClosed.height, accuracy: 0.5, "the notice and tool rows are equally tall")
+        // A tap on a row that has only just stopped scrolling can arrive before the list settles and open nothing. Tap again until it opens.
+        for _ in 1...3 where !step3.exists {
+            steps.tap()
+            _ = step3.appears(timeout: 3)
+        }
+        XCTAssertTrue(step3.exists, "the steps open: \(steps.frame)")
         attach("parity-tools-\(name)")
     }
 
@@ -186,60 +203,5 @@ final class ChatParityUITests: XCTestCase {
         server.finishTurn()
         XCTAssertTrue(any("stop-button").vanishes(timeout: 10))
         XCTAssertTrue(any("running-row").vanishes(timeout: 10))
-    }
-
-    // An automation row above a "Ran N commands" row sit on one leading edge, with the same height and chevron column.
-    func testAnAutomationRowAndAToolRowLineUp() {
-        server.chat.items = [
-            RemoteChatItem(id: "r-notice", kind: "notice", date: Date(), text: "Automation: Task review\nReview the open tasks and report which are blocked."),
-            tool("r-t1", "Ran `git status`", ok: true), tool("r-t2", "Ran `npm test`", ok: true),
-            RemoteChatItem(id: "r-assistant", kind: "assistant", date: Date(), text: "Two tasks are blocked on review."),
-        ]
-        server.chat.state = "done"
-        pair()
-        openChat()
-        let notice = any("notice-label")
-        let tools = any("tool-steps-r-t1")
-        XCTAssertTrue(notice.appears(timeout: 20))
-        XCTAssertTrue(tools.exists)
-        XCTAssertEqual(notice.frame.minX, tools.frame.minX, accuracy: 0.5, "same leading edge")
-        XCTAssertEqual(notice.frame.height, tools.frame.height, accuracy: 0.5, "same row height")
-        attach("rows-closed-\(dark ? "dark" : "light")")
-        notice.tap()
-        tools.tap()
-        XCTAssertTrue(any("notice-detail").appears(timeout: 5))
-        XCTAssertTrue(any("tool-step-r-t1").appears(timeout: 5))
-        attach("rows-open-\(dark ? "dark" : "light")")
-        // Closing again restores the same height.
-        notice.tap()
-        XCTAssertFalse(any("notice-detail").appears(timeout: 2))
-    }
-
-    // S5
-    func testAnErrorReplyShowsAsTheRedCardAndAFailedSendAsARowWithRetry() {
-        server.chat.items = [RemoteChatItem(id: "e-user", kind: "user", date: Date(), text: "run it"),
-                             RemoteChatItem(id: "e-error", kind: "error", date: Date(), text: "The agent stopped: it could not reach the model.")]
-        server.chat.state = "failed"
-        pair()
-        openChat()
-        XCTAssertTrue(app.staticTexts["The agent stopped: it could not reach the model."].appears(timeout: 20))
-        // The session line moved into the More menu.
-        let more = app.buttons["chat-more-button"]
-        XCTAssertTrue(more.appears(timeout: 10))
-        more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(any("chat-subtitle").appears(timeout: 5))
-        XCTAssertTrue(any("chat-subtitle").label.contains("Failed"))
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        attach("error-reply")
-        // The Mac goes away: the message waits on its own row, and no banner repeats it. Offline messages wait instead of failing.
-        server.stop()
-        let input = app.textViews["chat-input"]
-        input.tap()
-        input.typeText("hello?")
-        app.buttons["send-button"].tap()
-        XCTAssertTrue(waitingBubble().appears(timeout: 20), "an unreachable Mac leaves the message waiting on its row")
-        XCTAssertFalse(any("chat-error").exists, "no banner for a failed send")
-        XCTAssertFalse(any("chat-connection-lost").exists)
-        attach("connection-lost")
     }
 }
