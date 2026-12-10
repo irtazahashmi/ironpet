@@ -4,7 +4,7 @@ import Foundation
 // nodes, so the phone draws it with native components and never runs the script. Keys are the snake_case ones `RemoteWire` writes.
 
 /// One element of a dashboard's view. `type` is one of `column`, `row`, `card`, `text`, `stat`, `list`, `item`, `table`,
-/// `chart`, `button`, `divider`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
+/// `chart`, `button`, `divider`, `textfield`, `search`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
     /// The content of a `text`, or the title of a `card`, `chart` or `item`.
@@ -30,18 +30,23 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var labels: [String]?
     /// `line` or `bar`.
     public var chart: String?
-    /// The id of the handler a click runs. A client sends it back to `dashboards.click`. Nil means the element does nothing.
+    /// The id of the handler a click runs, or for a `textfield` or `search` the one that runs on each change. A client sends it back to `dashboards.click`. Nil means the element does nothing.
+    /// The `value` of a `textfield` or `search` is the text it shows.
     public var action: String?
     public var children: [DashboardNode]?
+    /// The grey text of an empty `textfield` or `search`.
+    public var placeholder: String?
+    /// The id of the handler that runs when the person submits a `textfield` or `search`. `action` is the one that runs on each change. A client sends the text next to the id.
+    public var submit: String?
     /// True takes an equal share of the leftover main-axis space (CSS `flex: 1`) in a `row` or `column`. Nil means natural size, except a `stat` in a `row`, which grows unless this is false.
     public var grow: Bool?
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
-                points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, grow: Bool? = nil) {
+                points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, placeholder: String? = nil, submit: String? = nil, grow: Bool? = nil) {
         self.type = type; self.text = text; self.style = style; self.label = label; self.value = value; self.caption = caption
         self.tone = tone; self.badge = badge; self.symbol = symbol; self.columns = columns; self.rows = rows; self.points = points
-        self.labels = labels; self.chart = chart; self.action = action; self.children = children; self.grow = grow
+        self.labels = labels; self.chart = chart; self.action = action; self.children = children; self.placeholder = placeholder; self.submit = submit; self.grow = grow
     }
 }
 

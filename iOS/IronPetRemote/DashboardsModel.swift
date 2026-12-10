@@ -115,10 +115,13 @@ final class DashboardViewModel: SocketModel {
         }
     }
 
-    func tap(_ handler: String) async {
+    /// The Mac gets the texts of the fields one at a time, in the order they were typed.
+    @ObservationIgnored let values = DashboardValueQueue()
+
+    func tap(_ handler: String, value: String? = nil) async {
         // The copy of a view has no Mac behind it. A tap sends no request and shows no error.
         guard !showsLocal else { return }
-        guard let result = await run({ try await self.client.dashboardClick(id: self.id, handler: handler) }) else { return }
+        guard let result = await run({ try await self.client.dashboardClick(id: self.id, handler: handler, value: value) }) else { return }
         notice = result.error
         for effect in result.effects {
             switch effect.kind {

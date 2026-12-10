@@ -17,7 +17,8 @@ package struct RemoteDashboards {
 
     package func click(_ id: String, _ body: [String: Any]) async throws -> [String: Any] {
         guard let handler = body["handler"] as? String, !handler.isEmpty else { throw RemoteFailure.invalid("handler is required") }
-        return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler), session: DashboardsAPI.remoteSession))
+        let value = body["value"] as? String
+        return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler, value: value), session: DashboardsAPI.remoteSession))
     }
 
     /// A phone closed the dashboard or went to the background. Its instance, with the timers and async work, stops.

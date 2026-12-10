@@ -69,6 +69,8 @@ public struct DashboardNodeView: View {
             button
         case "divider":
             Divider()
+        case "textfield", "search":
+            DashboardInputField(node: node, scale: scale)
         default:
             EmptyView()
         }
@@ -230,6 +232,9 @@ struct DashboardFlex: View {
                 view(child).frame(maxWidth: direction == .row ? .infinity : nil, maxHeight: direction == .column ? .infinity : nil, alignment: .topLeading)
             } else if direction == .row, child.type == "stat" || child.type == "button" {
                 view(child).fixedSize(horizontal: true, vertical: false)
+            } else if direction == .row, child.type == "textfield" || child.type == "search" {
+                // An input has a natural width of its own, like a CSS input. In a column it fills the width.
+                view(child).frame(width: 200 * scale)
             } else {
                 view(child)
             }

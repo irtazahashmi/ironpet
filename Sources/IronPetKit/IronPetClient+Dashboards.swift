@@ -7,8 +7,11 @@ extension IronPetClient {
     public func dashboardView(id: String) async throws -> RemoteDashboardView { try await get(RemoteDashboardView.self, APIPath.dashboardView(id)) }
 
     /// Runs the handler a tapped element named. The Mac sends a prompt and changes the data itself. The answer lists what the phone should do.
-    public func dashboardClick(id: String, handler: String) async throws -> RemoteDashboardClick {
-        try await post(RemoteDashboardClick.self, APIPath.dashboardClick(id), json: ["handler": handler])
+    /// `value` is the text of a `textfield` or `search`, sent with the id of its change or submit handler.
+    public func dashboardClick(id: String, handler: String, value: String? = nil) async throws -> RemoteDashboardClick {
+        var body: [String: Any] = ["handler": handler]
+        if let value { body["value"] = value }
+        return try await post(RemoteDashboardClick.self, APIPath.dashboardClick(id), json: body)
     }
 
     /// Tells the Mac the dashboard is no longer open on this phone, so a class dashboard's instance stops with its timers.

@@ -22,6 +22,7 @@ struct DashboardPage: View {
     @State private var showStack = false
     @State private var detail: DashboardDetail?
     @State private var asked: Set<String> = []
+    @State private var values = DashboardValueQueue()
     @Environment(\.textScale) private var textScale
 
     private var dashboard: RemoteDashboard? { dashboards.list().first { $0.id == id } }
@@ -49,6 +50,7 @@ struct DashboardPage: View {
                     errorCard(error)
                 } else if let root = view?.root {
                     DashboardNodeView(node: root, scale: textScale, onAction: click)
+                        .onDashboardValue { event in values.enqueue(event) { await send($0) } }
                 } else {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40)
                 }
@@ -151,12 +153,19 @@ struct DashboardPage: View {
     private func signature(_ d: RemoteDashboard) -> String { d.capabilities.filter(\.isNew).map(\.kind).joined(separator: ",") + "|" + d.capabilities.map(\.kind).joined(separator: ",") }
 
     private func click(_ action: String) {
-        Task {
-            guard let result = try? await dashboards.click(DashboardClickRequest(id: id, handler: action)) else { return }
-            clickError = result.error.map { DashboardClickError(message: $0) }
-            showStack = false
-            for effect in result.effects { perform(effect) }
-        }
+        Task { await run(DashboardClickRequest(id: id, handler: action)) }
+    }
+
+    /// A change or a submit of a text field. The queue calls this one at a time, so the script sees the texts in the order they were typed.
+    private func send(_ event: DashboardValueEvent) async {
+        await run(DashboardClickRequest(id: id, handler: event.action, value: event.value))
+    }
+
+    private func run(_ request: DashboardClickRequest) async {
+        guard let result = try? await dashboards.click(request) else { return }
+        clickError = result.error.map { DashboardClickError(message: $0) }
+        showStack = false
+        for effect in result.effects { perform(effect) }
     }
 
     private func perform(_ effect: RemoteDashboardEffect) {

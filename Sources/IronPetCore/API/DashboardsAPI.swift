@@ -71,13 +71,18 @@ package struct DashboardDecisionRequest: Codable, Equatable {
 }
 
 package struct DashboardClickRequest: Codable, Equatable {
-    package init(id: String, handler: String) {
+    package init(id: String, handler: String, value: String? = nil) {
         self.id = id
         self.handler = handler
+        self.value = value
     }
 
     package var id: String
     package var handler: String
+    /// The text of a `TextField` or `Search`, for the handler of a value event. Nil for a click.
+    package var value: String?
+    /// The longest text a value event carries, in characters. A longer one is refused.
+    package static let maxValueLength = 10_000
 }
 
 /// A nil field keeps its value. The icon is an SF Symbol name and the colour one of `DashboardColors.names`.
@@ -365,6 +370,9 @@ package final class DashboardsAPI {
     /// Runs the handler a view named. A data change and a prompt happen here. The rest comes back for the client to carry out.
     package func click(_ request: DashboardClickRequest, session: String = DashboardsAPI.macSession) async throws -> RemoteDashboardClick {
         guard let dashboard = store.dashboard(request.id) else { throw APIError.notFound("no dashboard \(request.id)") }
+        if let value = request.value, value.count > DashboardClickRequest.maxValueLength {
+            return RemoteDashboardClick(error: "the text is longer than \(DashboardClickRequest.maxValueLength) characters")
+        }
         let clicked: DashboardRuntime.Clicked
         do {
             if await usesClass(dashboard) {
@@ -372,10 +380,10 @@ package final class DashboardsAPI {
                 guard let instance = instances[InstanceKey(id: request.id, session: session)], !instance.isClosed else {
                     return RemoteDashboardClick(error: "this dashboard is not open")
                 }
-                clicked = try await instance.click(handler: request.handler)
+                clicked = try await instance.click(handler: request.handler, value: request.value)
             } else {
                 clicked = try await DashboardRuntime.click(script: dashboard.script, data: store.data(request.id), allowed: store.allowed(request.id),
-                                                           host: runtimeHost(), handler: request.handler)
+                                                           host: runtimeHost(), handler: request.handler, value: request.value)
             }
         } catch {
             return RemoteDashboardClick(error: error.localizedDescription)
