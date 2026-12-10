@@ -560,6 +560,11 @@ package enum DashboardRuntime {
               const value = (arg !== null && typeof arg === "object") ? arg.text : arg;
               return { type: "markdown", grow: (arg !== null && typeof arg === "object") ? __grow(arg) : undefined, text: value === undefined || value === null ? "" : String(value) };
             };
+            globalThis.Web = (arg) => {
+              const o = (arg !== null && typeof arg === "object") ? arg : { html: arg };
+              const h = Number(o.height);
+              return { type: "web", grow: __grow(o), html: o.html === undefined || o.html === null ? "" : String(o.html), height: (isFinite(h) && h > 0) ? h : undefined };
+            };
             globalThis.Divider = () => ({ type: "divider" });
             globalThis.Spacer = () => ({ type: "spacer" });
             globalThis.Dashboard = class Dashboard {

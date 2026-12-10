@@ -89,6 +89,35 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(kids.dropFirst(2).map(\.text), ["", "", "5"])
     }
 
+    func testWebBuildsANodeWithHTMLAndAnOptionalHeight() async throws {
+        let script = """
+            export default { view(ctx) {
+              return Column([
+                Web({ html: "<h1>Hi</h1><p>" + String(ctx.data.n) + "</p>" }),
+                Web({ html: "<p>tall</p>", height: 240, grow: true }),
+                Web("<i>plain</i>"),
+                Web({ html: "x", height: -3 }), Web({}), Web(),
+              ]);
+            } };
+            """
+        let out = try await DashboardRuntime.render(script: script, data: ["n": 7], allowed: [], host: DashboardRuntime.Host())
+        let kids = try XCTUnwrap(out.root.children)
+        XCTAssertEqual(kids.map(\.type), Array(repeating: "web", count: 6))
+        XCTAssertEqual(kids[0].html, "<h1>Hi</h1><p>7</p>")
+        XCTAssertNil(kids[0].height)
+        XCTAssertEqual(kids[1].height, 240)
+        XCTAssertEqual(kids[1].grow, true)
+        XCTAssertEqual(kids[2].html, "<i>plain</i>")
+        XCTAssertNil(kids[3].height)
+        XCTAssertEqual(kids.dropFirst(4).map(\.html), ["", ""])
+    }
+
+    func testThePetsComponentListDescribesWeb() {
+        for phrase in ["Web({html, height?})", "no network", "600", "opens in the default browser", "--ironpet-font-size", "color-scheme", "one or a few Web"] {
+            XCTAssertTrue(DashboardMCP.guide.contains(phrase), phrase)
+        }
+    }
+
     func testThePetsComponentListDescribesMarkdown() {
         XCTAssertTrue(DashboardMCP.guide.contains("Markdown(text)"))
     }
