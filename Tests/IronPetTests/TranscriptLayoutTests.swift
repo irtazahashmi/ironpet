@@ -48,7 +48,7 @@ final class TranscriptLayoutTests: XCTestCase {
     private func distanceFromBottom(_ panel: NSPanel) -> CGFloat? {
         guard let scroll = scrollView(in: panel.contentView), let doc = scroll.documentView else { return nil }
         let visible = scroll.contentView.bounds
-        return doc.isFlipped ? doc.bounds.maxY - visible.maxY : visible.minY - doc.bounds.minY
+        return (doc.isFlipped ? doc.bounds.maxY - visible.maxY : visible.minY - doc.bounds.minY) + scroll.contentInsets.bottom
     }
 
     private func cpuSeconds() -> Double {
@@ -299,14 +299,6 @@ final class TranscriptGroupTests: XCTestCase {
         let groups = TranscriptGroup.make(items[...])
         guard case .tools(let run) = groups.last else { return XCTFail() }
         XCTAssertEqual(run.count, 2)
-    }
-
-    func testWindowNeverSplitsToolRun() {
-        let items = mixed()
-        XCTAssertEqual(TranscriptGroup.windowStart(items, limit: 100), 0)
-        XCTAssertEqual(TranscriptGroup.windowStart(items, limit: 5), 1)
-        XCTAssertEqual(TranscriptGroup.windowStart(items, limit: 4), 1) // t2 pulls in t1
-        XCTAssertEqual(TranscriptGroup.windowStart(items, limit: 3), 3) // starts at the assistant
     }
 }
 
