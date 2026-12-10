@@ -11,7 +11,17 @@ extension IronPetClient {
     public func dashboardClick(id: String, handler: String, value: String? = nil) async throws -> RemoteDashboardClick {
         var body: [String: Any] = ["handler": handler]
         if let value { body["value"] = value }
-        return try await post(RemoteDashboardClick.self, APIPath.dashboardClick(id), json: body)
+        // A handler may wait for a confirmation. The Mac gives the person up to ten minutes, so the request waits a little longer.
+        var request = request("POST", APIPath.dashboardClick(id), body: try JSONSerialization.data(withJSONObject: body))
+        request.timeoutInterval = 660
+        return try decode(RemoteDashboardClick.self, from: try await perform(request))
+    }
+
+    /// Answers the question a script asked with `await ironpet.confirm(text)` (`RemoteDashboardView.confirm`). False when it was not pending any more.
+    @discardableResult
+    public func dashboardAnswer(id: String, confirm: String, yes: Bool) async throws -> Bool {
+        let result: [String: Bool] = try await post([String: Bool].self, APIPath.dashboardAnswer(id), json: ["confirm": confirm, "yes": yes])
+        return result["accepted"] ?? false
     }
 
     /// Tells the Mac the dashboard is no longer open on this phone, so a class dashboard's instance stops with its timers.

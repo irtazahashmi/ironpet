@@ -997,6 +997,16 @@ enum PreviewRenderer {
             try? rep.representation(using: .png, properties: [:])?.write(to: file)
             print("wrote \(file.path)")
         }
+        // The content of a sheet. An offscreen render cannot present one, so the preview draws what the sheet holds.
+        let sheet = DashboardNode(type: "sheet", text: "Edit row", action: "g1h0", children: [
+            DashboardNode(type: "text", text: "Beta", style: "heading"),
+            DashboardNode(type: "stat", label: "Open", value: "4", tone: "warn"),
+            DashboardNode(type: "button", label: "Delete", action: "g1h1"),
+        ])
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(DashboardSheet(node: sheet, scale: 1, onAction: { _ in }).content.background(Color(nsColor: .windowBackgroundColor)),
+                   to: dir, "dashboard-sheet-\(suffix)", scheme: scheme)
+        }
         render(DashboardApprovalSheet(dashboard: work, decidedBefore: true, onApprove: {}, onDeny: {}).panel(), to: dir, "dashboard-approval")
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
