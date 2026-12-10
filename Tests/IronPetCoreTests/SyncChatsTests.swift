@@ -390,7 +390,7 @@ final class SyncChatsTests: XCTestCase {
     }
 
     /// #806 S4: deleting a thread that is still a single old-format file logs the delete, although the log holds it by that file's path.
-    func testDeletingAnOldFormatThreadLogsTheDelete() throws {
+    func testDeletingAnOldFormatThreadLogsTheDelete() async throws {
         var old = thread("old-gone", [ChatSession.Item(kind: .user("old"))])
         old.storedCount = nil
         try FileManager.default.createDirectory(at: ThreadStore.directory, withIntermediateDirectories: true)
@@ -404,7 +404,7 @@ final class SyncChatsTests: XCTestCase {
     }
 
     /// #806 S4, S5: a save of the newest page logs the messages that changed, not the thread again.
-    func testAWindowSaveLogsOnlyTheMessagesThatChanged() throws {
+    func testAWindowSaveLogsOnlyTheMessagesThatChanged() async throws {
         let all = (0..<200).map { ChatSession.Item(kind: .assistant("message \($0)")) }
         ThreadStore.save(thread("long", all))
         a.files.wait()

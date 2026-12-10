@@ -66,7 +66,7 @@ final class SyncThreadWireGoldenTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: String]])
     }
 
-    func testASavedThreadLogsTheRowsThePreviousBuildLogged() throws {
+    func testASavedThreadLogsTheRowsThePreviousBuildLogged() async throws {
         ThreadStore.save(thread)
         files.wait()
         let expected = try golden()
@@ -74,7 +74,7 @@ final class SyncThreadWireGoldenTests: XCTestCase {
         XCTAssertEqual(try rows(), expected)
     }
 
-    func testAFileInTheOldFormatIsCaughtUpWithTheSameRows() throws {
+    func testAFileInTheOldFormatIsCaughtUpWithTheSameRows() async throws {
         try FileManager.default.createDirectory(at: ThreadStore.directory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

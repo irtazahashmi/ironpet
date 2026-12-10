@@ -71,7 +71,7 @@ final class ThreadDowngradeTests: XCTestCase {
 
     // MARK: S10
 
-    func testAThreadSavedWithPagingLeavesNoSingleFileForThePreviousBuild() throws {
+    func testAThreadSavedWithPagingLeavesNoSingleFileForThePreviousBuild() async throws {
         ThreadStore.save(thread())
         XCTAssertFalse(FileManager.default.fileExists(atPath: ThreadStore.legacyFile("t1").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: ThreadStore.file("t1").path))
@@ -79,7 +79,7 @@ final class ThreadDowngradeTests: XCTestCase {
         XCTAssertEqual(ThreadStore.all().map(\.id), ["t1"])
     }
 
-    func testAnOldFormatThreadStaysWhereThePreviousBuildListsItUntilTheNewBuildReadsItsItems() throws {
+    func testAnOldFormatThreadStaysWhereThePreviousBuildListsItUntilTheNewBuildReadsItsItems() async throws {
         try writeOldFormat(thread())
         XCTAssertEqual(ThreadStore.all().map(\.id), ["t1"], "the new build lists it")
         XCTAssertEqual(ThreadStore.header("t1")?.items.count, 120, "a header read does not split it")
@@ -91,7 +91,7 @@ final class ThreadDowngradeTests: XCTestCase {
 
     // MARK: S11
 
-    func testThePreviousBuildsCatchUpDoesNotDeleteAThreadSavedWithPaging() throws {
+    func testThePreviousBuildsCatchUpDoesNotDeleteAThreadSavedWithPaging() async throws {
         ThreadStore.save(thread())
         try previousCatchUp()
         XCTAssertEqual(try deletes().count, 0)
@@ -100,7 +100,7 @@ final class ThreadDowngradeTests: XCTestCase {
         XCTAssertEqual(ThreadStore.load("t1")?.items.count, 120)
     }
 
-    func testSplittingAnOldFormatThreadMovesItsLogRowSoNoDeleteIsLogged() throws {
+    func testSplittingAnOldFormatThreadMovesItsLogRowSoNoDeleteIsLogged() async throws {
         try writeOldFormat(thread())
         files.catchUp(threads: ThreadStore.directory, meetings: dir.appendingPathComponent("meetings"))
         files.wait()
@@ -119,7 +119,7 @@ final class ThreadDowngradeTests: XCTestCase {
 
     /// A downgrade then an upgrade on the same data: the previous build wrote `<id>.json` when sync gave it the thread, and it is a
     /// whole thread. The new build takes it in when it is newer than the header, so what the other build added shows, and removes it.
-    func testASingleFileNewerThanTheHeaderIsSplitAgainAndRemoved() throws {
+    func testASingleFileNewerThanTheHeaderIsSplitAgainAndRemoved() async throws {
         let header = thread(age: 100)
         ThreadStore.save(header)
         var newer = thread(count: 120, age: 0)
@@ -138,7 +138,7 @@ final class ThreadDowngradeTests: XCTestCase {
         XCTAssertEqual(try strays().count, 1)
     }
 
-    func testANewerSingleFileWithFewerMessagesNeverReplacesTheHeader() throws {
+    func testANewerSingleFileWithFewerMessagesNeverReplacesTheHeader() async throws {
         ThreadStore.save(thread(age: 100))
         try writeOldFormat(thread(count: 100, age: 0))
         XCTAssertEqual(ThreadStore.load("t1")?.items.count, 120)
@@ -146,7 +146,7 @@ final class ThreadDowngradeTests: XCTestCase {
         XCTAssertEqual(try strays().count, 1, "the file is kept in the folder")
     }
 
-    func testASingleFileOlderThanTheHeaderIsRemovedAndTheHeaderKept() throws {
+    func testASingleFileOlderThanTheHeaderIsRemovedAndTheHeaderKept() async throws {
         ThreadStore.save(thread(age: 0))
         try writeOldFormat(thread(count: 3, age: 100))
         XCTAssertEqual(ThreadStore.load("t1")?.items.count, 120)
@@ -158,7 +158,7 @@ final class ThreadDowngradeTests: XCTestCase {
         XCTAssertEqual(ThreadStore.load("t1")?.items.count, 120)
     }
 
-    func testDeletingAThreadStillLogsItsDelete() throws {
+    func testDeletingAThreadStillLogsItsDelete() async throws {
         ThreadStore.save(thread())
         files.wait()
         let url = ThreadStore.file("t1")
