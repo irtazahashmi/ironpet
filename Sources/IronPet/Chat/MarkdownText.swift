@@ -22,6 +22,19 @@ enum MarkdownText {
                            find: ChatFind.RowHighlight? = nil) -> NSAttributedString {
         let result = NSMutableAttributedString()
         var segment = firstSegment
+        for block in blocks {
+            result.append(fragment(of: block, size: size, firstSegment: segment, find: find))
+            segment += pieceCount(of: block)
+        }
+        return trimmingLastGap(result)
+    }
+
+    /// The text of one text block, ending in the gap that separates it from the next block. Built from the block alone, so a
+    /// finished block's fragment can be kept while later blocks stream in. Other blocks have no fragment.
+    static func fragment(of block: ChatMarkdown.Block, size: CGFloat, firstSegment: Int = 0,
+                         find: ChatFind.RowHighlight? = nil) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        var segment = firstSegment
 
         func piece(_ text: AttributedString, weight: NSFont.Weight = .regular, color: NSColor = .labelColor,
                    fontSize: CGFloat = size) -> NSMutableAttributedString {
@@ -33,42 +46,50 @@ enum MarkdownText {
 
         let scale = size / 13.5
 
-        for block in blocks {
-            switch block {
-            case .heading(let level, let text):
-                let heading: CGFloat = (level == 1 ? 17 : level == 2 ? 15.5 : 14) * scale
-                let body = piece(ChatMarkdown.inlineWithPathLinks(text), weight: level <= 2 ? .bold : .semibold, fontSize: heading)
-                result.append(paragraphs(body, style: style(before: 2), last: style(before: 2, after: blockSpacing)))
-            case .paragraph(let text):
-                let body = piece(ChatMarkdown.inlineWithPathLinks(text))
-                result.append(paragraphs(body, style: style(lineSpacing: 2), last: style(lineSpacing: 2, after: blockSpacing - 2)))
-            case .quote(let text):
-                let body = piece(ChatMarkdown.inlineWithPathLinks(text), color: .secondaryLabelColor)
-                let inner = style(first: quoteIndent, head: quoteIndent)
-                let quoted = paragraphs(body, style: inner, last: style(first: quoteIndent, head: quoteIndent, after: blockSpacing))
-                quoted.addAttribute(quoteBar, value: true, range: NSRange(location: 0, length: quoted.length - 1))
-                result.append(quoted)
-            case .list(_, let items):
-                for (index, item) in items.enumerated() {
-                    let task = item.task
-                    let body = piece(ChatMarkdown.inlineWithPathLinks(task?.text ?? item.text))
-                    let (marker, markerEnd) = marker(for: item, task: task, size: size)
-                    let head = markerEnd + markerGap
-                    let tabs = [NSTextTab(textAlignment: .right, location: markerEnd), NSTextTab(textAlignment: .left, location: head)]
-                    let start = CGFloat(item.indent) * listIndent
-                    // A paragraph's line spacing also follows its last line, which SwiftUI's does not.
-                    let after = (index == items.count - 1 ? blockSpacing : itemSpacing) - 2
-                    let line = NSMutableAttributedString()
-                    line.append(marker)
-                    line.append(body)
-                    result.append(paragraphs(line, style: style(lineSpacing: 2, first: start, head: head, tabs: tabs, after: after),
-                                             last: style(lineSpacing: 2, first: start, head: head, tabs: tabs, after: after)))
-                }
-            case .code, .table, .rule:
-                break
+        switch block {
+        case .heading(let level, let text):
+            let heading: CGFloat = (level == 1 ? 17 : level == 2 ? 15.5 : 14) * scale
+            let body = piece(ChatMarkdown.inlineWithPathLinks(text), weight: level <= 2 ? .bold : .semibold, fontSize: heading)
+            result.append(paragraphs(body, style: style(before: 2), last: style(before: 2, after: blockSpacing)))
+        case .paragraph(let text):
+            let body = piece(ChatMarkdown.inlineWithPathLinks(text))
+            result.append(paragraphs(body, style: style(lineSpacing: 2), last: style(lineSpacing: 2, after: blockSpacing - 2)))
+        case .quote(let text):
+            let body = piece(ChatMarkdown.inlineWithPathLinks(text), color: .secondaryLabelColor)
+            let inner = style(first: quoteIndent, head: quoteIndent)
+            let quoted = paragraphs(body, style: inner, last: style(first: quoteIndent, head: quoteIndent, after: blockSpacing))
+            quoted.addAttribute(quoteBar, value: true, range: NSRange(location: 0, length: quoted.length - 1))
+            result.append(quoted)
+        case .list(_, let items):
+            for (index, item) in items.enumerated() {
+                let task = item.task
+                let body = piece(ChatMarkdown.inlineWithPathLinks(task?.text ?? item.text))
+                let (marker, markerEnd) = marker(for: item, task: task, size: size)
+                let head = markerEnd + markerGap
+                let tabs = [NSTextTab(textAlignment: .right, location: markerEnd), NSTextTab(textAlignment: .left, location: head)]
+                let start = CGFloat(item.indent) * listIndent
+                // A paragraph's line spacing also follows its last line, which SwiftUI's does not.
+                let after = (index == items.count - 1 ? blockSpacing : itemSpacing) - 2
+                let line = NSMutableAttributedString()
+                line.append(marker)
+                line.append(body)
+                result.append(paragraphs(line, style: style(lineSpacing: 2, first: start, head: head, tabs: tabs, after: after),
+                                         last: style(lineSpacing: 2, first: start, head: head, tabs: tabs, after: after)))
             }
+        case .code, .table, .rule:
+            break
         }
-        // The last paragraph has no gap below it. The view's stack spaces it from the next block.
+        return result
+    }
+
+    /// How many find segments `fragment(of:)` uses for the block.
+    static func pieceCount(of block: ChatMarkdown.Block) -> Int {
+        if case .list(_, let items) = block { return items.count }
+        return ChatMarkdown.isTextBlock(block) ? 1 : 0
+    }
+
+    /// The last paragraph of a run has no gap below it. The view's stack spaces it from the next block.
+    static func trimmingLastGap(_ result: NSMutableAttributedString) -> NSAttributedString {
         if result.length > 0 {
             let last = NSRange(location: result.length - 1, length: 1)
             result.deleteCharacters(in: last)
@@ -215,6 +236,8 @@ enum MarkdownText {
 /// A selectable, read-only text view for a run of text blocks. It reports the height its text needs at a width.
 struct MarkdownTextView: NSViewRepresentable {
     let content: NSAttributedString
+    /// What the first part of `content` is known to stay the same as, so a streaming reply replaces only its end.
+    var stable: ChatTextView.Stable?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.chatMessageID) private var messageID
 
@@ -228,12 +251,12 @@ struct MarkdownTextView: NSViewRepresentable {
     func updateNSView(_ view: ChatTextView, context: Context) {
         view.messageID = messageID
         view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
-        view.setContent(content)
+        view.setContent(content, stable: stable)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: ChatTextView, context: Context) -> CGSize? {
         // SwiftUI can measure before it updates a view it reuses, so measure the content this struct holds.
-        view.setContent(content)
+        view.setContent(content, stable: stable)
         return view.fittingSize(forWidth: proposal.width)
     }
 
@@ -294,11 +317,29 @@ final class ChatTextView: NSTextView {
         return view
     }
 
-    /// Replaces the text when it changed, and keeps the selection while a reply streams in.
-    func setContent(_ content: NSAttributedString) {
-        guard let storage = textStorage, !storage.isEqual(to: content) else { return }
+    /// The first `length` characters of the content were built from `token`'s inputs alone. When the next content has the
+    /// same token, those characters are the same, so the view keeps them and their layout.
+    struct Stable: Equatable {
+        var token: AnyHashable
+        var length: Int
+    }
+
+    private var lastStable: Stable?
+
+    /// Replaces the text when it changed, and keeps the selection while a reply streams in. With a `stable` prefix that
+    /// matches the previous content's, only the text after it is compared and replaced, so TextKit lays out only that end.
+    func setContent(_ content: NSAttributedString, stable: Stable? = nil) {
+        guard let storage = textStorage else { return }
+        var from = 0
+        if let stable, let last = lastStable, last.token == stable.token {
+            from = min(last.length, stable.length, storage.length, content.length)
+        }
+        lastStable = stable
+        let old = NSRange(location: from, length: storage.length - from)
+        let new = from == 0 ? content : content.attributedSubstring(from: NSRange(location: from, length: content.length - from))
+        guard !(storage.length - from == new.length && storage.attributedSubstring(from: old).isEqual(to: new)) else { return }
         let selection = selectedRange()
-        storage.setAttributedString(content)
+        storage.replaceCharacters(in: old, with: new)
         if selection.length > 0, NSMaxRange(selection) <= storage.length { setSelectedRange(selection) }
         measured.removeAll(keepingCapacity: true)
         needsDisplay = true

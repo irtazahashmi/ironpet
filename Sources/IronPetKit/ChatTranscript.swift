@@ -38,10 +38,27 @@ public enum ChatMarkdown {
     }
 
     public static func parse(_ text: String) -> [Block] {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        parseDetailed(text.replacingOccurrences(of: "\r\n", with: "\n")).blocks
+    }
+
+    /// A blank line the parser met between blocks, not inside a fenced code block. Parsing the text after it from a fresh
+    /// state gives the same blocks as parsing the whole text, so everything before it can be cached.
+    struct Boundary: Equatable {
+        /// Blocks finished before the blank line.
+        var blockCount: Int
+        /// UTF-8 bytes from the start of the text to the end of the blank line, including its newline.
+        var utf8End: Int
+    }
+
+    /// `parse` for text whose line endings are already `\n`, with the top-level blank lines it passed.
+    static func parseDetailed(_ text: String) -> (blocks: [Block], boundaries: [Boundary]) {
+        let lines = text.components(separatedBy: "\n")
         var blocks: [Block] = []
+        var boundaries: [Boundary] = []
         var paragraph: [String] = []
         var i = 0
+        var consumed = 0
+        var scanned = 0
 
         func flush() {
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
@@ -54,6 +71,11 @@ public enum ChatMarkdown {
 
             if trimmed.isEmpty {
                 flush()
+                // The last line has no newline after it, so it ends no boundary.
+                if i + 1 < lines.count {
+                    while scanned <= i { consumed += lines[scanned].utf8.count + 1; scanned += 1 }
+                    boundaries.append(Boundary(blockCount: blocks.count, utf8End: consumed))
+                }
                 i += 1
                 continue
             }
@@ -141,7 +163,7 @@ public enum ChatMarkdown {
             i += 1
         }
         flush()
-        return blocks
+        return (blocks, boundaries)
     }
 
     /// The inline markdown of one block: bold, italic, code spans, strikethrough and links. Record ids in the text become record links.

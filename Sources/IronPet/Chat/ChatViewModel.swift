@@ -261,8 +261,9 @@ final class ChatViewModel: ObservableObject {
         applyMessage(item)
     }
 
-    /// One frame at 60 Hz.
-    private static let messageFrame: TimeInterval = 1.0 / 60
+    /// The time between two streamed updates the transcript shows. Each one costs a fixed amount of SwiftUI and AppKit layout, so
+    /// 30 Hz halves what a stream costs, and 33 ms is too short to read as lag.
+    private static let messageFrame: TimeInterval = 1.0 / 30
 
     private func applyMessage(_ item: ChatItem) {
         if pendingMessage?.id == item.id { pendingMessage = nil }
