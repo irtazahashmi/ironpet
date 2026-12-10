@@ -85,6 +85,8 @@ public struct DashboardNodeView: View {
             Divider()
         case "textfield", "search":
             DashboardInputField(node: node, scale: scale)
+        case "sheet":
+            DashboardSheet(node: node, scale: scale, onAction: onAction)
         default:
             EmptyView()
         }
@@ -223,6 +225,61 @@ public struct DashboardNodeView: View {
             .buttonStyle(.bordered)
             .tint(node.tone == nil ? nil : DashboardColors.tone(node.tone))
         }
+    }
+}
+
+/// A `sheet` node: its children in a sheet over the dashboard. The node exists only while the script says the sheet is open. Closing
+/// it with Done, Escape or a swipe sends the node's `action` (the script's `onClose`), and the script decides what the next view is.
+public struct DashboardSheet: View {
+    let node: DashboardNode
+    let scale: CGFloat
+    let onAction: (String) -> Void
+    @State private var shown = true
+
+    public init(node: DashboardNode, scale: CGFloat = 1, onAction: @escaping (String) -> Void) {
+        self.node = node
+        self.scale = scale
+        self.onAction = onAction
+    }
+
+    public var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .sheet(isPresented: Binding(get: { shown }, set: { open in
+                guard shown != open else { return }
+                shown = open
+                if !open, let action = node.action { onAction(action) }
+            })) { content }
+    }
+
+    /// What the sheet shows. Previews draw it directly, because an offscreen render cannot present a sheet.
+    public var content: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(node.text ?? "").font(.system(size: 15 * scale, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 8)
+                Button("Done") {
+                    shown = false
+                    if let action = node.action { onAction(action) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("dashboard-sheet-done")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array((node.children ?? []).enumerated()), id: \.offset) { _, child in
+                        DashboardNodeView(node: child, scale: scale, onAction: onAction)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 300)
+        #endif
+        .accessibilityIdentifier("dashboard-sheet")
     }
 }
 

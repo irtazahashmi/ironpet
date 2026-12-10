@@ -82,11 +82,13 @@ package enum DashboardRuntime {
         package init(run: @escaping (_ command: String, _ args: [String], _ timeout: TimeInterval) -> CommandResult = { _, _, _ in CommandResult(spawnError: "not available") },
                      fetch: @escaping (_ url: URL, _ method: String, _ headers: [String: String], _ body: String?, _ timeout: TimeInterval) -> FetchResult = { _, _, _, _, _ in FetchResult(error: "not available") },
                      read: @escaping (_ name: String) -> Any = { _ in [] },
-                     write: @escaping (_ op: String, _ id: String) -> String? = { _, _ in "not available" }) {
+                     write: @escaping (_ op: String, _ id: String) -> String? = { _, _ in "not available" },
+                     confirm: @escaping (_ text: String) -> Bool = { _ in false }) {
             self.run = run
             self.fetch = fetch
             self.read = read
             self.write = write
+            self.confirm = confirm
         }
 
         package var run: (_ command: String, _ args: [String], _ timeout: TimeInterval) -> CommandResult
@@ -95,6 +97,8 @@ package enum DashboardRuntime {
         package var read: (_ name: String) -> Any
         /// `inboxDone` or `inboxRemove` on an item. Returns a problem, or nil when it worked.
         package var write: (_ op: String, _ id: String) -> String?
+        /// Asks the person to confirm `text` and blocks until they answer. False when they decline, or when nobody can answer.
+        package var confirm: (_ text: String) -> Bool
 
         /// Runs commands for real, with no shell: `/usr/bin/env <command> <args>`.
         package static func system(spawner: ProcessSpawner, read: @escaping (String) -> Any, write: @escaping (String, String) -> String?) -> Host {
@@ -180,7 +184,9 @@ package enum DashboardRuntime {
         _ = try sandbox.evaluate("__render()")
         sandbox.enableEffects()
         _ = try sandbox.evaluate("(__effects.length = 0, __patch = {}, 'ok')")
-        let text = try sandbox.evaluate("__click(\(jsonStringLiteral(handler)), \(valueArgument(value)))")
+        _ = try sandbox.evaluate("__click(\(jsonStringLiteral(handler)), \(valueArgument(value)))")
+        // An async handler finishes in the jobs that run after `__click` returns, so what it did is read in a second step.
+        let text = try sandbox.evaluate("__outcome()")
         return try decodeClicked(text, logs: sandbox.logs)
     }
 
@@ -448,6 +454,13 @@ package enum DashboardRuntime {
                 guard effectsEnabled else { return .failure(Failure(message: "a file opens only when the user clicks")) }
                 guard let path = object["path"] as? String, path.hasPrefix("/") || path.hasPrefix("~") else { return .failure(Failure(message: "openFile needs an absolute path")) }
                 return .success(true)
+            case "confirm":
+                guard let text = object["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .failure(Failure(message: "confirm needs text")) }
+                // The person may take minutes to answer. That time is not the script's.
+                let began = Date()
+                let answer = host.confirm(String(text.prefix(500)))
+                clock.started = clock.started.addingTimeInterval(Date().timeIntervalSince(began))
+                return .success(answer)
             case "openChat":
                 guard effectsEnabled else { return .failure(Failure(message: "the chat opens only when the user clicks")) }
                 return .success(true)
@@ -512,6 +525,10 @@ package enum DashboardRuntime {
               open(url) { __host("open", { url: String(url) }); __effect("open", String(url)); },
               openFile(path) { __host("openFile", { path: String(path) }); __effect("file", String(path)); },
               openChat() { __host("openChat", {}); __effect("chat"); },
+              confirm(text) {
+                if (globalThis.__rendering) throw new Error("a confirm can be asked from a handler, not while the view is drawn");
+                return Promise.resolve(__host("confirm", { text: String(text) }));
+              },
             };
             const __action = (onClick) => {
               if (onClick === undefined || onClick === null) return undefined;
@@ -559,6 +576,11 @@ package enum DashboardRuntime {
             globalThis.Markdown = (arg) => {
               const value = (arg !== null && typeof arg === "object") ? arg.text : arg;
               return { type: "markdown", grow: (arg !== null && typeof arg === "object") ? __grow(arg) : undefined, text: value === undefined || value === null ? "" : String(value) };
+            };
+            globalThis.Sheet = (o) => {
+              const s = o || {};
+              if (!s.open) return null;
+              return { type: "sheet", text: __str(s.title), action: __action(s.onClose), children: __kids(s.children || []) };
             };
             globalThis.Divider = () => ({ type: "divider" });
             globalThis.Spacer = () => ({ type: "spacer" });
@@ -616,7 +638,12 @@ package enum DashboardRuntime {
               globalThis.__dirty = false;
               return JSON.stringify({ dirty, failure: globalThis.__failure, next: Number(__nextDue()) });
             };
+            globalThis.__rendering = false;
             globalThis.__render = () => {
+              __rendering = true;
+              try { return __draw(); } finally { __rendering = false; }
+            };
+            const __draw = () => {
               __handlers.length = 0;
               const ctx = { data: __data };
               const cls = __isClass();
@@ -649,6 +676,11 @@ package enum DashboardRuntime {
               }
               if (typeof fn !== "function") throw new Error("this button no longer exists");
               __watch(fn(__cx, value));
+              return "ok";
+            };
+            // What a handler did, read after the jobs of an async handler ran.
+            globalThis.__outcome = () => {
+              if (globalThis.__failure !== null && !__isClass()) throw new Error(globalThis.__failure);
               return JSON.stringify({ patch: __patch, effects: __effects });
             };
             """

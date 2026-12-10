@@ -85,6 +85,20 @@ package struct DashboardClickRequest: Codable, Equatable {
     package static let maxValueLength = 10_000
 }
 
+/// The answer to the question a script is waiting on (`RemoteDashboardView.confirm`).
+package struct DashboardAnswerRequest: Codable, Equatable {
+    package init(id: String, confirm: String, yes: Bool) {
+        self.id = id
+        self.confirm = confirm
+        self.yes = yes
+    }
+
+    package var id: String
+    /// The id of the question, `DashboardConfirm.id`.
+    package var confirm: String
+    package var yes: Bool
+}
+
 /// A nil field keeps its value. The icon is an SF Symbol name and the colour one of `DashboardColors.names`.
 package struct DashboardAppearanceRequest: Codable, Equatable {
     package init(id: String, icon: String? = nil, color: String? = nil) {
@@ -195,6 +209,10 @@ package final class DashboardsAPI {
     /// Keys closed while their instance was still starting. The instance stops once it has started.
     private var closedWhileOpening: Set<InstanceKey> = []
     private var classForm: [String: Bool] = [:]
+    /// The question an object-form dashboard's handler waits on while a click runs. A class dashboard's instance holds its own.
+    private var clickGates: [InstanceKey: ConfirmGate] = [:]
+    /// The last tree each open class dashboard drew, to show beside a question while its script waits and cannot draw.
+    private var lastRoots: [InstanceKey: DashboardNode] = [:]
     /// The time limit for each step of an instance, and the shortest timer. Tests shorten them.
     package var stepDeadline = DashboardRuntime.stepDeadline
     package var minTimerMilliseconds = DashboardRuntime.minTimerMilliseconds
@@ -209,7 +227,13 @@ package final class DashboardsAPI {
         scheduleCounts()
     }
 
-    private func runtimeHost() -> DashboardRuntime.Host {
+    private func runtimeHost(gate: ConfirmGate? = nil) -> DashboardRuntime.Host {
+        var made = baseHost()
+        if let gate { made.confirm = { gate.ask($0) } }
+        return made
+    }
+
+    private func baseHost() -> DashboardRuntime.Host {
         if let host { return host }
         let sources = sources
         return .system(spawner: sources.spawner, read: { name in
@@ -361,10 +385,28 @@ package final class DashboardsAPI {
             let rendered = try await DashboardRuntime.render(script: dashboard.script, data: store.data(id), allowed: store.allowed(id), host: runtimeHost())
             if let reported = rendered.count, counts[id] != max(0, reported) { counts[id] = max(0, reported) }
             SyncFiles.shared?.dashboardView(id, root: rendered.root)
-            return RemoteDashboardView(dashboard: summary(store.dashboard(id) ?? dashboard), root: rendered.root, updated: Date())
+            return RemoteDashboardView(dashboard: summary(store.dashboard(id) ?? dashboard), root: rendered.root, updated: Date(),
+                                       confirm: pendingConfirm(InstanceKey(id: id, session: session)))
         } catch {
             return RemoteDashboardView(dashboard: info, error: error.localizedDescription, updated: Date())
         }
+    }
+
+    /// The question the dashboard's script waits on in this session, without drawing the view again.
+    package func pendingConfirm(_ id: String, session: String = DashboardsAPI.macSession) -> DashboardConfirm? {
+        pendingConfirm(InstanceKey(id: id, session: session))
+    }
+
+    private func pendingConfirm(_ key: InstanceKey) -> DashboardConfirm? {
+        (instances[key]?.pendingConfirm ?? clickGates[key]?.pending).map { DashboardConfirm(id: $0.id, text: $0.text) }
+    }
+
+    /// The person answered the question a script waits on. False when it is not the pending one any more, such as a second tap.
+    @discardableResult
+    package func answer(_ request: DashboardAnswerRequest, session: String = DashboardsAPI.macSession) -> Bool {
+        let key = InstanceKey(id: request.id, session: session)
+        if let instance = instances[key], instance.answer(id: request.confirm, request.yes) { return true }
+        return clickGates[key]?.answer(id: request.confirm, request.yes) ?? false
     }
 
     /// Runs the handler a view named. A data change and a prompt happen here. The rest comes back for the client to carry out.
@@ -382,8 +424,19 @@ package final class DashboardsAPI {
                 }
                 clicked = try await instance.click(handler: request.handler, value: request.value)
             } else {
+                let key = InstanceKey(id: request.id, session: session)
+                guard clickGates[key] == nil else { return RemoteDashboardClick(error: "answer the question this dashboard asked first") }
+                let gate = ConfirmGate()
+                gate.onChange { [weak self] in
+                    Task { @MainActor in self?.confirmChanged(key) }
+                }
+                clickGates[key] = gate
+                defer {
+                    gate.close()
+                    if clickGates[key] === gate { clickGates[key] = nil }
+                }
                 clicked = try await DashboardRuntime.click(script: dashboard.script, data: store.data(request.id), allowed: store.allowed(request.id),
-                                                           host: runtimeHost(), handler: request.handler, value: request.value)
+                                                           host: runtimeHost(gate: gate), handler: request.handler, value: request.value)
             }
         } catch {
             return RemoteDashboardClick(error: error.localizedDescription)
@@ -422,8 +475,14 @@ package final class DashboardsAPI {
                 discard(key)
                 return RemoteDashboardView(dashboard: info, error: failure, updated: Date())
             }
+            if let question = instance.pendingConfirm {
+                // The script waits for the answer and cannot draw, so the client gets the last view with the question.
+                return RemoteDashboardView(dashboard: info, root: lastRoots[key], updated: Date(), confirm: DashboardConfirm(id: question.id, text: question.text))
+            }
             let rendered = try await instance.render(data: store.data(key.id))
-            return RemoteDashboardView(dashboard: summary(store.dashboard(key.id) ?? dashboard), root: rendered.root, updated: Date())
+            lastRoots[key] = rendered.root
+            return RemoteDashboardView(dashboard: summary(store.dashboard(key.id) ?? dashboard), root: rendered.root, updated: Date(),
+                                       confirm: instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) })
         } catch {
             discard(key)
             return RemoteDashboardView(dashboard: info, error: error.localizedDescription, updated: Date())
@@ -471,9 +530,18 @@ package final class DashboardsAPI {
         store.events?.publish(.dashboardsChanged, id: key.id)
     }
 
+    /// A question appeared for an object-form dashboard's click, or went away.
+    private func confirmChanged(_ key: InstanceKey) {
+        changes.send()
+        store.events?.publish(.dashboardsChanged, id: key.id)
+    }
+
     private func discard(_ key: InstanceKey) {
         if opening[key] != nil { closedWhileOpening.insert(key) }
         instances.removeValue(forKey: key)?.close()
+        lastRoots[key] = nil
+        // A click waiting on a question resolves it false and finishes.
+        clickGates[key]?.close()
     }
 
     /// The dashboard was closed in this session. Its instance stops, with its timers and async work.
@@ -483,7 +551,7 @@ package final class DashboardsAPI {
 
     /// Stops every instance of a session, for a phone that went to the background or disconnected.
     package func closeAll(session: String) {
-        for key in instances.keys where key.session == session { discard(key) }
+        for key in Set(instances.keys).union(clickGates.keys) where key.session == session { discard(key) }
     }
 
     /// How many instances are running. For tests.

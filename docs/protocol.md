@@ -268,10 +268,11 @@ of the agent that launched the session. It is left out when no hook said, which 
 
 ### `dashboards`
 
-User-defined dashboards: small apps the pet writes at the user's request. A dashboard is a manifest (title, icon, colour, whether the sidebar icon shows a count, the capabilities it needs) and a script that builds its view from native components. Each has its own storage. The Mac runs every script. `dashboards.view` returns the finished view, a tree of `DashboardNode`, and a dashboard written as a class that extends `Dashboard` keeps one running instance per open dashboard and client, started by the first `dashboards.view` and stopped by `dashboards.close` (a phone sends it when the screen closes or the app goes to the background), and a client reports a tap with `dashboards.click` and the handler id the node named. A `textfield` or `search` node names the handler of its change in `action` and of its Return in `submit`, and the client sends the text in `value` (up to 10 000 characters) next to the id. Capabilities (`run`, `network`, `read`, `write`, `prompt`) are decided with `dashboards.approve` and `dashboards.deny`. A client that shows the request sends the `pending_tokens` of the `RemoteDashboard` it showed as `tokens`. The Mac decides only when that list is exactly what is undecided now, and answers `conflict` otherwise, so an edit that widened the request after it was shown is never approved unseen. The REST routes require `tokens`.
+User-defined dashboards: small apps the pet writes at the user's request. A dashboard is a manifest (title, icon, colour, whether the sidebar icon shows a count, the capabilities it needs) and a script that builds its view from native components. Each has its own storage. The Mac runs every script. `dashboards.view` returns the finished view, a tree of `DashboardNode`, and a dashboard written as a class that extends `Dashboard` keeps one running instance per open dashboard and client, started by the first `dashboards.view` and stopped by `dashboards.close` (a phone sends it when the screen closes or the app goes to the background), and a client reports a tap with `dashboards.click` and the handler id the node named. A script that calls `await ironpet.confirm(text)` waits for a yes or no: the view then carries `confirm` (`id`, `text`), the client shows a confirmation dialog and answers with `dashboards.answer`, and a question still open when the dashboard closes resolves false. A `textfield` or `search` node names the handler of its change in `action` and of its Return in `submit`, and the client sends the text in `value` (up to 10 000 characters) next to the id. Capabilities (`run`, `network`, `read`, `write`, `prompt`) are decided with `dashboards.approve` and `dashboards.deny`. A client that shows the request sends the `pending_tokens` of the `RemoteDashboard` it showed as `tokens`. The Mac decides only when that list is exactly what is undecided now, and answers `conflict` otherwise, so an edit that widened the request after it was shown is never approved unseen. The REST routes require `tokens`.
 
 | Method | Params | Result | REST route |
 |---|---|---|---|
+| `dashboards.answer` | `DashboardAnswerRequest` | `Bool` | `POST /v1/dashboards/:id/answer` |
 | `dashboards.approve` | `DashboardDecisionRequest` | `RemoteDashboard` | `POST /v1/dashboards/:id/approve` |
 | `dashboards.click` | `DashboardClickRequest` | `RemoteDashboardClick` | `POST /v1/dashboards/:id/click` |
 | `dashboards.close` | `ID` | `null` | `POST /v1/dashboards/:id/close` |
@@ -670,6 +671,7 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/dashboards/:id/approve` | `dashboards.approve` |
 | `POST /v1/dashboards/:id/deny` | `dashboards.deny` |
 | `POST /v1/dashboards/:id/click` | `dashboards.click` |
+| `POST /v1/dashboards/:id/answer` | `dashboards.answer` |
 | `POST /v1/dashboards/:id/close` | `dashboards.close` |
 | `PATCH /v1/dashboards/:id` | `dashboards.setAppearance` |
 | `GET /v1/automations` | `automations.list` |

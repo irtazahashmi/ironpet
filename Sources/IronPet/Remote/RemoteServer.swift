@@ -578,6 +578,11 @@ final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api).click(id, body) }
         }
+        router.post("/v1/dashboards/:id/answer") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).answer(id, body) }
+        }
         router.post("/v1/dashboards/:id/close") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { api, _ in RemoteDashboards(api: api).close(id); return [String: Any]() }
