@@ -38,7 +38,10 @@ public final class ChatMarkdownStream {
 
     /// Byte scans with `memchr` and `memcmp`, so the checks that run on the whole reply on every update stay cheap.
     private static func containsCarriageReturn(_ text: String) -> Bool {
-        text.utf8.withContiguousStorageIfAvailable { memchr($0.baseAddress, 13, $0.count) != nil } ?? text.utf8.contains(13)
+        text.utf8.withContiguousStorageIfAvailable { buffer in
+            guard let base = buffer.baseAddress else { return false }
+            return memchr(base, 13, buffer.count) != nil
+        } ?? text.utf8.contains(13)
     }
 
     private static func hasPrefix(_ text: String, _ prefix: String) -> Bool {
