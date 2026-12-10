@@ -70,6 +70,29 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(kids.map(\.grow), [nil, nil, nil, true, false, nil])
     }
 
+    func testMarkdownBuildsANodeInBothForms() async throws {
+        let script = """
+            export default function () {
+              return Column([
+                Markdown("# Notes\\n- one\\n- two\\n\\n`code`\\n\\n[site](https://ironpet.ai)"),
+                Markdown({ text: "**bold**", grow: true }),
+                Markdown(""), Markdown(), Markdown(5),
+              ]);
+            }
+            """
+        let out = try await DashboardRuntime.render(script: script, data: [:], allowed: [], host: DashboardRuntime.Host())
+        let kids = try XCTUnwrap(out.root.children)
+        XCTAssertEqual(kids.map(\.type), Array(repeating: "markdown", count: 5))
+        XCTAssertEqual(kids[0].text, "# Notes\n- one\n- two\n\n`code`\n\n[site](https://ironpet.ai)")
+        XCTAssertEqual(kids[1].text, "**bold**")
+        XCTAssertEqual(kids[1].grow, true)
+        XCTAssertEqual(kids.dropFirst(2).map(\.text), ["", "", "5"])
+    }
+
+    func testThePetsComponentListDescribesMarkdown() {
+        XCTAssertTrue(DashboardMCP.guide.contains("Markdown(text)"))
+    }
+
     func testThePetsComponentListDescribesGrowAndSpacerNotFit() {
         XCTAssertTrue(DashboardMCP.guide.contains("grow: true"))
         XCTAssertTrue(DashboardMCP.guide.contains("Spacer()"))

@@ -34,21 +34,50 @@ final class ThreadPagingUITests: XCTestCase {
         add(shot)
     }
 
-    /// Drags down until the Mac has been asked for the page before message 251. The list may jump when that page goes in; keeping the
-    /// position is the job of the follow-up task that replaces the list.
+    /// One message that is built and on screen, with its identifier and frame.
+    private func someVisibleBubble(_ app: XCUIApplication) -> (id: String, frame: CGRect)? {
+        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-'")).firstMatch
+        return bubble.exists ? (bubble.identifier, bubble.frame) : nil
+    }
+
+    /// Drags down until the Mac has been asked for the page before message 251, then checks that the list kept message 251, the one
+    /// the reader was looking at, where it was and put the older page above it.
     private func scrollToLoadOlder(_ app: XCUIApplication) {
         let asked = { self.server.requests.contains { $0.path == "/v1/chat/threads/th-1" && $0.query.contains("before=\(Self.uuid(251))") } }
         var drags = 0
+        let window = app.windows.firstMatch.frame
+        // Each drag moves the list by the distance the finger moves (0.45 of the screen). A message on screen before a drag moves about that far,
+        // also in the drag that brings the older page in. A jump to the top of the new page would put it thousands of points off, or
+        // off the screen.
+        let dragDistance = window.height * 0.45
         while !asked(), drags < 12 {
+            let before = someVisibleBubble(app)
             // A drag from the middle of the screen to its lower part scrolls the list under it, in the chat and in the reader sheet.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)), withVelocity: .slow, thenHoldForDuration: 0.4)
             drags += 1
+            if let before {
+                let moved = element(app, before.id)
+                let expected = before.frame.minY + dragDistance
+                if moved.exists {
+                    let delta = moved.frame.minY - before.frame.minY
+                    // The finger moves the list by a little less than its own travel (the drag starts after a few points of slop and
+                    // lifts at a slow speed). Rows that come in from above are measured as they show, so a few of them can push
+                    // the message down by a row or two more. A jump to the top of the new page is 50 rows.
+                    XCTAssertTrue((dragDistance * 0.25...dragDistance + 300).contains(delta), "\(before.id) moved with the finger in drag \(drags), also when the older page went in, by \(delta) pt for a drag of \(dragDistance)")
+                } else {
+                    XCTAssertGreaterThan(expected, window.height - 250, "\(before.id) is gone from the screen after drag \(drags), at \(expected) it would show")
+                }
+            }
         }
         XCTAssertTrue(asked(), "the page before message 251 is asked for when the top shows")
-        // The older page is on screen once one of its messages shows.
-        let deadline = Date().addingTimeInterval(10)
-        while !(201...250).contains(where: { bubble(app, $0).exists }), Date() < deadline { usleep(200_000) }
-        XCTAssertTrue((201...250).contains { bubble(app, $0).exists }, "a message of the older page shows")
+        // The older page is in once the message right above 251 shows.
+        XCTAssertTrue(bubble(app, 250).appears(timeout: 10), "the last message of the older page shows above message 251")
+        let held = bubble(app, 251)
+        XCTAssertTrue(held.exists, "message 251, which the reader was looking at, is still there")
+        let first = held.frame
+        XCTAssertTrue(app.windows.firstMatch.frame.intersects(first) && first.minY >= 0, "message 251 is still on screen after the older page went in, at \(first)")
+        usleep(1_000_000)
+        XCTAssertEqual(held.frame.minY, first.minY, accuracy: 2, "message 251 does not move after the older page went in")
     }
 
     // S2: the session as a chat.

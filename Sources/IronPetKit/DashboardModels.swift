@@ -4,10 +4,10 @@ import Foundation
 // nodes, so the phone draws it with native components and never runs the script. Keys are the snake_case ones `RemoteWire` writes.
 
 /// One element of a dashboard's view. `type` is one of `column`, `row`, `card`, `text`, `stat`, `list`, `item`, `table`,
-/// `chart`, `button`, `divider`, `textfield`, `search`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
+/// `chart`, `button`, `divider`, `markdown`, `textfield`, `search`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
-    /// The content of a `text`, or the title of a `card`, `chart` or `item`.
+    /// The content of a `text`, the markdown source of a `markdown`, or the title of a `card`, `chart` or `item`.
     public var text: String?
     /// `title`, `heading`, `caption` or `code` for a `text`.
     public var style: String?

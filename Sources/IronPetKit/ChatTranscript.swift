@@ -38,10 +38,27 @@ public enum ChatMarkdown {
     }
 
     public static func parse(_ text: String) -> [Block] {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        parseDetailed(text.replacingOccurrences(of: "\r\n", with: "\n")).blocks
+    }
+
+    /// A blank line the parser met between blocks, not inside a fenced code block. Parsing the text after it from a fresh
+    /// state gives the same blocks as parsing the whole text, so everything before it can be cached.
+    struct Boundary: Equatable {
+        /// Blocks finished before the blank line.
+        var blockCount: Int
+        /// UTF-8 bytes from the start of the text to the end of the blank line, including its newline.
+        var utf8End: Int
+    }
+
+    /// `parse` for text whose line endings are already `\n`, with the top-level blank lines it passed.
+    static func parseDetailed(_ text: String) -> (blocks: [Block], boundaries: [Boundary]) {
+        let lines = text.components(separatedBy: "\n")
         var blocks: [Block] = []
+        var boundaries: [Boundary] = []
         var paragraph: [String] = []
         var i = 0
+        var consumed = 0
+        var scanned = 0
 
         func flush() {
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
@@ -54,6 +71,11 @@ public enum ChatMarkdown {
 
             if trimmed.isEmpty {
                 flush()
+                // The last line has no newline after it, so it ends no boundary.
+                if i + 1 < lines.count {
+                    while scanned <= i { consumed += lines[scanned].utf8.count + 1; scanned += 1 }
+                    boundaries.append(Boundary(blockCount: blocks.count, utf8End: consumed))
+                }
                 i += 1
                 continue
             }
@@ -141,7 +163,7 @@ public enum ChatMarkdown {
             i += 1
         }
         flush()
-        return blocks
+        return (blocks, boundaries)
     }
 
     /// The inline markdown of one block: bold, italic, code spans, strikethrough and links. Record ids in the text become record links.
@@ -341,6 +363,67 @@ public enum RemoteTranscriptGroup: Identifiable, Equatable, Sendable {
     public static func make(_ items: [RemoteChatItem]) -> [RemoteTranscriptGroup] {
         ChatToolRuns.split(items, isTool: { $0.kind == "tool" }).map { run in
             run.isTool ? .tools(run.items) : .item(run.items[0])
+        }
+    }
+}
+
+/// Keeps the groups of a transcript between updates and regroups only the items that changed. A streamed reply changes the last
+/// item, and an older page adds items at the front. Neither one needs the 2,000 loaded items grouped again.
+public struct RemoteTranscriptGrouper: Sendable {
+    public private(set) var groups: [RemoteTranscriptGroup] = []
+    private var items: [RemoteChatItem] = []
+    /// How many items went through `RemoteTranscriptGroup.make` since the grouper was made. Tests read it.
+    public private(set) var itemsGrouped = 0
+
+    public init() {}
+
+    /// The groups of `new`. Items before the first change and after the last one keep their groups, except that the groups next to
+    /// the change are made again, because a run of tool steps may grow or end there.
+    public mutating func update(_ new: [RemoteChatItem]) -> [RemoteTranscriptGroup] {
+        if new == items { return groups }
+        var prefix = 0
+        let shared = min(items.count, new.count)
+        while prefix < shared, items[prefix] == new[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < shared - prefix, items[items.count - 1 - suffix] == new[new.count - 1 - suffix] { suffix += 1 }
+
+        // The old items that stay as they are, as ranges of groups. `first` is the group holding the item before the change,
+        // `last` the group holding the item after it. Both are made again.
+        var starts: [Int] = []
+        starts.reserveCapacity(groups.count)
+        var running = 0
+        for group in groups {
+            starts.append(running)
+            running += group.count
+        }
+        func group(holding index: Int) -> Int {
+            var low = 0, high = starts.count - 1
+            while low < high {
+                let mid = (low + high + 1) / 2
+                if starts[mid] <= index { low = mid } else { high = mid - 1 }
+            }
+            return low
+        }
+        let firstGroup = prefix > 0 && !groups.isEmpty ? group(holding: prefix - 1) : 0
+        let oldChangedEnd = items.count - suffix
+        let lastGroupEnd = suffix > 0 && !groups.isEmpty ? group(holding: oldChangedEnd) + 1 : groups.count
+        let from = prefix > 0 && !groups.isEmpty ? starts[firstGroup] : 0
+        let toOld = lastGroupEnd >= groups.count ? items.count : starts[lastGroupEnd]
+        let toNew = toOld + (new.count - items.count)
+        let region = Array(new[from..<toNew])
+        itemsGrouped += region.count
+        groups.replaceSubrange(firstGroup..<lastGroupEnd, with: RemoteTranscriptGroup.make(region))
+        items = new
+        return groups
+    }
+}
+
+extension RemoteTranscriptGroup {
+    /// How many items the group holds.
+    var count: Int {
+        switch self {
+        case .item: return 1
+        case .tools(let items): return items.count
         }
     }
 }

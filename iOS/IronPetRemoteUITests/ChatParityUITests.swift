@@ -142,6 +142,7 @@ final class ChatParityUITests: XCTestCase {
         XCTAssertEqual(notice.frame.height, noticeClosed.height, accuracy: 0.5, "the closed notice row is as tall as before")
 
         // The reply: heading, list, table, code block and quote.
+        // The block's label and its Copy button both carry the identifier, so the first one stands for the block.
         let code = any("code-block").firstMatch
         scroll(to: code)
         XCTAssertTrue(code.exists)
@@ -164,6 +165,20 @@ final class ChatParityUITests: XCTestCase {
         }
         XCTAssertTrue(step3.exists, "the steps open: \(steps.frame)")
         attach("parity-tools-\(name)")
+
+        // At the top of the chat the oldest message sits below the navigation bar, not behind it. The list runs under the bar,
+        // so this is the list's top inset at work.
+        let oldest = any("bubble-f-user")
+        var swipes = 0
+        while !oldest.exists, swipes < 12 {
+            transcript.swipeDown(velocity: .fast)
+            swipes += 1
+        }
+        for _ in 1...2 { transcript.swipeDown(velocity: .fast) }
+        XCTAssertTrue(oldest.exists, "the oldest message can be scrolled to")
+        XCTAssertTrue(oldest.isHittable, "the oldest message is not behind the navigation bar")
+        XCTAssertGreaterThanOrEqual(oldest.frame.minY, app.navigationBars.firstMatch.frame.maxY + 4, "the oldest message starts a row gap below the navigation bar: \(oldest.frame)")
+        attach("parity-oldest-at-top-\(name)")
     }
 
     // S2
