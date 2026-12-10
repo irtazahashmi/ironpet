@@ -20,23 +20,29 @@ struct MarkdownView: View {
     /// Redraws when a background check finds that a path in the text exists, so it turns into a link.
     @ObservedObject private var paths = PathCache.shared
     @Environment(\.textScale) private var textScale
+    /// The parse and the text fragments of the finished part of a streaming reply, kept between updates.
+    @State private var stream = MarkdownStreamState()
 
     private enum Piece {
-        case text([ChatMarkdown.Block], segment: Int)
+        /// `first` is the index in the reply of the run's first block.
+        case text([ChatMarkdown.Block], segment: Int, first: Int)
         case block(ChatMarkdown.Block, segment: Int)
     }
 
     var body: some View {
         let scaledSize = size * textScale
-        let blocks = ChatMarkdown.parse(text)
+        let (finished, tail) = stream.parser.update(text)
+        let blocks = finished + tail
         // Only a row with a match needs the segment numbers, so streaming without find parses nothing extra.
         let starts = find == nil ? [] : blocks.reduce(into: [0]) { $0.append($0.last! + ChatMarkdown.segments(of: $1).count) }
         let pieces = Self.pieces(blocks, starts: starts)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
                 switch piece {
-                case .text(let blocks, let segment):
-                    MarkdownTextView(content: MarkdownText.attributed(blocks, size: scaledSize, firstSegment: segment, find: find))
+                case .text(let blocks, let segment, let first):
+                    let run = stream.run(blocks, first: first, finishedCount: finished.count, size: scaledSize,
+                                         segment: segment, find: find, pathVersion: paths.version)
+                    MarkdownTextView(content: run.content, stable: run.stable)
                 case .block(let block, let segment):
                     view(for: block, segment: segment, scaledSize: scaledSize)
                         .textSelection(.enabled)
@@ -51,10 +57,10 @@ struct MarkdownView: View {
         for (index, block) in blocks.enumerated() {
             let segment = starts.isEmpty ? 0 : starts[index]
             if ChatMarkdown.isTextBlock(block) {
-                if case .text(let run, let first)? = pieces.last {
-                    pieces[pieces.count - 1] = .text(run + [block], segment: first)
+                if case .text(let run, let first, let start)? = pieces.last {
+                    pieces[pieces.count - 1] = .text(run + [block], segment: first, first: start)
                 } else {
-                    pieces.append(.text([block], segment: segment))
+                    pieces.append(.text([block], segment: segment, first: index))
                 }
             } else {
                 pieces.append(.block(block, segment: segment))
@@ -79,6 +85,51 @@ struct MarkdownView: View {
         case .heading, .paragraph, .list, .quote:
             EmptyView()
         }
+    }
+}
+
+/// What a `MarkdownView` keeps while its reply grows.
+final class MarkdownStreamState {
+    let parser = ChatMarkdownStream()
+    private var fragments: [Int: NSAttributedString] = [:]
+    private var key: [AnyHashable] = []
+    /// Fragments built, for tests that bound the work of an update.
+    private(set) var fragmentsBuilt = 0
+
+    /// The text of a run of text blocks, and the part of it that cannot change while the reply grows. A finished block's
+    /// fragment is built once. The run's last block is left out of the stable part, because the end of a run loses its gap.
+    func run(_ blocks: [ChatMarkdown.Block], first: Int, finishedCount: Int, size: CGFloat, segment: Int,
+             find: ChatFind.RowHighlight?, pathVersion: Int) -> (content: NSAttributedString, stable: ChatTextView.Stable?) {
+        // Find highlights depend on the whole reply's segment numbers, so a row with a match builds everything.
+        guard find == nil else { return (MarkdownText.attributed(blocks, size: size, firstSegment: segment, find: find), nil) }
+        let newKey: [AnyHashable] = [parser.generation, size, pathVersion]
+        if newKey != key {
+            key = newKey
+            fragments = [:]
+        }
+        let result = NSMutableAttributedString()
+        var stable = 0
+        for (offset, block) in blocks.enumerated() {
+            let index = first + offset
+            let fragment: NSAttributedString
+            if index < finishedCount {
+                if let cached = fragments[index] {
+                    fragment = cached
+                } else {
+                    fragment = MarkdownText.fragment(of: block, size: size)
+                    fragments[index] = fragment
+                    fragmentsBuilt += 1
+                }
+                if offset < blocks.count - 1 { stable += fragment.length }
+            } else {
+                fragment = MarkdownText.fragment(of: block, size: size)
+                fragmentsBuilt += 1
+            }
+            result.append(fragment)
+        }
+        let content = MarkdownText.trimmingLastGap(result)
+        let token = AnyHashable(newKey + [AnyHashable(first)])
+        return (content, .init(token: token, length: stable))
     }
 }
 

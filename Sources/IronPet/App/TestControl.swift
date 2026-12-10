@@ -202,7 +202,9 @@ final class TestControl {
             chat.items = thread.items
             return Self.encode(["ok": true, "items": thread.items.count])
         case ("POST", "/test/stream-reply"):
-            // Grows one assistant reply by `tokens` words, as a streamed turn does.
+            // Grows one assistant reply by `tokens` words, as a streamed turn does. `paragraphWords` puts a blank line after
+            // that many words, as a real reply has paragraphs. 0 streams one paragraph, the worst case for layout.
+            let paragraphWords = max(0, min((body["paragraphWords"] as? Int) ?? 0, 10_000))
             let tokens = max(0, min((body["tokens"] as? Int) ?? 2000, 100_000))
             let pause = UInt64(max(1, min((body["intervalMs"] as? Int) ?? 5, 1000))) * 1_000_000
             chat.items.append(.init(kind: .assistant("")))
@@ -211,7 +213,10 @@ final class TestControl {
                 var text = ""
                 for i in 0..<tokens {
                     text += "tok\(i) "
+                    if paragraphWords > 0, (i + 1) % paragraphWords == 0 { text += "\n\n" }
                     guard let index = chat.items.firstIndex(where: { $0.id == id }) else { return }
+                    // `chat` is the store. Its change reaches the window through the event bus and `ChatViewModel.refresh(message:)`,
+                    // the path a real streamed message takes, so the window's own batching applies.
                     chat.items[index].kind = .assistant(text)
                     try? await Task.sleep(nanoseconds: pause)
                 }
