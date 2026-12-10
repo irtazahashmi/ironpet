@@ -142,6 +142,7 @@ final class ChatParityUITests: XCTestCase {
         XCTAssertEqual(notice.frame.height, noticeClosed.height, accuracy: 0.5, "the closed notice row is as tall as before")
 
         // The reply: heading, list, table, code block and quote.
+        // The block's label and its Copy button both carry the identifier, so the first one stands for the block.
         let code = any("code-block").firstMatch
         scroll(to: code)
         XCTAssertTrue(code.exists)
