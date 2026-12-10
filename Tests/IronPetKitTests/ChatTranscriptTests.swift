@@ -185,3 +185,66 @@ final class ChatTranscriptTests: XCTestCase {
         XCTAssertTrue(follow.pinned)
     }
 }
+
+final class RemoteTranscriptGrouperTests: XCTestCase {
+    private func item(_ id: Int, _ kind: String = "assistant", _ text: String = "") -> RemoteChatItem {
+        RemoteChatItem(id: "i\(id)", kind: kind, text: text)
+    }
+
+    /// A transcript of messages with a run of tool steps after every fifth one.
+    private func transcript(_ range: ClosedRange<Int>) -> [RemoteChatItem] {
+        range.map { item($0, $0 % 5 == 0 || $0 % 5 == 1 ? "tool" : ($0 % 2 == 0 ? "assistant" : "user"), "m\($0)") }
+    }
+
+    private func check(_ grouper: inout RemoteTranscriptGrouper, _ items: [RemoteChatItem], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(grouper.update(items), RemoteTranscriptGroup.make(items), file: file, line: line)
+    }
+
+    func testAStreamedReplyRegroupsOnlyTheEnd() {
+        var grouper = RemoteTranscriptGrouper()
+        var items = transcript(1...2000)
+        check(&grouper, items)
+        XCTAssertEqual(grouper.itemsGrouped, 2000)
+        for step in 0..<10 {
+            items[items.count - 1].text = "streaming \(step)"
+            check(&grouper, items)
+        }
+        XCTAssertLessThanOrEqual(grouper.itemsGrouped - 2000, 10 * 3, "each streamed update groups the last few items, not the 2,000")
+        items.append(item(2001, "user"))
+        check(&grouper, items)
+        XCTAssertLessThanOrEqual(grouper.itemsGrouped - 2000, 10 * 3 + 3)
+    }
+
+    func testAnOlderPageRegroupsOnlyThePageAndTheSeam() {
+        var grouper = RemoteTranscriptGrouper()
+        let all = transcript(1...2000)
+        check(&grouper, Array(all[1000...]))
+        let before = grouper.itemsGrouped
+        check(&grouper, all)
+        XCTAssertLessThanOrEqual(grouper.itemsGrouped - before, 1000 + 3)
+    }
+
+    func testARunOfToolStepsThatGrowsAcrossTheSeamStaysOneGroup() {
+        var grouper = RemoteTranscriptGrouper()
+        let older = [item(1, "user"), item(2, "tool"), item(3, "tool")]
+        let newer = [item(4, "tool"), item(5, "tool"), item(6, "assistant")]
+        check(&grouper, newer)
+        check(&grouper, older + newer)
+        XCTAssertEqual(grouper.groups.count, 3)
+        check(&grouper, older + newer + [item(7, "tool")])
+        check(&grouper, older + newer + [item(7, "tool"), item(8, "tool")])
+    }
+
+    func testAnEditInTheMiddleAndAReplacementMatchTheFullGrouping() {
+        var grouper = RemoteTranscriptGrouper()
+        var items = transcript(1...60)
+        check(&grouper, items)
+        items[30].kind = "tool"
+        check(&grouper, items)
+        items.remove(at: 12)
+        check(&grouper, items)
+        check(&grouper, transcript(100...130))
+        check(&grouper, [])
+        check(&grouper, transcript(1...3))
+    }
+}

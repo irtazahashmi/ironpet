@@ -183,7 +183,8 @@ class ChatTextSizeUITests: XCTestCase {
         XCTAssertLessThanOrEqual(input.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
         // Dismiss the keyboard: the field keeps its height and the draft stays.
         // Dragging a scrollable transcript down dismisses the keyboard interactively and keeps the draft.
-        app.descendants(matching: .any)["transcript"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        // The list runs under the navigation bar, so its frame starts at the top of the window. The drag starts below the bar.
+        app.descendants(matching: .any)["transcript"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             .press(forDuration: 0.1, thenDragTo: app.keyboards.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(app.keyboards.firstMatch.vanishes(timeout: 5), "the keyboard went down")
         attach("five-lines-keyboard-down")

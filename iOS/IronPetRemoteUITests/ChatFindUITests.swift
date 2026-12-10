@@ -1,4 +1,5 @@
 import IronPetKit
+import UIKit
 import XCTest
 
 /// Find in chat on the phone: a search field that counts the matches, highlights them and steps through them.
@@ -90,6 +91,60 @@ class ChatFindUITests: XCTestCase {
 
         app.buttons["find-done"].tap()
         XCTAssertFalse(app.textFields["find-field"].exists)
+    }
+
+    /// 120 messages of which the chat reads the newest 50 first. "zebra" is only in m-30, which comes with the second page, about
+    /// 40 rows above the end of the first one. Its row is not built when the search starts.
+    func testAMatchFarAboveTheBuiltRowsIsScrolledToAndHighlighted() {
+        let now = Date()
+        server.chat.items = (1...120).map { n in
+            RemoteChatItem(id: "m-\(n)", kind: n % 2 == 0 ? "assistant" : "user", date: now, text: n == 30 ? "The zebra crossed the road" : "Message \(n) of a long chat")
+        }
+        server.chat.state = "done"
+        openChat()
+        XCTAssertTrue(app.descendants(matching: .any)["bubble-\(bubbleID("m-120"))"].appears(timeout: 20))
+        // Read the older page: drag down until its last message shows.
+        let last = app.descendants(matching: .any)["bubble-\(bubbleID("m-70"))"]
+        var drags = 0
+        while !last.exists, drags < 40 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)), withVelocity: .slow, thenHoldForDuration: 0.4)
+            drags += 1
+        }
+        XCTAssertTrue(last.appears(timeout: 10), "the older page is loaded")
+        XCTAssertFalse(app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"].exists, "the row of m-30 is not built yet")
+
+        app.buttons["chat-more-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["chat-find-button"].tap()
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.appears(timeout: 10))
+        field.typeText("zebra")
+        expectLabel(app.staticTexts["find-label"], "1 of 1")
+        let match = app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"]
+        XCTAssertTrue(match.appears(timeout: 10), "the list scrolled to the row of the match")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: match.frame.midX, y: match.frame.midY)), "the match is on screen, at \(match.frame)")
+        attach("find-far-match")
+        // The current match has an orange background, which no other text in the chat has.
+        let orange = orangePixels(in: app.screenshot().image, frame: match.frame)
+        XCTAssertGreaterThan(orange, 200, "the current match is highlighted (orange pixels: \(orange))")
+    }
+
+    /// How many pixels of the frame are the orange of the current match.
+    private func orangePixels(in image: UIImage, frame: CGRect) -> Int {
+        guard let cg = image.cgImage else { return 0 }
+        let scale = CGFloat(cg.width) / app.windows.firstMatch.frame.width
+        let rect = CGRect(x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale, height: frame.height * scale).integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard !rect.isEmpty, let cropped = cg.cropping(to: rect) else { return 0 }
+        let width = cropped.width, height = cropped.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var count = 0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Int(pixels[index]), g = Int(pixels[index + 1]), b = Int(pixels[index + 2])
+            if r > 220, (110...190).contains(g), b < 70 { count += 1 }
+        }
+        return count
     }
 
     private func expectLabel(_ label: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line) {

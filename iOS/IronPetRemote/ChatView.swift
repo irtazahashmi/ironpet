@@ -32,6 +32,7 @@ struct ChatView: View {
     @State private var find = ChatFindState()
     @State private var preview: FilePreviewTarget?
     @State private var record: RecordLink?
+    @State private var composerTop: CGFloat?
 
     /// Opens the camera, asking for access the first time. When access is refused, the alert says how to allow it.
     private func takePhoto() {
@@ -60,7 +61,7 @@ struct ChatView: View {
                         .accessibilityIdentifier("chat-error")
                 }
                 // The composer floats over the transcript, so the background shows through the glass.
-                Transcript(model: model, find: find, avatar: avatar, showsAgentNames: agents?.showsAgents ?? false)
+                Transcript(model: model, find: find, avatar: avatar, showsAgentNames: agents?.showsAgents ?? false, obscuredFromY: composerTop)
                     .fullPageLoadError(model)
                     .environment(\.openFilePath, { preview = FilePreviewTarget(path: $0, thread: model.snapshot?.threadID, agentId: model.agentId) })
                     .environment(\.openRecord, { record = RecordLink(id: $0) })
@@ -79,6 +80,7 @@ struct ChatView: View {
                             BackgroundCapsuleRow(model: model)
                             Composer(model: model, showFiles: $showFiles, showPhotos: $showPhotos, takePhoto: takePhoto, focused: $focused)
                         }
+                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { composerTop = $0 }
                     }
             }
             .background {
@@ -170,22 +172,6 @@ struct ChatView: View {
 
 // MARK: Transcript
 
-/// Where the end of the transcript is, and how big the content and the viewport are, for `TranscriptFollowState`.
-private struct EndPosition: Equatable {
-    var contentHeight: CGFloat = 0
-    /// The bottom of the last row, in screen coordinates.
-    var bottom: CGFloat = 0
-}
-
-private struct EndPositionKey: PreferenceKey {
-    static let defaultValue = EndPosition()
-    static func reduce(value: inout EndPosition, nextValue: () -> EndPosition) { value = nextValue() }
-}
-
-private final class FollowTracker {
-    var state = TranscriptFollowState()
-}
-
 /// The menu that picks which agent's chat the tab shows. An agent the Mac turned off is listed and cannot be chosen.
 private struct AgentPicker: View {
     let agents: AgentChatsModel
@@ -207,22 +193,88 @@ private struct AgentPicker: View {
     }
 }
 
+/// One row of the transcript list. Each row has its own id, so the list changes only the rows whose value changed.
+private enum TranscriptRow: Identifiable, Equatable {
+    static let olderID = "older-page"
+    case older
+    case group(RemoteTranscriptGroup)
+    case typing
+    case approval(RemoteApproval)
+    case form(RemoteForm)
+    case queued(RemoteQueued)
+
+    var id: String {
+        switch self {
+        case .older: Self.olderID
+        case .group(let group): group.id
+        case .typing: "typing-row"
+        case .approval(let approval): "approval-\(approval.id)"
+        case .form(let form): "form-\(form.id)"
+        case .queued(let queued): "queued-row-\(queued.id)"
+        }
+    }
+}
+
+/// Holds the grouping between updates, so a streamed reply groups the last items and an older page groups the page.
+private final class TranscriptGroups {
+    var grouper = RemoteTranscriptGrouper()
+}
+
+/// What the rows read apart from the row itself. A change remakes the rows on screen.
+private struct TranscriptContext: Hashable {
+    var expanded: Set<String>
+    var highlights: [String: RemoteChatFind.RowHighlight]
+    var outbox: [OutgoingMessage]
+    var photos: Int
+    var hasAvatar: Bool
+    var streamingItemID: String?
+    var showsAgentNames: Bool
+    var ranOn: Bool
+    var accent: Color
+    var imagesID: ObjectIdentifier
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.expanded == rhs.expanded && lhs.highlights == rhs.highlights && lhs.outbox == rhs.outbox && lhs.photos == rhs.photos
+            && lhs.hasAvatar == rhs.hasAvatar && lhs.streamingItemID == rhs.streamingItemID && lhs.showsAgentNames == rhs.showsAgentNames
+            && lhs.ranOn == rhs.ranOn && lhs.accent == rhs.accent && lhs.imagesID == rhs.imagesID
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(expanded)
+        hasher.combine(highlights.keys.sorted())
+        hasher.combine(outbox.map(\.id))
+        hasher.combine(photos)
+        hasher.combine(hasAvatar)
+        hasher.combine(streamingItemID)
+        hasher.combine(showsAgentNames)
+        hasher.combine(ranOn)
+        hasher.combine(accent)
+        hasher.combine(imagesID)
+    }
+}
+
 private struct Transcript: View {
     let model: ChatModel
     let find: ChatFindState
     var avatar: CGImage?
     var showsAgentNames = false
+    /// The top of the composer, which floats over the end of the list.
+    var obscuredFromY: CGFloat?
     @Environment(VoiceModel.self) private var voice: VoiceModel?
-    /// The follow logic keeps its last measurements in a reference, so a scroll frame does not invalidate the view. Only a change of
-    /// `pinned` or `newBelow` does.
-    @State private var tracker = FollowTracker()
+    // A row of the list does not inherit the environment, so the rows get what they read from here.
+    @Environment(\.openFilePath) private var openFilePath
+    @Environment(\.openRecord) private var openRecord
+    @Environment(\.macAccent) private var macAccent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.ranOnLabels) private var ranOnLabels
+    /// The list owns the scroll view and its follow state. `pinned` and `newBelow` mirror it for the "Jump to latest" button.
+    @State private var handle = VirtualListHandle()
+    @State private var groups = TranscriptGroups()
     @State private var pinned = true
     @State private var newBelow = false
-    @State private var viewport = CGRect.zero
-    @State private var dragging = false
     @State private var lastItemID: String?
     @State private var lastContentKey = ""
-    /// Which long messages the reader opened. The transcript owns it because a lazy row that scrolls away loses its own state.
+    /// Which long messages the reader opened. The transcript owns it because a row that scrolls away loses its own state.
     @State private var expandedMessages: Set<String> = []
 
     /// Changes whenever something arrives that a reader at the end should see: a message, streamed text, a card or the working row.
@@ -230,95 +282,106 @@ private struct Transcript: View {
         "\(model.displayItems.count)-\(model.displayItems.last?.text?.utf16.count ?? 0)-\(model.approvals.count)-\(model.forms.count)-\(model.queue.count)-\(showsTyping)"
     }
 
-    private func publish() {
-        if pinned != tracker.state.pinned { pinned = tracker.state.pinned }
-        if newBelow != tracker.state.newBelow { newBelow = tracker.state.newBelow }
-    }
-
     private var showsTyping: Bool { model.showsTyping }
 
+    private func rows(_ items: [RemoteChatItem]) -> [TranscriptRow] {
+        var rows: [TranscriptRow] = []
+        if model.hasOlderHistory { rows.append(.older) }
+        rows += groups.grouper.update(items).map(TranscriptRow.group)
+        if showsTyping { rows.append(.typing) }
+        rows += model.approvals.map(TranscriptRow.approval)
+        rows += model.forms.map(TranscriptRow.form)
+        rows += model.queue.map(TranscriptRow.queued)
+        return rows
+    }
+
+    @ViewBuilder private func row(_ row: TranscriptRow, outbox: [OutgoingMessage], highlights: [String: RemoteChatFind.RowHighlight]) -> some View {
+        switch row {
+        case .older:
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+        case .group(let group):
+            TranscriptGroupView(group: group, photos: model.sentPhotos, images: model.images, avatar: avatar, expanded: expandedMessages,
+                                toggleExpand: { id in if !expandedMessages.insert(id).inserted { expandedMessages.remove(id) } },
+                                outbox: outbox, onRetry: { id in Task { await model.retry(id) } }, onDelete: { id in model.deleteQueued(id) },
+                                onReply: { model.reply(to: $0, selection: $1) },
+                                readAloud: { item in voice.flatMap { ReadAloud(item: item, voice: $0) } },
+                                highlights: highlights)
+        case .typing: TypingRow(avatar: avatar)
+        case .approval(let approval): ApprovalCard(approval: approval, model: model, agentName: showsAgentNames ? approval.agentName : nil)
+        case .form(let form): FormCard(form: form, model: model, agentName: showsAgentNames ? form.agentName : nil)
+        case .queued(let queued): QueuedRow(queued: queued)
+        }
+    }
+
+    /// The row that holds an item. A tool step sits in the group of its run.
+    private func rowID(ofItem id: String) -> String {
+        groups.grouper.groups.first(where: { group in
+            switch group {
+            case .item(let item): item.id == id
+            case .tools(let steps): steps.contains { $0.id == id }
+            }
+        })?.id ?? id
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                // The end marker sits outside the lazy stack, so it keeps reporting its position while the rows around it are not built.
-                VStack(spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        // The row above the oldest loaded message. Coming into view loads the page before it.
-                        if model.hasOlderHistory {
-                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
-                                .onAppear { Task { await model.loadOlder() } }
-                        }
-                        ForEach(RemoteTranscriptGroup.make(model.displayItems)) { group in
-                            TranscriptGroupView(group: group, photos: model.sentPhotos, images: model.images, avatar: avatar, expanded: expandedMessages,
-                                                toggleExpand: { id in if !expandedMessages.insert(id).inserted { expandedMessages.remove(id) } },
-                                                outbox: model.outbox, onRetry: { id in Task { await model.retry(id) } }, onDelete: { id in model.deleteQueued(id) },
-                                                onReply: { model.reply(to: $0, selection: $1) },
-                                                readAloud: { item in voice.flatMap { ReadAloud(item: item, voice: $0) } },
-                                                highlights: find.highlights)
-                        }
-                        if showsTyping { TypingRow(avatar: avatar) }
-                        ForEach(model.approvals) { ApprovalCard(approval: $0, model: model, agentName: showsAgentNames ? $0.agentName : nil) }
-                        ForEach(model.forms) { FormCard(form: $0, model: model, agentName: showsAgentNames ? $0.agentName : nil) }
-                        ForEach(model.queue) { QueuedRow(queued: $0) }
-                    }
-                    Color.clear.frame(height: 1).id("bottom")
-                        .background(GeometryReader { geometry in
-                            Color.clear.preference(key: EndPositionKey.self,
-                                                   value: EndPosition(contentHeight: geometry.frame(in: .named("content")).maxY, bottom: geometry.frame(in: .global).maxY))
-                        })
+        let items = model.displayItems
+        let outbox = model.outbox
+        let highlights = find.highlights
+        let streaming = model.streamingItemID
+        let context = TranscriptContext(expanded: expandedMessages, highlights: highlights, outbox: outbox, photos: model.sentPhotos.count,
+                                        hasAvatar: avatar != nil, streamingItemID: streaming, showsAgentNames: showsAgentNames,
+                                        ranOn: model.ranOnLabels != nil, accent: macAccent, imagesID: ObjectIdentifier(model.images))
+        VirtualList(rows: rows(items), context: context, handle: handle, accessibilityID: "transcript", followsEnd: !find.isOpen, obscuredFromY: obscuredFromY, movingRows: [TranscriptRow.olderID],
+                    onWillShow: { id in if id == TranscriptRow.olderID { Task { await model.loadOlder() } } },
+                    onFollowChange: { state in
+                        if pinned != state.pinned { pinned = state.pinned }
+                        if newBelow != state.newBelow { newBelow = state.newBelow }
+                    }) { transcriptRow in
+            row(transcriptRow, outbox: outbox, highlights: highlights)
+                .environment(\.streamingItemID, streaming)
+                .environment(\.openFilePath, openFilePath)
+                .environment(\.openRecord, openRecord)
+                .environment(\.ranOnLabels, ranOnLabels)
+                .environment(\.macAccent, macAccent)
+                .environment(voice)
+                .dynamicTypeSize(dynamicTypeSize)
+        }
+        .ignoresSafeArea()
+        .softBottomEdge()
+        .hidesKeyboardOnHold()
+        .overlay(alignment: .bottom) {
+            if newBelow {
+                JumpToLatestButton {
+                    handle.follow.jumpedToLatest()
+                    pinned = handle.follow.pinned
+                    newBelow = handle.follow.newBelow
+                    handle.scrollToEnd()
                 }
-                .coordinateSpace(name: "content")
-                .environment(\.streamingItemID, model.streamingItemID)
-                .padding(.horizontal).padding(.vertical, 8)
+                .padding(.bottom, 8)
+                .transition(.opacity)
             }
-            // The first screen of a chat opens at its newest message. After that, `follow` decides whether new content scrolls.
-            .defaultScrollAnchor(.bottom)
-            .scrollDismissesKeyboard(.interactively)
-            .hidesKeyboardOnHold()
-            .softBottomEdge()
-            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
-                viewport = frame
-                if pinned, !find.isOpen { proxy.scrollTo("bottom", anchor: .bottom) }
+        }
+        .animation(.easeOut(duration: 0.15), value: newBelow)
+        .overlay {
+            if model.loaded, model.items.isEmpty {
+                ContentUnavailableView("No messages", systemImage: "bubble.left", description: Text("Say something to start."))
             }
-            .onPreferenceChange(EndPositionKey.self) { position in
-                tracker.state.measure(contentHeight: position.contentHeight, viewportHeight: viewport.height,
-                                      distanceFromBottom: position.bottom - viewport.maxY, userDriven: dragging)
-                publish()
-            }
-            .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in dragging = true }.onEnded { _ in dragging = false })
-            .overlay(alignment: .bottom) {
-                if newBelow {
-                    JumpToLatestButton {
-                        tracker.state.jumpedToLatest()
-                        publish()
-                        proxy.scrollTo("bottom", anchor: .bottom)
-                    }
-                    .padding(.bottom, 8)
-                    .transition(.opacity)
-                }
-            }
-            .animation(.easeOut(duration: 0.15), value: newBelow)
-            .overlay {
-                if model.loaded, model.items.isEmpty {
-                    ContentUnavailableView("No messages", systemImage: "bubble.left", description: Text("Say something to start."))
-                }
-            }
-            .onChange(of: contentKey) {
-                // A message this phone just sent always jumps to the end. Streamed text follows only while the reader is at the end.
-                let last = model.items.last
-                let readerSent = last?.id != lastItemID && last?.kind == "user" && last?.origin == "ios"
-                lastItemID = last?.id
-                tracker.state.contentArrived(readerSent: readerSent)
-                publish()
-                if tracker.state.pinned, !find.isOpen { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            // Stepping to a match scrolls to its message. A long message the reader has not opened opens, so the match is on screen.
-            .onChange(of: find.current) { _, match in
-                guard let match else { return }
-                if model.displayItems.first(where: { $0.id == match.itemID })?.kind == "user" { expandedMessages.insert(match.itemID) }
-                withAnimation { proxy.scrollTo(match.itemID, anchor: .center) }
-            }
-            .accessibilityIdentifier("transcript")
+        }
+        .onChange(of: contentKey) {
+            // A message this phone just sent always jumps to the end. Streamed text follows only while the reader is at the end.
+            let last = model.items.last
+            let readerSent = last?.id != lastItemID && last?.kind == "user" && last?.origin == "ios"
+            lastItemID = last?.id
+            handle.follow.contentArrived(readerSent: readerSent)
+            pinned = handle.follow.pinned
+            newBelow = handle.follow.newBelow
+            if handle.follow.pinned, !find.isOpen { handle.scrollToEnd() }
+        }
+        // Stepping to a match scrolls to its row, built or not. A long message the reader has not opened opens, so the match is on screen.
+        .onChange(of: find.current) { _, match in
+            guard let match else { return }
+            if model.displayItems.first(where: { $0.id == match.itemID })?.kind == "user" { expandedMessages.insert(match.itemID) }
+            handle.scroll(toRow: rowID(ofItem: match.itemID))
         }
     }
 }
@@ -1250,6 +1313,11 @@ private struct ThreadsSheet: View {
     }
 }
 
+private struct ReaderContext: Hashable {
+    var expanded: Set<String>
+    var accent: Color
+}
+
 private struct ThreadReader: View {
     let model: ChatModel
     let thread: RemoteChatThread
@@ -1259,6 +1327,10 @@ private struct ThreadReader: View {
     @State private var hasOlder = false
     @State private var loadingOlder = false
     @State private var expandedMessages: Set<String> = []
+    @State private var handle = VirtualListHandle()
+    @State private var groups = TranscriptGroups()
+    @Environment(\.macAccent) private var macAccent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Loads the page before the oldest message shown. The row at the top calls it when it comes into view.
     private func loadOlder() async {
@@ -1271,23 +1343,24 @@ private struct ThreadReader: View {
         hasOlder = page.hasMore ?? false
     }
 
+    private func rows() -> [TranscriptRow] {
+        (hasOlder ? [TranscriptRow.older] : []) + groups.grouper.update(items).map(TranscriptRow.group)
+    }
+
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
-                if hasOlder {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
-                        .onAppear { Task { await loadOlder() } }
-                }
-                ForEach(RemoteTranscriptGroup.make(items)) { group in
-                    TranscriptGroupView(group: group, photos: [:], avatar: avatar, expanded: expandedMessages,
-                                        toggleExpand: { id in if !expandedMessages.insert(id).inserted { expandedMessages.remove(id) } })
-                }
+        VirtualList(rows: rows(), context: ReaderContext(expanded: expandedMessages, accent: macAccent), handle: handle, accessibilityID: "thread-reader-transcript", movingRows: [TranscriptRow.olderID],
+                    onWillShow: { id in if id == TranscriptRow.olderID { Task { await loadOlder() } } }) { row in
+            switch row {
+            case .group(let group):
+                TranscriptGroupView(group: group, photos: [:], avatar: avatar, expanded: expandedMessages,
+                                    toggleExpand: { id in if !expandedMessages.insert(id).inserted { expandedMessages.remove(id) } })
+                    .environment(\.macAccent, macAccent)
+                    .dynamicTypeSize(dynamicTypeSize)
+            default:
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
             }
-            .padding()
         }
-        .accessibilityIdentifier("thread-reader-transcript")
-        // The reader opens on the newest page.
-        .defaultScrollAnchor(.bottom)
+        .ignoresSafeArea()
         .navigationTitle(thread.title)
         .themedScreen()
         .navigationBarTitleDisplayMode(.inline)
