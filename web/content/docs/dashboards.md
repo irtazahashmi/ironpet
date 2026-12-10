@@ -23,7 +23,7 @@ Each dashboard has a row in the sidebar, and an icon in the collapsed rail after
 A dashboard is code, in the shape of a Herdr mod. It lives in `~/.ironpet/dashboards/<id>/`:
 
 - **`manifest.json`** has the title, an SF Symbol `icon`, a `color`, `count` (whether the sidebar icon shows a number) and the `capabilities` the dashboard asks for.
-- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Divider`, `Spacer`) with click handlers. There are no web views and no HTML. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
+- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Image`, `Progress`, `Divider`, `Spacer`) with click handlers. There are no web views and no HTML. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
 - **`storage.json`** is the dashboard's own saved data, a JSON object up to 256 KiB. It's separate from `ironpet.db`.
 
 A small `main.js`:
@@ -109,6 +109,30 @@ export default class extends Dashboard {
 - A field takes the full width of a `Column`, and 200 points in a `Row`. Phones draw the same field with native text input and send the text to the Mac as they do on the Mac. Without the Mac the saved view is read-only, and typing does nothing.
 - A Mac or phone older than this release skips a field it does not know.
 
+
+### Images and progress
+
+`Image({ url, alt })` and `Image({ path, alt })` draw a picture. `Progress({ value, label })` draws a bar.
+
+```js
+export default {
+  view(ctx) {
+    return Column([
+      Image({ url: "https://api.github.com/users/octocat/avatar.png", alt: "The octocat" }),
+      Image({ path: "assets/graph.png", alt: "Build graph" }),
+      Progress({ value: 0.4, label: "Upload" }),
+      Progress({}),
+    ]);
+  },
+};
+```
+
+- A `url` loads only from a host in the manifest's `network` capability, such as `"network": ["api.github.com"]`, once you have approved it. For any other host the dashboard makes no request and shows the `alt` text. A redirect to another host is not followed, and the `alt` text shows instead. Hosts are compared as written, so `api.github.com` does not cover `uploads.github.com`, and an address with a user name in it (`https://api.github.com@other.example/`) is refused.
+- A `path` is relative to the dashboard's own folder, `~/.ironpet/dashboards/<id>/`. A path that is absolute, starts with `~`, contains `..`, or reaches outside the folder through a link shows the `alt` text. Only picture files up to 20 MiB load.
+- The iPhone loads a `url` the same way. It cannot read a `path`, which is a file on the Mac, so it shows the `alt` text.
+- `alt` is the text for a picture that does not load, and the label VoiceOver reads.
+- `Progress({ value })` takes `value` from 0 to 1 and fills the bar that far. A number outside the range is cut to it. `Progress({})`, or a `value` that is not a number, draws an indeterminate bar. `label` is an optional line above the bar and `tone` (`good`, `warn`, `bad` or `info`) colours it.
+- A Mac or phone older than this release skips an `Image` or `Progress` it does not know.
 
 ### Sheets and confirmation
 
