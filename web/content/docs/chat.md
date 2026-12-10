@@ -57,7 +57,7 @@ While a turn is running, a message you type goes into that turn when the agent s
 
 ## Saved chats
 
-Chats are saved in `~/.ironpet/threads` and can be reopened from **Previous chats**. Reopening one loads the agent's own session again (ACP `session/load`). The agent process stays alive between messages. The chat that was open when the app quit reopens at launch.
+Chats are saved in `~/.ironpet/threads` and can be reopened from **Previous chats**. Reopening a long chat shows its newest messages first and loads older ones as you scroll up. Find (Cmd-F) counts matches in the whole chat, not only the loaded part, and stepping to an older match loads the messages down to it. Reopening one loads the agent's own session again (ACP `session/load`). The agent process stays alive between messages. The chat that was open when the app quit reopens at launch.
 
 ## Chats from your other devices
 

@@ -182,6 +182,23 @@ package final class MemoryIndex: @unchecked Sendable { // `database` serializes 
         }
     }
 
+    /// Indexes a save of a thread: the messages in `thread.items` (the ones that changed) are added or updated, and those of the items
+    /// in `removed` are dropped. The other messages of the thread keep their documents.
+    package func indexThread(_ thread: ChatThread, removed: [UUID]) {
+        queue.async { [self] in
+            do {
+                let messages = Self.messages(of: thread)
+                let prefix = thread.id + "/"
+                try database.write { db in
+                    for id in removed { try db.execute("DELETE FROM memory_docs WHERE kind = 'chat' AND ref = ?", [prefix + id.uuidString]) }
+                    for message in messages {
+                        try Self.upsert(db, .chat, prefix + message.id, at: message.at, title: thread.title, text: message.text)
+                    }
+                }
+            } catch { NSLog("ironpet: could not index thread \(thread.id): \(error.localizedDescription)") }
+        }
+    }
+
     /// The thread's messages as documents: `(item id, date, text)`.
     package static func messages(of thread: ChatThread) -> [(id: String, at: Date, text: String)] {
         guard !thread.isAutomationRun else { return [] }

@@ -94,7 +94,7 @@ extension AppDelegate {
         controller.onSay = { [weak self] text in self?.announcer.say(text) }
         controller.onTellGhost = { [weak self] text in self?.sendToChat(text, show: true, title: "Tasks", busyBody: "Send it to the chat?") }
         controller.onOpenThread = { [weak self] id in
-            guard let self, let thread = ThreadStore.load(id) else { return }
+            guard let self, let thread = ThreadStore.header(id) else { return }
             if thread.ownerAgentID == AgentOwner.defaultID { chat.open(thread); showChat() } else { session.open(thread) }
         }
         controller.onOpenSession = { [weak self] id in self?.openSession(id) }

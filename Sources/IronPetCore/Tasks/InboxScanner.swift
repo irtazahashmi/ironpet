@@ -59,7 +59,7 @@ package final class InboxScanner {
     package var config: () -> Config.Tasks = { ConfigStore.shared.config.tasks }
     package var now: () -> Date = Date.init
     /// Every thread of this Mac and the other devices. The scan reads the other devices' only while this Mac is the job host.
-    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0) }
+    package var recentThreads: () -> [ChatThread] = { ThreadStore.recent(limit: 50, automationLimit: 0, items: true) }
     /// Whether this Mac runs a thread, as opposed to a thread synced from another device.
     package var isLocal: (ChatThread) -> Bool = ThreadStore.isLocal
     /// The screen text other devices logged, newest first. Read only while this Mac is the job host.

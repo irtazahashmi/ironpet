@@ -128,7 +128,19 @@ struct ChatView: View {
                         .accessibilityLabel("More").accessibilityIdentifier("chat-more-button")
                 }
             }
-            .onChange(of: findKey) { find.update(model.displayItems) }
+            .onChange(of: findKey) { find.update(model.displayItems, hasOlder: model.hasOlderHistory) }
+            // The Mac counts the query over the whole chat, so a long chat the phone holds one page of still counts the old messages. The
+            // task restarts when the query or the chat changes, which also ends the wait for an answer about the old one.
+            .task(id: "\(find.query)|\(find.isOpen)|\(model.sessionID ?? "")|\(model.hasOlderHistory)") {
+                guard find.isOpen, !find.query.isEmpty, model.hasOlderHistory else { find.clearStored(); return }
+                let query = find.query
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                let found = await model.findInWholeChat(query)
+                guard !Task.isCancelled else { return }
+                find.setStored(found, for: query)
+                find.update(model.displayItems, hasOlder: model.hasOlderHistory)
+            }
             .sheet(isPresented: $showThreads) { ThreadsSheet(model: model, avatar: avatar, phoneSessions: phoneSessions) }
             .sheet(isPresented: $showSettings) { ChatSettingsSheet(model: model) }
             // Once the Mac opens another chat, the settings of this session would change that one.
@@ -380,8 +392,14 @@ private struct Transcript: View {
         // Stepping to a match scrolls to its row, built or not. A long message the reader has not opened opens, so the match is on screen.
         .onChange(of: find.current) { _, match in
             guard let match else { return }
-            if model.displayItems.first(where: { $0.id == match.itemID })?.kind == "user" { expandedMessages.insert(match.itemID) }
-            handle.scroll(toRow: rowID(ofItem: match.itemID))
+            Task { @MainActor in
+                // A match in a message the phone has not loaded: load the messages down to it first, so its row exists.
+                // When it cannot be loaded the jump is dropped, so no scroll waits for a row that may arrive much later.
+                if !model.items.contains(where: { $0.id == match.itemID }), !(await model.loadThrough(match.itemID)) { return }
+                guard find.current == match else { return }
+                if model.displayItems.first(where: { $0.id == match.itemID })?.kind == "user" { expandedMessages.insert(match.itemID) }
+                handle.scroll(toRow: rowID(ofItem: match.itemID))
+            }
         }
     }
 }

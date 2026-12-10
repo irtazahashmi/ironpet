@@ -516,16 +516,17 @@ package final class SyncFiles: @unchecked Sendable {
 
     package func catchUpThreads(_ directory: URL) {
         // A folder that cannot be read says nothing about which threads are gone.
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        guard (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) != nil else { return }
         let known = stamps(SyncLog.chatThread)
         let node = nodeID
-        for file in files where file.pathExtension == "json" {
+        for file in ThreadStore.headerFiles(in: directory) {
             let path = Self.key(file), stamp = Self.stamp(file)
-            guard known[path] != stamp, let data = try? Data(contentsOf: file), let thread = ThreadStore.decode(data) else { continue }
-            guard thread.isOwned(by: node) else {
-                remember(path: path, id: thread.id, stamp: stamp)
+            guard known[path] != stamp, let data = try? Data(contentsOf: file), let header = ThreadStore.decode(data) else { continue }
+            guard header.isOwned(by: node) else {
+                remember(path: path, id: header.id, stamp: stamp)
                 continue
             }
+            let thread = ThreadStore.hydrate(header)
             record(Self.snapshot(thread, node: node), path: path, stamp: stamp, recheck: { Self.stamp(file) }, agent: AgentID(thread.ownerAgentID))
         }
         removeMissing(SyncLog.chatThread, under: directory)
@@ -540,8 +541,42 @@ package final class SyncFiles: @unchecked Sendable {
 
     private func removeMissing(_ type: String, under directory: URL) {
         let prefix = Self.real(directory.path) + "/"
-        for path in stamps(type).keys where path.hasPrefix(prefix) && !FileManager.default.fileExists(atPath: path) {
-            removed(URL(fileURLWithPath: path))
+        let rows = records(type)
+        // A record that still has a file under another path is not gone: a thread has its header and, from a build before paging, its
+        // single file, and a row for one of them can outlive the file.
+        let present = Set(rows.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.id))
+        for row in rows where row.path.hasPrefix(prefix) && !FileManager.default.fileExists(atPath: row.path) {
+            if present.contains(row.id) {
+                forget(path: row.path)
+            } else {
+                removed(URL(fileURLWithPath: row.path))
+            }
+        }
+    }
+
+    /// The path and record id of each logged file of a type.
+    private func records(_ type: String) -> [(path: String, id: String)] {
+        let rows = (try? database.read { try $0.rows("SELECT path, record_id FROM sync_files WHERE record_type = ?", [type]) }) ?? []
+        return rows.compactMap { row in
+            guard let path = row[0] as? String, let id = row[1] as? String else { return nil }
+            return (path, id)
+        }
+    }
+
+    private func forget(path: String) {
+        _ = write("a file that moved") { try $0.execute("DELETE FROM sync_files WHERE path = ?", [path]) }
+    }
+
+    /// Follows a thread that moved from `old` to `new` (a thread of the old format split into a folder): the row for `old` becomes one
+    /// for `new`, so the log keeps the thread and the missing `old` is not a delete. The stamp is `unlogged`, so the next catch-up reads
+    /// the thread again and logs what changed, which is nothing when the file was caught up.
+    package func moved(from old: URL, to new: URL) {
+        let oldPath = Self.key(old), newPath = Self.key(new)
+        _ = write("a moved thread") { db in
+            guard let row = try db.rows("SELECT record_type, record_id FROM sync_files WHERE path = ?", [oldPath]).first,
+                  let type = row[0] as? String, let id = row[1] as? String else { return }
+            try db.execute("DELETE FROM sync_files WHERE path = ?", [oldPath])
+            try Self.remember(db, path: newPath, type: type, id: id, stamp: Self.unlogged)
         }
     }
 
@@ -587,7 +622,13 @@ package final class SyncFiles: @unchecked Sendable {
 
     /// A folder's path with every symbolic link resolved. `URL.resolvingSymlinksInPath` keeps `/var` for `/private/var`, so it is not used.
     static func real(_ path: String) -> String {
-        guard let resolved = realpath(path, nil) else { return path }
+        guard let resolved = realpath(path, nil) else {
+            // A folder that is gone (a deleted thread's) resolves through the nearest one that exists.
+            let url = URL(fileURLWithPath: path)
+            guard url.path != "/", url.deletingLastPathComponent().path != url.path else { return path }
+            let parent = real(url.deletingLastPathComponent().path)
+            return (parent == "/" ? "" : parent) + "/" + url.lastPathComponent
+        }
         defer { free(resolved) }
         return String(cString: resolved)
     }

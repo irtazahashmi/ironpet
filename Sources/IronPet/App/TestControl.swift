@@ -19,7 +19,7 @@ final class TestControl {
         let openSession: (String) -> Void
         /// Scrolls the chat transcript to `fraction` (0 top, 1 bottom) as a reader would, when given, and saves a PNG of the
         /// chat to `snapshotPath` when given. Returns its geometry.
-        let scrollChat: (_ fraction: Double?, _ snapshotPath: String?) -> [String: Any]
+        let scrollChat: (_ fraction: Double?, _ snapshotPath: String?, _ wheel: Double?) -> [String: Any]
         let showSettings: (_ tab: String?, _ snapshot: String?) -> Int
         let capture: (Bool) -> Void
         /// The handler a notification's Allow / Deny button calls.
@@ -143,7 +143,7 @@ final class TestControl {
                 : cursor == NSCursor.iBeam ? "iBeam" : "other"
             return Self.encode(["cursor": name])
         case ("POST", "/test/scroll"):
-            return Self.encode(actions.scrollChat(body["fraction"] as? Double, body["snapshot"] as? String))
+            return Self.encode(actions.scrollChat(body["fraction"] as? Double, body["snapshot"] as? String, body["wheel"] as? Double))
         case ("POST", "/test/open-session"):
             actions.openSession(body["session"] as? String ?? "")
             return Self.encode(["ok": true])
@@ -232,6 +232,15 @@ final class TestControl {
                     chatModel.input += String(UnicodeScalar(UInt8(97 + i % 26)))
                     try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
                 }
+            }
+            return Self.encode(["ok": true])
+        case ("POST", "/test/find"):
+            // Types `query` into the find bar and presses next `steps` times. `close` closes the bar.
+            if body["close"] as? Bool == true {
+                chatModel.findOpen = false
+            } else {
+                actions.showChat()
+                chatModel.testFind = .init(query: body["query"] as? String, steps: body["steps"] as? Int ?? 0)
             }
             return Self.encode(["ok": true])
         case ("POST", "/test/open-thread"):

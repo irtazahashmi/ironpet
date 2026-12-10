@@ -73,6 +73,8 @@ final class MockIronPetServer: @unchecked Sendable {
     private var _sendFails = false
     private var _sessionConflicts = 0
     private var _threadsIgnoreLimit = false
+    private var _findUnsupported = false
+    private var _findReads = 0
     private var _sessionSends: [(thread: String, text: String, clientID: String?)] = []
     private var _chatReadFailures = 0
     private var _chatCursor: (epoch: String, seq: Int, changed: Set<String>)?
@@ -215,6 +217,10 @@ final class MockIronPetServer: @unchecked Sendable {
     /// True makes `GET /v1/chat/threads/:id` answer the whole thread with no `has_more`, as a Mac from before the route paged.
     var threadsIgnoreLimit: Bool { get { lock.lock(); defer { lock.unlock() }; return _threadsIgnoreLimit } set { lock.lock(); _threadsIgnoreLimit = newValue; lock.unlock() } }
     /// The messages of a saved thread, which `GET /v1/chat/threads/:id` and a send into it read.
+    /// True makes `GET /v1/chat/find` and `/v1/chat/around` answer 404, as a Mac from before them does.
+    var findUnsupported: Bool { get { lock.lock(); defer { lock.unlock() }; return _findUnsupported } set { lock.lock(); _findUnsupported = newValue; lock.unlock() } }
+    /// How many times `GET /v1/chat/find` was read.
+    var findReads: Int { lock.lock(); defer { lock.unlock() }; return _findReads }
     func setThreadItems(_ items: [RemoteChatItem], for id: String) { lock.lock(); _threadItems[id] = items; lock.unlock() }
     /// The folder the mock Mac's chat works in. `GET /v1/files/preview` answers for a path inside it, 404 when no file was set for it with
     /// `setFilePreview`, and 403 for any other path, with the Mac's own wording.
@@ -687,6 +693,14 @@ extension MockIronPetServer {
                                 RemoteChatThread(id: "th-2", title: "Another chat", folderLabel: "api", updated: Date(timeIntervalSince1970: 1_700_000_500))]
 
     /// The chat as the Mac pages it: the `limit` messages before `before`, with `has_more`. Without `limit` the whole thread, as an old Mac.
+    fileprivate static func queryValues(_ query: String) -> [String: String] {
+        Dictionary(query.split(separator: "&").compactMap { pair -> (String, String)? in
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return nil }
+            return (parts[0], parts[1].removingPercentEncoding ?? parts[1])
+        }, uniquingKeysWith: { a, _ in a })
+    }
+
     fileprivate static func page(of chat: RemoteChatSnapshot, query: String) -> RemoteChatSnapshot {
         let pairs = query.split(separator: "&").map { $0.split(separator: "=", maxSplits: 1).map(String.init) }
         func value(_ key: String) -> String? { pairs.first { $0.first == key }.flatMap { $0.count > 1 ? $0[1] : nil } }
@@ -740,6 +754,24 @@ extension MockIronPetServer {
             if drop { fail(connection, 503, "unavailable", "the Mac could not answer"); return true }
         }
         switch (parts.count, parts.dropFirst(2).first ?? "") {
+        case (3, "find") where get:
+            // Find over the whole chat, as the Mac counts it from its store. An older Mac has no such route.
+            lock.lock(); let unsupported = _findUnsupported; lock.unlock()
+            if unsupported { fail(connection, 404, "not_found", "not found"); return true }
+            let query = Self.queryValues(request.query)
+            lock.lock(); let items = query["thread"].flatMap { _threadItems[$0] } ?? _chat.items; _findReads += 1; lock.unlock()
+            let matches = RemoteChatFind.matches(query: query["q"] ?? "", in: items)
+            let body: [String: Any] = ["count": matches.count, "matches": matches.map { ["item_id": $0.itemID, "segment": $0.segment, "occurrence": $0.occurrence] as [String: Any] }]
+            respond(connection, 200, (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8), contentType: "application/json; charset=utf-8")
+        case (3, "around") where get:
+            lock.lock(); let unsupported = _findUnsupported; lock.unlock()
+            if unsupported { fail(connection, 404, "not_found", "not found"); return true }
+            let query = Self.queryValues(request.query)
+            lock.lock(); let items = query["thread"].flatMap { _threadItems[$0] } ?? _chat.items; lock.unlock()
+            guard let through = items.firstIndex(where: { $0.id == query["through"] }), let before = items.firstIndex(where: { $0.id == query["before"] }),
+                  through < before else { respond(connection, 200, RemoteChatAround(items: [], hasMore: false)); return true }
+            let lower = max(0, through - 10)
+            respond(connection, 200, RemoteChatAround(items: Array(items[lower..<before]), hasMore: lower > 0))
         case (3, "current") where get:
             // The ETag is a hash of the body, as the Mac sends it. The phone's `If-None-Match` gets 304 with no body.
             var answer = Self.page(of: chat, query: request.query)

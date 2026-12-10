@@ -65,7 +65,7 @@ final class ChatAPITests: XCTestCase {
         XCTAssertEqual(status.state, "done")
         XCTAssertEqual(heard.map(\.0), [phone, phone])
         XCTAssertEqual(heard.last?.1, .finished("Two files."))
-        let messages = await api.chat.messages()
+        let messages = try await api.chat.messages().items
         XCTAssertEqual(messages.first?.origin, "ios", "the transcript marks where the message came from")
         XCTAssertEqual(status.title, "What changed today?")
     }
@@ -117,7 +117,7 @@ final class ChatAPITests: XCTestCase {
         seen = []
         await api.chat.newChat()
         XCTAssertTrue(seen.contains { $0.kind == .chatItem && $0.id == nil })
-        let messages = await api.chat.messages()
+        let messages = try await api.chat.messages().items
         XCTAssertTrue(messages.isEmpty)
     }
 

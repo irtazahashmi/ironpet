@@ -38,6 +38,13 @@ final class ChatViewModel: ObservableObject {
     /// The Cmd-F find bar. `findFocusTick` counts presses so a second Cmd-F refocuses the field.
     @Published var findOpen = false
     @Published var findFocusTick = 0
+    /// Test mode only (`/test/find`): a query the find bar takes as if typed, and how many times it steps to the next match.
+    struct TestFind: Equatable {
+        let id = UUID()
+        var query: String?
+        var steps: Int
+    }
+    @Published var testFind: TestFind?
     /// A file drag is over the chat. The window does not auto-hide meanwhile.
     var fileDragActive = false
     @Published var slash = SlashPopupState()
@@ -59,6 +66,18 @@ final class ChatViewModel: ObservableObject {
     // MARK: The shared chat, as last read
 
     @Published private(set) var items: [ChatItem] = []
+    /// Whether the saved thread has messages older than `items`. The window holds the newest page and what `loadEarlier` added.
+    @Published private(set) var hasEarlier = false
+    /// True while a page of older messages is being fetched, so a scroll that stays near the top asks once.
+    private(set) var loadingEarlier = false
+    /// How many pages of older messages were requested. Tests check that a scroll that stays near the top asks once.
+    private(set) var earlierRequests = 0
+    /// The thread `items` belong to, to tell a refresh of the same chat from a switch to another one.
+    private var itemsThread: String?
+    /// Every match of `storedQuery` in the saved thread `storedThread`, as the store counted them.
+    private var storedMatches: [ChatFind.Match] = []
+    private var storedQuery = ""
+    private var storedThread: String?
     private var pendingMessage: ChatItem?
     private var messageFlush: Task<Void, Never>?
     private var lastMessageApply: Date?
@@ -205,6 +224,8 @@ final class ChatViewModel: ObservableObject {
     func apply(_ snapshot: ChatSnapshot) {
         pendingMessage = nil
         items = snapshot.messages
+        hasEarlier = snapshot.hasEarlier
+        itemsThread = snapshot.status.threadID
         status = snapshot.status
         approvals = snapshot.approvals
         forms = snapshot.forms
@@ -238,9 +259,72 @@ final class ChatViewModel: ObservableObject {
 
     func refreshAll() async { apply(api.snapshot()) }
 
+    /// Reads the newest messages again, as many as the window holds so an older page the reader loaded stays. Another thread starts at
+    /// one page.
     func refreshMessages() async {
         pendingMessage = nil
-        items = await api.messages()
+        let thread = await api.status().threadID
+        let size = thread == itemsThread ? max(items.count, api.heldCount, ChatAPI.pageSize) : max(api.heldCount, ChatAPI.pageSize)
+        guard let page = try? await api.page(before: nil, limit: size) else { return }
+        items = page.items
+        hasEarlier = page.hasMore
+        itemsThread = thread
+    }
+
+    /// Fetches the page of messages before the first one the window holds and puts it in front. It does nothing while a fetch runs or
+    /// when the saved thread has nothing older, so a scroll that stays near the top asks once. Returns whether messages were added.
+    @discardableResult
+    func loadEarlier() async -> Bool {
+        guard hasEarlier, !loadingEarlier, let first = items.first else { return false }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        let thread = status.threadID
+        earlierRequests += 1
+        guard let page = try? await api.page(before: first.id, limit: ChatAPI.pageSize) else { return false }
+        // The chat moved on while the page was read: another thread, or the first message is gone.
+        guard status.threadID == thread, items.first?.id == first.id else { return false }
+        items = page.items + items
+        hasEarlier = page.hasMore
+        return !page.items.isEmpty
+    }
+
+    /// Loads older messages until the window holds `item`, with a few before it for context. True when it holds it.
+    func load(through item: UUID) async -> Bool {
+        if items.contains(where: { $0.id == item }) { return true }
+        guard !loadingEarlier, let first = items.first else { return false }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        let thread = status.threadID
+        guard let page = await api.messages(through: item, before: first.id), status.threadID == thread, items.first?.id == first.id else { return false }
+        items = page.items + items
+        hasEarlier = page.hasMore
+        return true
+    }
+
+    // MARK: Find over the whole thread
+
+    /// Counts `query` in the saved thread, which holds messages the window does not. Call `matches(for:)` afterwards.
+    func searchStore(_ query: String) async {
+        let thread = status.threadID
+        guard hasEarlier, !query.isEmpty else {
+            storedMatches = []
+            storedQuery = query
+            storedThread = thread
+            return
+        }
+        let found = await api.findMatches(query: query)
+        guard status.threadID == thread else { return }
+        storedMatches = found
+        storedQuery = query
+        storedThread = thread
+    }
+
+    /// Every match in the thread, oldest first: the saved ones for the messages the window does not hold, then those in the window.
+    func matches(for query: String) -> [ChatFind.Match] {
+        let loaded = ChatFind.matches(query: query, in: items)
+        guard hasEarlier, storedQuery == query, storedThread == status.threadID else { return loaded }
+        let held = Set(items.map(\.id))
+        return Array(storedMatches.prefix { !held.contains($0.item) }) + loaded
     }
 
     private func refresh(message id: UUID) async {
@@ -285,6 +369,8 @@ final class ChatViewModel: ObservableObject {
         let before = status.threadID
         status = await api.status()
         if status.threadID != before { refreshDevice() }
+        // Another thread opened and its messages came one by one, so the window does not know whether older ones exist.
+        if status.threadID != itemsThread { await refreshMessages() }
     }
 
     func refreshBackground() async {

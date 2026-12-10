@@ -354,7 +354,7 @@ package final class IronPetAPI {
             guard let self else { return }
             for agent in chats.runningAgents {
                 guard let session = chats.session(for: agent) else { continue }
-                if !session.isLocalThread, let id = session.threadID, changed.contains(id), let thread = ThreadStore.load(id) {
+                if !session.isLocalThread, let id = session.threadID, changed.contains(id), let thread = ThreadStore.tail(id) {
                     session.threadSaved(thread)
                 } else {
                     session.refreshHistory()

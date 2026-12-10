@@ -71,6 +71,22 @@ package enum ChatFind {
         return result
     }
 
+    /// The matches in one message of what a person or the agent wrote, as the phone's find counts them: tool steps, notices, forms and
+    /// attachments hold none.
+    package static func messageMatches(query: String, in item: ChatItem) -> [Match] {
+        let pieces: [String]
+        switch item.kind {
+        case .user(let text): pieces = [text]
+        case .assistant(let text): pieces = ChatMarkdown.segments(of: text)
+        default: return []
+        }
+        var result: [Match] = []
+        for (segment, text) in pieces.enumerated() {
+            for occurrence in ranges(of: query, in: text).indices { result.append(Match(item: item.id, segment: segment, occurrence: occurrence)) }
+        }
+        return result
+    }
+
     /// The index after stepping `delta` from `current`, wrapping at both ends. Nil when there are no matches.
     package static func step(from current: Int?, count: Int, by delta: Int) -> Int? { ChatFindText.step(from: current, count: count, by: delta) }
 

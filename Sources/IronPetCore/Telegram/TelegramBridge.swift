@@ -550,7 +550,7 @@ package final class TelegramBridge: ObservableObject {
         for (id, sent) in sentForms where !sent.closed && !openIDs.contains(id) {
             // The form is gone and Telegram did not close it, so the Mac answered it, or the turn ended.
             let outcome: String
-            if case .form(let record)? = await host.messages().last?.kind, record.message == sent.form.message {
+            if case .form(let record)? = (try? await host.messages(limit: 1))?.items.last?.kind, record.message == sent.form.message {
                 outcome = record.skipped ? "Skipped on the Mac." : "Answered on the Mac."
             } else {
                 outcome = "No longer needed: the turn ended."

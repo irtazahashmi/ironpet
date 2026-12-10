@@ -361,6 +361,32 @@ final class ChatModel: SocketModel {
         hasOlderHistory = older.hasMore ?? false
     }
 
+    /// The Mac's count of `query` over the whole chat, or over the saved session on screen, from its store. Nil when the Mac has no such
+    /// route (an older Mac) or cannot be reached: find then searches the messages the phone holds.
+    func findInWholeChat(_ query: String) async -> [RemoteChatFind.Match]? {
+        let thread = sessionOpen ? nil : sessionID
+        return await read(retriesTimeouts: false, { try await self.client.chatFind(query: query, thread: thread, agentId: self.agentId) })
+    }
+
+    /// Loads the messages from a few above `itemID` up to the oldest one shown, so a jump to an old match has its row. True when the
+    /// message is shown afterwards.
+    @discardableResult
+    func loadThrough(_ itemID: String) async -> Bool {
+        // A page the reader's scroll started is allowed to finish, so a step to a match is not dropped while it runs.
+        var waits = 0
+        while loadingOlder, waits < 100 { waits += 1; try? await Task.sleep(for: .milliseconds(50)) }
+        if items.contains(where: { $0.id == itemID }) { return true }
+        guard !loadingOlder, let oldest = items.first?.id else { return false }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        let thread = sessionOpen ? nil : sessionID
+        guard let page = await read(retriesTimeouts: false, { try await self.client.chatAround(through: itemID, before: oldest, thread: thread, agentId: self.agentId) }) else { return false }
+        let shown = Set(items.map(\.id))
+        items = page.items.filter { !shown.contains($0.id) } + items
+        hasOlderHistory = page.hasMore
+        return items.contains { $0.id == itemID }
+    }
+
     /// A reload after a burst of `chat.state` events. It waits until the events stop, so a turn that changes the state many times reads
     /// the chat once.
     private func scheduleReload() {

@@ -232,7 +232,15 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
             restore(anchor)
         }
         if structural, handle.follow.pinned, followsEnd, !wasEmpty { scrollToEnd() }
+        // A row the caller asked for before it was in the list (an older page that was still loading) is scrolled to now.
+        if let id = pendingRow, dataSource.indexPath(for: id) != nil {
+            pendingRow = nil
+            scroll(toRow: id)
+        }
     }
+
+    /// The row a scroll waits for, because the list does not hold it yet.
+    private var pendingRow: String?
 
     private func visibleIDs() -> [String] {
         collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) }
@@ -294,7 +302,11 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
     }
 
     private func scroll(toRow id: String) {
-        guard let path = dataSource.indexPath(for: id) else { return }
+        guard let path = dataSource.indexPath(for: id) else {
+            pendingRow = id
+            return
+        }
+        pendingRow = nil
         handle.follow.leftTheEnd()
         collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
         // The rows above were estimated until they built. Scrolling again after they did puts the row in the middle.
