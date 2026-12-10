@@ -360,7 +360,7 @@ jobs:
           xctestrun=$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun')
           read -ra tests <<< "$(python3 scripts/ios_ui_shards.py args ${{ matrix.shard }})"
           xcodebuild test-without-building -xctestrun "$xctestrun" \
-            -destination "id=$SIM_UDID" -resultBundlePath "$RUNNER_TEMP/ui-shard.xcresult" \
+            -destination "$IOS_DESTINATION" -resultBundlePath "$RUNNER_TEMP/ui-shard.xcresult" \
             -retry-tests-on-failure -test-iterations 2 \
             "${tests[@]}" 2>&1 | perl -pe 'BEGIN { $| = 1; $t = time } printf "[+%4ds] ", time - $t'
 
