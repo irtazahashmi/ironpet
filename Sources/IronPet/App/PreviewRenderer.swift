@@ -1106,7 +1106,10 @@ enum PreviewRenderer {
                   Search({ placeholder: "Filter pull requests" }),
                   Card({ title: "Needs you", badge: "2", tone: "warn", children: [
                     List([
-                      { title: "Fix the flaky login test", caption: "Claude Code in ironpet", badge: "Input", tone: "warn", symbol: "circle.fill" },
+                      { title: "Fix the flaky login test", caption: "Claude Code in ironpet", badge: "Input", tone: "warn", symbol: "circle.fill", actions: [
+                        { label: "Done", tone: "good", symbol: "checkmark", onClick: () => ironpet.openChat() },
+                        { label: "Delete", tone: "bad", symbol: "trash", onClick: () => ironpet.openChat() },
+                      ] },
                       { title: "Review the sidebar order", caption: "Cursor in ironpet-ios", badge: "Approve", tone: "warn", symbol: "circle.fill" },
                     ]),
                   ] }),
