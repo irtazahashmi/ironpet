@@ -217,8 +217,13 @@ jobs:
   ios-unit:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-15
-    timeout-minutes: 30
+    runs-on: macos-26
+    # Keep in sync with CONTRIBUTING.md, iOS app. The macos-26 image has Xcode 26.5 and an iOS 26.5 simulator with an iPhone 17.
+    env:
+      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    # 45 minutes while the UI tests are slow on macos-26. The #808 test cuts bring the time back down.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -239,9 +244,8 @@ jobs:
 
       - name: Unit tests
         run: |
-          device=$(xcrun simctl list devices available iPhone | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
           xcodebuild test -project iOS/IronPetRemote.xcodeproj -scheme IronPetRemote \
-            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/dd" \
+            -destination "$IOS_DESTINATION" -derivedDataPath "$RUNNER_TEMP/dd" \
             -retry-tests-on-failure -test-iterations 2 \
             -only-testing:IronPetRemoteTests \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-
@@ -249,8 +253,13 @@ jobs:
   ios-ui:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-15
-    timeout-minutes: 30
+    runs-on: macos-26
+    # Keep in sync with CONTRIBUTING.md, iOS app. The macos-26 image has Xcode 26.5 and an iOS 26.5 simulator with an iPhone 17.
+    env:
+      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    # 45 minutes while the UI tests are slow on macos-26. The #808 test cuts bring the time back down.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -272,10 +281,9 @@ jobs:
 
       - name: UI tests, shard ${{ matrix.shard }}
         run: |
-          device=$(xcrun simctl list devices available iPhone | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
           read -ra tests <<< "$(python3 scripts/ios_ui_shards.py args ${{ matrix.shard }})"
           xcodebuild test -project iOS/IronPetRemote.xcodeproj -scheme IronPetRemote \
-            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/dd" \
+            -destination "$IOS_DESTINATION" -derivedDataPath "$RUNNER_TEMP/dd" \
             -retry-tests-on-failure -test-iterations 2 \
             "${tests[@]}" \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-

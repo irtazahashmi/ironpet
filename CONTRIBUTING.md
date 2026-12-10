@@ -51,7 +51,15 @@ The homepage clips in `web/public/videos/` (an MP4 and a JPEG poster each) are c
 
 ### iOS app
 
-`iOS/project.yml` describes the Xcode project (app plus the `IronPetWidget` and `IronPetShare` extensions). `xcodegen generate` in `iOS/` writes it, and `xcodebuild test -project iOS/IronPetRemote.xcodeproj -scheme IronPetRemote -destination 'platform=iOS Simulator,name=iPhone 17'` runs the tests. The Mac side is tested by `swift test`, which also runs the IronPetKit tests.
+`iOS/project.yml` describes the Xcode project (app plus the `IronPetWidget` and `IronPetShare` extensions). `xcodegen generate` in `iOS/` writes it, and the tests run on one destination. CI uses an iPhone 17 simulator with iOS 26.5 on Xcode 26.5 (`IOS_DESTINATION` and `DEVELOPER_DIR` in `.github/workflows/ci.yml`), and the `macos-26` runner image provides both without a download. Run the tests on the same destination before you push:
+
+```sh
+export IOS_DESTINATION="platform=iOS Simulator,name=iPhone 17,OS=26.5"
+xcodebuild test -project iOS/IronPetRemote.xcodeproj -scheme IronPetRemote -destination "$IOS_DESTINATION" -only-testing:IronPetRemoteTests
+xcodebuild test -project iOS/IronPetRemote.xcodeproj -scheme IronPetRemote -destination "$IOS_DESTINATION" -only-testing:IronPetRemoteUITests/<Class>
+```
+
+Run the second command for each UI class your change touches. `xcrun simctl list runtimes` must show iOS 26.5. If a device named iPhone 17 does not exist on it, create one with `xcrun simctl create "iPhone 17" com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-5`. The Mac side is tested by `swift test`, which also runs the IronPetKit tests.
 
 `./scripts/ios_testflight.sh` archives the app and uploads it to TestFlight. On your Mac it signs with the Apple account signed in to Xcode, which must be on the team in `project.yml`; with `ASC_KEY_FILE`, `ASC_KEY_ID` and `ASC_ISSUER_ID` all set it signs with that App Store Connect API key instead, through Apple's cloud-managed signing, which is what the workflow below does. Either way it needs the `dev.ironpet.app` app to exist in App Store Connect. The App Group `group.dev.ironpet.app` must be enabled for the app and the widget extension on that team so the Home Screen widget can read the pet snapshot. Each upload needs a higher build number; the script uses the UTC time unless you pass one. The app icon comes from `swift tools/make_icon.swift <pet.png> iOS/IronPetRemote/Assets.xcassets/AppIcon.appiconset/icon-1024.png --ios`.
 
