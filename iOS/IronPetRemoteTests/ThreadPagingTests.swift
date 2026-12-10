@@ -32,6 +32,18 @@ final class ThreadPagingTests: XCTestCase {
         while !condition(), Date() < deadline { try? await Task.sleep(nanoseconds: 5_000_000) }
     }
 
+    /// Waits until `value` is unchanged for 300 ms, so a read that a signal started has landed.
+    private func settle(_ value: @MainActor () -> Int) async {
+        var last = value()
+        var stableSince = Date()
+        let deadline = Date().addingTimeInterval(10)
+        while Date().timeIntervalSince(stableSince) < 0.3, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            let now = value()
+            if now != last { last = now; stableSince = Date() }
+        }
+    }
+
     private var threadReads: [MockIronPetServer.Recorded] { server.requests.filter { $0.path == "/v1/chat/threads/th-1" } }
 
     // S1, S2
@@ -92,6 +104,10 @@ final class ThreadPagingTests: XCTestCase {
         await poll { model.sessionOpen && !model.items.isEmpty }
         XCTAssertEqual(model.items.count, 50)
         XCTAssertTrue(model.hasOlderHistory)
+        // The event socket opens after the first page shows, and its connect signal reads the session once more. That read is
+        // startup, not a streamed chunk, so the count is taken after the socket is open and the reads have stopped.
+        await poll { server.openSocketCount > 0 }
+        await settle { chatReads.count }
         let before = chatReads.count
 
         server.streamChunk(item: "reply", "Hello")
