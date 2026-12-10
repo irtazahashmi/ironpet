@@ -217,11 +217,11 @@ jobs:
   ios-unit:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-26
+    runs-on: macos-15
     # Keep in sync with CONTRIBUTING.md, iOS app. The macos-26 image has Xcode 26.5 and an iOS 26.5 simulator with an iPhone 17.
     env:
-      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.2"
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     # 45 minutes while the UI tests are slow on macos-26. The #808 test cuts bring the time back down.
     timeout-minutes: 45
     steps:
@@ -253,11 +253,11 @@ jobs:
   ios-ui:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-26
+    runs-on: macos-15
     # Keep in sync with CONTRIBUTING.md, iOS app. The macos-26 image has Xcode 26.5 and an iOS 26.5 simulator with an iPhone 17.
     env:
-      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.2"
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     # 45 minutes while the UI tests are slow on macos-26. The #808 test cuts bring the time back down.
     timeout-minutes: 45
     strategy:
