@@ -320,30 +320,54 @@ jobs:
         with:
           sparse-checkout: scripts
 
+      # Starts the boot in the background so it runs while the products download. The script writes SIM_UDID to a file
+      # here, and the wait step below copies it into GITHUB_ENV, because a write to GITHUB_ENV after a step ends is lost.
+      - name: Start the simulator boot
+        run: |
+          rm -f "$RUNNER_TEMP/boot.status" "$RUNNER_TEMP/boot.env"
+          ( GITHUB_ENV="$RUNNER_TEMP/boot.env" scripts/ios_boot_simulator.sh; echo $? > "$RUNNER_TEMP/boot.status" ) \
+            > "$RUNNER_TEMP/boot.log" 2>&1 &
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ios-products
           path: ${{ runner.temp }}/artifact
 
-      - name: Boot the simulator
-        run: scripts/ios_boot_simulator.sh
-
-      - name: UI tests, shard ${{ matrix.shard }}
+      - name: Unpack the products
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/products"
           ditto -x -k "$RUNNER_TEMP/artifact/ios-products.zip" "$RUNNER_TEMP/products"
+          test -n "$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun')"
+
+      - name: Wait for the simulator boot
+        run: |
+          start=$SECONDS
+          while [ ! -s "$RUNNER_TEMP/boot.status" ]; do
+            if [ $((SECONDS - start)) -gt 900 ]; then echo "error: the simulator boot did not finish in 15 minutes"; cat "$RUNNER_TEMP/boot.log"; exit 1; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/boot.log"
+          echo "waited $((SECONDS - start)) s for the boot after the products were unpacked"
+          test "$(cat "$RUNNER_TEMP/boot.status")" = 0
+          cat "$RUNNER_TEMP/boot.env" >> "$GITHUB_ENV"
+
+      # The prefix on each line is the seconds since xcodebuild started, so the log shows when the destination
+      # resolves, when the runner starts and when the first test runs.
+      - name: UI tests, shard ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
           xctestrun=$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun')
-          test -f "$xctestrun"
           read -ra tests <<< "$(python3 scripts/ios_ui_shards.py args ${{ matrix.shard }})"
           xcodebuild test-without-building -xctestrun "$xctestrun" \
-            -destination "$IOS_DESTINATION" -resultBundlePath "$RUNNER_TEMP/ui-shard.xcresult" \
+            -destination "id=$SIM_UDID" -resultBundlePath "$RUNNER_TEMP/ui-shard.xcresult" \
             -retry-tests-on-failure -test-iterations 2 \
-            "${tests[@]}"
+            "${tests[@]}" 2>&1 | perl -pe 'BEGIN { $| = 1; $t = time } printf "[+%4ds] ", time - $t'
 
-      # The result bundle holds the failure screenshots and the view hierarchy of each failed UI test.
+      # The result bundle holds the failure screenshots and the view hierarchy of each failed UI test, and the
+      # timing of each test of a passing run.
       - name: Upload the test results
-        if: failure()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ios-ui-shard-${{ matrix.shard }}-xcresult
