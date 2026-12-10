@@ -1253,11 +1253,28 @@ private struct ThreadReader: View {
     var avatar: CGImage?
     let dismissSheet: () -> Void
     @State private var items: [RemoteChatItem] = []
+    @State private var hasOlder = false
+    @State private var loadingOlder = false
     @State private var expandedMessages: Set<String> = []
+
+    /// Loads the page before the oldest message shown. The row at the top calls it when it comes into view.
+    private func loadOlder() async {
+        guard hasOlder, !loadingOlder, let oldest = items.first?.id else { return }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        guard let page = await model.thread(thread.id, before: oldest) else { return }
+        let shown = Set(items.map(\.id))
+        items = page.items.filter { !shown.contains($0.id) } + items
+        hasOlder = page.hasMore ?? false
+    }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
+                if hasOlder {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+                        .onAppear { Task { await loadOlder() } }
+                }
                 ForEach(RemoteTranscriptGroup.make(items)) { group in
                     TranscriptGroupView(group: group, photos: [:], avatar: avatar, expanded: expandedMessages,
                                         toggleExpand: { id in if !expandedMessages.insert(id).inserted { expandedMessages.remove(id) } })
@@ -1265,6 +1282,9 @@ private struct ThreadReader: View {
             }
             .padding()
         }
+        .accessibilityIdentifier("thread-reader-transcript")
+        // The reader opens on the newest page.
+        .defaultScrollAnchor(.bottom)
         .navigationTitle(thread.title)
         .themedScreen()
         .navigationBarTitleDisplayMode(.inline)
@@ -1282,7 +1302,11 @@ private struct ThreadReader: View {
                               symbol: owner.symbol ?? SharedSymbols.otherDevice)
             }
         }
-        .task { items = await model.thread(thread.id)?.items ?? [] }
+        .task {
+            let page = await model.thread(thread.id)
+            items = page?.items ?? []
+            hasOlder = page?.hasMore ?? false
+        }
         .onAppear { model.readerOpen = true }
         .onDisappear { model.readerOpen = false }
         // The sheet's own alert sits under this pushed screen, so a refusal from "Open on Mac" shows here.

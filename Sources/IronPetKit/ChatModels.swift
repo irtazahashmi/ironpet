@@ -663,22 +663,26 @@ public struct ChatThreadListResponse: Codable, Equatable, Sendable {
 public struct RemoteChatThreadDetail: Codable, Equatable, Sendable {
     public var thread: RemoteChatThread
     public var items: [RemoteChatItem]
+    /// True when older messages exist than the page holds. Nil from a Mac that does not page, which sent the whole thread.
+    public var hasMore: Bool?
 
-    public init(thread: RemoteChatThread, items: [RemoteChatItem]) { self.thread = thread; self.items = items }
+    public init(thread: RemoteChatThread, items: [RemoteChatItem], hasMore: Bool? = nil) { self.thread = thread; self.items = items; self.hasMore = hasMore }
 
     public init(from decoder: Decoder) throws {
         thread = try RemoteChatThread(from: decoder)
         let c = try decoder.container(keyedBy: CodingKeys.self)
         items = try c.decodeIfPresent(Lossy<RemoteChatItem>.self, forKey: .items)?.elements ?? []
+        hasMore = try c.decodeIfPresent(Bool.self, forKey: .hasMore)
     }
 
     public func encode(to encoder: Encoder) throws {
         try thread.encode(to: encoder)
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(items, forKey: .items)
+        try c.encodeIfPresent(hasMore, forKey: .hasMore)
     }
 
-    enum CodingKeys: String, CodingKey { case items }
+    enum CodingKeys: String, CodingKey { case items; case hasMore = "has_more" }
 }
 
 /// What a message went into: `sent` started a turn, `queued` waits for the running one, `to_job` went to a background job.

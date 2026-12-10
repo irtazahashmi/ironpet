@@ -328,8 +328,13 @@ public final class IronPetClient: @unchecked Sendable {
         try await get(ChatThreadListResponse.self, APIPath.chatThreads, query: Self.agentQuery(agentId)).threads
     }
 
-    public func chatThread(id: String, agentId: String? = nil) async throws -> RemoteChatThreadDetail {
-        try await get(RemoteChatThreadDetail.self, APIPath.chatThread(id), query: Self.agentQuery(agentId))
+    /// A saved session, a page at a time: the newest `limit` messages, or the `limit` before `before`. A Mac that ignores both answers
+    /// the whole thread with no `has_more`.
+    public func chatThread(id: String, limit: Int? = nil, before: String? = nil, agentId: String? = nil) async throws -> RemoteChatThreadDetail {
+        var query = Self.agentQuery(agentId)
+        if let limit { query.append(URLQueryItem(name: "limit", value: String(limit))) }
+        if let before { query.append(URLQueryItem(name: "before", value: before)) }
+        return try await get(RemoteChatThreadDetail.self, APIPath.chatThread(id), query: query)
     }
 
     /// The agents of the Mac, enabled or not, in the order the Mac lists them (agent 1 first). A Mac from before several agents has no

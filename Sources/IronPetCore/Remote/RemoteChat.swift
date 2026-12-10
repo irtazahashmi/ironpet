@@ -162,12 +162,23 @@ package struct RemoteChat {
             let items = snapshot.messages.filter { changed.contains($0.id.uuidString) && isVisible($0) }
             return build(snapshot, items, hasMore: false, includeHasMore: false)
         }
+        guard let tail = tail(of: snapshot.messages, limit: limit, before: before) else { return build(snapshot, [], hasMore: false) }
+        return build(snapshot, tail.items, hasMore: tail.hasMore)
+    }
+
+    /// The `limit` query value of a paged chat read, clamped to 1...200. Nil when the request names none, or a value that is not a number.
+    package nonisolated static func clampLimit(_ raw: String?) -> Int? {
+        raw.flatMap { Int($0) }.map { min(max($0, 1), 200) }
+    }
+
+    /// The newest `limit` visible messages of `messages` (`defaultLimit` without one), or the `limit` before the message `before` names,
+    /// and whether older visible ones exist. Nil when `before` names no message, so a phone never merges a page it cannot place.
+    package nonisolated static func tail(of messages: [ChatItem], limit: Int?, before: String?) -> (items: [ChatItem], hasMore: Bool)? {
         let size = limit ?? defaultLimit
-        let messages = snapshot.messages
         // Walk back from the end so a read of the newest page does not touch the older thousands.
         var end = messages.count
         if let before {
-            guard let index = messages.firstIndex(where: { $0.id.uuidString == before }) else { return build(snapshot, [], hasMore: false) }
+            guard let index = messages.firstIndex(where: { $0.id.uuidString == before }) else { return nil }
             end = index
         }
         var page: [ChatItem] = []
@@ -179,7 +190,7 @@ package struct RemoteChat {
         page.reverse()
         var hasMore = false
         while start > 0 { start -= 1; if isVisible(messages[start]) { hasMore = true; break } }
-        return build(snapshot, page, hasMore: hasMore)
+        return (page, hasMore)
     }
 
     private nonisolated static func build(_ snapshot: ChatSnapshot, _ page: [ChatItem], hasMore: Bool, includeHasMore: Bool = true) -> [String: Any] {
@@ -342,10 +353,14 @@ package struct RemoteChat {
         ["threads": try await chat.threads(agentId: agentId).map(Self.json)]
     }
 
-    package func thread(_ id: String) async throws -> [String: Any] {
+    /// A saved thread to read, one page at a time like `current`: the newest `limit` visible messages (`defaultLimit` without one), or
+    /// the `limit` before the message `before` names, with `has_more`. An unknown `before` gives no items.
+    package func thread(_ id: String, limit: Int? = nil, before: String? = nil) async throws -> [String: Any] {
         let found = try await chat.thread(id)
         var object = Self.json(found.info)
-        object["items"] = found.items.filter(Self.isVisible).map(Self.json)
+        let tail = Self.tail(of: found.items, limit: limit, before: before)
+        object["items"] = (tail?.items ?? []).map(Self.json)
+        object["has_more"] = tail?.hasMore ?? false
         return object
     }
 

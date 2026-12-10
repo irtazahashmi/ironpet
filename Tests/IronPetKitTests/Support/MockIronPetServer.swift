@@ -72,6 +72,7 @@ final class MockIronPetServer: @unchecked Sendable {
     private var _uploadDelay: TimeInterval = 0
     private var _sendFails = false
     private var _sessionConflicts = 0
+    private var _threadsIgnoreLimit = false
     private var _sessionSends: [(thread: String, text: String, clientID: String?)] = []
     private var _chatReadFailures = 0
     private var _chatCursor: (epoch: String, seq: Int, changed: Set<String>)?
@@ -211,6 +212,8 @@ final class MockIronPetServer: @unchecked Sendable {
     var sessionConflicts: Int { get { lock.lock(); defer { lock.unlock() }; return _sessionConflicts } set { lock.lock(); _sessionConflicts = newValue; lock.unlock() } }
     /// The sends by session id the mock Mac took: the session, the text and the client id.
     var sessionSends: [(thread: String, text: String, clientID: String?)] { lock.lock(); defer { lock.unlock() }; return _sessionSends }
+    /// True makes `GET /v1/chat/threads/:id` answer the whole thread with no `has_more`, as a Mac from before the route paged.
+    var threadsIgnoreLimit: Bool { get { lock.lock(); defer { lock.unlock() }; return _threadsIgnoreLimit } set { lock.lock(); _threadsIgnoreLimit = newValue; lock.unlock() } }
     /// The messages of a saved thread, which `GET /v1/chat/threads/:id` and a send into it read.
     func setThreadItems(_ items: [RemoteChatItem], for id: String) { lock.lock(); _threadItems[id] = items; lock.unlock() }
     /// The folder the mock Mac's chat works in. `GET /v1/files/preview` answers for a path inside it, 404 when no file was set for it with
@@ -804,7 +807,11 @@ extension MockIronPetServer {
         case (4, "threads") where get:
             lock.lock(); let items = _threadItems[parts[3]]; lock.unlock()
             guard let thread = chatThreads.first(where: { $0.id == parts[3] }), let items else { fail(connection, 404, "not_found", "no thread"); return true }
-            respond(connection, 200, RemoteChatThreadDetail(thread: thread, items: items))
+            // An older Mac ignores `limit` and `before` and sends the whole thread with no `has_more`.
+            if threadsIgnoreLimit { respond(connection, 200, RemoteChatThreadDetail(thread: thread, items: items)); return true }
+            var paged = RemoteChatSnapshot(threadID: thread.id, title: thread.title, state: "idle", folderLabel: thread.folderLabel, items: items)
+            paged = Self.page(of: paged, query: request.query)
+            respond(connection, 200, RemoteChatThreadDetail(thread: thread, items: paged.items, hasMore: paged.hasMore))
         case (4, "current") where post && parts[3] == "messages":
             if sendFails { fail(connection, 500, "failed", "the Mac could not take the message"); return true }
             guard let text = request.json["text"] as? String, !text.isEmpty || request.json["upload_ids"] != nil else { fail(connection, 400, "invalid", "the message is empty"); return true }
