@@ -20,7 +20,8 @@ final class DeviceSessionsUITests: XCTestCase {
     /// another device's session.
     private func openChats(_ app: XCUIApplication) {
         let shared = element(app, "chat-more-button"), readOnly = element(app, "standalone-menu")
-        XCTAssertTrue(shared.appears(timeout: 15) || readOnly.appears(timeout: 1))
+        // One poll for either screen. Waiting 15 s for the shared chat screen first cost the full 15 s whenever a read-only view was open.
+        XCTAssertTrue(pollUntil(timeout: 15) { shared.exists || readOnly.exists }, "a chat screen or a read-only session shows")
         let onShared = shared.exists
         (onShared ? shared : readOnly).tap()
         let chats = element(app, onShared ? "threads-button" : "standalone-history-button")

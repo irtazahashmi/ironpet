@@ -35,7 +35,9 @@ final class VoiceRecordingUITests: XCTestCase {
         XCTAssertTrue(app.textViews["chat-input"].appears(timeout: 20))
     }
 
-    func testRecordingShowsTheWaveformAndATimerInLightAndDark() {
+    /// Recording shows the waveform and a counting timer in light and dark. Cancel then returns to the normal composer, and Stop ends the
+    /// recording. The voice mode button in the field is a unit test (`ComposerActionTests`).
+    func testRecordingShowsTheWaveformAndATimerInLightAndDarkAndCancelAndStopEndIt() {
         for appearance in ["light", "dark"] {
             app.terminate()
             openChat(appearance: appearance)
@@ -44,21 +46,13 @@ final class VoiceRecordingUITests: XCTestCase {
             let timer = app.staticTexts["Recording time"]
             XCTAssertTrue(timer.appears(timeout: 5))
             XCTAssertNotNil(timer.value as? String)
-            let counting = NSPredicate { _, _ in (timer.value as? String) != "0:00" }
-            let counted = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: counting, object: nil)], timeout: 5)
-            XCTAssertEqual(counted, .completed, "the timer counts up")
+            XCTAssertTrue(pollUntil(timeout: 5) { (timer.value as? String) != "0:00" }, "the timer counts up")
             attach("recording-\(appearance)")
+            XCTAssertEqual(app.buttons["voice-cancel"].label, "Cancel recording")
+            XCTAssertEqual(app.buttons["mic-button"].label, "Stop recording")
             app.buttons["voice-cancel"].tap()
         }
-    }
-
-    func testCancelReturnsToTheNormalComposerAndStopRecordsAsBefore() {
-        openChat()
-        app.buttons["mic-button"].tap()
-        XCTAssertTrue(app.buttons["voice-cancel"].appears(timeout: 10))
-        XCTAssertEqual(app.buttons["voice-cancel"].label, "Cancel recording")
-        XCTAssertEqual(app.buttons["mic-button"].label, "Stop recording")
-        app.buttons["voice-cancel"].tap()
+        // Cancel in the dark launch above returned to the composer.
         XCTAssertTrue(app.textViews["chat-input"].appears(timeout: 5), "the composer is back")
         XCTAssertFalse(app.buttons["voice-cancel"].exists)
         XCTAssertEqual(app.buttons["mic-button"].label, "Dictate")
@@ -66,30 +60,6 @@ final class VoiceRecordingUITests: XCTestCase {
         app.buttons["mic-button"].tap()
         XCTAssertTrue(app.buttons["voice-cancel"].appears(timeout: 10))
         app.buttons["mic-button"].tap()
-        XCTAssertFalse(app.buttons["voice-cancel"].appears(timeout: 1), "Stop ends the recording and the bar goes")
-    }
-
-    // MARK: The voice mode button in the field
-
-    func testTheFieldShowsVoiceModeWhenEmptyAndSendWhenThereIsText() {
-        openChat()
-        XCTAssertTrue(app.buttons["voice-mode-button"].appears(timeout: 10))
-        XCTAssertEqual(app.buttons["voice-mode-button"].label, "Voice mode")
-        XCTAssertFalse(app.buttons["send-button"].exists)
-        XCTAssertTrue(app.buttons["mic-button"].exists, "the microphone stays to the right of the field")
-        attach("composer-voice-mode")
-        let input = app.textViews["chat-input"]
-        input.tap()
-        input.typeText("hello")
-        XCTAssertTrue(app.buttons["send-button"].appears(timeout: 5))
-        XCTAssertTrue(app.buttons["send-button"].isEnabled)
-        XCTAssertFalse(app.buttons["voice-mode-button"].exists)
-        XCTAssertTrue(app.buttons["mic-button"].exists)
-        attach("composer-send")
-        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
-        XCTAssertTrue(app.buttons["voice-mode-button"].appears(timeout: 5), "clearing the text brings voice mode back")
-        app.buttons["voice-mode-button"].tap()
-        XCTAssertTrue(app.otherElements["voice-recording-bar"].appears(timeout: 10), "a tap starts voice mode")
-        XCTAssertTrue(app.staticTexts["voice-listening"].appears(timeout: 5))
+        XCTAssertTrue(app.buttons["voice-cancel"].vanishes(timeout: 5), "Stop ends the recording and the bar goes")
     }
 }

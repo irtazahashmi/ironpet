@@ -1,9 +1,9 @@
 import IronPetKit
-import UIKit
 import XCTest
 
 /// The chat background shared with the Mac: drawn on the chat and the other screens, changed from the phone's settings, and a photo
-/// uploaded to the Mac. All against the mock server.
+/// uploaded to the Mac. All against the mock server. That the custom image is fetched with the token, and which rows the picker lists and
+/// marks, are unit tests (`PetModelTests`, `BackgroundPickerTests`).
 final class BackgroundUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -40,17 +40,11 @@ final class BackgroundUITests: XCTestCase {
         XCTAssertTrue(row.appears(timeout: 10))
         row.tap()
         XCTAssertTrue(app.switches["reminders-paused"].appears(timeout: 20))
-        reveal("background-default")
     }
 
-    /// The picker sits below the privacy switches, and a form draws only the rows near the screen. Scrolls until the row is there.
+    /// The picker sits below the privacy switches, and a form draws only the rows near the screen. Scrolls until the row is hittable.
     private func reveal(_ id: String) {
-        var swipes = 0
-        while !(any(id).exists && any(id).isHittable), swipes < 8 {
-            app.swipeUp()
-            swipes += 1
-        }
-        XCTAssertTrue(any(id).exists, "\(id) is on the settings screen")
+        scrollUntilHittable(any(id), in: app)
     }
 
     private func attach(_ name: String) {
@@ -58,22 +52,6 @@ final class BackgroundUITests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-    }
-
-    private func waitFor(_ message: String, timeout: TimeInterval = 10, _ condition: @escaping () -> Bool) {
-        let predicate = NSPredicate { _, _ in condition() }
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout)
-        XCTAssertEqual(result, .completed, message)
-    }
-
-    /// A different picture each run. The app keeps downloaded files by hash between runs, so a repeated picture would never be fetched.
-    private static func photo(width: Int = 240 + Int.random(in: 0..<60), height: Int = 360) -> Data {
-        UIGraphicsImageRenderer(size: CGSize(width: width, height: height)).jpegData(withCompressionQuality: 0.9) { context in
-            UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            UIColor.systemPurple.setFill()
-            context.fill(CGRect(x: 0, y: height / 2, width: width, height: height / 2))
-        }
     }
 
     // S1
@@ -86,18 +64,6 @@ final class BackgroundUITests: XCTestCase {
         XCTAssertTrue(any("chat-background-paws").appears(timeout: 10), "the push is enough, the chat stays open")
     }
 
-    // S2
-    func testACustomImageIsFetchedWithTheTokenAndDrawnInTheChat() {
-        let hash = server.setBackgroundImage(Self.photo())
-        pair()
-        openChat()
-        XCTAssertTrue(any("chat-background-custom").appears(timeout: 20))
-        waitFor("the image is downloaded by its hash") { self.server.requests.contains { $0.path == "/v1/assets/\(hash)" } }
-        let fetch = server.requests.first { $0.path == "/v1/assets/\(hash)" }
-        XCTAssertEqual(fetch?.headers["authorization"], "Bearer \(server.token)")
-        attach("custom-chat")
-    }
-
     // S3
     func testPickingABuiltInInSettingsChangesTheMacAndTheChat() {
         pair()
@@ -107,7 +73,7 @@ final class BackgroundUITests: XCTestCase {
         waitFor("the phone patches the Mac's chat.background") { self.server.config.chat.background == "paws" }
         XCTAssertTrue(any("screen-background-paws").appears(timeout: 10), "the settings screen draws it too")
         XCTAssertTrue(any("background-paws").isSelected, "the chosen background is marked selected")
-        attach("settings-paws-\(dark ? "dark" : "light")")
+        attach("settings-paws-light")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         openChat()
         XCTAssertTrue(any("chat-background-paws").appears(timeout: 10))
@@ -127,52 +93,24 @@ final class BackgroundUITests: XCTestCase {
         XCTAssertEqual(server.config.chat.background, "custom")
         XCTAssertTrue(any("screen-background-custom").appears(timeout: 20), "the custom image is drawn once the phone has fetched it")
         XCTAssertTrue(any("background-custom").appears(timeout: 10))
-        attach("settings-custom-\(dark ? "dark" : "light")")
+        attach("settings-custom-light")
     }
 
-    // S5
-    func testTheBackgroundShowsInLightAndDarkBehindReadableBubbles() {
-        server.pet = RemotePet(name: "Ghost", mood: "idle", badge: 0, tricks: [], background: "paws")
-        pair()
-        openChat()
-        XCTAssertTrue(any("chat-background-paws").appears(timeout: 20))
-        attach("chat-paws-\(dark ? "dark" : "light")")
-    }
-
-    func testChatterShowsInTheChatInDark() {
+    // S5: the chat and the More tab in dark mode. The Mac then changes the background, and the open chat follows.
+    func testTheChatAndMoreShowTheBackgroundInDark() {
         dark = true
         server.pet = RemotePet(name: "Ghost", mood: "idle", badge: 0, tricks: [], background: "chatter")
         pair()
         openChat()
         XCTAssertTrue(any("chat-background-chatter").appears(timeout: 20))
         attach("chat-chatter-dark")
-    }
-
-    func testTheSettingsAndTheChatShowTheBackgroundInDark() {
-        dark = true
         server.pet = RemotePet(name: "Ghost", mood: "idle", badge: 0, tricks: [], background: "paws")
-        pair()
-        openChat()
-        XCTAssertTrue(any("chat-background-paws").appears(timeout: 20))
+        server.publish(RemoteEvent.settingsChanged)
+        XCTAssertTrue(any("chat-background-paws").appears(timeout: 10))
         attach("chat-paws-dark")
         app.tabBars.buttons["More"].tap()
         XCTAssertTrue(any("screen-background-paws").appears(timeout: 10))
         attach("more-paws-dark")
-    }
-
-    // S3: the whole picker is on screen at once, with the Mac's selection marked.
-    func testThePickerShowsEveryOptionAndMarksTheMacsSelection() {
-        server.pet = RemotePet(name: "Ghost", mood: "idle", badge: 0, tricks: [], background: "chatter")
-        server.config.chat.background = "chatter"
-        pair()
-        openSettings()
-        reveal("background-photo") // the form draws only rows near the screen, so scroll to the last row first
-        for id in ["default", "dusk", "paws", "ghosts", "chatter", "leaves", "photo"] {
-            XCTAssertTrue(any("background-\(id)").isHittable, "background-\(id) is visible without scrolling sideways")
-        }
-        XCTAssertTrue(any("background-chatter").isSelected, "the Mac's choice is marked selected")
-        XCTAssertFalse(any("background-paws").isSelected)
-        attach("picker-chatter-\(dark ? "dark" : "light")")
     }
 
     // S5: every tab and every More subpage draws the chosen background.
@@ -187,22 +125,28 @@ final class BackgroundUITests: XCTestCase {
         openChat()
         XCTAssertTrue(any("chat-background-chatter").appears(timeout: 10))
         attach("tab-Chat")
-    }
 
-    private func assertMoreSubpageShowsTheBackground(_ row: String) {
-        server.pet = RemotePet(name: "Ghost", mood: "idle", badge: 0, tricks: [], background: "chatter")
-        pair()
         app.tabBars.buttons["More"].tap()
-        let link = app.buttons[row]
-        XCTAssertTrue(link.appears(timeout: 10), "\(row) is listed under More")
-        link.tap()
-        XCTAssertTrue(any("screen-background-chatter").appears(timeout: 10), "\(row) shows the background")
-        attach(row)
+        // The pages of Screen and Settings can cover their own back button, so they are opened from a fresh launch of the paired app.
+        for row in ["more-alerts", "more-automations", "more-meetings", "more-settings", "more-screen"] {
+            if row == "more-settings" || row == "more-screen" {
+                app.terminate()
+                app.launchArguments = app.launchArguments.filter { $0 != "--reset-credentials" }
+                app.launch()
+                app.tabBars.buttons["More"].tap()
+            }
+            let link = app.buttons[row]
+            // A lazy list draws only the rows near the screen, so scroll to the row instead of waiting for it.
+            // Coming back, the list may sit scrolled past the row, so go to its top first.
+            scrollUntilHittable(app.buttons["more-alerts"], in: app, direction: .down)
+            scrollUntilHittable(link, in: app)
+            link.tap()
+            XCTAssertTrue(any("screen-background-chatter").appears(timeout: 10), "\(row) shows the background")
+            attach(row)
+            if row == "more-settings" || row == "more-screen" { continue }
+            let back = app.buttons["BackButton"]
+            XCTAssertTrue(back.becomesHittable(timeout: 5), "\(row) has a back button")
+            back.tap()
+        }
     }
-
-    func testMoreAlertsShowsTheBackground() { assertMoreSubpageShowsTheBackground("more-alerts") }
-    func testMoreAutomationsShowsTheBackground() { assertMoreSubpageShowsTheBackground("more-automations") }
-    func testMoreMeetingsShowsTheBackground() { assertMoreSubpageShowsTheBackground("more-meetings") }
-    func testMoreScreenShowsTheBackground() { assertMoreSubpageShowsTheBackground("more-screen") }
-    func testMoreSettingsShowsTheBackground() { assertMoreSubpageShowsTheBackground("more-settings") }
 }

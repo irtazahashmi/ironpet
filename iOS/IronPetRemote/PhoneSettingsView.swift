@@ -108,9 +108,7 @@ private struct BackgroundSection: View {
         Section {
             // A wrapping grid, so every option shows without scrolling sideways, as the Mac's picker wraps.
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
-                choice(ChatBackgrounds.defaultID, "Default")
-                ForEach(ChatBackgrounds.builtIns) { choice($0.id, $0.name) }
-                if current == ChatBackgrounds.customID { choice(ChatBackgrounds.customID, "Custom image") }
+                ForEach(ChatBackgrounds.pickerChoices(current: current), id: \.id) { choice($0) }
             }
             .padding(.vertical, 4)
             photoPicker
@@ -143,8 +141,8 @@ private struct BackgroundSection: View {
             }
     }
 
-    private func choice(_ id: String, _ title: String) -> some View {
-        let selected = current == id
+    private func choice(_ row: ChatBackgrounds.PickerChoice) -> some View {
+        let id = row.id, title = row.name, selected = row.isSelected
         return Button { Task { await model.patch(["chat": ["background": id]]) } } label: {
             VStack(spacing: 4) {
                 ChatBackgroundPicture(id: id, customImage: background.image.map(Image.init(uiImage:)), fallback: SharedTheme.window, scale: 0.45)

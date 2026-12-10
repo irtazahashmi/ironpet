@@ -1,8 +1,10 @@
 import IronPetKit
 import XCTest
 
-/// Every network state has one place on screen and none of them moves the content. The mock Mac runs in the test runner, so a test
-/// stops and restarts it to drop and restore the connection. `--network-strip-delay` shortens the 10 s wait and `--network-retry-ms` the retry wait.
+/// A network state has one place on screen and does not move the content. The mock Mac runs in the test runner, so the test stops and
+/// restarts it to drop and restore the connection. `--network-strip-delay` shortens the 10 s wait and `--network-retry-ms` the retry wait.
+/// When the strip shows (`NetworkHealthTests`), the full-page error and its retry (`LoadErrorTests`), the waiting clock and the failed
+/// mark (`OutgoingLookTests`) and the reads after the Mac returns (`NetworkHealthTests`) are unit tests.
 final class NetworkStatesUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -16,37 +18,20 @@ final class NetworkStatesUITests: XCTestCase {
 
     override func tearDown() { server.stop() }
 
-    private func launch(dark: Bool = false, extra: [String] = []) {
-        app.launchArguments = ["--reset-credentials", "--auto-unlock", "--network-strip-delay", "3", "--network-retry-ms", "100"] + (dark ? ["--force-dark"] : []) + extra
+    private func launch() {
+        app.launchArguments = ["--reset-credentials", "--auto-unlock", "--network-strip-delay", "3", "--network-retry-ms", "100"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
         app.buttons["pair-button"].tap()
         XCTAssertTrue(app.tabBars.buttons["Agents"].appears(timeout: 20))
     }
 
-    /// The bubble of a message that waits for the connection. Its accessibility value says so, and the clock glyph is hidden from VoiceOver.
-    private func waitingBubble() -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "value == 'Waiting to send'")).firstMatch }
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
     private func openTab(_ name: String) {
         let tab = app.tabBars.buttons[name]
         XCTAssertTrue(tab.appears(timeout: 10))
         tab.tap()
-    }
-
-    private func attach(_ name: String, dark: Bool) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "\(name)-\(dark ? "dark" : "light")"
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    /// The strip hides on the next event socket reconnect. The socket's back-off grows to 30 s while the Mac is down, and a slow CI runner
-    /// keeps the Mac down longer, so the default wait is longer than the 20 s used to see a state appear.
-    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 45, _ message: String) {
-        let gone = NSPredicate(format: "exists == false")
-        let result = XCTWaiter().wait(for: [expectation(for: gone, evaluatedWith: element)], timeout: timeout)
-        XCTAssertEqual(result, .completed, message)
     }
 
     /// The error rows the screens used to show. None of them exists any more.
@@ -61,11 +46,9 @@ final class NetworkStatesUITests: XCTestCase {
         let before = row.frame
 
         server.stop()
-        // Under the delay nothing shows.
-        sleep(1)
-        XCTAssertFalse(any("network-strip").exists, "a drop under the delay shows nothing")
+        // The strip comes 3 s after the drop. Whether it stays away before then is `NetworkHealthTests`.
         XCTAssertTrue(any("network-strip").appears(timeout: 20), "the strip shows after the delay")
-        XCTAssertTrue(app.staticTexts["Can't reach your Mac"].exists)
+        XCTAssertTrue(app.staticTexts["Can't reach your Mac"].appears(timeout: 5))
         XCTAssertEqual(row.frame, before, "the list did not move when the strip showed")
         for id in errorRows { XCTAssertFalse(any(id).exists, "\(id) is gone") }
         XCTAssertFalse(app.staticTexts["The request timed out."].exists)
@@ -80,139 +63,8 @@ final class NetworkStatesUITests: XCTestCase {
 
         try? server.start()
         openTab("Agents")
-        waitUntilGone(any("network-strip"), "the strip hides when the Mac is back")
+        // The strip hides on the next event socket reconnect, which the 100 ms retry wait keeps close.
+        XCTAssertTrue(any("network-strip").vanishes(timeout: 30), "the strip hides when the Mac is back")
         XCTAssertEqual(row.frame, before, "the list did not move when the strip hid")
-    }
-
-    // S2
-    func testADropShorterThanTheDelayNeverShowsTheStrip() throws {
-        launch()
-        openTab("Agents")
-        XCTAssertTrue(app.buttons["agent-s-needs"].appears(timeout: 20))
-        server.stop()
-        sleep(1)
-        try server.start()
-        sleep(5)
-        XCTAssertFalse(any("network-strip").exists, "the Mac was back before the strip's delay")
-    }
-
-    // S3
-    func testEveryScreenReadsAgainAfterTheMacReturnsWithoutAPull() throws {
-        launch()
-        openTab("Agents")
-        XCTAssertTrue(app.buttons["agent-s-needs"].appears(timeout: 20))
-        server.stop()
-        XCTAssertTrue(any("network-strip").appears(timeout: 20))
-        let reads = server.count("GET /v1/agents")
-        try server.start()
-        waitUntilGone(any("network-strip"), "the strip hides")
-        let deadline = Date().addingTimeInterval(15)
-        while server.count("GET /v1/agents") == reads, Date() < deadline { usleep(100_000) }
-        XCTAssertGreaterThan(server.count("GET /v1/agents"), reads, "Agents read again by itself")
-    }
-
-    // S4
-    func testAScreenThatNeverLoadedShowsTheFullPageErrorWithRetry() {
-        server.brokenRoutes = ["/v1/agents": 500]
-        launch()
-        openTab("Agents")
-        XCTAssertTrue(any("load-error").appears(timeout: 20), "the full-page error shows")
-        XCTAssertTrue(app.staticTexts["Can't reach your Mac"].exists)
-        XCTAssertFalse(app.staticTexts["No agents"].exists, "not the empty state")
-        XCTAssertFalse(any("agents-error").exists)
-
-        server.brokenRoutes = [:]
-        app.buttons["load-error-retry"].tap()
-        XCTAssertTrue(app.buttons["agent-s-needs"].appears(timeout: 20), "Retry loads the screen")
-        waitUntilGone(any("load-error"), "the error goes")
-    }
-
-    // S5
-    func testAFailedMessageShowsTheMarkAndRetryAndDeliveryShowsACheck() {
-        launch()
-        openTab("Chat")
-        let input = app.textViews["chat-input"]
-        XCTAssertTrue(input.appears(timeout: 20))
-        server.brokenRoutes = ["/v1/chat/current/messages": 500]
-        input.tap()
-        input.typeText("hello there")
-        app.buttons["send-button"].tap()
-        XCTAssertTrue(app.buttons["outgoing-retry"].appears(timeout: 20), "the retry button sits on the message")
-        XCTAssertFalse(any("chat-error").exists, "no row above the transcript")
-
-        server.brokenRoutes = [:]
-        app.buttons["outgoing-retry"].tap()
-        waitUntilGone(any("outgoing-retry"), "the retry button goes once the Mac has the message")
-        XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
-    }
-
-    // S5
-    func testAMessageTypedOfflineShowsTheClockUntilTheMacIsBack() throws {
-        launch()
-        openTab("Chat")
-        let input = app.textViews["chat-input"]
-        XCTAssertTrue(input.appears(timeout: 20))
-        server.stop()
-        input.tap()
-        input.typeText("written offline")
-        app.buttons["send-button"].tap()
-        XCTAssertTrue(waitingBubble().appears(timeout: 20), "the clock shows while it waits")
-        XCTAssertTrue(any("network-strip").appears(timeout: 20))
-        try server.start()
-        waitUntilGone(waitingBubble(), "the clock goes once it went out")
-        XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
-    }
-
-    // S6: one screenshot of each state, light and dark, for the pull request.
-    func testScreenshotsOfEveryStateInLightAndDark() {
-        for dark in [false, true] {
-            if dark {
-                app.terminate()
-                server.stop()
-                server = MockIronPetServer()
-                try? server.start()
-            }
-            // Agents never loads in this launch, so it shows the full-page error.
-            server.brokenRoutes = ["/v1/agents": 500]
-            launch(dark: dark)
-            openTab("Agents")
-            XCTAssertTrue(any("load-error").appears(timeout: 20))
-            attach("load-error", dark: dark)
-            server.brokenRoutes = [:]
-            app.buttons["load-error-retry"].tap()
-            XCTAssertTrue(app.buttons["agent-s-needs"].appears(timeout: 20))
-
-            openTab("Inbox")
-            XCTAssertTrue(app.buttons["done-s-1"].appears(timeout: 20))
-            attach("inbox", dark: dark)
-
-            openTab("Chat")
-            let input = app.textViews["chat-input"]
-            XCTAssertTrue(input.appears(timeout: 20))
-            server.brokenRoutes = ["/v1/chat/current/messages": 500]
-            input.tap()
-            input.typeText("hello there")
-            app.buttons["send-button"].tap()
-            XCTAssertTrue(any("outgoing-retry").appears(timeout: 20))
-            attach("message-failed", dark: dark)
-            server.brokenRoutes = [:]
-            app.buttons["outgoing-retry"].tap()
-            XCTAssertTrue(app.buttons["outgoing-retry"].vanishes(timeout: 20))
-            XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
-            attach("message-delivered", dark: dark)
-
-            // The keyboard hides the tab bar, so start the app again. The pairing stays in the Keychain.
-            app.terminate()
-            app.launchArguments = app.launchArguments.filter { $0 != "--reset-credentials" }
-            app.launch()
-            openTab("Agents")
-            XCTAssertTrue(app.buttons["agent-s-needs"].appears(timeout: 10))
-            server.stop()
-            XCTAssertTrue(any("network-strip").appears(timeout: 20))
-            attach("strip-agents", dark: dark)
-            openTab("Inbox")
-            XCTAssertTrue(any("network-strip").appears(timeout: 5))
-            attach("strip-inbox", dark: dark)
-        }
     }
 }

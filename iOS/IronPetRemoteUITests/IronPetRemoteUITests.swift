@@ -1,7 +1,8 @@
 import IronPetKit
 import XCTest
 
-/// The mock server runs in the test runner. The app reaches it over the simulator's loopback.
+/// The mock server runs in the test runner. The app reaches it over the simulator's loopback. The message of a denied pairing is a unit test
+/// (`PairingModelTests`).
 final class IronPetRemoteUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -67,9 +68,8 @@ final class IronPetRemoteUITests: XCTestCase {
         app.buttons["bubble-action-act-open"].tap()
         XCTAssertTrue(app.buttons["bubble-action-act-open"].vanishes(timeout: 10), "pressing a button closes its bubble")
         let alertRow = app.buttons["today-item-i-alert"]
-        // The pet hero (backdrop + sprite) is tall, so Today needs more swipes than a plain list.
-        for _ in 0..<12 where !alertRow.exists || !alertRow.isHittable { app.swipeUp() }
-        XCTAssertTrue(alertRow.appears(timeout: 5), "Today lists the brief")
+        // The pet hero (backdrop + sprite) is tall, so Today starts below the first screen.
+        scrollUntilHittable(alertRow, in: app)
         attach("today")
         alertRow.tap()
         XCTAssertTrue(app.buttons["dismiss-al-ci"].appears(timeout: 10), "an alert item opens Alerts behind More")
@@ -95,16 +95,6 @@ final class IronPetRemoteUITests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-    }
-
-    /// S2
-    func testDenialIsShownOnThePairingScreen() {
-        server.outcome = .deny
-        app.launch()
-        paste(server.pairingLink)
-        XCTAssertTrue(app.staticTexts["The Mac denied this device."].appears(timeout: 20))
-        XCTAssertTrue(app.buttons["pair-button"].exists, "still on the pairing screen")
-        XCTAssertFalse(app.buttons["unpair-button"].exists, "no computer was paired")
     }
 
     func testShowsWaitingForAllowUntilCancelled() {
@@ -162,7 +152,7 @@ final class IronPetRemoteUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["agents-section-needs-input"].appears(timeout: 30))
         attach("real-agents")
         openTab("Pet")
-        for _ in 0..<5 where !app.staticTexts["today-section-agents"].exists { app.swipeUp() }
+        scrollUntilHittable(app.staticTexts["today-section-agents"], in: app)
         sleep(1)
         attach("real-today")
         openTab("Inbox")

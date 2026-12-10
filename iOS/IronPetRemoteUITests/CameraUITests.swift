@@ -1,6 +1,7 @@
 import XCTest
 
-/// The attach menu's Take Photo row. A simulator has no camera, so the launch argument `--fake-camera` stands in for one.
+/// The attach menu's Take Photo row when camera access is denied. A simulator has no camera, so the launch argument `--fake-camera` stands in for
+/// one. Which rows the menu lists for each camera state is a unit test (`CameraTests`).
 final class CameraUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -35,26 +36,13 @@ final class CameraUITests: XCTestCase {
         add(attachment)
     }
 
-    func testMenuListsTakePhotoWhenACameraExists() {
-        openMenu(["--fake-camera", "available"])
-        XCTAssertTrue(app.buttons["attach-photo"].appears(timeout: 10))
-        XCTAssertTrue(app.buttons["attach-take-photo"].exists)
-        XCTAssertTrue(app.buttons["File"].exists)
-        shot("attach-menu-with-take-photo")
-    }
-
     func testDeniedAccessExplainsSettings() {
         openMenu(["--fake-camera", "denied"])
-        app.buttons["attach-take-photo"].tap()
+        let takePhoto = app.buttons["attach-take-photo"]
+        XCTAssertTrue(takePhoto.becomesHittable(timeout: 10), "the menu lists Take Photo, which the camera's state answers")
+        takePhoto.tap()
         XCTAssertTrue(app.alerts["Camera access is off"].appears(timeout: 10))
         XCTAssertTrue(app.alerts.buttons["Open Settings"].exists)
         shot("camera-denied")
-    }
-
-    func testSimulatorWithoutCameraHidesTakePhoto() {
-        openMenu([])
-        XCTAssertTrue(app.buttons["attach-photo"].appears(timeout: 10))
-        XCTAssertTrue(app.buttons["File"].exists)
-        XCTAssertFalse(app.buttons["attach-take-photo"].exists)
     }
 }

@@ -1,7 +1,7 @@
 import XCTest
 
-/// #704 S1, S5 and S8 in the simulator: a fresh install shows the tabs with no choice to make, and the phone's key, model and pairing
-/// are in Settings.
+/// #704 S1, S5 and S8 in the simulator: the phone's key, model and pairing are in Settings. That a fresh install shows the tabs with no
+/// choice, and that a paired phone asks for no pet, are unit tests (`StandaloneModeTests`).
 final class StandaloneUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
@@ -32,34 +32,6 @@ final class StandaloneUITests: XCTestCase {
         XCTAssertTrue(element(app, "standalone-settings").appears(timeout: 10))
     }
 
-    /// S1: the five tabs show at once. There is no mode choice, and the first tab pairs a computer.
-    func testAFreshInstallShowsTheTabsWithNoChoice() {
-        let app = launch()
-        for name in ["Pet", "Chat", "Inbox", "Agents", "More"] {
-            XCTAssertTrue(app.tabBars.buttons[name].appears(timeout: 15), "the \(name) tab shows")
-        }
-        XCTAssertFalse(element(app, "mode-choice-title").exists)
-        XCTAssertTrue(element(app, "scan-button").appears(timeout: 10), "the Pet tab offers to pair a computer")
-        attachScreenshot(app, "1 Fresh install")
-    }
-
-    /// S1 and S8: Settings offers to pair a computer and to add the phone agent's key and model, and has the demo.
-    func testSettingsOffersAPairingAKeyAndAModel() {
-        let app = launch()
-        openSettings(app)
-        XCTAssertTrue(element(app, "pair-new-device").exists || app.buttons["pair-new-device"].appears(timeout: 5), "Settings pairs a computer")
-        XCTAssertTrue(element(app, "demo-button").exists, "Settings has the demo")
-        XCTAssertTrue(app.switches["phone-agent-toggle"].exists, "Settings has the phone agent switch")
-        app.switches["phone-agent-toggle"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        for _ in 0..<4 where !element(app, "settings-chat-key").exists { app.swipeUp() }
-        XCTAssertTrue(element(app, "settings-chat-provider").exists)
-        XCTAssertTrue(element(app, "settings-chat-key").exists)
-        XCTAssertTrue(element(app, "settings-chat-model").exists)
-        for _ in 0..<4 where !element(app, "composio-sign-in").exists { app.swipeUp() }
-        XCTAssertTrue(element(app, "composio-sign-in").appears(timeout: 5), "app connections are in Settings")
-        attachScreenshot(app, "2 Settings")
-    }
-
     /// Pairing from the phone: Settings lists the Macs found on the network and, for one that is not found, takes an address.
     func testPairAComputerListsMacsAndTakesAnAddress() {
         let app = launch()
@@ -84,30 +56,32 @@ final class StandaloneUITests: XCTestCase {
         attachScreenshot(app, "Pair a computer")
     }
 
-    /// The old setup steps are in Settings under the phone agent: Apps, Voice, About you and Pet. Naming the pet titles the chat.
+    /// Settings offers to pair a computer, has the demo, and holds the phone agent: its key and model, and the old setup steps Apps, Voice,
+    /// About you and Pet. Naming the pet titles the chat.
     func testSettingsHoldTheOldSetupStepsAppsVoiceAboutYouAndPet() {
         let app = launch()
+        openSettings(app)
+        XCTAssertTrue(app.buttons["pair-new-device"].appears(timeout: 5), "Settings pairs a computer")
+        XCTAssertTrue(element(app, "demo-button").exists, "Settings has the demo")
         turnOnPhoneAgent(app)
-        for _ in 0..<6 where !element(app, "composio-sign-in").exists { app.swipeUp() }
-        XCTAssertTrue(element(app, "composio-sign-in").exists, "Apps (Composio) are in Settings")
-        for _ in 0..<6 where !element(app, "voice-model-picker").exists { app.swipeUp() }
-        XCTAssertTrue(element(app, "voice-model-picker").exists, "Voice is in Settings")
+        XCTAssertTrue(element(app, "settings-chat-provider").exists)
+        XCTAssertTrue(element(app, "settings-chat-model").exists)
+        scrollUntilHittable(element(app, "composio-sign-in"), in: app)
+        attachScreenshot(app, "2 Settings")
+        scrollUntilHittable(element(app, "voice-model-picker"), in: app)
         XCTAssertTrue(element(app, "voice-spoken-replies").exists)
         XCTAssertTrue(element(app, "voice-language").exists)
-        for _ in 0..<6 where !element(app, "pet-mochi").exists { app.swipeUp() }
-        XCTAssertTrue(element(app, "pet-mochi").exists, "the pets are offered in Settings")
+        scrollUntilHittable(element(app, "pet-mochi"), in: app)
         element(app, "pet-mochi").tap()
         let name = app.textFields["pet-name"]
         // The list is lazy and the Meeting processing section above the pets makes it longer, so the name field is off screen on a
         // smaller phone until the list is scrolled to it.
-        for _ in 0..<6 where !name.exists { app.swipeUp() }
-        XCTAssertTrue(name.appears(timeout: 5))
+        scrollUntilHittable(name, in: app)
         name.tap()
         name.press(forDuration: 1.0)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+        if app.menuItems["Select All"].appears(timeout: 2) { app.menuItems["Select All"].tap() }
         name.typeText("Pip\n")
-        for _ in 0..<12 where !element(app, "about-you-save").exists { app.swipeUp() }
-        XCTAssertTrue(element(app, "about-you-save").exists, "About you is in Settings")
+        scrollUntilHittable(element(app, "about-you-save"), in: app)
         element(app, "about-you-save").tap()
         XCTAssertTrue(element(app, "about-you-saved").appears(timeout: 5), "saving says how many answers went to memory")
         attachScreenshot(app, "Settings setup steps")
@@ -121,38 +95,23 @@ final class StandaloneUITests: XCTestCase {
 
     /// The phone agent is off on a fresh install and turns on in Settings.
     private func turnOnPhoneAgent(_ app: XCUIApplication) {
-        openSettings(app)
         let toggle = app.switches["phone-agent-toggle"]
         XCTAssertTrue(toggle.appears(timeout: 10), "Settings has the phone agent switch")
         XCTAssertEqual(toggle.value as? String, "0", "the phone agent starts off")
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        flip(toggle)
         XCTAssertTrue(element(app, "settings-chat-key").appears(timeout: 5), "the key and model show once it is on")
     }
 
     /// S5 and S8: the phone agent is off until turned on. Without a key a phone session says it needs one, and the notice opens Settings.
     func testAPhoneSessionWithoutAKeyLinksToSettings() {
         let app = launch()
+        openSettings(app)
         turnOnPhoneAgent(app)
         app.tabBars.buttons["Chat"].tap()
         XCTAssertTrue(element(app, "chat-notice").appears(timeout: 10))
         attachScreenshot(app, "3 Chat without a key")
         app.buttons["standalone-open-settings"].tap()
         XCTAssertTrue(element(app, "standalone-settings").appears(timeout: 10), "the link opens Settings")
-    }
-
-    /// #793 S1: with a computer paired, turning on the phone agent asks for no pet, and Settings shows the computer's pet.
-    func testAPairedPhoneAsksForNoPet() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--preview-sessions", "--preview-settings", "--preview-mac-pet", "bunny:Bunny"]
-        app.launch()
-        let toggle = app.switches["phone-agent-toggle"]
-        XCTAssertTrue(toggle.appears(timeout: 20), "Settings has the phone agent switch")
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertTrue(element(app, "settings-chat-key").appears(timeout: 5), "the key and model show once it is on")
-        for _ in 0..<6 where !element(app, "shared-pet-name").exists { app.swipeUp() }
-        XCTAssertTrue(element(app, "shared-pet-name").exists, "Settings shows the computer's pet")
-        XCTAssertFalse(element(app, "pet-name").exists, "no pet is asked for")
-        XCTAssertFalse(element(app, "pet-mochi").exists, "no pet is offered")
     }
 
     /// #796 S2: the sheet after a first sync lists what came from the computer and what was merged, in full, and Done closes it.

@@ -887,14 +887,17 @@ private struct Composer: View {
                 if model.canAttach {
                     Menu {
                         // The picker is presented from ChatView. A PhotosPicker inside the menu is removed when the menu closes.
-                        Button { showPhotos = true } label: { Label("Photo", systemImage: SharedSymbols.photo) }
-                            .accessibilityIdentifier("attach-photo")
-                        if model.canAttachFiles {
-                            Button { showFiles = true } label: { Label("File", systemImage: SharedSymbols.file) }
-                        }
-                        if CameraAccess.current.isAvailable() {
-                            Button(action: takePhoto) { Label("Take Photo", systemImage: SharedSymbols.camera) }
-                                .accessibilityIdentifier("attach-take-photo")
+                        ForEach(AttachMenuRow.rows(canAttachFiles: model.canAttachFiles, camera: .current), id: \.self) { row in
+                            switch row {
+                            case .photo:
+                                Button { showPhotos = true } label: { Label("Photo", systemImage: SharedSymbols.photo) }
+                                    .accessibilityIdentifier("attach-photo")
+                            case .file:
+                                Button { showFiles = true } label: { Label("File", systemImage: SharedSymbols.file) }
+                            case .takePhoto:
+                                Button(action: takePhoto) { Label("Take Photo", systemImage: SharedSymbols.camera) }
+                                    .accessibilityIdentifier("attach-take-photo")
+                            }
                         }
                     } label: { Image(systemName: SharedSymbols.attach).glassCircle() }
                         .accessibilityLabel("Attach").accessibilityIdentifier("attach-button")
@@ -1037,7 +1040,7 @@ private struct Composer: View {
     /// Shown on every attachment after an upload failed. Tapping it sends again. It is an overlay, so the composer keeps its height.
     @ViewBuilder
     private var uploadBadge: some View {
-        if let failure = model.uploadFailure {
+        if let label = model.uploadRetryLabel {
             Button { Task { await model.send() } } label: {
                 Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 24, height: 24).background(Circle().fill(OutgoingLook.failedFill))
@@ -1045,7 +1048,7 @@ private struct Composer: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain).disabled(model.sending)
-            .accessibilityLabel("Retry upload. \(failure)").accessibilityIdentifier("upload-retry")
+            .accessibilityLabel(label).accessibilityIdentifier("upload-retry")
         }
     }
 }

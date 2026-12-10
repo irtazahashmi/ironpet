@@ -239,6 +239,8 @@ final class ChatModel: SocketModel {
     @ObservationIgnored private var pickedCount = 0
     /// Why the last upload failed, while the composer holds the attachments again. The composer shows it with a Retry.
     private(set) var uploadFailure: String?
+    /// The VoiceOver label of the Retry badge on the attachments, which shows only after an upload failed.
+    var uploadRetryLabel: String? { uploadFailure.map { "Retry upload. \($0)" } }
     /// Screenshots and attached images the Mac holds, fetched by the id of their message.
     @ObservationIgnored lazy var images = sessionID.map { ChatImages(client: client, session: $0) } ?? ChatImages(client: client, agentId: agentId)
 

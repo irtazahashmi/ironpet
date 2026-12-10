@@ -37,3 +37,52 @@ extension XCUIElement {
         }
     }
 }
+
+/// Polls `condition` every 0.5 s and returns true as soon as it holds, false after `timeout`. The first check happens at once.
+func pollUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while true {
+        if condition() { return true }
+        if Date() >= deadline { return false }
+        usleep(500_000)
+    }
+}
+
+/// Fails the test with `message` unless `condition` holds within `timeout`. For state the app does not show, such as the requests the
+/// mock Mac received.
+func waitFor(_ message: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) {
+    XCTAssertTrue(pollUntil(timeout: timeout, condition), message, file: file, line: line)
+}
+
+/// The way `scrollUntilHittable` swipes. A swipe up moves the content up and shows what is below.
+enum SwipeDirection { case up, down, left, right }
+
+/// Swipes `container` until `element` is hittable, which a lazy list makes true only after it has drawn the row. Gives up after
+/// `maxSwipes` and fails with the element's identifier, so a screen that grew taller shows up as one clear failure instead of a
+/// tap on nothing. Use it instead of a fixed number of swipes or a tap at a normalized position.
+func scrollUntilHittable(_ element: XCUIElement, in container: XCUIElement, maxSwipes: Int = 12, direction: SwipeDirection = .up,
+                         file: StaticString = #filePath, line: UInt = #line) {
+    var swipes = 0
+    while !(element.exists && element.isHittable), swipes < maxSwipes {
+        switch direction {
+        case .up: container.swipeUp()
+        case .down: container.swipeDown()
+        case .left: container.swipeLeft()
+        case .right: container.swipeRight()
+        }
+        swipes += 1
+    }
+    let name = element.identifier.isEmpty ? element.debugDescription : element.identifier
+    XCTAssertTrue(element.exists && element.isHittable, "\(name) is not hittable after \(maxSwipes) swipes", file: file, line: line)
+}
+
+/// Flips a switch in a form. On some iOS versions the element of a SwiftUI switch spans its whole row, and a tap at its centre lands on
+/// the label and changes nothing. The first tap is a plain one. When the value did not change, a second tap goes to the trailing end of
+/// the row, where the control is.
+func flip(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    let before = toggle.value as? String
+    toggle.tap()
+    if pollUntil(timeout: 1, { (toggle.value as? String) != before }) { return }
+    toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -40, dy: 0)).tap()
+    XCTAssertTrue(pollUntil(timeout: 3, { (toggle.value as? String) != before }), "\(toggle.identifier) did not change", file: file, line: line)
+}

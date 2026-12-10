@@ -41,19 +41,19 @@ final class BackgroundWorkUITests: XCTestCase {
         app.enterPairingLink(server.pairingLink)
         app.buttons["pair-button"].tap()
         let tab = app.tabBars.buttons["Chat"]
-        XCTAssertTrue(tab.waitForExistence(timeout: 20))
+        XCTAssertTrue(tab.appears(timeout: 20))
         tab.tap()
         let capsule = app.buttons["background-capsule"]
-        XCTAssertTrue(capsule.waitForExistence(timeout: 20))
+        XCTAssertTrue(capsule.appears(timeout: 20))
         XCTAssertTrue(capsule.label.contains("waiting for approval"), capsule.label)
         attach("background-1-capsule")
         capsule.tap()
         let row = app.buttons["background-row-sh-1"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.appears(timeout: 10))
         XCTAssertTrue(app.buttons["background-row-agent-1"].exists)
         attach("background-2-sheet")
         row.tap()
-        XCTAssertTrue(app.staticTexts["ready on :3000"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["ready on :3000"].appears(timeout: 5))
         XCTAssertTrue(app.buttons["Stop"].exists)
         attach("background-3-row-open")
     }

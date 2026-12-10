@@ -125,12 +125,14 @@ final class PickedPhotoTests: XCTestCase {
         server.uploadFails = true
         await model.send()
         XCTAssertNotNil(model.uploadFailure, "the composer has a reason to show next to Retry")
+        XCTAssertEqual(model.uploadRetryLabel?.hasPrefix("Retry upload. The upload failed."), true, "the badge says what it does and why")
         XCTAssertEqual(model.attachments.count, 1, "the photo is still attached")
         XCTAssertEqual(model.draft, "look")
         XCTAssertEqual(server.count("POST /v1/chat/current/messages"), 0)
         server.uploadFails = false
         await model.send()
         XCTAssertNil(model.uploadFailure)
+        XCTAssertNil(model.uploadRetryLabel, "the badge goes with the failure")
         XCTAssertTrue(model.attachments.isEmpty)
         XCTAssertEqual(server.count("POST /v1/chat/current/messages"), 1, "one message after the retry")
         model.stop()

@@ -1,5 +1,6 @@
 import CoreGraphics
 import IronPetKit
+import UIKit
 import XCTest
 @testable import IronPetRemote
 
@@ -91,6 +92,21 @@ final class PetModelTests: XCTestCase {
 
     private func petModel(_ client: IronPetClient, _ events: SharedEventSource) -> PetModel {
         PetModel(client: client, events: events, cache: AssetCache(directory: directory), onUnauthorized: { [unowned self] in unauthorized += 1 })
+    }
+
+    /// Moved from the UI test: the Mac's custom background is fetched by its hash with the device token, and drawn once it is decoded.
+    func testACustomBackgroundIsFetchedWithTheTokenAndDecoded() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 360)).jpegData(withCompressionQuality: 0.9) { context in
+            UIColor.systemOrange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 240, height: 360))
+        }
+        let hash = server.setBackgroundImage(image)
+        let client = client()
+        let model = petModel(client, events(client))
+        await model.syncAssets()
+        let fetch = try XCTUnwrap(server.requests.first { $0.path == "/v1/assets/\(hash)" }, "the image is downloaded by its hash")
+        XCTAssertEqual(fetch.headers["authorization"], "Bearer \(server.token)")
+        XCTAssertNotNil(model.backgroundImage, "the downloaded image is decoded for the chat")
     }
 
     /// S6

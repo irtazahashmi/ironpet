@@ -2,12 +2,11 @@ import IronPetKit
 import UIKit
 import XCTest
 
-/// Pasting images into the chat, the composer's look, and the Mac's chat background, against the mock server.
+/// Pasting images into the chat and a Mac screenshot shown as a thumbnail, against the mock server. What the paste does to the draft and
+/// the attachments, and the composer's buttons, are unit tests (`PasteTests`, `ComposerActionTests`).
 final class PasteUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
-    /// Launch in dark mode. Set before `pair()`.
-    var dark = false
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -27,7 +26,7 @@ final class PasteUITests: XCTestCase {
     }
 
     private func pair() {
-        app.launchArguments = ["--reset-credentials"] + (dark ? ["--force-dark"] : [])
+        app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
         app.buttons["pair-button"].tap()
@@ -48,32 +47,6 @@ final class PasteUITests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-    }
-
-    /// Waits until the app's screenshot is as bright or as dark as the launch appearance needs, so a shot is never taken
-    /// mid-transition and an appearance that did not apply fails the test. The app is launched in dark mode with `--force-dark`,
-    /// because `XCUIDevice.appearance` and the system launch arguments have no effect on every simulator.
-    private func assertAppearance(file: StaticString = #filePath, line: UInt = #line) {
-        let end = Date().addingTimeInterval(10)
-        var level = Self.brightness(app.screenshot().image)
-        while Date() < end, dark ? level > 0.45 : level < 0.55 {
-            Thread.sleep(forTimeInterval: 0.5)
-            level = Self.brightness(app.screenshot().image)
-        }
-        XCTAssertTrue(dark ? level <= 0.45 : level >= 0.55, "the \(dark ? "dark" : "light") appearance did not show (brightness \(level))", file: file, line: line)
-    }
-
-    /// Mean brightness of a picture, 0 for black to 1 for white, from a 16 by 16 copy.
-    private static func brightness(_ image: UIImage) -> Double {
-        guard let cg = image.cgImage else { return 0.5 }
-        let side = 16
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        guard let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0.5 }
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
-        var total = 0.0
-        for index in stride(from: 0, to: pixels.count, by: 4) { total += (Double(pixels[index]) + Double(pixels[index + 1]) + Double(pixels[index + 2])) / 3 / 255 }
-        return total / Double(side * side)
     }
 
     private func copyImage(width: Int = 600, height: Int = 400) {
@@ -114,38 +87,17 @@ final class PasteUITests: XCTestCase {
         pair()
         openChat()
         input.tap()
-        copyImage()
-        input.typeKey("v", modifierFlags: .command)
-        app.tap()
-        XCTAssertTrue(any("attachment-thumbnail-0").appears(timeout: 10))
-    }
-
-    // S3
-    func testPastedTextGoesIntoTheFieldAndAddsNoAttachment() {
-        pair()
-        openChat()
-        UIPasteboard.general.string = "from the clipboard"
-        pasteFromMenu()
-        let pasted = NSPredicate { _, _ in (self.input.value as? String) == "from the clipboard" }
-        wait(for: [XCTNSPredicateExpectation(predicate: pasted, object: nil)], timeout: 10)
-        XCTAssertFalse(any("attachment-thumbnail-0").exists)
-    }
-
-    // S4
-    func testRemovingAThumbnailUploadsNothing() {
-        pair()
-        openChat()
-        copyImage()
-        pasteFromMenu()
-        XCTAssertTrue(any("attachment-thumbnail-0").appears(timeout: 10))
-        app.buttons["attachment-remove-0"].tap()
-        XCTAssertTrue(any("attachment-thumbnail-0").vanishes(timeout: 5))
-        input.tap()
-        input.typeText("only text")
-        app.buttons["send-button"].tap()
-        let sent = NSPredicate { _, _ in self.server.requests.contains { $0.path == "/v1/chat/current/messages" } }
-        wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 10)
-        XCTAssertEqual(server.count("POST /v1/uploads"), 0)
+        // The simulator shares its clipboard with the Mac, so another app's copy can replace the picture between the copy and the
+        // paste. Copy and paste again, up to three times, until the thumbnail shows.
+        let thumbnail = any("attachment-thumbnail-0")
+        var attempts = 0
+        repeat {
+            copyImage()
+            input.typeKey("v", modifierFlags: .command)
+            app.tap()
+            attempts += 1
+        } while !thumbnail.appears(timeout: 4) && attempts < 3
+        XCTAssertTrue(thumbnail.exists, "the keyboard paste adds the thumbnail")
     }
 
     // S6, S12
@@ -195,69 +147,6 @@ final class PasteUITests: XCTestCase {
         XCTAssertEqual(server.count("GET /v1/chat/messages/shot-1/file"), 1, "one download serves the thumbnail and the full picture")
     }
 
-    func testAMacScreenshotTheMacNoLongerHasKeepsTheChipAndSaysWhy() {
-        let name = "ab12cd34-Gone.png"
-        var snapshot = server.chat
-        snapshot.items.append(RemoteChatItem(id: "shot-gone", kind: "screenshot", fileName: name, isImage: true))
-        server.chat = snapshot
-        pair()
-        openChat()
-        let chip = any("chip-\(name)")
-        XCTAssertTrue(chip.appears(timeout: 20))
-        XCTAssertTrue(app.staticTexts["the file is no longer on the Mac"].appears(timeout: 10))
-    }
-
-    // S9, S13
-    func testComposerStatesInLight() { composerStates() }
-    func testComposerStatesInDark() { dark = true; composerStates() }
-
-    private func composerStates() {
-        let name = dark ? "dark" : "light"
-        pair()
-        openChat()
-        assertAppearance()
-        XCTAssertTrue(any("attach-button").appears(timeout: 10))
-        XCTAssertTrue(app.buttons["voice-mode-button"].exists, "an empty draft shows the voice mode button in the field")
-        XCTAssertFalse(app.buttons["send-button"].exists)
-        XCTAssertFalse(app.buttons["stop-button"].exists)
-        attach("composer-empty-\(name)")
-        input.tap()
-        input.typeText("a draft")
-        XCTAssertTrue(app.buttons["send-button"].appears(timeout: 5))
-        copyImage()
-        pasteFromMenu()
-        XCTAssertTrue(any("attachment-thumbnail-0").appears(timeout: 10))
-        attach("composer-draft-thumbnail-\(name)")
-        // Stop replaces Send while a turn runs and nothing is typed, so empty the draft first.
-        any("attachment-remove-0").tap()
-        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7))
-        // A turn the Mac started shows the red Stop capsule, and it goes when the turn ends.
-        var snapshot = server.chat
-        snapshot.running = true
-        snapshot.state = "running"
-        server.chat = snapshot
-        server.publish(RemoteEvent.chatState)
-        let stop = app.buttons["stop-button"]
-        XCTAssertTrue(stop.appears(timeout: 10))
-        attach("composer-running-\(name)")
-        stop.tap()
-        let stopped = NSPredicate { _, _ in self.server.requests.contains { $0.line == "POST /v1/chat/current/stop" } }
-        wait(for: [XCTNSPredicateExpectation(predicate: stopped, object: nil)], timeout: 10)
-        XCTAssertTrue(stop.vanishes(timeout: 10))
-    }
-
-    // S8
-    func testTheChatDrawsTheMacBackgroundInLight() { chatBackground() }
-    func testTheChatDrawsTheMacBackgroundInDark() { dark = true; chatBackground() }
-
-    private func chatBackground() {
-        server.pet = RemotePet(name: "Ghost", mood: "idle", badge: 0, tricks: [], background: "paws")
-        pair()
-        openChat()
-        XCTAssertTrue(any("chat-background-paws").appears(timeout: 20), "the chat follows the pet resource's background")
-        assertAppearance()
-        attach("background-paws-\(dark ? "dark" : "light")")
-    }
 }
 
 /// The chat settings sheet lists the modes the agent advertises, as the Mac's picker does.
@@ -315,7 +204,8 @@ final class ChatModeUITests: XCTestCase {
     }
 }
 
-/// Attaching a photo from the library with the attach button, against the mock server. Needs a photo in the simulator's library.
+/// Attaching a photo from the library with the attach button, against the mock server. Needs a photo in the simulator's library. A failed
+/// upload and what the retry sends are also a unit test (`PickedPhotoTests`).
 final class AttachPhotoUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -374,30 +264,22 @@ final class AttachPhotoUITests: XCTestCase {
     // S1
     func testAPickedPhotoUploadsAndTheMessageCarriesIt() throws {
         try pickFirstPhoto()
-        app.buttons["send-button"].tap()
-        let sent = NSPredicate { _, _ in self.server.requests.contains { $0.path == "/v1/chat/current/messages" && ($0.json["upload_ids"] as? [String])?.count == 1 } }
-        wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 15)
-        XCTAssertEqual(server.requests.first { $0.path == "/v1/uploads" }?.headers["content-type"], "image/jpeg")
-    }
-
-    // S4
-    func testAFailedUploadShowsRetryAndRetrySendsOnce() throws {
-        try pickFirstPhoto()
+        // A failed upload first: the badge shows on the attachment, nothing is sent, and the composer keeps its height.
         server.uploadFails = true
-        let composerBefore = app.textViews["chat-input"].frame.height
+        let input = app.textViews["chat-input"]
+        let composerBefore = input.frame.height
         app.buttons["send-button"].tap()
         let retry = app.buttons["upload-retry"]
         XCTAssertTrue(retry.appears(timeout: 15), "the failed badge shows on the attachment")
         XCTAssertTrue(retry.label.hasPrefix("Retry upload"))
         XCTAssertFalse(any("upload-error").exists, "no text row in the composer")
         XCTAssertFalse(any("chat-error").exists, "no row above the transcript")
-        XCTAssertEqual(app.textViews["chat-input"].frame.height, composerBefore, accuracy: 0.5, "the composer keeps its height")
+        XCTAssertEqual(input.frame.height, composerBefore, accuracy: 0.5, "the composer keeps its height")
         XCTAssertEqual(server.count("POST /v1/chat/current/messages"), 0)
         server.uploadFails = false
         retry.tap()
-        let sent = NSPredicate { _, _ in self.server.count("POST /v1/chat/current/messages") == 1 }
+        let sent = NSPredicate { _, _ in self.server.requests.contains { $0.path == "/v1/chat/current/messages" && ($0.json["upload_ids"] as? [String])?.count == 1 } }
         wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 15)
-        XCTAssertTrue(retry.vanishes(timeout: 10))
-        XCTAssertEqual(server.count("POST /v1/chat/current/messages"), 1)
+        XCTAssertEqual(server.requests.first { $0.path == "/v1/uploads" }?.headers["content-type"], "image/jpeg")
     }
 }

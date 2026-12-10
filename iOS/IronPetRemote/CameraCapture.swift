@@ -38,6 +38,16 @@ struct CameraAccess {
     }
 }
 
+/// The rows of the composer's attach menu, in the order it shows them. File shows only for an agent that reads files, and Take Photo
+/// only where a camera exists.
+enum AttachMenuRow: Equatable {
+    case photo, file, takePhoto
+
+    static func rows(canAttachFiles: Bool, camera: CameraAccess) -> [AttachMenuRow] {
+        [.photo] + (canAttachFiles ? [.file] : []) + (camera.isAvailable() ? [.takePhoto] : [])
+    }
+}
+
 /// The system camera, full screen. `onCapture` gets the picture the user confirmed, and `onCancel` runs when they leave.
 struct CameraPicker: UIViewControllerRepresentable {
     let onCapture: (UIImage) -> Void

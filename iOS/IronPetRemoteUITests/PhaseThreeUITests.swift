@@ -49,27 +49,6 @@ final class PhaseThreeUITests: XCTestCase {
         attach("device")
     }
 
-    // S14
-    func testAStreamedReplyEndsWithTheFullTextAtTheBottom() {
-        server.chat.items = (1...30).map { RemoteChatItem(id: "old-\($0)", kind: $0 % 2 == 0 ? "assistant" : "user", text: "Earlier message number \($0)") }
-        pair()
-        openChat()
-        XCTAssertTrue(any("bubble-old-30").appears(timeout: 20), "the chat opens at its newest message")
-        var expected = ""
-        for index in 1...50 {
-            expected += "w\(index) "
-            server.streamChunk(item: "m-stream", "w\(index) ")
-        }
-        server.finishTurn()
-        let bubble = any("bubble-m-stream")
-        XCTAssertTrue(bubble.appears(timeout: 20))
-        let full = NSPredicate { _, _ in bubble.label.trimmingCharacters(in: .whitespaces) == expected.trimmingCharacters(in: .whitespaces) }
-        wait(for: [XCTNSPredicateExpectation(predicate: full, object: nil)], timeout: 20)
-        XCTAssertEqual(bubble.label.trimmingCharacters(in: .whitespaces), expected.trimmingCharacters(in: .whitespaces))
-        XCTAssertTrue(bubble.isHittable, "the transcript stays scrolled to the newest text")
-        attach("stream")
-    }
-
     // S15
     func testAllowSendsTheDecisionAndTheCardGoesWhenTheMacSaysSo() {
         server.chat.approvals = [RemoteApproval(id: "ap-1", title: "Run this command?", detail: "npm test")]
