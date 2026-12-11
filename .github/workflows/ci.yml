@@ -71,7 +71,7 @@ jobs:
 
           is_ios() {
             case "$1" in
-              iOS/*|Sources/IronPetKit/*|Tests/IronPetKitTests/*|scripts/ios_ui_shards.py) return 0 ;;
+              iOS/*|Sources/IronPetKit/*|Tests/IronPetKitTests/*) return 0 ;;
               Package.swift|Package.resolved|.github/*) return 0 ;;
               *) return 1 ;;
             esac
@@ -197,7 +197,7 @@ jobs:
       - name: Check scripts
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
-          python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_ui_shards.py scripts/ios_revoke_certificates.py
+          python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py
 
   # Script syntax only, when scripts/ changed without a Mac rebuild (e.g. e2e.py).
   scripts:
@@ -210,24 +210,32 @@ jobs:
       - name: Check scripts
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
-          python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_ui_shards.py scripts/ios_revoke_certificates.py
+          python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py
 
-  # IronPet Remote for iOS, on a simulator. ios-build compiles the app and the test bundles once and uploads the
-  # products. ios-unit and the five ios-ui shards download them and run test-without-building, so none of them compiles.
-  # The shard lists live in scripts/ios_ui_shards.py. Each class runs in exactly one job.
-  ios-build:
+  # IronPet Remote for iOS, on a simulator. One job builds the app and the test bundles once, then runs the unit tests
+  # and every UI test class with test-without-building, so a run with iOS changes needs one macOS runner. The UI step
+  # runs the whole IronPetRemoteUITests target, so a new test class runs without a list to update.
+  ios:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-26
-    # Keep in sync with CONTRIBUTING.md, iOS app. The build uses the generic simulator destination, so it needs no installed simulator.
+    # Keep in sync with CONTRIBUTING.md, iOS app. The macos-26 image has Xcode 26.5 and an iOS 26.5 simulator with an iPhone 17.
+    # The build uses the generic simulator destination, so it needs no installed simulator. The tests use IOS_DESTINATION.
     env:
+      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
-      - name: Every UI test class is in a shard
-        run: python3 scripts/ios_ui_shards.py check
+      # Starts the boot in the background so it runs while XcodeGen and the build run. The script writes SIM_UDID to a
+      # file here, and the wait step below copies it into GITHUB_ENV, because a write to GITHUB_ENV after a step ends
+      # is lost.
+      - name: Start the simulator boot
+        run: |
+          rm -f "$RUNNER_TEMP/boot.status" "$RUNNER_TEMP/boot.env"
+          ( rc=0; GITHUB_ENV="$RUNNER_TEMP/boot.env" scripts/ios_boot_simulator.sh || rc=$?; echo "$rc" > "$RUNNER_TEMP/boot.status" ) \
+            > "$RUNNER_TEMP/boot.log" 2>&1 &
 
       - name: Install XcodeGen
         run: |
@@ -247,99 +255,8 @@ jobs:
             -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-
 
-      # ditto keeps symlinks and the executable bit. The .xctestrun finds the products through __TESTROOT__, so it
-      # stays next to Debug-iphonesimulator inside the zip.
-      - name: Zip the products
-        run: |
-          set -euo pipefail
-          products="$RUNNER_TEMP/dd/Build/Products"
-          ls "$products"
-          compgen -G "$products/*.xctestrun"
-          test -d "$products/Debug-iphonesimulator"
-          ditto -c -k "$products" "$RUNNER_TEMP/ios-products.zip"
-          du -sh "$RUNNER_TEMP/ios-products.zip"
-
-      # The zip is already compressed, so the upload stores it as is.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ios-products
-          path: ${{ runner.temp }}/ios-products.zip
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
-
-  ios-unit:
-    needs: [changes, ios-build]
-    if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-26
-    env:
-      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: scripts
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ios-products
-          path: ${{ runner.temp }}/artifact
-
-      - name: Boot the simulator
-        run: scripts/ios_boot_simulator.sh
-
-      - name: Unit tests
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/products"
-          ditto -x -k "$RUNNER_TEMP/artifact/ios-products.zip" "$RUNNER_TEMP/products"
-          xctestrun=$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun')
-          test -f "$xctestrun"
-          xcodebuild test-without-building -xctestrun "$xctestrun" \
-            -destination "$IOS_DESTINATION" \
-            -retry-tests-on-failure -test-iterations 2 \
-            -only-testing:IronPetRemoteTests
-
-  ios-ui:
-    needs: [changes, ios-build]
-    if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-26
-    env:
-      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5]
-    steps:
-      # The checkout is for scripts/ios_boot_simulator.sh and scripts/ios_ui_shards.py (the shard lists).
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: scripts
-
-      # Starts the boot in the background so it runs while the products download. The script writes SIM_UDID to a file
-      # here, and the wait step below copies it into GITHUB_ENV, because a write to GITHUB_ENV after a step ends is lost.
-      - name: Start the simulator boot
-        run: |
-          rm -f "$RUNNER_TEMP/boot.status" "$RUNNER_TEMP/boot.env"
-          ( rc=0; GITHUB_ENV="$RUNNER_TEMP/boot.env" scripts/ios_boot_simulator.sh || rc=$?; echo "$rc" > "$RUNNER_TEMP/boot.status" ) \
-            > "$RUNNER_TEMP/boot.log" 2>&1 &
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ios-products
-          path: ${{ runner.temp }}/artifact
-
-      - name: Unpack the products
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/products"
-          ditto -x -k "$RUNNER_TEMP/artifact/ios-products.zip" "$RUNNER_TEMP/products"
-          test -n "$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun')"
-
       - name: Wait for the simulator boot
+        id: boot
         run: |
           start=$SECONDS
           while [ ! -s "$RUNNER_TEMP/boot.status" ]; do
@@ -347,30 +264,43 @@ jobs:
             sleep 2
           done
           cat "$RUNNER_TEMP/boot.log"
-          echo "waited $((SECONDS - start)) s for the boot after the products were unpacked"
+          echo "waited $((SECONDS - start)) s for the boot after the build finished"
           test "$(cat "$RUNNER_TEMP/boot.status")" = 0
           cat "$RUNNER_TEMP/boot.env" >> "$GITHUB_ENV"
 
-      # The prefix on each line is the seconds since xcodebuild started, so the log shows when the destination
-      # resolves, when the runner starts and when the first test runs.
-      - name: UI tests, shard ${{ matrix.shard }}
+      - name: Unit tests
         run: |
           set -euo pipefail
-          xctestrun=$(find "$RUNNER_TEMP/products" -maxdepth 1 -name '*.xctestrun')
-          read -ra tests <<< "$(python3 scripts/ios_ui_shards.py args ${{ matrix.shard }})"
+          xctestrun=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 1 -name '*.xctestrun')
+          test -f "$xctestrun"
           xcodebuild test-without-building -xctestrun "$xctestrun" \
-            -destination "$IOS_DESTINATION" -resultBundlePath "$RUNNER_TEMP/ui-shard.xcresult" \
+            -destination "$IOS_DESTINATION" -resultBundlePath "$RUNNER_TEMP/unit.xcresult" \
             -retry-tests-on-failure -test-iterations 2 \
-            "${tests[@]}" 2>&1 | perl -pe 'BEGIN { $| = 1; $t = time } printf "[+%4ds] ", time - $t'
+            -only-testing:IronPetRemoteTests
 
-      # The result bundle holds the failure screenshots and the view hierarchy of each failed UI test, and the
+      # The prefix on each line is the seconds since xcodebuild started, so the log shows when the destination
+      # resolves, when the runner starts and when the first test runs. pipefail makes a failed test fail the step.
+      # Runs after a failed unit step too, so one run reports both. It is skipped when the build or the boot failed.
+      - name: UI tests
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          xctestrun=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 1 -name '*.xctestrun')
+          xcodebuild test-without-building -xctestrun "$xctestrun" \
+            -destination "$IOS_DESTINATION" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" \
+            -retry-tests-on-failure -test-iterations 2 \
+            -only-testing:IronPetRemoteUITests 2>&1 | perl -pe 'BEGIN { $| = 1; $t = time } printf "[+%4ds] ", time - $t'
+
+      # The result bundles hold the failure screenshots and the view hierarchy of each failed UI test, and the
       # timing of each test of a passing run.
       - name: Upload the test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ios-ui-shard-${{ matrix.shard }}-xcresult
-          path: ${{ runner.temp }}/ui-shard.xcresult
+          name: ios-xcresult
+          path: |
+            ${{ runner.temp }}/unit.xcresult
+            ${{ runner.temp }}/ui.xcresult
           if-no-files-found: ignore
           retention-days: 7
 
@@ -410,7 +340,7 @@ jobs:
 
   # Branch protection requires a check named "build". Skipped Mac and iOS jobs count as OK for docs-only PRs.
   build:
-    needs: [changes, test, bundle, scripts, ios-build, ios-unit, ios-ui]
+    needs: [changes, test, bundle, scripts, ios]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -425,11 +355,9 @@ jobs:
           test_r="${{ needs.test.result }}"
           bundle_r="${{ needs.bundle.result }}"
           scripts_r="${{ needs.scripts.result }}"
-          ios_build_r="${{ needs.ios-build.result }}"
-          ios_unit_r="${{ needs.ios-unit.result }}"
-          ios_ui_r="${{ needs.ios-ui.result }}"
+          ios_r="${{ needs.ios.result }}"
           echo "changes=$changes_r mac=$mac scripts=$scripts ios=$ios"
-          echo "test=$test_r bundle=$bundle_r scripts_job=$scripts_r ios_build=$ios_build_r ios_unit=$ios_unit_r ios_ui=$ios_ui_r"
+          echo "test=$test_r bundle=$bundle_r scripts_job=$scripts_r ios_job=$ios_r"
 
           [ "$changes_r" = success ]
 
@@ -448,7 +376,7 @@ jobs:
           fi
 
           if [ "$ios" = true ]; then
-            [ "$ios_build_r" = success ] && [ "$ios_unit_r" = success ] && [ "$ios_ui_r" = success ]
+            [ "$ios_r" = success ]
           else
-            ok "$ios_build_r" && ok "$ios_unit_r" && ok "$ios_ui_r"
+            ok "$ios_r"
           fi
