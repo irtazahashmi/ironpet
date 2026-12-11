@@ -105,6 +105,23 @@ The view reloads only when the string changes, so a dashboard that redraws with 
 
 Each `Web` runs its own web content process, which costs memory. Use one or a few `Web` blocks and render a whole list inside one, instead of one `Web` for each row.
 
+### Terminal
+
+`Terminal({ command, height })` runs a command in a pseudo-terminal and draws it in the card on the Mac. What you type goes to the process, and what it prints is drawn, so a program that wants a terminal works: `Terminal({ command: ["hc", "attach", "t5"] })`, `["tmux", "attach"]`, `["ssh", "host"]` or `["docker", "exec", "-it", "web", "sh"]`. The component does not know what runs on the other end. `command` is a list of words, and no shell parses it, so a word with a space or a `;` in it stays one argument. `height` is in points and defaults to 320.
+
+```js
+view() {
+  return Card({ title: "Agent t5", children: [Terminal({ command: ["hc", "attach", "t5"], height: 360 })] });
+}
+```
+
+A terminal needs the `terminal` capability, which is separate from `run`. It lists command prefixes, and a command matches when its first words equal all the words of a prefix. Approving `hc attach` allows `hc attach t5`. It does not allow `zsh`, `hc rm` or `hcx attach`, and approving `run` for the same command does not open a terminal either. A command that is not approved draws a card that says the dashboard needs approval, and nothing starts.
+
+- Each open card has its own process. Two cards, or the same dashboard open twice, start two processes.
+- The terminal follows the size of the card: the process sees the new rows and columns.
+- Closing the card or the dashboard sends SIGHUP to the process, its process group and every process that still has the terminal as its controlling terminal, such as a background job of a shell. After about 2 seconds, SIGKILL ends whatever ignored it. A process that left the terminal with `setsid`, such as a tmux server, keeps running. For `hc attach` that detaches the client and the agent keeps running.
+- The iPhone shows "Open this dashboard on the Mac to use the terminal" instead of the terminal.
+
 ### Text input
 
 `TextField({ placeholder, value, onChange, onSubmit })` and `Search({ placeholder, value, onChange, onSubmit })` take typed text. `Search` has a magnifying glass and a clear button. Both give the script the text as the person types and when they press Return:
@@ -208,6 +225,7 @@ A script can reach nothing outside its sandbox except through `ironpet.*`, and e
 | Capability | What it allows |
 | --- | --- |
 | `run` | Command-line prefixes, such as `gh pr list`, that run as you without a shell |
+| `terminal` | Command prefixes, such as `hc attach`, that `Terminal` may open, compared word by word, without a shell. Shown as "Open terminals" |
 | `network` | The hosts it may contact |
 | `read` | `inbox`, `alerts`, `agents`, `notifications`, `journal`, `time`, `memory`, `screen`, `automations` and `meetings` |
 | `write` | `inbox` (add, edit, mark done, remove), `alerts` (dismiss), `notifications` (mark read) and `agents` (focus, acknowledge) |

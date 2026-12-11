@@ -37,8 +37,13 @@ class ChatSendStatesUITests: XCTestCase {
         app.buttons["pair-button"].tap()
         let tab = app.tabBars.buttons["Chat"]
         XCTAssertTrue(tab.appears(timeout: 20))
+        // Right after pairing the tab bar can still be animating in: the tap then lands at (-1, -1) and does nothing. Tap when the
+        // button is hittable, and once more if the chat did not open.
+        XCTAssertTrue(tab.becomesHittable(timeout: 10), "the Chat tab is hittable")
         tab.tap()
-        XCTAssertTrue(app.textViews["chat-input"].appears(timeout: 20))
+        let input = app.textViews["chat-input"]
+        if !input.appears(timeout: 5) { tab.tap() }
+        XCTAssertTrue(input.appears(timeout: 20), "the chat opens")
     }
 
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
@@ -116,8 +121,12 @@ class ChatSendStatesUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH \"Can't reach your Mac\" AND label CONTAINS \"Retrying\"")).firstMatch.exists)
             attach("chat-one-strip", dark: dark)
             // The outbox survives a relaunch and the next test's server would receive this message and start a turn. Delete it.
+            // A first send that has not failed yet cannot be deleted, so the menu has no Delete until the message waits for the Mac.
+            // The strip can show before that, so wait for the bubble to say it waits before opening the menu.
+            XCTAssertTrue(pollUntil(timeout: 30) { (self.bubble("typed while away").value as? String) == "Waiting to send" }, "the message waits for the Mac")
             bubble("typed while away").press(forDuration: 1.2)
-            if app.buttons["outgoing-delete"].appears(timeout: 5) { app.buttons["outgoing-delete"].tap() }
+            XCTAssertTrue(app.buttons["outgoing-delete"].appears(timeout: 10), "the menu offers Delete for a waiting message")
+            app.buttons["outgoing-delete"].tap()
             XCTAssertTrue(bubble("typed while away").vanishes(timeout: 10), "the waiting message is deleted")
         }
     }
