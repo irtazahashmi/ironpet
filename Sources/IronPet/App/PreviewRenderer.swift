@@ -696,6 +696,12 @@ enum PreviewRenderer {
         return api
     }
 
+    private static let sampleDashboardHTML = """
+        <h1 style="font-size:1.4rem;margin:0 0 .4rem">Release 1.8</h1>
+        <p style="margin:0 0 .6rem">Three checks passed, one is <b>waiting</b>. <a href="https://ironpet.ai">Release notes</a></p>
+        <table style="border-collapse:collapse;width:100%"><tr><td>Build</td><td>passed</td></tr><tr><td>Tests</td><td>passed</td></tr><tr><td>Sign</td><td>waiting</td></tr></table>
+        """
+
     private static func render(_ view: some View, to dir: URL, _ name: String, scheme: ColorScheme = .dark) {
         guard let rep = snapshot(view, scheme: scheme) else { return }
         let file = dir.appendingPathComponent("\(name).png")
@@ -1001,6 +1007,17 @@ enum PreviewRenderer {
                 .padding(16).frame(width: 420, alignment: .leading)
                 .background(Color(nsColor: .windowBackgroundColor))
             render(view, to: dir, "dashboard-media-\(suffix)", scheme: scheme)
+        }
+        // A Web node: HTML in a web view, as tall as its content. The web view loads in the background, so the snapshot waits for it.
+        let report = DashboardNode(type: "column", children: [DashboardNode(type: "card", text: "Report", children: [DashboardNode(type: "web", html: sampleDashboardHTML)])])
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            let view = DashboardNodeView(node: report, onAction: { _ in })
+                .padding(16).frame(width: 420, alignment: .leading)
+                .background(Color(nsColor: .windowBackgroundColor))
+            guard let rep = snapshot(view, wait: 2.5, scheme: scheme) else { continue }
+            let file = dir.appendingPathComponent("dashboard-web-\(suffix).png")
+            try? rep.representation(using: .png, properties: [:])?.write(to: file)
+            print("wrote \(file.path)")
         }
         // The content of a sheet. An offscreen render cannot present one, so the preview draws what the sheet holds.
         let sheet = DashboardNode(type: "sheet", text: "Edit row", action: "g1h0", children: [
