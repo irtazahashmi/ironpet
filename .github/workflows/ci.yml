@@ -325,7 +325,7 @@ jobs:
       - name: Start the simulator boot
         run: |
           rm -f "$RUNNER_TEMP/boot.status" "$RUNNER_TEMP/boot.env"
-          ( GITHUB_ENV="$RUNNER_TEMP/boot.env" scripts/ios_boot_simulator.sh; echo $? > "$RUNNER_TEMP/boot.status" ) \
+          ( rc=0; GITHUB_ENV="$RUNNER_TEMP/boot.env" scripts/ios_boot_simulator.sh || rc=$?; echo "$rc" > "$RUNNER_TEMP/boot.status" ) \
             > "$RUNNER_TEMP/boot.log" 2>&1 &
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
