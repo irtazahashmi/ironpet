@@ -190,9 +190,26 @@ A script can reach nothing outside its sandbox except through `ironpet.*`, and e
 | --- | --- |
 | `run` | Command-line prefixes, such as `gh pr list`, that run as you without a shell |
 | `network` | The hosts it may contact |
-| `read` | `inbox`, `alerts` and `agents` |
+| `read` | `inbox`, `alerts`, `agents`, `notifications`, `journal`, `time`, `memory`, `screen`, `automations` and `meetings` |
 | `write` | `inbox`: marking an item done or removing it |
 | `prompt` | A button that sends your pet a message |
+
+Each `read` name is its own approval, and each has a call:
+
+| Call | Needs | Returns |
+| --- | --- | --- |
+| `ironpet.inbox()`, `alerts()`, `agents()` | `read: ["inbox"]`, `["alerts"]`, `["agents"]` | The open items, the alerts, the agent sessions |
+| `ironpet.notifications()` | `read: ["notifications"]` | The recent notifications, newest first: `id`, `title`, `summary`, `source`, `type`, `created`, `read` |
+| `ironpet.journal()` | `read: ["journal"]` | The recent journal days: `day`, `body`, `finalized`, `times` |
+| `ironpet.time()` | `read: ["time"]` | `{ today, week }`, each with `totalMinutes` and `apps` (`name`, `minutes`) |
+| `ironpet.memorySearch(query)` | `read: ["memory"]` | Up to 20 hits: `kind`, `ref`, `title`, `snippet`, `at` |
+| `ironpet.screenSearch(query)` | `read: ["screen"]` | Up to 20 captures that match: `app`, `window`, `snippet`, `at`, `url` |
+| `ironpet.automations()` | `read: ["automations"]` | `id`, `name`, `enabled`, `trigger` |
+| `ironpet.meetings()` | `read: ["meetings"]` | `id`, `title`, `date`, `preview`, `hasSummary`, `hasTranscript`, `active` |
+
+A list holds at most 100 items. A search with an empty text throws. The calls run on the Mac, so a dashboard on your iPhone reads the same data.
+
+An open dashboard that reads the inbox, alerts, agents, notifications, automations or meetings draws again when that data changes, even when the number of items stays the same. A class dashboard gets `render(ctx)` again, and an object dashboard runs `view(ctx)` again.
 
 - When a dashboard is added, ironpet asks you to approve what it declares, in the Mac window or on your iPhone. Whichever you answer first decides, and the other prompt goes away.
 - When an edit adds a capability, ironpet asks again and marks the new ones. **Deny** keeps what you approved before.
