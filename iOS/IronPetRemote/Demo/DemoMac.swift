@@ -57,6 +57,7 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
     private var pets = DemoData.pets
     private var dashboard = DemoData.dashboard
     private var dashboardChecked = false
+    private var dashboardDetail = false
     private var pendingDashboard: RemoteDashboard? = DemoData.pendingDashboard
     private var assets: [RemoteAsset] = []
     private var assetData: [String: Data] = [:]
@@ -540,14 +541,24 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
         if let pending = pendingDashboard, r.parts[1] == pending.id { return pendingDashboardRoute(r, pending) }
         guard r.parts[1] == dashboard.id else { return fail(404, "not_found", "That dashboard is gone.") }
         switch (r.method, r.part(2)) {
-        case ("GET", "view"): return ok(DemoData.dashboardView(checked: dashboardChecked, now: now()))
+        case ("GET", "view"): return ok(DemoData.dashboardView(checked: dashboardChecked, detail: dashboardDetail, now: now()))
+        case ("POST", "click") where r.json["handler"] as? String == "detail":
+            dashboardDetail = true
+            later { self.publish(RemoteEvent.dashboardsChanged, id: DemoData.dashboard.id) }
+            return ok(RemoteDashboardClick())
+        case ("POST", "back"):
+            dashboardDetail = false
+            later { self.publish(RemoteEvent.dashboardsChanged, id: DemoData.dashboard.id) }
+            return ok(RemoteDashboardClick())
+        case ("POST", "close"):
+            dashboardDetail = false
+            return ok()
         case ("POST", "click"):
             dashboardChecked = true
             dashboard.count = 0
             startTurn(userText: "Give me a status on release 2.4", reply: "Release 2.4 is on track for Thursday: CI is green again, the notes are a draft and the staging certificate has 9 days left. This is a sample answer from the demo.")
             later { self.publish(RemoteEvent.dashboardsChanged, id: DemoData.dashboard.id) }
             return ok(RemoteDashboardClick(effects: [RemoteDashboardEffect(kind: "chat")]))
-        case ("POST", "close"): return ok()
         case ("PATCH", nil):
             if let icon = r.json["icon"] as? String { dashboard.icon = icon }
             if let color = r.json["color"] as? String { dashboard.color = color }

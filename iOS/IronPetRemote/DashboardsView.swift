@@ -1,5 +1,6 @@
 import IronPetKit
 import SwiftUI
+import UIKit
 
 /// The Dashboards section at the top of More: each dashboard with the icon and colour it has on the Mac, and its count.
 struct DashboardsSection: View {
@@ -74,7 +75,16 @@ struct DashboardDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .themedScreen()
         .refreshable { await model.refresh() }
+        // While the script can go back, the system back button and the edge swipe run its `back(cx)` and the screen stays open.
+        .navigationBarBackButtonHidden(model.canGoBack)
+        .background { DashboardEdgeBack(enabled: model.canGoBack) { Task { await model.back() } } }
         .toolbar {
+            if model.canGoBack {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { Task { await model.back() } } label: { Label("Back", systemImage: "chevron.left") }
+                        .accessibilityIdentifier("dashboard-back")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button { pickingIcon = true } label: { Label("Change icon", systemImage: "star") }.accessibilityIdentifier("dashboard-change-icon").disabled(model.showsLocal)
@@ -242,6 +252,61 @@ struct DashboardIconSheet: View {
             .navigationTitle("Icon and colour")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
+/// Hiding the back button turns the system's edge swipe off. While `enabled`, this puts a left-edge pan on the navigation controller's
+/// view that calls `onBack`, so the swipe still goes back one step in the dashboard instead of leaving it. It is removed when `enabled`
+/// turns false or the screen goes away, and the system's own swipe is back.
+struct DashboardEdgeBack: UIViewRepresentable {
+    let enabled: Bool
+    let onBack: () -> Void
+
+    func makeUIView(context: Context) -> UIView { UIView(frame: .zero) }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.onBack = onBack
+        context.coordinator.update(enabled: enabled, from: view)
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) { coordinator.update(enabled: false, from: view) }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onBack: () -> Void = {}
+        private var recognizer: UIScreenEdgePanGestureRecognizer?
+
+        func update(enabled: Bool, from view: UIView) {
+            if !enabled {
+                if let recognizer { recognizer.view?.removeGestureRecognizer(recognizer) }
+                recognizer = nil
+                return
+            }
+            // The view may not be in a window yet. The next update finds the navigation controller.
+            guard recognizer == nil, let target = Self.navigationView(of: view) else { return }
+            let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(pan(_:)))
+            pan.edges = .left
+            target.addGestureRecognizer(pan)
+            recognizer = pan
+        }
+
+        private static func navigationView(of view: UIView) -> UIView? {
+            var responder: UIResponder? = view
+            while let next = responder?.next {
+                if let controller = next as? UINavigationController { return controller.view }
+                responder = next
+            }
+            return nil
+        }
+
+        @objc private func pan(_ gesture: UIScreenEdgePanGestureRecognizer) {
+            guard gesture.state == .ended, let view = gesture.view else { return }
+            // A swipe that went far enough or was flicked, like the system's.
+            let travel = gesture.translation(in: view).x
+            if travel > view.bounds.width * 0.25 || gesture.velocity(in: view).x > 600 { onBack() }
         }
     }
 }

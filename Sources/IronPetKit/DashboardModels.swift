@@ -149,9 +149,18 @@ public struct RemoteDashboardView: Codable, Equatable, Sendable {
     /// Set while the script waits for a yes or no. A client shows a confirmation dialog and sends the answer back. An older client
     /// ignores the field, and the question then resolves false when the dashboard closes.
     public var confirm: DashboardConfirm?
+    /// True while a class dashboard's `canGoBack()` says it is in a detail state. A client then sends `dashboards.back` for its back
+    /// gesture instead of leaving the dashboard. Nil from an older Mac and for a dashboard that cannot go back.
+    public var canGoBack: Bool?
 
-    public init(dashboard: RemoteDashboard, root: DashboardNode? = nil, error: String? = nil, updated: Date? = nil, confirm: DashboardConfirm? = nil) {
-        self.dashboard = dashboard; self.root = root; self.error = error; self.updated = updated; self.confirm = confirm
+    enum CodingKeys: String, CodingKey {
+        case dashboard, root, error, updated, confirm
+        case canGoBack = "can_go_back"
+    }
+
+    public init(dashboard: RemoteDashboard, root: DashboardNode? = nil, error: String? = nil, updated: Date? = nil, confirm: DashboardConfirm? = nil,
+                canGoBack: Bool? = nil) {
+        self.dashboard = dashboard; self.root = root; self.error = error; self.updated = updated; self.confirm = confirm; self.canGoBack = canGoBack
     }
 }
 
