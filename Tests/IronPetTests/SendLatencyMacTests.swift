@@ -47,11 +47,20 @@ final class SendLatencyMacTests: XCTestCase {
     }
 
     func testAStopBeforeTheNotesAreBuiltStartsNoTurn() async throws {
-        ChatSession.preambleBuilder = { _, _ in "NOTES" }
-        let remote = RemoteChat(api: h.api, device: "phone", uploads: RemoteUploads(directory: FileManager.default.temporaryDirectory))
-        _ = try await remote.send(clientID: UUID().uuidString, ["text": "hello there"], ledger: RemoteSendLedger())
+        var builds: [String] = []
+        ChatSession.preambleBuilder = { _, first in builds.append(first); return "NOTES" }
+        let origin = ChatOrigin(client: "ios", ref: "phone", device: "phone")
+        // Submit and stop with no suspension in between, so the deferred build cannot run before the stop.
+        chat.submit("first message", from: origin)
+        XCTAssertTrue(chat.isRunning, "the turn is marked running at once")
+        XCTAssertTrue(builds.isEmpty, "the notes are not built before the ack returns")
         chat.stop()
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertTrue(turns.isEmpty)
+        // A second message is the marker. The deferred build of the first message was queued before it, so once the second
+        // message's turn has started, the first one has already run and found its turn stopped.
+        chat.submit("second message", from: origin)
+        for _ in 0..<500 where turns.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(builds, ["second message"], "the stopped message never builds notes")
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertTrue(turns.first?.prompt.contains("second message") == true, "the only turn is the second message's")
     }
 }
