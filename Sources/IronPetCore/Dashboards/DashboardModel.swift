@@ -5,11 +5,12 @@ import IronPetKit
 /// refuses everything that is not both declared and approved.
 ///
 /// ```json
-/// {"run": ["gh pr list", "gh pr view"], "network": ["api.github.com"], "read": ["inbox", "agents"], "write": ["inbox"], "prompt": true}
+/// {"run": ["gh pr list", "gh pr view"], "terminal": ["hc attach"], "network": ["api.github.com"], "read": ["inbox", "agents"], "write": ["inbox"], "prompt": true}
 /// ```
 package struct DashboardCapabilities: Codable, Equatable {
-    package init(run: [String] = [], network: [String] = [], read: [String] = [], write: [String] = [], prompt: Bool = false) {
+    package init(run: [String] = [], terminal: [String] = [], network: [String] = [], read: [String] = [], write: [String] = [], prompt: Bool = false) {
         self.run = run
+        self.terminal = terminal
         self.network = network
         self.read = read
         self.write = write
@@ -18,6 +19,9 @@ package struct DashboardCapabilities: Codable, Equatable {
 
     /// Command lines the script may run, each a prefix: `gh pr list` allows `gh pr list --json number`. No shell is involved.
     package var run: [String]
+    /// Command lines the `Terminal` component may open in a pseudo-terminal, each a prefix compared word by word: `hc attach` allows
+    /// `["hc", "attach", "t5"]` and never `["zsh"]`. Separate from `run`, because a terminal is interactive. No shell is involved.
+    package var terminal: [String]
     /// Hosts the script may fetch from over http or https.
     package var network: [String]
     /// IronPet data the script may read: `inbox`, `alerts`, `agents`.
@@ -37,6 +41,7 @@ package struct DashboardCapabilities: Codable, Equatable {
     package var tokens: Set<String> {
         var set = Set<String>()
         for command in run { set.insert("run:\(command)") }
+        for command in terminal { set.insert("terminal:\(command)") }
         for host in network { set.insert("network:\(host.lowercased())") }
         for name in read { set.insert("read:\(name)") }
         for name in write { set.insert("write:\(name)") }
@@ -44,23 +49,27 @@ package struct DashboardCapabilities: Codable, Equatable {
         return set
     }
 
-    enum CodingKeys: String, CodingKey { case run, network, read, write, prompt }
+    enum CodingKeys: String, CodingKey { case run, terminal, network, read, write, prompt }
 
     package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         run = try c.decodeIfPresent([String].self, forKey: .run) ?? []
+        terminal = try c.decodeIfPresent([String].self, forKey: .terminal) ?? []
         network = try c.decodeIfPresent([String].self, forKey: .network) ?? []
         read = try c.decodeIfPresent([String].self, forKey: .read) ?? []
         write = try c.decodeIfPresent([String].self, forKey: .write) ?? []
         prompt = try c.decodeIfPresent(Bool.self, forKey: .prompt) ?? false
     }
 
-    /// The five rows of the approval sheet. `newTokens` marks the kinds that hold something not approved yet.
+    /// The six rows of the approval sheet. `newTokens` marks the kinds that hold something not approved yet.
     package func rows(newTokens: Set<String>) -> [RemoteDashboardCapability] {
         func isNew(_ prefix: String) -> Bool { newTokens.contains { $0 == prefix || $0.hasPrefix(prefix + ":") } }
         var rows: [RemoteDashboardCapability] = []
         if !run.isEmpty {
             rows.append(.init(kind: "run", title: "Run commands", detail: run.joined(separator: ", ") + ". Runs as you, without a shell.", isNew: isNew("run")))
+        }
+        if !terminal.isEmpty {
+            rows.append(.init(kind: "terminal", title: "Open terminals", detail: terminal.joined(separator: ", ") + ". Opens an interactive terminal that runs as you, without a shell.", isNew: isNew("terminal")))
         }
         if !network.isEmpty {
             rows.append(.init(kind: "network", title: "Reach the network", detail: "Hosts: " + network.joined(separator: ", ") + ".", isNew: isNew("network")))
@@ -153,6 +162,12 @@ package enum DashboardValidator {
             let trimmed = command.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty || trimmed != command || command.count > maxCommandLength { return "capabilities.run has an empty or too long command" }
             if command.contains(where: { $0.isNewline }) { return "a command in capabilities.run has a line break" }
+        }
+        if c.terminal.count > maxCommands { return "at most \(maxCommands) commands in capabilities.terminal" }
+        for command in c.terminal {
+            let trimmed = command.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed != command || command.count > maxCommandLength { return "capabilities.terminal has an empty or too long command" }
+            if command.contains(where: { $0.isNewline }) { return "a command in capabilities.terminal has a line break" }
         }
         if c.network.count > maxHosts { return "at most \(maxHosts) hosts in capabilities.network" }
         for host in c.network where !isHost(host) { return "\"\(host)\" is not a host name such as api.github.com" }

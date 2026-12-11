@@ -52,6 +52,7 @@ struct DashboardPage: View {
                     DashboardNodeView(node: root, scale: textScale, onAction: click)
                         .onDashboardValue { event in values.enqueue(event) { await send($0) } }
                         .environment(\.dashboardMarkdown) { AnyView(MarkdownView(text: $0)) }
+                        .environment(\.dashboardTerminal) { DashboardTerminalView.card($0, scale: textScale) }
                 } else {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40)
                 }

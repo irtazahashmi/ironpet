@@ -4,7 +4,7 @@ import Foundation
 // nodes, so the phone draws it with native components and never runs the script. Keys are the snake_case ones `RemoteWire` writes.
 
 /// One element of a dashboard's view. `type` is one of `column`, `row`, `card`, `text`, `stat`, `list`, `item`, `table`,
-/// `chart`, `button`, `divider`, `markdown`, `web`, `textfield`, `search`, `sheet`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
+/// `chart`, `button`, `divider`, `markdown`, `web`, `terminal`, `textfield`, `search`, `sheet`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
     /// The content of a `text`, the markdown source of a `markdown`, or the title of a `card`, `chart`, `item` or `sheet`.
@@ -44,14 +44,18 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var html: String?
     /// The height in points of a `web` node. Nil sizes it to its content, up to `DashboardWeb.maxHeight`.
     public var height: Double?
+    /// The argv a `terminal` node runs in a pseudo-terminal. No shell is involved.
+    public var command: [String]?
+    /// Whether the user approved this `terminal` node's command. Nil on other nodes. A node that is not approved never starts a process.
+    public var approved: Bool?
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
-                points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, placeholder: String? = nil, submit: String? = nil, grow: Bool? = nil, html: String? = nil, height: Double? = nil) {
+                points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, placeholder: String? = nil, submit: String? = nil, grow: Bool? = nil, html: String? = nil, height: Double? = nil, command: [String]? = nil, approved: Bool? = nil) {
         self.type = type; self.text = text; self.style = style; self.label = label; self.value = value; self.caption = caption
         self.tone = tone; self.badge = badge; self.symbol = symbol; self.columns = columns; self.rows = rows; self.points = points
         self.labels = labels; self.chart = chart; self.action = action; self.children = children; self.placeholder = placeholder; self.submit = submit; self.grow = grow
-        self.html = html; self.height = height
+        self.html = html; self.height = height; self.command = command; self.approved = approved
     }
 }
 

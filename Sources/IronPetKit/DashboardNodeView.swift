@@ -42,6 +42,19 @@ public extension EnvironmentValues {
     }
 }
 
+private struct DashboardTerminalKey: EnvironmentKey {
+    static let defaultValue: ((DashboardNode) -> AnyView)? = nil
+}
+
+public extension EnvironmentValues {
+    /// How an approved `terminal` node draws its pseudo-terminal. Only the Mac sets it, because only the Mac runs the process. Unset
+    /// draws a placeholder that points to the Mac.
+    var dashboardTerminal: ((DashboardNode) -> AnyView)? {
+        get { self[DashboardTerminalKey.self] }
+        set { self[DashboardTerminalKey.self] = newValue }
+    }
+}
+
 /// Draws a dashboard's view tree with native SwiftUI components. The Mac window and the iPhone app both use it, so a dashboard
 /// looks the same in both. `onAction` gets the id of the handler a click should run.
 public struct DashboardNodeView: View {
@@ -83,6 +96,8 @@ public struct DashboardNodeView: View {
             markdown
         case "web":
             web
+        case "terminal":
+            DashboardTerminalNode(node: node, scale: scale)
         case "divider":
             Divider()
         case "textfield", "search":
@@ -428,6 +443,35 @@ public enum DashboardSymbols {
         let terms = query.lowercased().split(separator: " ").map(String.init)
         guard !terms.isEmpty else { return all }
         return all.filter { entry in terms.allSatisfy { entry.symbol.lowercased().contains($0) || entry.words.contains($0) } }
+    }
+}
+
+/// A `terminal` node. A command the user did not approve draws a card that says so and starts nothing. An approved one is drawn by
+/// the builder the Mac sets, and the iPhone shows a placeholder.
+struct DashboardTerminalNode: View {
+    let node: DashboardNode
+    let scale: CGFloat
+    @Environment(\.dashboardTerminal) private var terminal
+
+    var body: some View {
+        if node.approved != true {
+            card("This dashboard needs approval to open a terminal", detail: (node.command ?? []).joined(separator: " "))
+        } else if let terminal {
+            terminal(node)
+        } else {
+            card("Open this dashboard on the Mac to use the terminal", detail: nil)
+        }
+    }
+
+    private func card(_ title: String, detail: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: "terminal").font(.system(size: 13 * scale, weight: .semibold))
+            if let detail, !detail.isEmpty { Text(detail).font(.system(size: 12 * scale, design: .monospaced)).foregroundStyle(.secondary) }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.12)))
+        .accessibilityElement(children: .combine)
     }
 }
 #endif
