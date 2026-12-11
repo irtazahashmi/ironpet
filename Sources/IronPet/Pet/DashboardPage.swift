@@ -50,6 +50,7 @@ struct DashboardPage: View {
                     errorCard(error)
                 } else if let root = view?.root {
                     DashboardNodeView(node: root, scale: textScale, onAction: click)
+                        .environment(\.dashboardLocalImage) { path in localImage(path) }
                         .onDashboardValue { event in values.enqueue(event) { await send($0) } }
                         .environment(\.dashboardMarkdown) { AnyView(MarkdownView(text: $0)) }
                 } else {
@@ -220,6 +221,12 @@ struct DashboardPage: View {
             if let path = effect.value { DashboardFiles.open(path) }
         default: break
         }
+    }
+
+    /// The picture of an `Image({ path })`, read from the dashboard's folder.
+    private func localImage(_ path: String) -> Image? {
+        guard let file = dashboards.imageFile(id, path: path), let image = NSImage(contentsOf: file) else { return nil }
+        return Image(nsImage: image)
     }
 
     private func editCode() {

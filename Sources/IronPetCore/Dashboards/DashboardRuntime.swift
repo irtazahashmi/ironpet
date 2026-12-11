@@ -334,6 +334,10 @@ package enum DashboardRuntime {
             try evaluateSource(Self.prelude, type: .module, name: "prelude.js")
             try evaluateSource("globalThis.__minTimer = \(minTimerMilliseconds);", type: .global, name: "prelude.js")
             let dataText = (try? JSONSerialization.data(withJSONObject: data)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            // The hosts an `Image` may load from. The check is here so a client never gets an address it must not request.
+            let hosts = allowed.filter { $0.hasPrefix("network:") }.map { String($0.dropFirst(8)) }.sorted()
+            let hostsText = (try? JSONSerialization.data(withJSONObject: hosts)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+            try evaluateSource("globalThis.__hosts = JSON.parse(\(DashboardRuntime.jsonStringLiteral(hostsText)));", type: .global, name: "prelude.js")
             try evaluateSource("globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText)));", type: .global, name: "prelude.js")
             try evaluateSource(Self.rewrite(script), type: .global, name: "main.js")
             let kind = try evaluate("__shape()")
@@ -588,6 +592,24 @@ package enum DashboardRuntime {
               const s = o || {};
               if (!s.open) return null;
               return { type: "sheet", text: __str(s.title), action: __action(s.onClose), children: __kids(s.children || []) };
+            };
+            // An address has no user name, so the host the check reads is the host a client requests.
+            const __hostOf = (u) => { const m = /^https?:\\/\\/([^\\/?#@:\\\\\\s]+)(?::\\d+)?(?:[\\/?#]|$)/i.exec(u); return m ? m[1].toLowerCase() : undefined; };
+            // `url` shows only for an approved host, and `path` only when it stays inside the dashboard's folder. Otherwise the node has the alt text alone.
+            globalThis.Image = (o) => {
+              const s = o || {};
+              const node = { type: "image", grow: __grow(s), text: __str(s.alt) };
+              if (typeof s.url === "string") {
+                const host = __hostOf(s.url);
+                if (host !== undefined && __hosts.includes(host)) node.url = s.url;
+              } else if (typeof s.path === "string" && s.path !== "" && !s.path.startsWith("/") && !s.path.startsWith("~") && !s.path.includes("\\\\") && !s.path.split("/").includes("..")) {
+                node.path = s.path;
+              }
+              return node;
+            };
+            globalThis.Progress = (o) => {
+              const v = o && o.value !== undefined && o.value !== null ? Number(o.value) : NaN;
+              return { type: "progress", grow: __grow(o), fraction: isFinite(v) ? Math.min(1, Math.max(0, v)) : undefined, text: __str(o && o.label), tone: __str(o && o.tone) };
             };
             globalThis.Divider = () => ({ type: "divider" });
             globalThis.Spacer = () => ({ type: "spacer" });
