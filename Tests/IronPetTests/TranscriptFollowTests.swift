@@ -295,6 +295,61 @@ final class TranscriptFollowTests: XCTestCase {
         XCTAssertLessThan(position(panel).bottom, 60)
         panel.close()
     }
+
+    /// S2 of #852: the scroll bar track spans the transcript between the header and the composer, and the knob matches the position.
+    func testScrollBarTrackSpansTheTranscript() throws {
+        let (_, panel) = open(items: mixedThread(turns: 200))
+        XCTAssertLessThan(position(panel).bottom, 60, "the transcript opens at its end")
+        let scroll = try XCTUnwrap(scrollView(panel))
+        let scroller = try XCTUnwrap(scroll.verticalScroller)
+        let track = scroller.rect(for: .knobSlot)
+        let slot = scroller.convert(track, to: scroll)
+        let doc = try XCTUnwrap(scroll.documentView)
+        let clip = scroll.contentView.bounds
+        let content = scroll.contentInsets
+        // The header and the composer take the contentInsets less the 14 points of air above the first row and below the last.
+        XCTAssertEqual(scroller.frame.minY, content.top - 14, accuracy: 1, "the track starts under the header")
+        XCTAssertEqual(scroller.frame.maxY, scroll.bounds.height - (content.bottom - 14), accuracy: 1, "the track ends above the composer")
+        let range = doc.bounds.height + content.top + content.bottom
+        let offset = clip.minY + content.top
+        XCTAssertEqual(scroller.knobProportion, clip.height / range, accuracy: 0.002)
+        XCTAssertEqual(scroller.doubleValue, offset / (range - clip.height), accuracy: 0.01, "the knob does not match the scroll position")
+        panel.close()
+    }
+
+    /// S3 of #852: a width change re-wraps the visible rows within a frame, with no scroll, at the end and in the middle of a chat.
+    func testVisibleRowsRewrapWhenTheWindowIsResized() throws {
+        for fraction in [CGFloat(1), 0.5] {
+            let (_, panel) = open(items: mixedThread(turns: 200))
+            if fraction < 1 { wheel(panel, toFraction: fraction) }
+            let table = try XCTUnwrap(scrollView(panel)?.documentView as? NSTableView)
+            func stale() -> [String] {
+                let visible = table.rows(in: table.visibleRect)
+                return (visible.location..<(visible.location + visible.length)).compactMap { row in
+                    guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell else { return "row \(row): no view" }
+                    // The row's frame includes the spacing below it.
+                    let height = table.rect(ofRow: row).height - table.intercellSpacing.height
+                    let wanted = cell.host.intrinsicContentSize.height
+                    return abs(wanted - height) > 1 || abs(cell.host.frame.width - table.bounds.width) > 1
+                        ? "row \(row): table \(height) swiftui \(wanted) cell \(cell.host.frame.width) of \(table.bounds.width)" : nil
+                }
+            }
+            var heights: [CGFloat] = []
+            XCTAssertEqual(stale(), [], "rows are wrong before the resize at \(fraction)")
+            for width in [900, 400, 760] as [CGFloat] {
+                panel.setContentSize(CGSize(width: width, height: 640))
+                let deadline = Date().addingTimeInterval(3)
+                while abs(table.bounds.width - width) > 1, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
+                XCTAssertEqual(table.bounds.width, width, accuracy: 1, "the window did not resize")
+                // The table has the new width. One more turn of the run loop is a frame, and no scroll happens in it.
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                XCTAssertEqual(stale(), [], "rows did not re-wrap at width \(width), scrolled to \(fraction)")
+                heights.append(table.frame.height)
+            }
+            XCTAssertGreaterThan(heights[1], heights[0], "a narrower window did not make the transcript taller")
+            panel.close()
+        }
+    }
 }
 
 final class BlankViewportGuardTests: XCTestCase {
@@ -327,5 +382,25 @@ final class BlankViewportGuardTests: XCTestCase {
         XCTAssertTrue(guardrail.shouldReanchor(visibleRows: 0, hasRows: true, contentHeight: 5200, viewportHeight: 600, distanceFromBottom: -700))
         guardrail.rowsVisible()
         XCTAssertTrue(guardrail.shouldReanchor(visibleRows: 0, hasRows: true, contentHeight: 5200, viewportHeight: 600, distanceFromBottom: -700))
+    }
+}
+
+/// S1 of #852: the typing indicator starts at the leading edge of the column, as the assistant rows do.
+@MainActor
+final class TypingIndicatorLayoutTests: XCTestCase {
+    func testIndicatorIsLeftAlignedInAWideColumn() throws {
+        let renderer = ImageRenderer(content: TypingIndicator().frame(width: 400, height: 40))
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        let rep = NSBitmapImageRep(cgImage: image)
+        var leftmost: Int?
+        search: for x in 0..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.01 {
+                leftmost = x
+                break search
+            }
+        }
+        // Centered, the avatar and the dots would start near x = 150.
+        XCTAssertLessThan(try XCTUnwrap(leftmost, "nothing was drawn"), 8)
     }
 }
