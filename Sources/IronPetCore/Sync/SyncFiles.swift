@@ -29,6 +29,8 @@ package final class SyncFiles: @unchecked Sendable {
     package let database: Database
     private let queue = DispatchQueue(label: "ironpet.sync-files", qos: .utility)
     private let lock = NSLock()
+    /// Held while a meeting folder is read for the log and while one is removed (`removing`).
+    private let removal = NSLock()
     private var meetingsPending = false
     private var threadsPending = false
     private var meetingFilesPending = false
@@ -99,6 +101,9 @@ package final class SyncFiles: @unchecked Sendable {
     /// recorded (sync wrote its folder) is logged with its title only, the one thing this Mac can change in it. Rewriting a file with the
     /// same text logs nothing. A folder that is not a meeting is skipped.
     package func meeting(_ folder: URL) {
+        // Reading a meeting can write its `meeting.id` marker. Holding the removal lock keeps that write out of a folder being removed.
+        removal.lock()
+        defer { removal.unlock() }
         let stamp = Self.meetingStamp(folder)
         guard let record = meetingSnapshot(folder) else { return }
         self.record(record, path: Self.key(folder), stamp: stamp, recheck: { Self.meetingStamp(folder) }, agent: .default)
@@ -433,6 +438,16 @@ package final class SyncFiles: @unchecked Sendable {
     }
 
     // MARK: Removal
+
+    /// Runs `remove`, which deletes a meeting folder, with the log's reads of meeting folders held back. A catch-up on the log's queue
+    /// that finds a folder half removed would write its `meeting.id` marker again (`MeetingIdentity.ref`). On Linux, `removeItem` walks the
+    /// folder once and then calls `rmdir`, so the new file makes `rmdir` fail with ENOTEMPTY, which Foundation reports as EPERM (#859).
+    /// A read that waits here finds the folder gone and logs nothing.
+    package func removing<T>(_ remove: () throws -> T) rethrows -> T {
+        removal.lock()
+        defer { removal.unlock() }
+        return try remove()
+    }
 
     /// Logs the delete of the thread or meeting that was logged from `url`, once the file or folder is gone. `agent` made the delete.
     package func removed(_ url: URL, agent: AgentID = .default) {
