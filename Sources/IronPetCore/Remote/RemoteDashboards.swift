@@ -21,6 +21,11 @@ package struct RemoteDashboards {
         return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler, value: value), session: DashboardsAPI.remoteSession))
     }
 
+    /// A phone's back gesture on a dashboard that said `canGoBack`.
+    package func back(_ id: String) async throws -> [String: Any] {
+        RemoteWire.object(try await api.dashboards.back(id, session: DashboardsAPI.remoteSession))
+    }
+
     /// A phone answered the question a script waits on. `accepted` is false when the question was not pending any more.
     package func answer(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
         guard let confirm = body["confirm"] as? String, !confirm.isEmpty, let yes = body["yes"] as? Bool else {

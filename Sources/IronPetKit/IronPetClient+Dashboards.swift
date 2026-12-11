@@ -17,6 +17,10 @@ extension IronPetClient {
         return try decode(RemoteDashboardClick.self, from: try await perform(request))
     }
 
+    /// Runs the dashboard's `back(cx)` for the phone's back gesture. Send it only while the view says `canGoBack`. The Mac answers with an
+    /// error text when the script failed, and the view changes through `dashboards.changed`.
+    public func dashboardBack(id: String) async throws -> RemoteDashboardClick { try await post(RemoteDashboardClick.self, APIPath.dashboardBack(id)) }
+
     /// Answers the question a script asked with `await ironpet.confirm(text)` (`RemoteDashboardView.confirm`). False when it was not pending any more.
     @discardableResult
     public func dashboardAnswer(id: String, confirm: String, yes: Bool) async throws -> Bool {

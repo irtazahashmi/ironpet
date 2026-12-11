@@ -49,6 +49,10 @@ enum PreviewRenderer {
             }
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-back" {
+            renderDashboardBack(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
             renderWeeklyReview(to: dir, config: config)
             return
@@ -986,6 +990,28 @@ enum PreviewRenderer {
                 .background(Color(nsColor: .windowBackgroundColor))
             render(view, to: dir, "dashboard-markdown-\(suffix)", scheme: scheme)
         }
+        // An image from the dashboard's folder, one that shows only its alt text, and a progress bar of each kind. An offscreen render
+        // cannot load an address, so the address case is the alt text the node falls back to.
+        let media = DashboardNode(type: "column", children: [
+            DashboardNode(type: "text", text: "Release 4.2", style: "heading"),
+            DashboardNode(type: "progress", text: "Upload", fraction: 0.4),
+            DashboardNode(type: "progress", text: "Waiting for the build"),
+            DashboardNode(type: "image", text: "Build graph", path: "graph.png"),
+            DashboardNode(type: "image", text: "Avatar of the author (host not approved)"),
+        ])
+        let sample = NSImage(size: NSSize(width: 360, height: 120), flipped: false) { rect in
+            NSColor.systemTeal.setFill(); rect.fill()
+            NSColor.white.withAlphaComponent(0.8).setFill()
+            for index in 0..<8 { NSRect(x: 16 + CGFloat(index) * 42, y: 12, width: 28, height: 20 + CGFloat(index * 11)).fill() }
+            return true
+        }
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            let view = DashboardNodeView(node: media, onAction: { _ in })
+                .environment(\.dashboardLocalImage) { _ in Image(nsImage: sample) }
+                .padding(16).frame(width: 420, alignment: .leading)
+                .background(Color(nsColor: .windowBackgroundColor))
+            render(view, to: dir, "dashboard-media-\(suffix)", scheme: scheme)
+        }
         // A Web node: HTML in a web view, as tall as its content. The web view loads in the background, so the snapshot waits for it.
         let report = DashboardNode(type: "column", children: [DashboardNode(type: "card", text: "Report", children: [DashboardNode(type: "web", html: sampleDashboardHTML)])])
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
@@ -1016,6 +1042,54 @@ enum PreviewRenderer {
                                          meetings: meetings, settings: settings, brief: brief, actions: .none)
             renderWindow(model: model, session: chat, content: view, to: dir, "dashboard-window-\(suffix)", scheme: scheme)
         }
+    }
+
+    /// A class dashboard with `canGoBack()` and `back(cx)`, as the page draws it in the list and in the detail state: the header has no
+    /// chevron in the list and the Memory page's chevron in the detail. Made-up data.
+    private static func renderDashboardBack(to dir: URL) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-dashboard-back-\(UUID().uuidString)")
+        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: folder), watch: false))
+        let script = """
+            export default class extends Dashboard {
+              init() { this.open = null; }
+              canGoBack() { return this.open != null; }
+              back(cx) { this.open = null; cx.notify(); }
+              render() {
+                if (this.open != null) return Column([Heading(this.open), Text("Two sections are still a draft.", { style: "caption" })]);
+                return Column([List([
+                  { title: "Release notes", caption: "Draft", onClick: (cx) => { this.open = "Release notes"; cx.notify(); } },
+                  { title: "Staging certificate", caption: "9 days left", onClick: (cx) => { this.open = "Staging certificate"; cx.notify(); } },
+                ])]);
+              }
+            }
+            """
+        guard (try? api.create(CreateDashboardRequest(id: "release", title: "Release", icon: "shippingbox", color: "orange", script: script))) != nil else { return }
+        func settle(_ seconds: TimeInterval = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func page() -> some View {
+            DashboardPage(id: "release", dashboards: api, onOpenChat: {}, pickingIcon: .constant(nil))
+                .frame(width: 640, height: 300).background(Color(nsColor: .windowBackgroundColor))
+        }
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            // The first view opens the instance. Both snapshots read the same running instance through the page's own session.
+            Task { _ = try? await api.view("release") }
+            settle()
+            render(page(), to: dir, "dashboard-back-list-\(suffix)", scheme: scheme)
+            Task {
+                guard let view = try? await api.view("release"), let handler = Self.firstAction(in: view.root) else { return }
+                _ = try? await api.click(DashboardClickRequest(id: "release", handler: handler))
+            }
+            settle()
+            render(page(), to: dir, "dashboard-back-detail-\(suffix)", scheme: scheme)
+            Task { _ = try? await api.back("release") }
+            settle()
+        }
+        api.close("release")
+    }
+
+    private static func firstAction(in node: DashboardNode?) -> String? {
+        guard let node else { return nil }
+        if let action = node.action { return action }
+        return node.children?.lazy.compactMap { firstAction(in: $0) }.first
     }
 
     /// The Work dashboard: counts, the agents that need you, a chart and a button. ironpet ships no dashboards: it exists only here.

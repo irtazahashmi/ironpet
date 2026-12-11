@@ -4,7 +4,7 @@ import Foundation
 // nodes, so the phone draws it with native components and never runs the script. Keys are the snake_case ones `RemoteWire` writes.
 
 /// One element of a dashboard's view. `type` is one of `column`, `row`, `card`, `text`, `stat`, `list`, `item`, `table`,
-/// `chart`, `button`, `divider`, `markdown`, `web`, `textfield`, `search`, `sheet`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
+/// `chart`, `button`, `divider`, `markdown`, `web`, `textfield`, `search`, `sheet`, `image`, `progress`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
     /// The content of a `text`, the markdown source of a `markdown`, or the title of a `card`, `chart`, `item` or `sheet`.
@@ -44,14 +44,22 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var html: String?
     /// The height in points of a `web` node. Nil sizes it to its content, up to `DashboardWeb.maxHeight`.
     public var height: Double?
+    /// The address of an `image`. The Mac sets it only for a host in the dashboard's `network` capability, so a client loads it as it is.
+    public var url: String?
+    /// A file of an `image` inside the dashboard's own folder, relative to it. Only the Mac reads it. The `text` of the node is the alt text a client shows when it cannot draw the image.
+    public var path: String?
+    /// How far a `progress` is, from 0 to 1. Nil is the indeterminate form.
+    public var fraction: Double?
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
-                points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, placeholder: String? = nil, submit: String? = nil, grow: Bool? = nil, html: String? = nil, height: Double? = nil) {
+                points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, placeholder: String? = nil, submit: String? = nil, grow: Bool? = nil, html: String? = nil, height: Double? = nil,
+                url: String? = nil, path: String? = nil, fraction: Double? = nil) {
         self.type = type; self.text = text; self.style = style; self.label = label; self.value = value; self.caption = caption
         self.tone = tone; self.badge = badge; self.symbol = symbol; self.columns = columns; self.rows = rows; self.points = points
         self.labels = labels; self.chart = chart; self.action = action; self.children = children; self.placeholder = placeholder; self.submit = submit; self.grow = grow
         self.html = html; self.height = height
+        self.url = url; self.path = path; self.fraction = fraction
     }
 }
 
@@ -149,9 +157,18 @@ public struct RemoteDashboardView: Codable, Equatable, Sendable {
     /// Set while the script waits for a yes or no. A client shows a confirmation dialog and sends the answer back. An older client
     /// ignores the field, and the question then resolves false when the dashboard closes.
     public var confirm: DashboardConfirm?
+    /// True while a class dashboard's `canGoBack()` says it is in a detail state. A client then sends `dashboards.back` for its back
+    /// gesture instead of leaving the dashboard. Nil from an older Mac and for a dashboard that cannot go back.
+    public var canGoBack: Bool?
 
-    public init(dashboard: RemoteDashboard, root: DashboardNode? = nil, error: String? = nil, updated: Date? = nil, confirm: DashboardConfirm? = nil) {
-        self.dashboard = dashboard; self.root = root; self.error = error; self.updated = updated; self.confirm = confirm
+    enum CodingKeys: String, CodingKey {
+        case dashboard, root, error, updated, confirm
+        case canGoBack = "can_go_back"
+    }
+
+    public init(dashboard: RemoteDashboard, root: DashboardNode? = nil, error: String? = nil, updated: Date? = nil, confirm: DashboardConfirm? = nil,
+                canGoBack: Bool? = nil) {
+        self.dashboard = dashboard; self.root = root; self.error = error; self.updated = updated; self.confirm = confirm; self.canGoBack = canGoBack
     }
 }
 

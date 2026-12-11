@@ -35,18 +35,20 @@ package enum DashboardMCP {
               this.refresh(cx);
             }
             refresh(cx) { cx.spawn(async (cx) => { this.items = await ironpet.inbox(); cx.notify(); }); }
+            canGoBack() { return this.open != null; }    // optional: true in a detail state, so the system back gesture calls back(cx)
+            back(cx) { this.open = null; cx.notify(); }  // optional: runs on the Mac's back chevron, Cmd-[ and mouse back button, and the iPhone's back button and edge swipe
             render(ctx) {                                // returns the view from this.* and ctx.data
-              if (this.open) return Column([Heading(this.open.title), Button({label: "Back", onClick: (cx) => { this.open = null; cx.notify(); }})]);
+              if (this.open) return Heading(this.open.title);
               return List((this.items ?? []).map(i => ({title: i.title, onClick: (cx) => { this.open = i; cx.notify(); }})));
             }
           }
         cx.timer.every(ms, fn) and cx.timer.after(ms, fn) call fn(cx); the shortest interval is 1000 ms. cx.spawn(async (cx) => {...}) runs async work and can await ironpet.run, fetch and inbox(). \
-        Handlers get cx. Each render, handler, timer callback and async step has 15 seconds, and a step that throws or goes over stops the dashboard with the error shown. \
+        Handlers get cx. For a detail view, define canGoBack() and back(cx) as above instead of drawing your own Back button: while canGoBack() is true, the back gestures run back(cx) and the dashboard stays open; when it is false or missing, they leave the dashboard. back(cx) changes fields and calls cx.notify() itself, and has the same time limit as a handler. Each render, handler, timer callback and async step has 15 seconds, and a step that throws or goes over stops the dashboard with the error shown. \
         Each open dashboard has its own instance, dropped when it closes. Fields are not saved; use ironpet.setData for what must survive. The object form above still works for a static view, and only it supports count.
         Components: Column(children), Row(children), Card({title, caption?, badge?, tone?, onClick?, children}), Text(text, {style?: "title|heading|caption|code", tone?}), \
         Heading(text), Web({html, height?}) shows HTML your script builds, in a web view (see Web below), Markdown(text) or Markdown({text}) draws markdown the way chat does (headings, lists, code, links, tables), Sheet({title, open, onClose, children}) shows its children in a sheet while open is true and runs onClose(cx) when the person dismisses it (set the field that closes it there), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?}]), Table({columns, rows}), \
         Chart({kind: "line"|"bar", points, labels?, title?}), Button({label, symbol?, tone?, onClick}), \
-        TextField({placeholder?, value?, onChange?, onSubmit?}), Search({placeholder?, value?, onChange?, onSubmit?}), Divider(), Spacer(). tone is good, warn, bad or info. \
+        TextField({placeholder?, value?, onChange?, onSubmit?}), Search({placeholder?, value?, onChange?, onSubmit?}), Image({url? | path?, alt?}), Progress({value?, label?, tone?}), Divider(), Spacer(). tone is good, warn, bad or info. \
         Layout follows CSS flexbox names and semantics, and more props (shrink, basis, wrap, justify, align, gap) will be added; use those names. \
         Row and Column are the two directions of one flex container, so grow and Spacer() work along the main axis of both. Row children keep their natural width and pack from the leading edge, like CSS flex: none. Pass {grow: true} in the options of a child (Text, Markdown, Web, Card, Button, Chart, Table, Column, Row) \
         to give it an equal share of the leftover width, like flex: 1. Spacer() in a Row pushes the children after it to the trailing edge. Stat grows by default; {grow: false} stops it. \
@@ -56,6 +58,7 @@ package enum DashboardMCP {
         The card is as tall as the content, up to 600 pt, then the content scrolls inside it; height sets a fixed height in points instead. The page gets color-scheme (light or dark), the root font-size, and the CSS variable --ironpet-font-size, all equal to the dashboard text size, so use rem or var(--ironpet-font-size) and leave colours to the system. \
         Each Web is its own web view with its own web content process, so use one or a few Web blocks and render a whole list inside one, not one Web per row.
         TextField and Search call onChange(value, cx) on each change and onSubmit(value, cx) when the person presses Return. Pass value to set the text from the script, and leave it out to let the person type freely. The text is view state: it is saved only when a handler calls ironpet.setData.
+        Image shows a url only for a host in capabilities.network, and a path relative to the dashboard's own folder; anything else shows the alt text, and the phone shows the alt text for a path. Progress({value}) is a bar filled to value from 0 to 1, and Progress({}) is the indeterminate form.
         onClick is a function, or an object: {open: url}, {prompt: text}, {file: path}, {chat: true}, {setData: {...}}. Inside a function:
           ironpet.setData({key: value})        change the saved data (null removes a key); the view runs again
           ironpet.open(url)                    open an http(s) link;  ironpet.openFile(path);  ironpet.openChat()

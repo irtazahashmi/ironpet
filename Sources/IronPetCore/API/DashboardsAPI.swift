@@ -294,6 +294,11 @@ package final class DashboardsAPI {
     /// Where a dashboard's code is, for "Edit code" in the window. Nil when there is no such dashboard.
     package func scriptFile(_ id: String) -> URL? { store.dashboard(id) == nil ? nil : store.paths.script(id) }
 
+    /// The image file `path` names inside the folder of dashboard `id`, or nil when it is outside that folder, is not an image or is too large.
+    package func imageFile(_ id: String, path: String) -> URL? {
+        store.dashboard(id) == nil ? nil : DashboardImages.resolve(path, in: store.paths.folder(id))
+    }
+
     /// The number on the icon of the dashboard, or nil.
     package func count(_ id: String) -> Int? { store.dashboard(id).flatMap { summary($0).count } }
 
@@ -457,6 +462,15 @@ package final class DashboardsAPI {
         return RemoteDashboardClick(effects: effects, error: problem)
     }
 
+    /// A back gesture: runs the class dashboard's `back(cx)`. An object-form dashboard, a class without `back` and a dashboard that is
+    /// not open have nothing to run, and the call succeeds without doing anything.
+    package func back(_ id: String, session: String = DashboardsAPI.macSession) async throws -> RemoteDashboardClick {
+        guard store.dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
+        guard let instance = instances[InstanceKey(id: id, session: session)], !instance.isClosed else { return RemoteDashboardClick() }
+        do { try await instance.back() } catch { return RemoteDashboardClick(error: error.localizedDescription) }
+        return RemoteDashboardClick()
+    }
+
     // MARK: Class dashboards
 
     private func usesClass(_ dashboard: Dashboard) async -> Bool {
@@ -482,7 +496,8 @@ package final class DashboardsAPI {
             let rendered = try await instance.render(data: store.data(key.id))
             lastRoots[key] = rendered.root
             return RemoteDashboardView(dashboard: summary(store.dashboard(key.id) ?? dashboard), root: rendered.root, updated: Date(),
-                                       confirm: instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) })
+                                       confirm: instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) },
+                                       canGoBack: rendered.canGoBack ? true : nil)
         } catch {
             discard(key)
             return RemoteDashboardView(dashboard: info, error: error.localizedDescription, updated: Date())

@@ -50,6 +50,7 @@ struct DashboardPage: View {
                     errorCard(error)
                 } else if let root = view?.root {
                     DashboardNodeView(node: root, scale: textScale, onAction: click)
+                        .environment(\.dashboardLocalImage) { path in localImage(path) }
                         .onDashboardValue { event in values.enqueue(event) { await send($0) } }
                         .environment(\.dashboardMarkdown) { AnyView(MarkdownView(text: $0)) }
                 } else {
@@ -59,7 +60,9 @@ struct DashboardPage: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .pageHeader(dashboard.title) { controls(dashboard) }
+        .pageHeader(dashboard.title, leading: { backChevron }, trailing: { controls(dashboard) })
+        .background { backShortcut }
+        .background(MouseBackButton(gate: gate) { goBack() })
         .sheet(isPresented: $showApproval) { approvalSheet(dashboard) }
         // A script waiting on `await ironpet.confirm(text)`. Both buttons answer it; the script goes on or stops.
         .alert(view?.confirm?.text ?? "", isPresented: Binding(get: { view?.confirm != nil }, set: { _ in }), presenting: view?.confirm) { question in
@@ -72,6 +75,34 @@ struct DashboardPage: View {
             Button("Delete dashboard", role: .destructive) { try? dashboards.delete(id, agent: nil) }
         } message: {
             Text("Its icon and its saved data are removed. Automations that post to it stop working.")
+        }
+    }
+
+    // MARK: Back
+
+    private var gate: DashboardBackGate { DashboardBackGate(canGoBack: view?.canGoBack == true) }
+
+    /// The chevron of the Memory page, shown while the script says it can go back.
+    @ViewBuilder private var backChevron: some View {
+        if gate.showsChevron {
+            Button { goBack() } label: { Image(systemName: "chevron.left").frame(width: 22, height: 22) }
+                .buttonStyle(.borderless)
+                .help("Back (⌘[)")
+                .accessibilityLabel("Back")
+        }
+    }
+
+    /// ⌘[ runs the script's `back(cx)` while it can go back. Without that it does nothing here.
+    private var backShortcut: some View {
+        Button("Back") { goBack() }.keyboardShortcut("[", modifiers: .command).disabled(!gate.fires(for: .commandBracket))
+            .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+    }
+
+    private func goBack() {
+        guard gate.fires(for: .chevron) else { return }
+        Task {
+            guard let result = try? await dashboards.back(id) else { return }
+            clickError = result.error.map { DashboardClickError(message: $0) }
         }
     }
 
@@ -190,6 +221,12 @@ struct DashboardPage: View {
             if let path = effect.value { DashboardFiles.open(path) }
         default: break
         }
+    }
+
+    /// The picture of an `Image({ path })`, read from the dashboard's folder.
+    private func localImage(_ path: String) -> Image? {
+        guard let file = dashboards.imageFile(id, path: path), let image = NSImage(contentsOf: file) else { return nil }
+        return Image(nsImage: image)
     }
 
     private func editCode() {
@@ -388,5 +425,47 @@ enum DashboardFiles {
         if revealOnly.contains(ext) { return false }
         if !directory.boolValue, FileManager.default.isExecutableFile(atPath: path) { return false }
         return true
+    }
+}
+
+/// Calls `onBack` for the mouse's back button (button 4, `buttonNumber` 3) when `gate` allows it. A local monitor sees the click in this
+/// app's windows only, and it is removed with the view.
+private struct MouseBackButton: NSViewRepresentable {
+    let gate: DashboardBackGate
+    let onBack: () -> Void
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.gate = gate
+        context.coordinator.onBack = onBack
+        context.coordinator.attach(to: view)
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) { coordinator.detach() }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var gate = DashboardBackGate(canGoBack: false)
+        var onBack: () -> Void = {}
+        private var monitor: Any?
+
+        func attach(to view: NSView) {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak self, weak view] event in
+                guard let self else { return event }
+                var gate = self.gate
+                gate.isActivePage = view?.window != nil && event.window === view?.window
+                guard gate.fires(for: .mouseButton(event.buttonNumber)) else { return event }
+                self.onBack()
+                return nil
+            }
+        }
+
+        func detach() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 }
