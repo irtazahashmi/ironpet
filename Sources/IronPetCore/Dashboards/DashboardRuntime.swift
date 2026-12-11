@@ -26,6 +26,7 @@ import FoundationNetworking
 /// The script is not trusted. It runs in a fresh QuickJS context for each render and each click, with no `fetch`, files, processes,
 /// timers or modules. Everything it can reach goes through `ironpet.*`, and each call checks the capabilities the user approved:
 /// - `ironpet.run(cmd, args)` needs `run:<command line prefix>`, and runs without a shell.
+/// - `Terminal({command})` needs `terminal:<command prefix>`, compared word by word. Without it the node says so and nothing runs.
 /// - `ironpet.fetch(url, options)` needs `network:<host>`.
 /// - `ironpet.inbox()`, `alerts()`, `agents()`, `notifications()`, `journal()`, `time()`, `automations()` and `meetings()` need `read:<name>`.
 ///   `ironpet.memorySearch(query)` needs `read:memory` and `screenSearch(query)` needs `read:screen`; `ironpet.inboxDone(id)` and `inboxRemove(id)` need `write:inbox`.
@@ -170,10 +171,10 @@ package enum DashboardRuntime {
     package static func renderBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, deadline: TimeInterval) throws -> Rendered {
         let sandbox = try Sandbox(script: script, data: data, allowed: allowed, host: host, deadline: deadline, effectsEnabled: false)
         let text = try sandbox.evaluate("__render()")
-        return try decodeRendered(text, logs: sandbox.logs)
+        return try decodeRendered(text, logs: sandbox.logs, allowed: allowed)
     }
 
-    package static func decodeRendered(_ text: String, logs: [String]) throws -> Rendered {
+    package static func decodeRendered(_ text: String, logs: [String], allowed: Set<String>) throws -> Rendered {
         guard text.utf8.count <= maxTreeBytes else { throw Failure(message: "the view is larger than \(maxTreeBytes / 1024) KiB") }
         guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let tree = object["tree"] else {
             throw Failure(message: "the view returned something that is not a component")
@@ -183,7 +184,7 @@ package enum DashboardRuntime {
             throw Failure(message: "the view returned something that is not a component")
         }
         let reported = (object["count"] as? Double).flatMap { $0.isFinite ? Int($0) : nil }
-        return Rendered(root: root, count: reported, logs: logs, canGoBack: object["canGoBack"] as? Bool ?? false)
+        return Rendered(root: verifyingTerminals(root, allowed: allowed), count: reported, logs: logs, canGoBack: object["canGoBack"] as? Bool ?? false)
     }
 
     package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, deadline: TimeInterval) throws -> Clicked {
@@ -255,6 +256,30 @@ package enum DashboardRuntime {
             let prefix = String(token.dropFirst(4))
             return commandLine == prefix || commandLine.hasPrefix(prefix + " ")
         }
+    }
+
+    /// Whether `argv` is covered by an approved `terminal:` token: its first words equal all the words of the token's prefix. Words
+    /// are compared whole, so `hc attach` allows `["hc", "attach", "t5"]` and never `["hcx", "attach"]`, `["hc", "rm"]` or `["zsh"]`.
+    package static func terminalAllowed(_ argv: [String], by allowed: Set<String>) -> Bool {
+        guard !argv.isEmpty else { return false }
+        return allowed.contains { token in
+            guard token.hasPrefix("terminal:") else { return false }
+            let words = token.dropFirst("terminal:".count).split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            return !words.isEmpty && argv.count >= words.count && Array(argv.prefix(words.count)) == words
+        }
+    }
+
+    /// Sets `approved` on every node from the approved tokens, whatever the script wrote. A script can return a plain object such as
+    /// `{type: "terminal", command: ["zsh"], approved: true}` instead of calling `Terminal`, so the flag in the tree is never trusted.
+    package static func verifyingTerminals(_ node: DashboardNode, allowed: Set<String>) -> DashboardNode {
+        var node = node
+        if node.type == "terminal" {
+            node.approved = terminalAllowed(node.command ?? [], by: allowed)
+        } else {
+            node.approved = nil
+        }
+        node.children = node.children?.map { verifyingTerminals($0, allowed: allowed) }
+        return node
     }
 
     package static func networkAllowed(host: String, by allowed: Set<String>) -> Bool { allowed.contains("network:\(host.lowercased())") }
@@ -432,6 +457,10 @@ package enum DashboardRuntime {
                 let result = host.run(command, args, timeout)
                 return .success(["code": result.code.map { Int($0) } as Any? ?? NSNull(), "stdout": result.stdout, "stderr": result.stderr,
                                  "timedOut": result.timedOut, "truncated": result.truncated, "error": result.spawnError as Any? ?? NSNull()] as [String: Any])
+            case "terminal":
+                // Answers instead of failing, so a refused terminal draws a "needs approval" card and the rest of the view still renders.
+                let argv = (object["command"] as? [Any])?.map { "\($0)" } ?? []
+                return .success(["allowed": DashboardRuntime.terminalAllowed(argv, by: allowed)])
             case "fetch":
                 guard let text = object["url"] as? String, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
                       scheme == "http" || scheme == "https", let hostName = url.host else { return .failure(Failure(message: "fetch needs an http or https URL")) }
@@ -615,6 +644,13 @@ package enum DashboardRuntime {
               const o = (arg !== null && typeof arg === "object") ? arg : { html: arg };
               const h = Number(o.height);
               return { type: "web", grow: __grow(o), html: o.html === undefined || o.html === null ? "" : String(o.html), height: (isFinite(h) && h > 0) ? h : undefined };
+            };
+            globalThis.Terminal = (arg) => {
+              const o = (arg !== null && typeof arg === "object" && !Array.isArray(arg)) ? arg : { command: arg };
+              const command = Array.isArray(o.command) ? o.command.map(String) : [];
+              const h = Number(o.height);
+              const ok = command.length > 0 && __host("terminal", { command }).allowed === true;
+              return { type: "terminal", grow: __grow(o), command, approved: ok, height: (isFinite(h) && h > 0) ? h : undefined };
             };
             globalThis.Sheet = (o) => {
               const s = o || {};
