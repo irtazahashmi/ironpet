@@ -262,7 +262,7 @@ A script can reach nothing outside its sandbox except through `ironpet.*`, and e
 | `terminal` | Command prefixes, such as `hc attach`, that `Terminal` may open, compared word by word, without a shell. Shown as "Open terminals" |
 | `network` | The hosts it may contact |
 | `read` | `inbox`, `alerts`, `agents`, `notifications`, `journal`, `time`, `memory`, `screen`, `automations` and `meetings` |
-| `write` | `inbox`: marking an item done or removing it |
+| `write` | `inbox` (add, edit, mark done, remove), `alerts` (dismiss), `notifications` (mark read) and `agents` (focus, acknowledge) |
 | `prompt` | A button that sends your pet a message |
 
 Each `read` name is its own approval, and each has a call:
@@ -277,6 +277,20 @@ Each `read` name is its own approval, and each has a call:
 | `ironpet.screenSearch(query)` | `read: ["screen"]` | Up to 20 captures that match: `app`, `window`, `snippet`, `at`, `url` |
 | `ironpet.automations()` | `read: ["automations"]` | `id`, `name`, `enabled`, `trigger` |
 | `ironpet.meetings()` | `read: ["meetings"]` | `id`, `title`, `date`, `preview`, `hasSummary`, `hasTranscript`, `active` |
+
+Each `write` name is its own approval, and each call works only from a click handler. A call from the view throws.
+
+| Call | Needs | What it does |
+| --- | --- | --- |
+| `ironpet.inboxDone(id)`, `inboxRemove(id)` | `write: ["inbox"]` | Marks the item done, or removes it |
+| `ironpet.inboxAdd({ title, notes?, due?, labels? })` | `write: ["inbox"]` | Adds an item and returns it, with its `id`. `due` is `yyyy-MM-dd` |
+| `ironpet.inboxEdit(id, { title?, notes?, due?, labels? })` | `write: ["inbox"]` | Changes the fields you pass and keeps the rest. An empty `due` clears the date |
+| `ironpet.alertDismiss(id)` | `write: ["alerts"]` | Dismisses the alert |
+| `ironpet.notificationRead(id)` | `write: ["notifications"]` | Marks the notification read |
+| `ironpet.agentFocus(id)` | `write: ["agents"]` | Brings the agent's terminal or editor to the front, as the Agents view does |
+| `ironpet.agentAcknowledge(id)` | `write: ["agents"]` | Marks a finished or failed session as seen |
+
+These calls use the same APIs as the native views, so the Inbox, Alerts, Notifications and Agents views show the change, and it syncs like one made there. They run on the Mac, so a button on your iPhone changes the Mac's data. A dashboard cannot delete agents, automations or memory.
 
 A list holds at most 100 items. A search with an empty text throws. The calls run on the Mac, so a dashboard on your iPhone reads the same data.
 
