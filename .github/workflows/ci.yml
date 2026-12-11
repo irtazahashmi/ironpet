@@ -235,6 +235,13 @@ jobs:
             -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-
 
+      # No watchOS simulator runtime is installed, so this builds for the generic destination and runs nothing.
+      - name: Build the watch app
+        run: |
+          xcodebuild build -project iOS/IronPetRemote.xcodeproj -scheme IronPetWatch \
+            -destination "generic/platform=watchOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd-watch" \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-
+
       - name: Wait for the simulator boot
         id: boot
         run: |

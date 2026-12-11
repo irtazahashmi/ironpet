@@ -8,8 +8,8 @@ let macDependencies: [Package.Dependency] = []
 let macTargets: [Target] = []
 let kitSpeechDependencies: [Target.Dependency] = []
 #else
-// IronPetKit runs the on-device speech models (FluidAudio) on the iPhone and the Mac. Linux has neither, so the target never links it there.
-let kitSpeechDependencies: [Target.Dependency] = [.product(name: "FluidAudio", package: "FluidAudio")]
+// IronPetKit runs the on-device speech models (FluidAudio) on the iPhone and the Mac. Linux and the watch have neither, so the target never links it there.
+let kitSpeechDependencies: [Target.Dependency] = [.product(name: "FluidAudio", package: "FluidAudio", condition: .when(platforms: [.macOS, .iOS]))]
 let macDependencies: [Package.Dependency] = [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3"),
         // Pinned to releases whose manifests need Swift 6.1 or older, because CI builds with 6.1 and later ones declare tools 6.2.
@@ -46,7 +46,7 @@ let macTargets: [Target] = [
 
 let package = Package(
     name: "IronPet",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v14), .iOS(.v17), .watchOS("26.0")],
     products: [
         .library(name: "IronPetKit", targets: ["IronPetKit"]),
     ],
