@@ -23,7 +23,7 @@ Each dashboard has a row in the sidebar, and an icon in the collapsed rail after
 A dashboard is code, in the shape of a Herdr mod. It lives in `~/.ironpet/dashboards/<id>/`:
 
 - **`manifest.json`** has the title, an SF Symbol `icon`, a `color`, `count` (whether the sidebar icon shows a number) and the `capabilities` the dashboard asks for.
-- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Image`, `Progress`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
+- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Toggle`, `Picker`, `DatePicker`, `Stepper`, `Slider`, `Image`, `Progress`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
 - **`storage.json`** is the dashboard's own saved data, a JSON object up to 256 KiB. It's separate from `ironpet.db`.
 
 A small `main.js`:
@@ -129,6 +129,40 @@ export default class extends Dashboard {
 - A text can be 10 000 characters. A longer one is refused and the dashboard shows the error.
 - A field takes the full width of a `Column`, and 200 points in a `Row`. Phones draw the same field with native text input and send the text to the Mac as they do on the Mac. Without the Mac the saved view is read-only, and typing does nothing.
 - A Mac or phone older than this release skips a field it does not know.
+
+### Form controls
+
+`Toggle`, `Picker`, `DatePicker`, `Stepper` and `Slider` let the person set a value. Each calls `onChange(value, cx)` when the person changes it:
+
+```js
+export default class extends Dashboard {
+  init(ctx, cx) { this.showDone = false; this.who = "All"; this.due = "2026-12-24"; this.count = 1; this.volume = 30; }
+  render(ctx) {
+    return Column([
+      Toggle({ label: "Show done", value: this.showDone, onChange: (v, cx) => { this.showDone = v; cx.notify(); } }),
+      Picker({ label: "Who", value: this.who, options: ["All", "Mine"], style: "segmented", onChange: (v, cx) => { this.who = v; cx.notify(); } }),
+      DatePicker({ label: "Due", value: this.due, onChange: (v, cx) => { this.due = v; cx.notify(); } }),
+      Stepper({ label: "Count", value: this.count, min: 0, max: 3, step: 1, onChange: (v, cx) => { this.count = v; cx.notify(); } }),
+      Slider({ value: this.volume, min: 0, max: 100, step: 5, onChange: (v, cx) => { this.volume = v; cx.notify(); } }),
+    ]);
+  }
+}
+```
+
+| Component | Props | `onChange` receives |
+|---|---|---|
+| `Toggle` | `label`, `value`, `onChange` | `true` or `false` |
+| `Picker` | `label`, `value`, `options`, `style` (`"menu"` or `"segmented"`, default `"menu"`), `onChange` | the chosen option, a string |
+| `DatePicker` | `label`, `value`, `onChange` | an ISO date string, `"2026-12-24"` |
+| `Stepper` | `label`, `value`, `min`, `max`, `step` (default 1), `onChange` | a number |
+| `Slider` | `value`, `min` (default 0), `max` (default 100), `step`, `onChange` | a number from `min` to `max` |
+
+- The value is view state. Nothing is saved to the dashboard's data unless a handler calls `ironpet.setData`. In an object dashboard the handler gets the value and no `cx`: `onChange: (v) => ironpet.setData({ done: v })`.
+- A `Stepper` at `max` ignores +, and at `min` ignores -. The handler does not run. The script also ignores a value outside the limits, an option the `Picker` does not list, and a date that does not exist.
+- A `Slider` calls `onChange` as the person drags, so keep the handler cheap. A drag sends fewer requests than moves, and never an older value after a newer one.
+- A `value` the script passes replaces what the control shows. `DatePicker` shows the date you pass in `value`, and today when `value` is missing or not an ISO date.
+- Time of day, date ranges, colours and multiple choice are not available.
+- The iPhone draws the same controls natively and sends changes to the Mac the way it does for a text field. Without the Mac the saved view is read-only. A Mac or phone older than this release skips a control it does not know.
 
 ### Item actions
 

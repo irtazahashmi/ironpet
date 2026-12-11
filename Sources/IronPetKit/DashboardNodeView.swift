@@ -97,6 +97,8 @@ public struct DashboardNodeView: View {
             Divider()
         case "textfield", "search":
             DashboardInputField(node: node, scale: scale)
+        case "toggle", "picker", "datepicker", "stepper", "slider":
+            DashboardControl(node: node, scale: scale)
         case "image":
             DashboardImage(node: node, scale: scale)
         case "progress":

@@ -581,13 +581,62 @@ package enum DashboardRuntime {
             // the ids of earlier renders in `__inputs`, because a person who types fast sends a character before the view with the
             // new ids has come back.
             globalThis.__inputs = {};
-            const __valueAction = (handler) => {
+            // `convert` turns the string a client sends into the type the script expects. It returns undefined for a value the control
+            // cannot hold (a stepper past its limit, an option that does not exist), and then no handler runs.
+            const __valueAction = (handler, convert) => {
               if (typeof handler !== 'function') return undefined;
-              const id = __action((cx, value) => handler(value === undefined ? "" : value, cx));
+              const id = __action((cx, value) => {
+                const v = convert ? convert(value) : (value === undefined ? "" : value);
+                if (v !== undefined) handler(v, cx);
+              });
               __inputs[id] = __handlers[__handlers.length - 1];
               return id;
             };
             const __input = (type, o) => ({ type, grow: __grow(o), placeholder: __str(o.placeholder), value: o.value === undefined || o.value === null ? "" : String(o.value), action: __valueAction(o.onChange), submit: __valueAction(o.onSubmit) });
+            // The form controls. Every value travels as a string, like a text field's. The script gets a boolean for a Toggle, a number for a
+            // Stepper and a Slider, and a string for a Picker and a DatePicker.
+            const __num = (v) => { if (v === undefined || v === null || v === "") return undefined; const n = Number(v); return isFinite(n) ? n : undefined; };
+            const __inRange = (n, lo, hi) => n !== undefined && (lo === undefined || n >= lo) && (hi === undefined || n <= hi);
+            const __isDate = (v) => {
+              const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(v));
+              if (!m) return false;
+              const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+              return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+            };
+            globalThis.Toggle = (o) => {
+              const s = o || {};
+              return { type: "toggle", grow: __grow(s), label: __str(s.label), value: s.value ? "true" : "false",
+                       action: __valueAction(s.onChange, (v) => v === "true" ? true : (v === "false" ? false : undefined)) };
+            };
+            globalThis.Picker = (o) => {
+              const s = o || {};
+              const options = (Array.isArray(s.options) ? s.options : []).map(String);
+              return { type: "picker", grow: __grow(s), label: __str(s.label), style: s.style === "segmented" ? "segmented" : "menu", options,
+                       value: s.value === undefined || s.value === null ? undefined : String(s.value),
+                       action: __valueAction(s.onChange, (v) => options.includes(v) ? v : undefined) };
+            };
+            globalThis.DatePicker = (o) => {
+              const s = o || {};
+              const value = __str(s.value);
+              return { type: "datepicker", grow: __grow(s), label: __str(s.label), value: value !== undefined && __isDate(value) ? value : undefined,
+                       action: __valueAction(s.onChange, (v) => __isDate(v) ? String(v) : undefined) };
+            };
+            globalThis.Stepper = (o) => {
+              const s = o || {};
+              const min = __num(s.min), max = __num(s.max), step = __num(s.step);
+              const stepSize = step !== undefined && step > 0 ? step : 1;
+              const value = __num(s.value);
+              return { type: "stepper", grow: __grow(s), label: __str(s.label), value: String(value === undefined ? (min === undefined ? 0 : min) : value),
+                       min, max, step: stepSize, action: __valueAction(s.onChange, (v) => { const n = __num(v); return __inRange(n, min, max) ? n : undefined; }) };
+            };
+            globalThis.Slider = (o) => {
+              const s = o || {};
+              const min = __num(s.min) ?? 0, max = __num(s.max) ?? 100, step = __num(s.step);
+              const value = __num(s.value);
+              return { type: "slider", grow: __grow(s), label: __str(s.label), value: String(Math.min(max, Math.max(min, value === undefined ? min : value))),
+                       min, max, step: step !== undefined && step > 0 ? step : undefined,
+                       action: __valueAction(s.onChange, (v) => { const n = __num(v); return __inRange(n, min, max) ? n : undefined; }) };
+            };
             // The actions of a list item. An entry without a label is skipped, and none at all leaves the key out.
             const __itemActions = (actions) => {
               if (!Array.isArray(actions)) return undefined;
