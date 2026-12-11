@@ -159,6 +159,7 @@ package final class DashboardsAPI {
                      agents: @escaping () -> [[String: Any]] = { [] }, read: @escaping (_ name: String) -> Any = { _ in [] },
                      search: @escaping (_ name: String, _ query: String) -> Any = { _, _ in [] }, inboxDone: @escaping (String) throws -> Void = { _ in },
                      inboxRemove: @escaping (String) throws -> Void = { _ in },
+                     change: @escaping (_ op: String, _ id: String, _ fields: [String: Any]) throws -> Any = { _, _, _ in throw APIError.unavailable("not available") },
                      prompt: @escaping (_ text: String, _ dashboard: String) async throws -> Void = { _, _ in },
                      spawner: ProcessSpawner = UnsupportedProcessSpawner()) {
             self.inbox = inbox
@@ -168,6 +169,7 @@ package final class DashboardsAPI {
             self.search = search
             self.inboxDone = inboxDone
             self.inboxRemove = inboxRemove
+            self.change = change
             self.prompt = prompt
             self.spawner = spawner
         }
@@ -181,6 +183,8 @@ package final class DashboardsAPI {
         package var search: (_ name: String, _ query: String) -> Any
         package var inboxDone: (String) throws -> Void
         package var inboxRemove: (String) throws -> Void
+        /// `inboxAdd`, `inboxEdit`, `alertDismiss`, `notificationRead`, `agentFocus` and `agentAcknowledge`. Returns what the script gets back.
+        package var change: (_ op: String, _ id: String, _ fields: [String: Any]) throws -> Any
         /// Sends the pet a prompt the way a message typed in the chat is sent, marked as from this dashboard.
         package var prompt: (_ text: String, _ dashboard: String) async throws -> Void
         package var spawner: ProcessSpawner
@@ -255,7 +259,7 @@ package final class DashboardsAPI {
                 if op == "inboxDone" { try sources.inboxDone(id) } else { try sources.inboxRemove(id) }
                 return nil
             } catch { return error.localizedDescription }
-        })
+        }, change: sources.change)
     }
 
     // MARK: Reading

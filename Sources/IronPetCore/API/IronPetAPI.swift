@@ -216,7 +216,7 @@ package final class IronPetAPI {
         let dashboardStore = stores.dashboards ?? DashboardStore(
             paths: DashboardPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-dashboards-\(UUID().uuidString)")), watch: false)
         dashboardStore.events = events
-        let inboxAPI = tasks, alertsAPI = alerts, agentsAPI = agents, chatAPI = chat
+        let inboxAPI = tasks, alertsAPI = alerts, agentsAPI = agents, chatAPI = chat, notificationsAPI = notifications
         let dashboardsAPI = DashboardsAPI(store: dashboardStore, sources: DashboardsAPI.Sources(
             inbox: { inboxAPI.suggestions.map(DashboardSnapshots.inbox) },
             alerts: { alertsAPI.alerts.map(DashboardSnapshots.alert) },
@@ -224,6 +224,28 @@ package final class IronPetAPI {
             // A dashboard's buttons are pressed by the user.
             inboxDone: { try inboxAPI.done($0, agent: nil) },
             inboxRemove: { try inboxAPI.remove(RemoveSuggestionRequest(id: $0, note: "removed from a dashboard"), agent: nil) },
+            change: { op, id, fields in
+                // Each goes through the API the native views call, so it syncs and logs like their change.
+                switch op {
+                case "inboxAdd":
+                    let item = try inboxAPI.add(title: fields["title"] as? String ?? "", notes: fields["notes"] as? String ?? "",
+                                                due: fields["due"] as? String, labels: fields["labels"] as? [String] ?? [])
+                    return DashboardSnapshots.inbox(item)
+                case "inboxEdit":
+                    guard let item = inboxAPI.suggestions.first(where: { $0.id == id }) else { throw APIError.notFound("no inbox item \(id)") }
+                    // The fields the script leaves out keep the item's own values.
+                    let edited = try inboxAPI.edit(EditSuggestionRequest(
+                        id: id, title: fields["title"] as? String ?? item.title, notes: fields["notes"] as? String ?? item.notes,
+                        due: (fields["due"] as? String) ?? item.due, labels: fields["labels"] as? [String] ?? item.labels), agent: nil)
+                    return DashboardSnapshots.inbox(edited)
+                case "alertDismiss": try alertsAPI.dismiss(id)
+                case "notificationRead": try notificationsAPI.markRead(id)
+                case "agentFocus": try agentsAPI.focus(id)
+                case "agentAcknowledge": try agentsAPI.acknowledge(id)
+                default: throw APIError.invalid("unknown change \(op)")
+                }
+                return true
+            },
             prompt: { text, dashboard in
                 let result = try await chatAPI.send(SendChatRequest(text: text, origin: ChatOrigin(client: ChatOrigin.dashboardClient, ref: dashboard)))
                 if result.outcome == .ignored { throw APIError.failed("the chat did not take the message") }

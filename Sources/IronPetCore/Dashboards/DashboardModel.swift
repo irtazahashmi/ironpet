@@ -27,7 +27,8 @@ package struct DashboardCapabilities: Codable, Equatable {
     /// IronPet data the script may read: `inbox`, `alerts`, `agents`, `notifications`, `journal`, `time`, `memory`, `screen`,
     /// `automations`, `meetings`.
     package var read: [String]
-    /// IronPet data the script may change: `inbox` (mark an item done or remove it).
+    /// IronPet data the script may change: `inbox` (add, edit, mark done or remove an item), `alerts` (dismiss), `notifications` (mark read)
+    /// and `agents` (focus and acknowledge a session).
     package var write: [String]
     /// Whether a click may send the pet a prompt.
     package var prompt: Bool
@@ -35,7 +36,7 @@ package struct DashboardCapabilities: Codable, Equatable {
     package static let readable = ["inbox", "alerts", "agents", "notifications", "journal", "time", "memory", "screen", "automations", "meetings"]
     /// The reads that take a search text: `ironpet.memorySearch(query)` and `ironpet.screenSearch(query)`.
     package static let searchable = ["memory", "screen"]
-    package static let writable = ["inbox"]
+    package static let writable = ["inbox", "alerts", "notifications", "agents"]
 
     package var isEmpty: Bool { tokens.isEmpty }
 
