@@ -124,6 +124,17 @@ final class DashboardViewModel: SocketModel {
         _ = await run({ try await self.client.dashboardAnswer(id: self.id, confirm: question.id, yes: yes) })
     }
 
+    /// True while the Mac's script can go back, so the screen's back gestures call `back()` instead of leaving. Never from the phone's copy.
+    var canGoBack: Bool { view?.canGoBack == true && !showsLocal }
+
+    /// The back button or the edge swipe on a dashboard that can go back: the Mac runs the script's `back(cx)` and the screen draws the list again.
+    func back() async {
+        guard canGoBack else { return }
+        guard let result = await run({ try await self.client.dashboardBack(id: self.id) }) else { return }
+        notice = result.error
+        await reload()
+    }
+
     func tap(_ handler: String, value: String? = nil) async {
         // The copy of a view has no Mac behind it. A tap sends no request and shows no error.
         guard !showsLocal else { return }

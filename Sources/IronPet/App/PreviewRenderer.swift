@@ -49,6 +49,10 @@ enum PreviewRenderer {
             }
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-back" {
+            renderDashboardBack(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
             renderWeeklyReview(to: dir, config: config)
             return
@@ -1038,6 +1042,54 @@ enum PreviewRenderer {
                                          meetings: meetings, settings: settings, brief: brief, actions: .none)
             renderWindow(model: model, session: chat, content: view, to: dir, "dashboard-window-\(suffix)", scheme: scheme)
         }
+    }
+
+    /// A class dashboard with `canGoBack()` and `back(cx)`, as the page draws it in the list and in the detail state: the header has no
+    /// chevron in the list and the Memory page's chevron in the detail. Made-up data.
+    private static func renderDashboardBack(to dir: URL) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-dashboard-back-\(UUID().uuidString)")
+        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: folder), watch: false))
+        let script = """
+            export default class extends Dashboard {
+              init() { this.open = null; }
+              canGoBack() { return this.open != null; }
+              back(cx) { this.open = null; cx.notify(); }
+              render() {
+                if (this.open != null) return Column([Heading(this.open), Text("Two sections are still a draft.", { style: "caption" })]);
+                return Column([List([
+                  { title: "Release notes", caption: "Draft", onClick: (cx) => { this.open = "Release notes"; cx.notify(); } },
+                  { title: "Staging certificate", caption: "9 days left", onClick: (cx) => { this.open = "Staging certificate"; cx.notify(); } },
+                ])]);
+              }
+            }
+            """
+        guard (try? api.create(CreateDashboardRequest(id: "release", title: "Release", icon: "shippingbox", color: "orange", script: script))) != nil else { return }
+        func settle(_ seconds: TimeInterval = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func page() -> some View {
+            DashboardPage(id: "release", dashboards: api, onOpenChat: {}, pickingIcon: .constant(nil))
+                .frame(width: 640, height: 300).background(Color(nsColor: .windowBackgroundColor))
+        }
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            // The first view opens the instance. Both snapshots read the same running instance through the page's own session.
+            Task { _ = try? await api.view("release") }
+            settle()
+            render(page(), to: dir, "dashboard-back-list-\(suffix)", scheme: scheme)
+            Task {
+                guard let view = try? await api.view("release"), let handler = Self.firstAction(in: view.root) else { return }
+                _ = try? await api.click(DashboardClickRequest(id: "release", handler: handler))
+            }
+            settle()
+            render(page(), to: dir, "dashboard-back-detail-\(suffix)", scheme: scheme)
+            Task { _ = try? await api.back("release") }
+            settle()
+        }
+        api.close("release")
+    }
+
+    private static func firstAction(in node: DashboardNode?) -> String? {
+        guard let node else { return nil }
+        if let action = node.action { return action }
+        return node.children?.lazy.compactMap { firstAction(in: $0) }.first
     }
 
     /// The Work dashboard: counts, the agents that need you, a chart and a button. ironpet ships no dashboards: it exists only here.
