@@ -653,6 +653,7 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/events` | none |
 | `GET /v1/voice` | none |
 | `GET /v1/phone-tools` | none |
+| `GET /v1/terminal` | none |
 | `GET /v1/suggestions` | `inbox.list` |
 | `POST /v1/suggestions/:id/accept` | `inbox.done` |
 | `POST /v1/suggestions/:id/reject` | `inbox.remove` |
@@ -766,6 +767,7 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/events` | none |
 | `GET /v1/voice` | none |
 | `GET /v1/phone-tools` | none |
+| `GET /v1/terminal` | none |
 
 `GET /v1/records/:id` has no RPC method. It resolves a public id from chat (`meeting_…`, `auto_…`, `screen_…`, and the other
 record prefixes) and answers `{kind, ref, key}` plus the record's fields when the Mac can read that kind. A kind with no reader answers with the three keys only. An unknown id is 404.

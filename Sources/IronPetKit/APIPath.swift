@@ -25,6 +25,8 @@ public enum APIPath {
     public static let events = "/v1/events"
     /// The voice socket: audio from the phone, transcripts and spoken replies from the Mac.
     public static let voice = "/v1/voice"
+    /// The terminal socket: one pseudo-terminal of a dashboard's `Terminal` card. Keystrokes go to the Mac, output comes back.
+    public static let terminal = "/v1/terminal"
     /// `GET` as a WebSocket: the phone opens the tool channel, and the Mac lists and calls the phone's tools over it.
     public static let phoneTools = "/v1/phone-tools"
     public static let pet = "/v1/pet"

@@ -18,6 +18,11 @@ settings:
 packages:
   IronPetKit:
     path: ..
+  # The terminal emulator behind a dashboard's Terminal card. Linked into this app only, never into IronPetKit, so the Linux build and the
+  # widget and share extensions do not see it. Same version as the Mac app's, 1.11.2, the newest release without a Metal shader.
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    exactVersion: 1.11.2
 targets:
   IronPetRemote:
     type: application
@@ -30,6 +35,7 @@ targets:
     dependencies:
       - package: IronPetKit
         product: IronPetKit
+      - package: SwiftTerm
       - target: IronPetWidget
         embed: true
       - target: IronPetShare
