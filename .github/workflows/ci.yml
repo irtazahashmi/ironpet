@@ -115,7 +115,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mac == 'true'
     runs-on: macos-15
-    timeout-minutes: 25
+    # Build and tests (25) plus the release build and bundle (20).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -142,6 +143,14 @@ jobs:
           path: .build
           key: spm-debug-${{ runner.os }}-${{ steps.toolchain.outputs.swift }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
 
+      # Both caches cover the whole .build folder, which holds debug/ and release/ side by side. Restoring both up
+      # front means the second restore cannot overwrite files the debug build has just written.
+      - name: Cache the release build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-release-${{ runner.os }}-${{ steps.toolchain.outputs.swift }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
+
       - name: Build
         run: swift build
 
@@ -157,35 +166,6 @@ jobs:
             head -c 100000 "$f"
             echo
           done
-
-  bundle:
-    needs: changes
-    if: needs.changes.outputs.mac == 'true'
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Toolchain
-        id: toolchain
-        run: |
-          sw_vers
-          swift --version
-          echo "swift=$(swift --version 2>&1 | head -1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-
-      - name: Cache the release build
-        uses: actions/cache@v4
-        with:
-          path: .build
-          key: spm-release-${{ runner.os }}-${{ steps.toolchain.outputs.swift }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
 
       - name: Bundle the app (ad-hoc signed, includes the generated sprite sheet)
         run: |
@@ -340,7 +320,7 @@ jobs:
 
   # Branch protection requires a check named "build". Skipped Mac and iOS jobs count as OK for docs-only PRs.
   build:
-    needs: [changes, test, bundle, scripts, ios]
+    needs: [changes, test, scripts, ios]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -353,20 +333,19 @@ jobs:
           scripts="${{ needs.changes.outputs.scripts }}"
           ios="${{ needs.changes.outputs.ios }}"
           test_r="${{ needs.test.result }}"
-          bundle_r="${{ needs.bundle.result }}"
           scripts_r="${{ needs.scripts.result }}"
           ios_r="${{ needs.ios.result }}"
           echo "changes=$changes_r mac=$mac scripts=$scripts ios=$ios"
-          echo "test=$test_r bundle=$bundle_r scripts_job=$scripts_r ios_job=$ios_r"
+          echo "test=$test_r scripts_job=$scripts_r ios_job=$ios_r"
 
           [ "$changes_r" = success ]
 
           ok() { [ "$1" = success ] || [ "$1" = skipped ]; }
 
           if [ "$mac" = true ]; then
-            [ "$test_r" = success ] && [ "$bundle_r" = success ]
+            [ "$test_r" = success ]
           else
-            ok "$test_r" && ok "$bundle_r"
+            ok "$test_r"
           fi
 
           if [ "$scripts" = true ]; then
