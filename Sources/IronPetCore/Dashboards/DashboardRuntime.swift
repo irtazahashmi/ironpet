@@ -28,7 +28,7 @@ import FoundationNetworking
 /// - `ironpet.run(cmd, args)` needs `run:<command line prefix>`, and runs without a shell.
 /// - `ironpet.fetch(url, options)` needs `network:<host>`.
 /// - `ironpet.inbox()`, `alerts()`, `agents()`, `notifications()`, `journal()`, `time()`, `automations()` and `meetings()` need `read:<name>`.
-///   `ironpet.memorySearch(query)` needs `read:memory` and `screenSearch(query)` needs `read:screen`; `ironpet.inboxDone(id)` and `inboxRemove(id)` need `write:inbox`.
+///   `ironpet.memorySearch(query)` needs `read:memory` and `screenSearch(query)` needs `read:screen`; `ironpet.inboxDone(id)`, `inboxRemove(id)`, `inboxAdd({...})` and `inboxEdit(id, {...})` need `write:inbox`; `alertDismiss(id)` needs `write:alerts`; `notificationRead(id)` needs `write:notifications`; `agentFocus(id)` and `agentAcknowledge(id)` need `write:agents`.
 /// - `ironpet.prompt(text)` needs `prompt`.
 /// - `ironpet.setData(patch)`, `open(url)`, `openFile(path)` and `openChat()` need nothing. The last three act only on a click.
 /// A call that is not approved throws, and the script's error is shown on the dashboard. Nothing undeclared runs.
@@ -87,12 +87,14 @@ package enum DashboardRuntime {
                      read: @escaping (_ name: String) -> Any = { _ in [] },
                      search: @escaping (_ name: String, _ query: String) -> Any = { _, _ in [] },
                      write: @escaping (_ op: String, _ id: String) -> String? = { _, _ in "not available" },
+                     change: @escaping (_ op: String, _ id: String, _ fields: [String: Any]) throws -> Any = { _, _, _ in throw Failure(message: "not available") },
                      confirm: @escaping (_ text: String) -> Bool = { _ in false }) {
             self.run = run
             self.fetch = fetch
             self.read = read
             self.search = search
             self.write = write
+            self.change = change
             self.confirm = confirm
         }
 
@@ -104,18 +106,22 @@ package enum DashboardRuntime {
         package var search: (_ name: String, _ query: String) -> Any
         /// `inboxDone` or `inboxRemove` on an item. Returns a problem, or nil when it worked.
         package var write: (_ op: String, _ id: String) -> String?
+        /// The other changes: `inboxAdd` (empty id), `inboxEdit`, `alertDismiss`, `notificationRead`, `agentFocus` and `agentAcknowledge`.
+        /// `fields` is the object the script passed. Returns the JSON-compatible result, or throws the problem to show.
+        package var change: (_ op: String, _ id: String, _ fields: [String: Any]) throws -> Any
         /// Asks the person to confirm `text` and blocks until they answer. False when they decline, or when nobody can answer.
         package var confirm: (_ text: String) -> Bool
 
         /// Runs commands for real, with no shell: `/usr/bin/env <command> <args>`.
         package static func system(spawner: ProcessSpawner, read: @escaping (String) -> Any,
-                                      search: @escaping (String, String) -> Any = { _, _ in [] }, write: @escaping (String, String) -> String?) -> Host {
+                                      search: @escaping (String, String) -> Any = { _, _ in [] }, write: @escaping (String, String) -> String?,
+                                      change: @escaping (String, String, [String: Any]) throws -> Any = { _, _, _ in throw Failure(message: "not available") }) -> Host {
             Host(run: { command, args, timeout in
                 CommandRunner.runBlocking(executable: "/usr/bin/env", arguments: [command] + args, spawner: spawner, timeout: timeout,
                                           environment: CommandRunner.defaultEnvironment(), stdin: nil, maxBytes: CommandRunner.maxOutput)
             }, fetch: { url, method, headers, body, timeout in
                 DashboardRuntime.fetchBlocking(url: url, method: method, headers: headers, body: body, timeout: timeout)
-            }, read: read, search: search, write: write)
+            }, read: read, search: search, write: write, change: change)
         }
     }
 
@@ -415,6 +421,25 @@ package enum DashboardRuntime {
             return String(decoding: data, as: UTF8.self)
         }
 
+        /// The `write` capability each change call needs.
+        static let changeAreas = ["inboxAdd": "inbox", "inboxEdit": "inbox", "alertDismiss": "alerts", "notificationRead": "notifications",
+                                  "agentFocus": "agents", "agentAcknowledge": "agents"]
+
+        /// Checks the fields of `inboxAdd` and `inboxEdit` and trims them. Returns the problem, or nil.
+        static func inboxFieldsProblem(_ fields: inout [String: Any], adding: Bool) -> String? {
+            let allowedKeys: Set<String> = ["title", "notes", "due", "labels"]
+            if let unknown = fields.keys.sorted().first(where: { !allowedKeys.contains($0) }) { return "an inbox item has title, notes, due and labels, not \(unknown)" }
+            for key in ["title", "notes", "due"] where fields[key] != nil && !(fields[key] is String) { return "\(key) must be text" }
+            if let labels = fields["labels"], !((labels as? [Any])?.allSatisfy { $0 is String } ?? false) { return "labels must be a list of text" }
+            if let title = fields["title"] as? String {
+                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { return "title is empty" }
+                fields["title"] = String(trimmed.prefix(200))
+            } else if adding { return "inboxAdd needs a title" }
+            if let notes = fields["notes"] as? String { fields["notes"] = String(notes.prefix(4000)) }
+            return nil
+        }
+
         /// One host call from the script. Everything that reaches outside the sandbox is decided here.
         private func handle(_ name: String, _ argument: Any) -> Result<Any, Failure> {
             calls += 1
@@ -461,6 +486,20 @@ package enum DashboardRuntime {
                 guard let id = object["id"] as? String, !id.isEmpty else { return .failure(Failure(message: "\(name) needs an id")) }
                 if let problem = host.write(name, id) { return .failure(Failure(message: problem)) }
                 return .success(true)
+            case "inboxAdd", "inboxEdit", "alertDismiss", "notificationRead", "agentFocus", "agentAcknowledge":
+                let area = Self.changeAreas[name] ?? ""
+                guard allowed.contains("write:\(area)") else { return .failure(Failure(message: "the dashboard may not change \(area): it is not approved")) }
+                guard effectsEnabled else { return .failure(Failure(message: "IronPet data changes only when the user clicks")) }
+                var id = ""
+                if name != "inboxAdd" {
+                    guard let given = object["id"] as? String, !given.isEmpty else { return .failure(Failure(message: "\(name) needs an id")) }
+                    id = given
+                }
+                var fields = object["fields"] as? [String: Any] ?? [:]
+                if name == "inboxAdd" || name == "inboxEdit" {
+                    if let problem = Self.inboxFieldsProblem(&fields, adding: name == "inboxAdd") { return .failure(Failure(message: problem)) }
+                }
+                do { return .success(try host.change(name, id, fields)) } catch { return .failure(Failure(message: (error as? Failure)?.message ?? error.localizedDescription)) }
             case "prompt":
                 guard allowed.contains("prompt") else { return .failure(Failure(message: "the dashboard may not prompt the pet: it is not approved")) }
                 guard effectsEnabled else { return .failure(Failure(message: "a prompt is sent only when the user clicks")) }
@@ -548,6 +587,12 @@ package enum DashboardRuntime {
               screenSearch(query) { return __host("read", { name: "screen", query: String(query === undefined ? "" : query) }); },
               inboxDone(id) { return __host("inboxDone", { id }); },
               inboxRemove(id) { return __host("inboxRemove", { id }); },
+              inboxAdd(fields) { return __host("inboxAdd", { fields: fields || {} }); },
+              inboxEdit(id, fields) { return __host("inboxEdit", { id, fields: fields || {} }); },
+              alertDismiss(id) { return __host("alertDismiss", { id }); },
+              notificationRead(id) { return __host("notificationRead", { id }); },
+              agentFocus(id) { return __host("agentFocus", { id }); },
+              agentAcknowledge(id) { return __host("agentAcknowledge", { id }); },
               prompt(text) { __host("prompt", { text: String(text) }); __effect("prompt", String(text)); },
               open(url) { __host("open", { url: String(url) }); __effect("open", String(url)); },
               openFile(path) { __host("openFile", { path: String(path) }); __effect("file", String(path)); },
