@@ -61,6 +61,9 @@ struct DashboardDetailView: View {
                     DashboardNodeView(node: root) { handler in Task { await model.tap(handler) } }
                         .onDashboardValue { event in model.values.enqueue(event) { await model.tap($0.action, value: $0.value) } }
                         .environment(\.dashboardMarkdown) { AnyView(MarkdownBody(text: $0)) }
+                        .environment(\.dashboardTerminal) { [id = model.id, client = model.client] node in
+                            AnyView(PhoneTerminalCard(dashboard: id, node: node, client: client))
+                        }
                 } else if model.loaded {
                     ContentUnavailableView("Nothing to show", systemImage: "square.grid.2x2")
                 } else {

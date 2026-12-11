@@ -32,8 +32,8 @@ let macDependencies: [Package.Dependency] = [
         // Mac app target only: IronPetCore, the iOS app and the Linux build never see it. scripts/bundle.sh copies it into the app.
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.9.6"),
         .package(url: "https://github.com/apple/swift-service-context.git", exact: "1.3.0"),
-        // The terminal emulator behind a dashboard's Terminal component. Pure Swift. Mac app target only: IronPetCore, IronPetKit,
-        // the iOS app and the Linux build never see it. 1.11.2 is the newest release without a Metal shader, which would need the Metal toolchain component in Xcode and on CI.
+        // The terminal emulator behind a dashboard's Terminal component. Pure Swift. Linked into the Mac app target and, through
+        // iOS/project.yml, the iOS app. IronPetCore, IronPetKit and the Linux build never see it. 1.11.2 is the newest release without a Metal shader, which would need the Metal toolchain component in Xcode and on CI.
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.11.2"),
 ]
 let macTargets: [Target] = [

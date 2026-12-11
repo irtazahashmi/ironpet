@@ -360,6 +360,12 @@ package final class DashboardsAPI {
         counts[id] = nil
     }
 
+    /// Whether `command` is covered by a `terminal` prefix the user approved for this dashboard, word by word. A dashboard that does
+    /// not exist, or whose terminal capability waits for a decision, allows nothing.
+    package func terminalAllowed(_ id: String, command: [String]) -> Bool {
+        DashboardRuntime.terminalAllowed(command, by: store.allowed(id))
+    }
+
     /// `tokens` is the list the caller showed the user. A list that is not the undecided one now is refused with a conflict.
     package func approve(_ id: String, tokens: Set<String>? = nil) throws { try store.approve(id, tokens: tokens) }
 
