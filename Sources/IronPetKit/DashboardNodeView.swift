@@ -34,7 +34,17 @@ private struct DashboardMarkdownKey: EnvironmentKey {
     static let defaultValue: ((String) -> AnyView)? = nil
 }
 
+private struct DashboardLocalImageKey: EnvironmentKey {
+    static let defaultValue: ((String) -> Image?)? = nil
+}
+
 public extension EnvironmentValues {
+    /// How an `image` node with a `path` finds its picture. Only the Mac sets it, because the path is a file in the dashboard's folder on the Mac. Unset, the alt text shows.
+    var dashboardLocalImage: ((String) -> Image?)? {
+        get { self[DashboardLocalImageKey.self] }
+        set { self[DashboardLocalImageKey.self] = newValue }
+    }
+
     /// How a `markdown` node draws its text. The Mac sets its chat renderer and the iPhone sets the one its chat uses. Unset draws plain text.
     var dashboardMarkdown: ((String) -> AnyView)? {
         get { self[DashboardMarkdownKey.self] }
@@ -102,6 +112,10 @@ public struct DashboardNodeView: View {
             Divider()
         case "textfield", "search":
             DashboardInputField(node: node, scale: scale)
+        case "image":
+            DashboardImage(node: node, scale: scale)
+        case "progress":
+            DashboardProgress(node: node, scale: scale)
         case "sheet":
             DashboardSheet(node: node, scale: scale, onAction: onAction)
         default:
@@ -307,6 +321,106 @@ public struct DashboardSheet: View {
         .frame(minWidth: 420, minHeight: 300)
         #endif
         .accessibilityIdentifier("dashboard-sheet")
+    }
+}
+
+/// An `image` node: a picture from an approved address or from the dashboard's folder, or the alt text when there is none or it does not load.
+struct DashboardImage: View {
+    let node: DashboardNode
+    let scale: CGFloat
+    @Environment(\.dashboardLocalImage) private var local
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: 280, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(node.text ?? "Image")
+            .accessibilityAddTraits(.isImage)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let text = node.url, let url = URL(string: text) {
+            DashboardRemoteImage(url: url) { image in
+                if let image { picture(image) } else { alt }
+            }
+        } else if let path = node.path, let image = local?(path) {
+            picture(image)
+        } else {
+            alt
+        }
+    }
+
+    private func picture(_ image: Image) -> some View {
+        image.resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder private var alt: some View {
+        if let text = node.text, !text.isEmpty {
+            Text(text).font(.system(size: 12 * scale)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Loads an image address, and refuses a redirect to another host, as `ironpet.fetch` does, so an approved host cannot send the client to one that is not.
+struct DashboardRemoteImage<Content: View>: View {
+    let url: URL
+    @ViewBuilder let content: (Image?) -> Content
+    @State private var phase: Phase = .loading
+    private enum Phase { case loading, done(Image?) }
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loading: ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 60)
+            case .done(let image): content(image)
+            }
+        }
+        .task(id: url) {
+            let image = await Self.load(url)
+            phase = .done(image)
+        }
+    }
+
+    private final class SameHost: NSObject, URLSessionTaskDelegate {
+        let host: String?
+        init(host: String?) { self.host = host?.lowercased() }
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(request.url?.host?.lowercased() == host ? request : nil)
+        }
+    }
+
+    private static func load(_ url: URL) async -> Image? {
+        guard url.scheme?.lowercased() == "https" || url.scheme?.lowercased() == "http" else { return nil }
+        let session = URLSession(configuration: .default, delegate: SameHost(host: url.host), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await session.data(from: url), (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else { return nil }
+        #if canImport(UIKit)
+        return UIImage(data: data).map { Image(uiImage: $0) }
+        #elseif canImport(AppKit)
+        return NSImage(data: data).map { Image(nsImage: $0) }
+        #else
+        return nil
+        #endif
+    }
+}
+
+/// A `progress` node: a bar filled to `fraction`, or an indeterminate bar when there is none.
+struct DashboardProgress: View {
+    let node: DashboardNode
+    let scale: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let label = node.text { Text(label).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
+            if let fraction = node.fraction {
+                ProgressView(value: min(1, max(0, fraction))).accessibilityValue("\(Int((min(1, max(0, fraction)) * 100).rounded())) percent")
+            } else {
+                ProgressView().progressViewStyle(.linear)
+            }
+        }
+        .tint(node.tone == nil ? nil : DashboardColors.tone(node.tone))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

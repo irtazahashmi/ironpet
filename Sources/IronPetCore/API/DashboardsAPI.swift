@@ -294,6 +294,11 @@ package final class DashboardsAPI {
     /// Where a dashboard's code is, for "Edit code" in the window. Nil when there is no such dashboard.
     package func scriptFile(_ id: String) -> URL? { store.dashboard(id) == nil ? nil : store.paths.script(id) }
 
+    /// The image file `path` names inside the folder of dashboard `id`, or nil when it is outside that folder, is not an image or is too large.
+    package func imageFile(_ id: String, path: String) -> URL? {
+        store.dashboard(id) == nil ? nil : DashboardImages.resolve(path, in: store.paths.folder(id))
+    }
+
     /// The number on the icon of the dashboard, or nil.
     package func count(_ id: String) -> Int? { store.dashboard(id).flatMap { summary($0).count } }
 

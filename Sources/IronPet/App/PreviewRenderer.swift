@@ -990,6 +990,28 @@ enum PreviewRenderer {
                 .background(Color(nsColor: .windowBackgroundColor))
             render(view, to: dir, "dashboard-markdown-\(suffix)", scheme: scheme)
         }
+        // An image from the dashboard's folder, one that shows only its alt text, and a progress bar of each kind. An offscreen render
+        // cannot load an address, so the address case is the alt text the node falls back to.
+        let media = DashboardNode(type: "column", children: [
+            DashboardNode(type: "text", text: "Release 4.2", style: "heading"),
+            DashboardNode(type: "progress", text: "Upload", fraction: 0.4),
+            DashboardNode(type: "progress", text: "Waiting for the build"),
+            DashboardNode(type: "image", text: "Build graph", path: "graph.png"),
+            DashboardNode(type: "image", text: "Avatar of the author (host not approved)"),
+        ])
+        let sample = NSImage(size: NSSize(width: 360, height: 120), flipped: false) { rect in
+            NSColor.systemTeal.setFill(); rect.fill()
+            NSColor.white.withAlphaComponent(0.8).setFill()
+            for index in 0..<8 { NSRect(x: 16 + CGFloat(index) * 42, y: 12, width: 28, height: 20 + CGFloat(index * 11)).fill() }
+            return true
+        }
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            let view = DashboardNodeView(node: media, onAction: { _ in })
+                .environment(\.dashboardLocalImage) { _ in Image(nsImage: sample) }
+                .padding(16).frame(width: 420, alignment: .leading)
+                .background(Color(nsColor: .windowBackgroundColor))
+            render(view, to: dir, "dashboard-media-\(suffix)", scheme: scheme)
+        }
         // A Web node: HTML in a web view, as tall as its content. The web view loads in the background, so the snapshot waits for it.
         let report = DashboardNode(type: "column", children: [DashboardNode(type: "card", text: "Report", children: [DashboardNode(type: "web", html: sampleDashboardHTML)])])
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
