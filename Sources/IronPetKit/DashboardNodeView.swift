@@ -183,11 +183,34 @@ public struct DashboardNodeView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The actions of an item: a swipe on the iPhone, the right-click menu on the Mac. An item with none is drawn as it was.
+    @ViewBuilder
+    private func itemRow<V: View>(_ item: DashboardNode, _ row: V) -> some View {
+        let actions = (item.actions ?? []).filter { $0.action != nil }
+        if actions.isEmpty {
+            row
+        } else {
+            #if os(iOS)
+            DashboardSwipeRow(actions: actions, scale: scale, onAction: onAction) { row }
+            #else
+            row.contextMenu {
+                ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                    Button(role: action.tone == "bad" ? .destructive : nil) {
+                        if let id = action.action { onAction(id) }
+                    } label: {
+                        if let symbol = action.symbol { Label(action.label, systemImage: symbol) } else { Text(action.label) }
+                    }
+                }
+            }
+            #endif
+        }
+    }
+
     private var list: some View {
         VStack(spacing: 0) {
             ForEach(Array(kids.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Divider() }
-                tap(item.action, HStack(alignment: .top, spacing: 8) {
+                itemRow(item, tap(item.action, HStack(alignment: .top, spacing: 8) {
                     if let symbol = item.symbol { Image(systemName: symbol).font(.system(size: 13 * scale)).foregroundStyle(DashboardColors.tone(item.tone)).frame(width: 18 * scale) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.text ?? "").font(.system(size: 13 * scale, weight: .medium))
@@ -198,7 +221,7 @@ public struct DashboardNodeView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
-                .padding(.horizontal, 10))
+                .padding(.horizontal, 10)))
             }
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))

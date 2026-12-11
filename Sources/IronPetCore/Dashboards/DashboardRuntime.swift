@@ -588,13 +588,20 @@ package enum DashboardRuntime {
               return id;
             };
             const __input = (type, o) => ({ type, grow: __grow(o), placeholder: __str(o.placeholder), value: o.value === undefined || o.value === null ? "" : String(o.value), action: __valueAction(o.onChange), submit: __valueAction(o.onSubmit) });
+            // The actions of a list item. An entry without a label is skipped, and none at all leaves the key out.
+            const __itemActions = (actions) => {
+              if (!Array.isArray(actions)) return undefined;
+              const kept = actions.filter(a => a && a.label !== undefined && a.label !== null && a.label !== "")
+                .map(a => ({ label: String(a.label), tone: __str(a.tone), symbol: __str(a.symbol), action: __action(a.onClick) }));
+              return kept.length > 0 ? kept : undefined;
+            };
             globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), children: __kids(children) });
             globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), children: __kids(children) });
             globalThis.Card = (o) => ({ type: "card", grow: __grow(o), text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
             globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone) });
             globalThis.Heading = (text) => ({ type: "text", text: String(text), style: "heading" });
             globalThis.Stat = (o) => ({ type: "stat", grow: __grow(o), label: __str(o.label), value: __str(o.value), caption: __str(o.caption), tone: __str(o.tone) });
-            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick) })) });
+            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick), actions: __itemActions(i.actions) })) });
             globalThis.Table = (o) => ({ type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: (o.rows || []).map(r => r.map(String)) });
             globalThis.Chart = (o) => ({ type: "chart", grow: __grow(o), text: __str(o.title), chart: o.kind === "bar" ? "bar" : "line", points: (o.points || []).map(Number), labels: o.labels ? o.labels.map(String) : undefined, tone: __str(o.tone) });
             globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick) });

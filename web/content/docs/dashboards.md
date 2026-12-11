@@ -130,6 +130,25 @@ export default class extends Dashboard {
 - A field takes the full width of a `Column`, and 200 points in a `Row`. Phones draw the same field with native text input and send the text to the Mac as they do on the Mac. Without the Mac the saved view is read-only, and typing does nothing.
 - A Mac or phone older than this release skips a field it does not know.
 
+### Item actions
+
+A list item can carry actions. On the iPhone the person swipes the row left to see them. On the Mac they right-click the row.
+
+```js
+List(this.todos.map((t) => ({
+  title: t.title,
+  actions: [
+    { label: "Done", tone: "good", symbol: "checkmark", onClick: (cx) => { t.done = true; cx.notify(); } },
+    { label: "Delete", tone: "bad", symbol: "trash", onClick: (cx) => { this.todos = this.todos.filter((x) => x !== t); cx.notify(); } },
+  ],
+})))
+```
+
+- Each action takes `label`, `tone`, `symbol` (an SF Symbol name) and `onClick`. `onClick` runs like the `onClick` of a `Button`, in object-form and class-form dashboards.
+- The tone `bad` is destructive red. Other tones colour the action, and no tone is blue on the iPhone.
+- An action without a `label` is skipped. An item with no `actions` behaves as before, and its `onClick` still runs on a click.
+- A Mac or phone older than this release ignores the actions and draws the row without them.
+
 
 ### Images and progress
 
