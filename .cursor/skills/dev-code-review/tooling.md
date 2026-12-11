@@ -53,7 +53,7 @@ From the repo root:
 
 ```bash
 for script in scripts/*.sh; do bash -n "$script"; done
-python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_ui_shards.py scripts/ios_revoke_certificates.py
+python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py
 ./scripts/bundle.sh                              # when sidecar/, tools/, Resources/ or bundle.sh changed
 ./scripts/check_adapters.sh build/IronPet.app    # when the adapters or bundle.sh changed
 ```
@@ -65,7 +65,7 @@ Summary rows for the **Tooling** table:
 | Check | Result |
 |---|---|
 | Shell syntax | `bash -n` on every script |
-| Python compile | `py_compile` on `e2e.py`, `gen_agent_catalog.py`, `ios_ui_shards.py`, `ios_revoke_certificates.py` |
+| Python compile | `py_compile` on `e2e.py`, `gen_agent_catalog.py`, `ios_revoke_certificates.py` |
 | App bundle | `bundle.sh`, spritesheet present, `codesign --verify`, or `N/A — <reason>` |
 | Adapters | `check_adapters.sh`; pins and lockfile in step |
 | Downloads pinned and verified | or `N/A` |
