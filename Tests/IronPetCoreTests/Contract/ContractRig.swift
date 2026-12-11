@@ -13,6 +13,8 @@ final class ContractRig {
     static let nodeID = "node_0123456789abcdef"
 
     let api: IronPetAPI
+    /// The store behind `api.notifications`, for a test that needs a notification in it.
+    let notificationStore: NotificationStore
     let dispatcher: RPCDispatcher
     let directory: URL
     /// Values the golden file captured from earlier responses, by name.
@@ -53,9 +55,10 @@ final class ContractRig {
         let chat = ChatSession(restore: false, speech: UnsupportedSpeechOutput())
         let signals = SignalStore()
         let sessions = SessionStore()
+        notificationStore = NotificationStore(database: Self.memoryDatabase(), now: now)
         api = IronPetAPI(stores: .init(
             tasks: tasks, automations: service, signals: signals, bubbles: BubbleStore(),
-            notifications: NotificationStore(database: Self.memoryDatabase(), now: now), sessions: sessions, chat: chat,
+            notifications: notificationStore, sessions: sessions, chat: chat,
             meeting: UnsupportedMeetingRecorder(), meetingLibrary: MeetingLibrary(root: directory.appendingPathComponent("meetings")),
             config: ConfigStore(memory: Config()), speech: chat.speech,
             files: FolderFileIntake(directory: directory.appendingPathComponent("attachments")), nodeID: ContractRig.nodeID,

@@ -54,17 +54,35 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var path: String?
     /// How far a `progress` is, from 0 to 1. Nil is the indeterminate form.
     public var fraction: Double?
+    /// The actions of an `item`: a swipe on the iPhone, the right-click menu on the Mac. Nil or empty means none. An older client ignores the key.
+    public var actions: [DashboardItemAction]?
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
                 points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, placeholder: String? = nil, submit: String? = nil, grow: Bool? = nil, html: String? = nil, height: Double? = nil,
                 command: [String]? = nil, approved: Bool? = nil,
-                url: String? = nil, path: String? = nil, fraction: Double? = nil) {
+                url: String? = nil, path: String? = nil, fraction: Double? = nil,
+                actions: [DashboardItemAction]? = nil) {
+        self.actions = actions
         self.type = type; self.text = text; self.style = style; self.label = label; self.value = value; self.caption = caption
         self.tone = tone; self.badge = badge; self.symbol = symbol; self.columns = columns; self.rows = rows; self.points = points
         self.labels = labels; self.chart = chart; self.action = action; self.children = children; self.placeholder = placeholder; self.submit = submit; self.grow = grow
         self.html = html; self.height = height; self.command = command; self.approved = approved
         self.url = url; self.path = path; self.fraction = fraction
+    }
+}
+
+/// One action of an `item`. `action` is the id of the handler a client sends to `dashboards.click`.
+public struct DashboardItemAction: Codable, Equatable, Hashable, Sendable {
+    public var label: String
+    /// `good`, `warn`, `bad` or `info`. `bad` is destructive red.
+    public var tone: String?
+    /// An SF Symbol name.
+    public var symbol: String?
+    public var action: String?
+
+    public init(label: String, tone: String? = nil, symbol: String? = nil, action: String? = nil) {
+        self.label = label; self.tone = tone; self.symbol = symbol; self.action = action
     }
 }
 

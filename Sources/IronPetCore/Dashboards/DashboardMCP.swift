@@ -46,7 +46,7 @@ package enum DashboardMCP {
         Handlers get cx. For a detail view, define canGoBack() and back(cx) as above instead of drawing your own Back button: while canGoBack() is true, the back gestures run back(cx) and the dashboard stays open; when it is false or missing, they leave the dashboard. back(cx) changes fields and calls cx.notify() itself, and has the same time limit as a handler. Each render, handler, timer callback and async step has 15 seconds, and a step that throws or goes over stops the dashboard with the error shown. \
         Each open dashboard has its own instance, dropped when it closes. Fields are not saved; use ironpet.setData for what must survive. The object form above still works for a static view, and only it supports count.
         Components: Column(children), Row(children), Card({title, caption?, badge?, tone?, onClick?, children}), Text(text, {style?: "title|heading|caption|code", tone?}), \
-        Heading(text), Terminal({command, height?}) runs an argv array in a live terminal on the Mac (see Terminal below), Web({html, height?}) shows HTML your script builds, in a web view (see Web below), Markdown(text) or Markdown({text}) draws markdown the way chat does (headings, lists, code, links, tables), Sheet({title, open, onClose, children}) shows its children in a sheet while open is true and runs onClose(cx) when the person dismisses it (set the field that closes it there), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?}]), Table({columns, rows}), \
+        Heading(text), Terminal({command, height?}) runs an argv array in a live terminal on the Mac (see Terminal below), Web({html, height?}) shows HTML your script builds, in a web view (see Web below), Markdown(text) or Markdown({text}) draws markdown the way chat does (headings, lists, code, links, tables), Sheet({title, open, onClose, children}) shows its children in a sheet while open is true and runs onClose(cx) when the person dismisses it (set the field that closes it there), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?, actions?: [{label, tone?, symbol?, onClick}]}]), Table({columns, rows}), \
         Chart({kind: "line"|"bar", points, labels?, title?}), Button({label, symbol?, tone?, onClick}), \
         TextField({placeholder?, value?, onChange?, onSubmit?}), Search({placeholder?, value?, onChange?, onSubmit?}), Image({url? | path?, alt?}), Progress({value?, label?, tone?}), Divider(), Spacer(). tone is good, warn, bad or info. \
         Layout follows CSS flexbox names and semantics, and more props (shrink, basis, wrap, justify, align, gap) will be added; use those names. \
@@ -58,6 +58,7 @@ package enum DashboardMCP {
         The page has no network (images and fonts must be data: URLs, and fetch and external links to load are blocked) and no way to call back into IronPet. Inline script and style run. A clicked link opens in the default browser. \
         The card is as tall as the content, up to 600 pt, then the content scrolls inside it; height sets a fixed height in points instead. The page gets color-scheme (light or dark), the root font-size, and the CSS variable --ironpet-font-size, all equal to the dashboard text size, so use rem or var(--ironpet-font-size) and leave colours to the system. \
         Each Web is its own web view with its own web content process, so use one or a few Web blocks and render a whole list inside one, not one Web per row.
+        A list item's actions are a swipe on the iPhone and the right-click menu on the Mac. An action with tone "bad" is destructive red, and its onClick runs like a button click. \
         TextField and Search call onChange(value, cx) on each change and onSubmit(value, cx) when the person presses Return. Pass value to set the text from the script, and leave it out to let the person type freely. The text is view state: it is saved only when a handler calls ironpet.setData.
         Image shows a url only for a host in capabilities.network, and a path relative to the dashboard's own folder; anything else shows the alt text, and the phone shows the alt text for a path. Progress({value}) is a bar filled to value from 0 to 1, and Progress({}) is the indeterminate form.
         onClick is a function, or an object: {open: url}, {prompt: text}, {file: path}, {chat: true}, {setData: {...}}. Inside a function:
@@ -68,6 +69,8 @@ package enum DashboardMCP {
           ironpet.run(command, [args])         returns {code, stdout, stderr, timedOut}; needs a matching "run" entry
           ironpet.fetch(url, {method?, headers?, body?})   returns {status, body}; needs the host in "network"
           ironpet.inbox() / alerts() / agents()            read ironpet data; needs "read"
+          ironpet.notifications() / journal() / time() / automations() / meetings()   read more ironpet data; each needs its name in "read"
+          ironpet.memorySearch(query) / screenSearch(query)   up to 20 hits; need "read": ["memory"] or ["screen"]
           ironpet.inboxDone(id) / inboxRemove(id)          needs "write": ["inbox"]
         The view runs on every open and every change of the saved data and must be quick and free of side effects. Put slow work (commands, \
         network) in a click handler or in an automation that posts the result with dashboards_post, and keep the view a function of ctx.data. \
@@ -86,7 +89,7 @@ package enum DashboardMCP {
             "icon": ["type": "string", "description": "An SF Symbol name, such as chart.bar"],
             "color": ["type": "string", "enum": DashboardColors.names],
             "count": ["type": "boolean", "description": "Show a number on the sidebar icon"],
-            "capabilities": ["type": "object", "description": "run (command prefixes), terminal (command prefixes the Terminal component may open), network (hosts), read (inbox, alerts, agents), write (inbox), prompt (true)"],
+            "capabilities": ["type": "object", "description": "run (command prefixes), terminal (command prefixes the Terminal component may open), network (hosts), read (inbox, alerts, agents, notifications, journal, time, memory, screen, automations, meetings), write (inbox), prompt (true)"],
             "script": ["type": "string", "description": "The dashboard's JavaScript, with a default export"],
         ]
         return [

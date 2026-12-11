@@ -156,13 +156,16 @@ package final class DashboardsAPI {
     /// What a script may read and change of IronPet's own data, and how a click reaches the chat.
     package struct Sources {
         package init(inbox: @escaping () -> [[String: Any]] = { [] }, alerts: @escaping () -> [[String: Any]] = { [] },
-                     agents: @escaping () -> [[String: Any]] = { [] }, inboxDone: @escaping (String) throws -> Void = { _ in },
+                     agents: @escaping () -> [[String: Any]] = { [] }, read: @escaping (_ name: String) -> Any = { _ in [] },
+                     search: @escaping (_ name: String, _ query: String) -> Any = { _, _ in [] }, inboxDone: @escaping (String) throws -> Void = { _ in },
                      inboxRemove: @escaping (String) throws -> Void = { _ in },
                      prompt: @escaping (_ text: String, _ dashboard: String) async throws -> Void = { _, _ in },
                      spawner: ProcessSpawner = UnsupportedProcessSpawner()) {
             self.inbox = inbox
             self.alerts = alerts
             self.agents = agents
+            self.read = read
+            self.search = search
             self.inboxDone = inboxDone
             self.inboxRemove = inboxRemove
             self.prompt = prompt
@@ -172,6 +175,10 @@ package final class DashboardsAPI {
         package var inbox: () -> [[String: Any]]
         package var alerts: () -> [[String: Any]]
         package var agents: () -> [[String: Any]]
+        /// `notifications`, `journal`, `time`, `automations` and `meetings`.
+        package var read: (_ name: String) -> Any
+        /// `memory` and `screen`.
+        package var search: (_ name: String, _ query: String) -> Any
         package var inboxDone: (String) throws -> Void
         package var inboxRemove: (String) throws -> Void
         /// Sends the pet a prompt the way a message typed in the chat is sent, marked as from this dashboard.
@@ -241,9 +248,9 @@ package final class DashboardsAPI {
             case "inbox": return sources.inbox()
             case "alerts": return sources.alerts()
             case "agents": return sources.agents()
-            default: return []
+            default: return sources.read(name)
             }
-        }, write: { op, id in
+        }, search: sources.search, write: { op, id in
             do {
                 if op == "inboxDone" { try sources.inboxDone(id) } else { try sources.inboxRemove(id) }
                 return nil
@@ -573,6 +580,15 @@ package final class DashboardsAPI {
     package var openInstances: Int { instances.count }
 
     // MARK: Counts
+
+    /// What a dashboard may read changed. Every dashboard that is approved to read it draws again: the Mac's page and the phones ask for
+    /// the view once more, and a class dashboard gets `render(ctx)` again. A change that leaves a count as it was still redraws.
+    package func sourceChanged(_ name: String) {
+        scheduleCounts()
+        let readers = store.dashboards.filter { store.allowed($0.id).contains("read:\(name)") }
+        if !readers.isEmpty { changes.send() }
+        for dashboard in readers { store.events?.publish(.dashboardsChanged, id: dashboard.id) }
+    }
 
     /// Reads the number each counting dashboard reports. A script's `count` needs a run, so this works in the background and the
     /// icons pick the numbers up as they arrive. Many changes in a row cost one run.

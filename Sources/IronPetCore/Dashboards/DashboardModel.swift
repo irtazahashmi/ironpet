@@ -24,14 +24,17 @@ package struct DashboardCapabilities: Codable, Equatable {
     package var terminal: [String]
     /// Hosts the script may fetch from over http or https.
     package var network: [String]
-    /// IronPet data the script may read: `inbox`, `alerts`, `agents`.
+    /// IronPet data the script may read: `inbox`, `alerts`, `agents`, `notifications`, `journal`, `time`, `memory`, `screen`,
+    /// `automations`, `meetings`.
     package var read: [String]
     /// IronPet data the script may change: `inbox` (mark an item done or remove it).
     package var write: [String]
     /// Whether a click may send the pet a prompt.
     package var prompt: Bool
 
-    package static let readable = ["inbox", "alerts", "agents"]
+    package static let readable = ["inbox", "alerts", "agents", "notifications", "journal", "time", "memory", "screen", "automations", "meetings"]
+    /// The reads that take a search text: `ironpet.memorySearch(query)` and `ironpet.screenSearch(query)`.
+    package static let searchable = ["memory", "screen"]
     package static let writable = ["inbox"]
 
     package var isEmpty: Bool { tokens.isEmpty }

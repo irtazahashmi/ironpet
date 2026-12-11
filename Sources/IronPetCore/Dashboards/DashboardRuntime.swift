@@ -28,7 +28,8 @@ import FoundationNetworking
 /// - `ironpet.run(cmd, args)` needs `run:<command line prefix>`, and runs without a shell.
 /// - `Terminal({command})` needs `terminal:<command prefix>`, compared word by word. Without it the node says so and nothing runs.
 /// - `ironpet.fetch(url, options)` needs `network:<host>`.
-/// - `ironpet.inbox()`, `alerts()` and `agents()` need `read:<name>`; `ironpet.inboxDone(id)` and `inboxRemove(id)` need `write:inbox`.
+/// - `ironpet.inbox()`, `alerts()`, `agents()`, `notifications()`, `journal()`, `time()`, `automations()` and `meetings()` need `read:<name>`.
+///   `ironpet.memorySearch(query)` needs `read:memory` and `screenSearch(query)` needs `read:screen`; `ironpet.inboxDone(id)` and `inboxRemove(id)` need `write:inbox`.
 /// - `ironpet.prompt(text)` needs `prompt`.
 /// - `ironpet.setData(patch)`, `open(url)`, `openFile(path)` and `openChat()` need nothing. The last three act only on a click.
 /// A call that is not approved throws, and the script's error is shown on the dashboard. Nothing undeclared runs.
@@ -85,32 +86,37 @@ package enum DashboardRuntime {
         package init(run: @escaping (_ command: String, _ args: [String], _ timeout: TimeInterval) -> CommandResult = { _, _, _ in CommandResult(spawnError: "not available") },
                      fetch: @escaping (_ url: URL, _ method: String, _ headers: [String: String], _ body: String?, _ timeout: TimeInterval) -> FetchResult = { _, _, _, _, _ in FetchResult(error: "not available") },
                      read: @escaping (_ name: String) -> Any = { _ in [] },
+                     search: @escaping (_ name: String, _ query: String) -> Any = { _, _ in [] },
                      write: @escaping (_ op: String, _ id: String) -> String? = { _, _ in "not available" },
                      confirm: @escaping (_ text: String) -> Bool = { _ in false }) {
             self.run = run
             self.fetch = fetch
             self.read = read
+            self.search = search
             self.write = write
             self.confirm = confirm
         }
 
         package var run: (_ command: String, _ args: [String], _ timeout: TimeInterval) -> CommandResult
         package var fetch: (_ url: URL, _ method: String, _ headers: [String: String], _ body: String?, _ timeout: TimeInterval) -> FetchResult
-        /// The JSON-compatible value of `inbox`, `alerts` or `agents`.
+        /// The JSON-compatible value of one of `DashboardCapabilities.readable`.
         package var read: (_ name: String) -> Any
+        /// The hits of `memory` or `screen` for a search text.
+        package var search: (_ name: String, _ query: String) -> Any
         /// `inboxDone` or `inboxRemove` on an item. Returns a problem, or nil when it worked.
         package var write: (_ op: String, _ id: String) -> String?
         /// Asks the person to confirm `text` and blocks until they answer. False when they decline, or when nobody can answer.
         package var confirm: (_ text: String) -> Bool
 
         /// Runs commands for real, with no shell: `/usr/bin/env <command> <args>`.
-        package static func system(spawner: ProcessSpawner, read: @escaping (String) -> Any, write: @escaping (String, String) -> String?) -> Host {
+        package static func system(spawner: ProcessSpawner, read: @escaping (String) -> Any,
+                                      search: @escaping (String, String) -> Any = { _, _ in [] }, write: @escaping (String, String) -> String?) -> Host {
             Host(run: { command, args, timeout in
                 CommandRunner.runBlocking(executable: "/usr/bin/env", arguments: [command] + args, spawner: spawner, timeout: timeout,
                                           environment: CommandRunner.defaultEnvironment(), stdin: nil, maxBytes: CommandRunner.maxOutput)
             }, fetch: { url, method, headers, body, timeout in
                 DashboardRuntime.fetchBlocking(url: url, method: method, headers: headers, body: body, timeout: timeout)
-            }, read: read, write: write)
+            }, read: read, search: search, write: write)
         }
     }
 
@@ -467,8 +473,16 @@ package enum DashboardRuntime {
                 let result = host.fetch(url, method, headers, object["body"] as? String, min(30, remaining))
                 return .success(["status": result.status as Any? ?? NSNull(), "body": result.body, "truncated": result.truncated, "error": result.error as Any? ?? NSNull()] as [String: Any])
             case "read":
-                guard let what = object["name"] as? String, DashboardCapabilities.readable.contains(what) else { return .failure(Failure(message: "read needs inbox, alerts or agents")) }
+                guard let what = object["name"] as? String, DashboardCapabilities.readable.contains(what) else {
+                    return .failure(Failure(message: "read needs one of \(DashboardCapabilities.readable.joined(separator: ", "))"))
+                }
                 guard allowed.contains("read:\(what)") else { return .failure(Failure(message: "the dashboard may not read \(what): it is not approved")) }
+                if DashboardCapabilities.searchable.contains(what) {
+                    guard let query = (object["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty else {
+                        return .failure(Failure(message: "\(what) search needs a text to look for"))
+                    }
+                    return .success(host.search(what, String(query.prefix(200))))
+                }
                 return .success(host.read(what))
             case "inboxDone", "inboxRemove":
                 guard allowed.contains("write:inbox") else { return .failure(Failure(message: "the dashboard may not change the inbox: it is not approved")) }
@@ -554,6 +568,13 @@ package enum DashboardRuntime {
               inbox() { return __host("read", { name: "inbox" }); },
               alerts() { return __host("read", { name: "alerts" }); },
               agents() { return __host("read", { name: "agents" }); },
+              notifications() { return __host("read", { name: "notifications" }); },
+              journal() { return __host("read", { name: "journal" }); },
+              time() { return __host("read", { name: "time" }); },
+              automations() { return __host("read", { name: "automations" }); },
+              meetings() { return __host("read", { name: "meetings" }); },
+              memorySearch(query) { return __host("read", { name: "memory", query: String(query === undefined ? "" : query) }); },
+              screenSearch(query) { return __host("read", { name: "screen", query: String(query === undefined ? "" : query) }); },
               inboxDone(id) { return __host("inboxDone", { id }); },
               inboxRemove(id) { return __host("inboxRemove", { id }); },
               prompt(text) { __host("prompt", { text: String(text) }); __effect("prompt", String(text)); },
@@ -596,13 +617,20 @@ package enum DashboardRuntime {
               return id;
             };
             const __input = (type, o) => ({ type, grow: __grow(o), placeholder: __str(o.placeholder), value: o.value === undefined || o.value === null ? "" : String(o.value), action: __valueAction(o.onChange), submit: __valueAction(o.onSubmit) });
+            // The actions of a list item. An entry without a label is skipped, and none at all leaves the key out.
+            const __itemActions = (actions) => {
+              if (!Array.isArray(actions)) return undefined;
+              const kept = actions.filter(a => a && a.label !== undefined && a.label !== null && a.label !== "")
+                .map(a => ({ label: String(a.label), tone: __str(a.tone), symbol: __str(a.symbol), action: __action(a.onClick) }));
+              return kept.length > 0 ? kept : undefined;
+            };
             globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), children: __kids(children) });
             globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), children: __kids(children) });
             globalThis.Card = (o) => ({ type: "card", grow: __grow(o), text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
             globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone) });
             globalThis.Heading = (text) => ({ type: "text", text: String(text), style: "heading" });
             globalThis.Stat = (o) => ({ type: "stat", grow: __grow(o), label: __str(o.label), value: __str(o.value), caption: __str(o.caption), tone: __str(o.tone) });
-            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick) })) });
+            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick), actions: __itemActions(i.actions) })) });
             globalThis.Table = (o) => ({ type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: (o.rows || []).map(r => r.map(String)) });
             globalThis.Chart = (o) => ({ type: "chart", grow: __grow(o), text: __str(o.title), chart: o.kind === "bar" ? "bar" : "line", points: (o.points || []).map(Number), labels: o.labels ? o.labels.map(String) : undefined, tone: __str(o.tone) });
             globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick) });
