@@ -338,6 +338,14 @@ jobs:
             swift test --filter "^IronPetCoreTests\\.${letters}"
           done
 
+      # TEMPORARY (#859): remove before the merge.
+      - name: SyncAppendLogTests 50 times
+        run: |
+          for i in $(seq 1 50); do
+            echo "run $i"
+            swift test --filter SyncAppendLogTests
+          done
+
   # Branch protection requires a check named "build". Skipped Mac and iOS jobs count as OK for docs-only PRs.
   build:
     needs: [changes, test, bundle, scripts, ios]
