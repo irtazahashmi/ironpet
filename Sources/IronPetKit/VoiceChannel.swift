@@ -17,15 +17,18 @@ public protocol VoiceChannel: AnyObject, Sendable {
 
 // URLSessionWebSocketTask does not exist on Linux, so the socket and the client call that opens it are Darwin-only.
 #if canImport(Darwin)
-/// `GET /v1/voice` as a WebSocket over the client's own session, so the certificate pin applies.
+/// The terminal socket has the same shape: text control messages and binary frames, in both directions.
+public typealias TerminalChannel = VoiceChannel
+
+/// `GET /v1/voice` or `GET /v1/terminal` as a WebSocket over the client's own session, so the certificate pin applies.
 public final class URLSessionVoiceChannel: VoiceChannel, @unchecked Sendable {
     /// A reply's audio is one WAV per chunk, which is larger than the 1 MiB default.
     static let maximumMessageSize = 8 << 20
 
     private let task: URLSessionWebSocketTask
 
-    init(client: IronPetClient) {
-        var request = client.request("GET", APIPath.voice)
+    init(client: IronPetClient, path: String = APIPath.voice) {
+        var request = client.request("GET", path)
         if var parts = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
             parts.scheme = parts.scheme?.lowercased() == "https" ? "wss" : "ws"
             request.url = parts.url
@@ -63,5 +66,8 @@ public final class URLSessionVoiceChannel: VoiceChannel, @unchecked Sendable {
 extension IronPetClient {
     /// Opens the voice socket. It connects at once and fails on first use when the Mac refuses.
     public func openVoiceChannel() -> any VoiceChannel { URLSessionVoiceChannel(client: self) }
+
+    /// Opens the terminal socket. One socket carries one pseudo-terminal.
+    public func openTerminalChannel() -> any TerminalChannel { URLSessionVoiceChannel(client: self, path: APIPath.terminal) }
 }
 #endif

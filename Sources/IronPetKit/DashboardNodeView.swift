@@ -586,7 +586,7 @@ public enum DashboardSymbols {
 }
 
 /// A `terminal` node. A command the user did not approve draws a card that says so and starts nothing. An approved one is drawn by
-/// the builder the Mac sets, and the iPhone shows a placeholder.
+/// the builder the host sets (the Mac and the iPhone both set one), and a client without one shows a placeholder.
 struct DashboardTerminalNode: View {
     let node: DashboardNode
     let scale: CGFloat

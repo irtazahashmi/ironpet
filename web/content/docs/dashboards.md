@@ -120,7 +120,7 @@ A terminal needs the `terminal` capability, which is separate from `run`. It lis
 - Each open card has its own process. Two cards, or the same dashboard open twice, start two processes.
 - The terminal follows the size of the card: the process sees the new rows and columns.
 - Closing the card or the dashboard sends SIGHUP to the process, its process group and every process that still has the terminal as its controlling terminal, such as a background job of a shell. After about 2 seconds, SIGKILL ends whatever ignored it. A process that left the terminal with `setsid`, such as a tmux server, keeps running. For `hc attach` that detaches the client and the agent keeps running.
-- The iPhone shows "Open this dashboard on the Mac to use the terminal" instead of the terminal.
+- The iPhone draws the terminal too. The process still runs on the Mac, and the phone sends keystrokes and its size over the connection it already has to the Mac. Each open card on the phone starts its own process, separate from any card open on the Mac. The Mac checks the command against the approved prefixes before it starts anything, so a phone cannot open a command the dashboard did not get approval for. The card then says "This dashboard needs approval to open a terminal". Closing the card or the dashboard on the phone, or losing the connection, ends the process the same way as on the Mac. A phone with an older app shows "Open this dashboard on the Mac to use the terminal".
 
 ### Text input
 

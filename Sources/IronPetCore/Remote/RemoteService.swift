@@ -752,6 +752,8 @@ package final class RemoteService: @unchecked Sendable {
     package static let voiceSocket = "voice"
     /// The phone's tool channel, `/v1/phone-tools`, has its own kind too.
     package static let toolSocket = "tools"
+    /// The terminal socket, `/v1/terminal`, has its own kind too.
+    package static let terminalSocket = "terminal"
 
     /// Registers an open socket, or returns nil when the device already has three of this `kind`. `close` ends the socket.
     package func openSocket(device: String, kind: String = RemoteService.eventsSocket, close: @escaping @Sendable () -> Void) -> UUID? {
