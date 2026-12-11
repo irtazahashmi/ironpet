@@ -477,6 +477,7 @@ final class MockIronPetServer: @unchecked Sendable {
             guard let view = dashboardViews[parts[2]] else { fail(connection, 404, "not_found", "no dashboard"); return true }
             respond(connection, 200, view)
         case ("dashboards", 4) where post && parts[3] == "click": respond(connection, 200, RemoteDashboardClick())
+        case ("dashboards", 4) where post && parts[3] == "back": respond(connection, 200, RemoteDashboardClick())
         case ("dashboards", 4) where post && parts[3] == "answer": respond(connection, 200, Data(#"{"accepted":true}"#.utf8))
         case ("alerts", 2) where get: respond(connection, 200, AlertListResponse(alerts: alerts))
         case ("alerts", 3) where post && parts[2] == "dismiss-all":

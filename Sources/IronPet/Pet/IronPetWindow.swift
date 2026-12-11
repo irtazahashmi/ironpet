@@ -795,6 +795,14 @@ extension View {
             GlassPanel { PageHeader(title: title, trailing: trailing) }
         }
     }
+
+    /// The same panel with a view before the title, such as a back chevron.
+    func pageHeader<Leading: View, Trailing: View>(_ title: String, @ViewBuilder leading: @escaping () -> Leading,
+                                                   @ViewBuilder trailing: @escaping () -> Trailing) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            GlassPanel { PageHeader(title: title, leading: leading, trailing: trailing) }
+        }
+    }
 }
 
 /// How much of the material the sidebar and the headers use: half, so the pattern behind the window shows through the

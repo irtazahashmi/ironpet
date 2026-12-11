@@ -334,7 +334,12 @@ enum DemoData {
         capabilities: [RemoteDashboardCapability(kind: "run", title: "Run commands", detail: "herdr-app do agent.focus. Runs as you, without a shell.")],
         pendingTokens: ["run:herdr-app do agent.focus"], decided: false)
 
-    static func dashboardView(checked: Bool, now: Date) -> RemoteDashboardView {
+    static func dashboardView(checked: Bool, detail: Bool = false, now: Date) -> RemoteDashboardView {
+        // The checklist's detail state, like a class dashboard that says `canGoBack()`. The system back gesture leaves it for the list.
+        if detail {
+            let root = DashboardNode(type: "column", children: [DashboardNode(type: "text", text: "Release notes are a draft. Two sections are missing.")])
+            return RemoteDashboardView(dashboard: dashboard, root: root, updated: now, canGoBack: true)
+        }
         let root = DashboardNode(type: "column", children: [
             DashboardNode(type: "row", children: [
                 DashboardNode(type: "stat", label: "Open PRs", value: "3", tone: "info"),
@@ -347,6 +352,7 @@ enum DemoData {
                     DashboardNode(type: "item", text: "Staging certificate", badge: "9 days", symbol: "lock"),
                 ]),
             ]),
+            DashboardNode(type: "button", label: "Open the checklist", symbol: "list.bullet", action: "detail"),
             DashboardNode(type: "button", label: "Ask Ghost for a status", symbol: "bubble.left", action: "ask"),
         ])
         return RemoteDashboardView(dashboard: dashboard, root: root, updated: now)

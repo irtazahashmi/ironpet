@@ -55,13 +55,12 @@ export default class extends Dashboard {
     cx.spawn(async (cx) => { this.items = await ironpet.inbox(); cx.notify(); });
   }
 
+  canGoBack() { return this.open != null; }
+
+  back(cx) { this.open = null; cx.notify(); }
+
   render(ctx) {
-    if (this.open) {
-      return Column([
-        Heading(this.open.title),
-        Button({ label: "Back", onClick: (cx) => { this.open = null; cx.notify(); } }),
-      ]);
-    }
+    if (this.open) return Heading(this.open.title);
     return Column([
       Text(`Open for ${this.seconds} s`),
       List((this.items ?? []).map((i) => ({ title: i.title, onClick: (cx) => { this.open = i; cx.notify(); } }))),
@@ -74,6 +73,7 @@ export default class extends Dashboard {
 - `cx.timer.every(ms, fn)` and `cx.timer.after(ms, fn)` run `fn(cx)`. The shortest interval is 1000 ms, and a smaller value is raised to it. A dashboard may have 50 timers.
 - `cx.spawn(async (cx) => { ... })` runs async work. Host calls such as `ironpet.run`, `ironpet.fetch` and `ironpet.inbox()` can be awaited inside it.
 - Click handlers receive `cx` too. Change fields, then call `cx.notify()`.
+- `canGoBack()` returns true while the dashboard shows a detail view, and `back(cx)` returns to the list. Both are optional. While `canGoBack()` is true, the Mac shows a back chevron in the page header and goes back on Cmd-[ and the mouse back button, and the iPhone's back button and edge swipe go back too. Each runs `back(cx)` and the dashboard stays open. When `canGoBack()` is false or missing, those gestures do what they did before: Cmd-[ and the mouse button do nothing, and the iPhone leaves the dashboard. `back(cx)` changes fields and calls `cx.notify()` itself, has the same 15 second limit as a click, and writes no saved data. The engine reads `canGoBack()` after every render. Object dashboards have no back gesture.
 - Each render, handler, timer callback and async step has 15 seconds. A step that goes over, or throws, stops the dashboard's timers and shows the error. Opening the dashboard again, or the refresh button, starts it again.
 - Every open dashboard has its own instance. Nothing is shared between dashboards, or between the Mac window and the phone.
 - The inbox and a prompt change things only inside a click handler, as before.
