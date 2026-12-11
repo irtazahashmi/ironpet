@@ -69,6 +69,8 @@ package enum DashboardRuntime {
         /// What the script's `count` returned, when it has one.
         package var count: Int?
         package var logs: [String]
+        /// What a class dashboard's `canGoBack()` returned after this render. False for an object-form dashboard and for a class without it.
+        package var canGoBack = false
     }
 
     package struct Clicked {
@@ -176,7 +178,7 @@ package enum DashboardRuntime {
             throw Failure(message: "the view returned something that is not a component")
         }
         let reported = (object["count"] as? Double).flatMap { $0.isFinite ? Int($0) : nil }
-        return Rendered(root: verifyingTerminals(root, allowed: allowed), count: reported, logs: logs)
+        return Rendered(root: verifyingTerminals(root, allowed: allowed), count: reported, logs: logs, canGoBack: object["canGoBack"] as? Bool ?? false)
     }
 
     package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, deadline: TimeInterval) throws -> Clicked {
@@ -701,7 +703,13 @@ package enum DashboardRuntime {
                 const c = typeof __default.count === "function" ? __default.count.call(__default, ctx) : __default.count;
                 if (typeof c === "number" && isFinite(c)) count = c;
               }
-              return JSON.stringify({ tree, count });
+              const canGoBack = cls && typeof __instance.canGoBack === "function" ? !!__instance.canGoBack() : false;
+              return JSON.stringify({ tree, count, canGoBack });
+            };
+            // A back gesture. A class without `back(cx)` has nothing to run.
+            globalThis.__back = () => {
+              if (__isClass() && globalThis.__instance !== undefined && typeof __instance.back === "function") __watch(__instance.back(__cx));
+              return "ok";
             };
             globalThis.__click = (id, value) => {
               // A class dashboard's ids carry the render they came from, so a tap on an older view never runs another view's handler.

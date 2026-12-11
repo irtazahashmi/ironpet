@@ -128,6 +128,15 @@ package final class DashboardInstance: @unchecked Sendable {
         }
     }
 
+    /// Runs the class's `back(cx)`, under the same time limit as a click. A class without `back` does nothing. The script calls
+    /// `cx.notify()` itself, and the owner draws the view again. Effects stay off, so a back gesture writes no saved data.
+    package func back() async throws {
+        try await run { instance in
+            guard instance.sandbox != nil else { throw Failed(message: "the dashboard is not running") }
+            _ = try instance.step { try instance.sandbox!.evaluate("__back()") }
+        }
+    }
+
     /// Stops the timers and async work and releases the context. Safe to call more than once.
     package func close() {
         lock.lock()

@@ -35,13 +35,15 @@ package enum DashboardMCP {
               this.refresh(cx);
             }
             refresh(cx) { cx.spawn(async (cx) => { this.items = await ironpet.inbox(); cx.notify(); }); }
+            canGoBack() { return this.open != null; }    // optional: true in a detail state, so the system back gesture calls back(cx)
+            back(cx) { this.open = null; cx.notify(); }  // optional: runs on the Mac's back chevron, Cmd-[ and mouse back button, and the iPhone's back button and edge swipe
             render(ctx) {                                // returns the view from this.* and ctx.data
-              if (this.open) return Column([Heading(this.open.title), Button({label: "Back", onClick: (cx) => { this.open = null; cx.notify(); }})]);
+              if (this.open) return Heading(this.open.title);
               return List((this.items ?? []).map(i => ({title: i.title, onClick: (cx) => { this.open = i; cx.notify(); }})));
             }
           }
         cx.timer.every(ms, fn) and cx.timer.after(ms, fn) call fn(cx); the shortest interval is 1000 ms. cx.spawn(async (cx) => {...}) runs async work and can await ironpet.run, fetch and inbox(). \
-        Handlers get cx. Each render, handler, timer callback and async step has 15 seconds, and a step that throws or goes over stops the dashboard with the error shown. \
+        Handlers get cx. For a detail view, define canGoBack() and back(cx) as above instead of drawing your own Back button: while canGoBack() is true, the back gestures run back(cx) and the dashboard stays open; when it is false or missing, they leave the dashboard. back(cx) changes fields and calls cx.notify() itself, and has the same time limit as a handler. Each render, handler, timer callback and async step has 15 seconds, and a step that throws or goes over stops the dashboard with the error shown. \
         Each open dashboard has its own instance, dropped when it closes. Fields are not saved; use ironpet.setData for what must survive. The object form above still works for a static view, and only it supports count.
         Components: Column(children), Row(children), Card({title, caption?, badge?, tone?, onClick?, children}), Text(text, {style?: "title|heading|caption|code", tone?}), \
         Heading(text), Terminal({command, height?}) runs an argv array in a live terminal on the Mac (see Terminal below), Web({html, height?}) shows HTML your script builds, in a web view (see Web below), Markdown(text) or Markdown({text}) draws markdown the way chat does (headings, lists, code, links, tables), Sheet({title, open, onClose, children}) shows its children in a sheet while open is true and runs onClose(cx) when the person dismisses it (set the field that closes it there), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?}]), Table({columns, rows}), \

@@ -69,6 +69,32 @@ final class DemoModeUITests: XCTestCase {
         attach("dashboard-approved")
     }
 
+    /// A dashboard in a detail state: the back button and the edge swipe go back to its list and keep the dashboard open. In the list the
+    /// same gestures leave the dashboard.
+    func testTheBackGesturesStepBackInsideADashboardBeforeLeavingIt() {
+        startDemo()
+        openTab("More")
+        for gesture in ["button", "swipe"] {
+            app.buttons["dashboard-demo-dash-release"].tap()
+            let open = app.buttons["Open the checklist"]
+            XCTAssertTrue(open.appears(timeout: 10), "the dashboard opens on its list (\(gesture))")
+            open.tap()
+            XCTAssertTrue(app.buttons["dashboard-back"].appears(timeout: 10), "the detail has a back button")
+            XCTAssertTrue(containing("Release notes are a draft").appears(timeout: 5), "the detail shows")
+            if gesture == "button" {
+                app.buttons["dashboard-back"].tap()
+            } else {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
+                start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+            }
+            XCTAssertTrue(app.buttons["Open the checklist"].appears(timeout: 10), "back shows the list and the dashboard stays open (\(gesture))")
+            XCTAssertFalse(app.buttons["dashboard-back"].exists, "the list uses the system back button")
+            attach("dashboard-back-\(gesture)")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(app.buttons["more-settings"].appears(timeout: 5), "from the list the system back leaves the dashboard")
+        }
+    }
+
     func testEveryTabShowsSampleDataAndTheButtonsAnswer() {
         startDemo()
 

@@ -53,6 +53,7 @@ if runtime and dtype:
 ' "$name" "$os" "$runtimes" "$types"
 }
 
+start=$SECONDS
 deadline=$((SECONDS + timeout))
 udid=""
 while :; do
@@ -81,8 +82,10 @@ while :; do
   sleep "$interval"
 done
 
-echo "Found $name on iOS $os: $udid"
+echo "Found $name on iOS $os: $udid, $((SECONDS - start)) s after the script started"
+boot_start=$SECONDS
 xcrun simctl bootstatus "$udid" -b
+echo "simctl bootstatus -b: $((SECONDS - boot_start)) s, boot script total: $((SECONDS - start)) s"
 if [ -n "${GITHUB_ENV:-}" ]; then
   echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
 fi
