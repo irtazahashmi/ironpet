@@ -15,7 +15,7 @@ final class DashboardTerminalTests: XCTestCase {
     }
 
     // S1 and S2: the matcher compares words.
-    func testAnApprovedPrefixAllowsOnlyCommandsThatStartWithItsWords() {
+    func testAnApprovedPrefixAllowsOnlyCommandsThatStartWithItsWords() async {
         let allowed: Set<String> = ["terminal:hc attach"]
         XCTAssertTrue(DashboardRuntime.terminalAllowed(["hc", "attach", "t5"], by: allowed))
         XCTAssertTrue(DashboardRuntime.terminalAllowed(["hc", "attach"], by: allowed))
@@ -27,7 +27,7 @@ final class DashboardTerminalTests: XCTestCase {
         XCTAssertFalse(DashboardRuntime.terminalAllowed([], by: allowed))
     }
 
-    func testRunApprovalDoesNotAllowATerminal() {
+    func testRunApprovalDoesNotAllowATerminal() async {
         XCTAssertFalse(DashboardRuntime.terminalAllowed(["hc", "attach", "t5"], by: ["run:hc attach"]))
         XCTAssertFalse(DashboardRuntime.runAllowed("zsh", by: ["terminal:zsh"]))
     }
@@ -77,7 +77,7 @@ final class DashboardTerminalTests: XCTestCase {
     }
 
     // S3: widening the list asks again for the new entry only.
-    func testWideningTheTerminalListAsksAgainForTheNewEntryOnly() throws {
+    func testWideningTheTerminalListAsksAgainForTheNewEntryOnly() async throws {
         let store = DashboardStore(paths: DashboardPaths(root: root), watch: false)
         let script = "export default { view() { return Column([]); } };"
         try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(terminal: ["hc attach"])), script: script)
@@ -95,7 +95,7 @@ final class DashboardTerminalTests: XCTestCase {
         XCTAssertEqual(rows.first?.isNew, true)
     }
 
-    func testTheTerminalRowIsSeparateFromRunAndOnlyTheChangedRowIsNew() {
+    func testTheTerminalRowIsSeparateFromRunAndOnlyTheChangedRowIsNew() async {
         let capabilities = DashboardCapabilities(run: ["gh pr list"], terminal: ["hc attach"])
         let rows = capabilities.rows(newTokens: ["terminal:hc attach"])
         XCTAssertEqual(rows.map(\.kind), ["run", "terminal"])
@@ -103,7 +103,7 @@ final class DashboardTerminalTests: XCTestCase {
         XCTAssertEqual(capabilities.tokens, ["run:gh pr list", "terminal:hc attach"])
     }
 
-    func testTheManifestReadsAndWritesTheTerminalList() throws {
+    func testTheManifestReadsAndWritesTheTerminalList() async throws {
         let decoded = try JSONDecoder().decode(DashboardCapabilities.self, from: Data(#"{"terminal":["hc attach"]}"#.utf8))
         XCTAssertEqual(decoded.terminal, ["hc attach"])
         XCTAssertEqual(decoded.run, [])
@@ -112,7 +112,7 @@ final class DashboardTerminalTests: XCTestCase {
         XCTAssertFalse(DashboardCapabilities(terminal: ["zsh"]).isEmpty)
     }
 
-    func testTheValidatorChecksTheTerminalList() {
+    func testTheValidatorChecksTheTerminalList() async {
         func problem(_ terminal: [String]) -> String? {
             DashboardValidator.problem(manifest: DashboardManifest(title: "T", capabilities: .init(terminal: terminal)), script: "export default {}")
         }
