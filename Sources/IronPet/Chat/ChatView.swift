@@ -1679,7 +1679,7 @@ private struct ToolSteps: View {
 /// Shown while the agent works: the pet and three animated dots.
 /// Nothing here ticks through SwiftUI every frame: a per-frame `TimelineView` re-ran layout of the whole
 /// transcript on each tick, which pinned the main thread at 100% CPU in long chats. The dots animate in Core Animation.
-private struct TypingIndicator: View {
+struct TypingIndicator: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             PetAvatar(size: 24)
@@ -1689,6 +1689,7 @@ private struct TypingIndicator: View {
                 .padding(.vertical, 9)
                 .background(Color.primary.opacity(0.08), in: Capsule())
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -210,13 +210,19 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
         scroll.automaticallyAdjustsContentInsets = false
         scroll.verticalScrollElasticity = .allowed
         scroll.contentView.postsBoundsChangedNotifications = true
+        scroll.contentView.postsFrameChangedNotifications = true
         table.postsFrameChangedNotifications = true
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { self?.viewportChanged() }
         })
+        // A resize changes the clip view's frame. Its bounds notification does not always come with it, and a width that
+        // nobody noticed leaves the rows wrapped at the old width.
+        observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.viewportChanged() }
+        })
         observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: table, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reportMetrics(userDriven: false) }
+            MainActor.assumeIsolated { self?.tableFrameChanged() }
         })
         scratch.sizingOptions = .intrinsicContentSize
     }
@@ -247,7 +253,9 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
         // 14 points of air above the first row and below the last, as the stack's padding was.
         let value = NSEdgeInsets(top: new.top + 14, left: 0, bottom: new.bottom + 14, right: 0)
         scroll.contentInsets = value
-        scroll.scrollerInsets = NSEdgeInsets(top: new.top, left: 0, bottom: new.bottom, right: 0)
+        // The scroller is already inset by `contentInsets`. A negative scroller inset takes back the 14 points of air, so the
+        // track starts under the header and ends above the composer instead of being inset twice.
+        scroll.scrollerInsets = NSEdgeInsets(top: -14, left: 0, bottom: -14, right: 0)
         return true
     }
 
@@ -610,6 +618,19 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
         reportMetrics(userDriven: readerScrolled)
     }
 
+    /// The table's height changed outside of our own layout, such as rows whose estimates were replaced by the real heights.
+    /// A reader who follows the end stays on it, so the scroll bar knob and the offset agree with the real end.
+    private func tableFrameChanged() {
+        defer { reportMetrics(userDriven: false) }
+        guard !settling, width > 0, isPinned() else { return }
+        let gap = contentHeight + scroll.contentInsets.bottom - scroll.contentView.bounds.maxY
+        guard gap > CGFloat(TranscriptFollowState.bottomTolerance) else { return }
+        settling = true
+        setOffset(contentHeight + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
+        settling = false
+        snapshot = captureAnchor()
+    }
+
     /// A width change re-wraps every row. The row that was on top stays on top and the end stays the end.
     private func widthChanged(_ newWidth: CGFloat) {
         let first = lastWidth == 0
@@ -628,8 +649,19 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
         settleLayout()
         if wasPinned {
             setOffset(table.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
+            // The rows at the end still have estimated heights. The bounds change above does not measure them while `settling`
+            // is set, so measure them here and land on the real end.
+            if measureAround() {
+                settleLayout()
+                setOffset(table.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
+            }
         } else if let anchor {
             restore(anchor)
+            // Measuring rows above the anchor moves it, so put the anchor back after they have their real heights.
+            if measureAround() {
+                settleLayout()
+                restore(anchor)
+            }
         }
         settling = false
         snapshot = captureAnchor()
