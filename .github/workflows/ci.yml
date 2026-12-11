@@ -219,9 +219,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-26
-    # Keep in sync with CONTRIBUTING.md, iOS app. The macos-26 image has Xcode 26.5 and an iOS 26.5 simulator with an iPhone 17.
+    # Keep in sync with CONTRIBUTING.md, iOS app. The build uses the generic simulator destination, so it needs no installed simulator.
     env:
-      IOS_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.5"
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     timeout-minutes: 30
     steps:
@@ -245,7 +244,7 @@ jobs:
       - name: Build for testing
         run: |
           xcodebuild build-for-testing -project iOS/IronPetRemote.xcodeproj -scheme IronPetRemote \
-            -destination "$IOS_DESTINATION" -derivedDataPath "$RUNNER_TEMP/dd" \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= CODE_SIGN_IDENTITY=-
 
       # ditto keeps symlinks and the executable bit. The .xctestrun finds the products through __TESTROOT__, so it
