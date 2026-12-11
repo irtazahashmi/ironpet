@@ -748,6 +748,10 @@ private struct ApprovalCard: View {
                 Button { Task { await model.decide(approval, allow: false) } } label: { Label("Deny", systemImage: SharedSymbols.deny).frame(minWidth: 70) }.buttonStyle(.bordered)
                     .accessibilityIdentifier("deny-\(approval.id)")
             }
+            if approval.canAlwaysAllow == true {
+                Button { Task { await model.decide(approval, allow: true, always: true) } } label: { Label("Always allow", systemImage: SharedSymbols.allow) }.buttonStyle(.bordered)
+                    .accessibilityIdentifier("always-allow-\(approval.id)")
+            }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))

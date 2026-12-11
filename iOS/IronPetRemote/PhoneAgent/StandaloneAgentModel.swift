@@ -4,7 +4,7 @@ import Observation
 
 /// Where the standalone phone keeps its choices. Provider, model and endpoint are not secret, so they sit in `UserDefaults`. Keys never do.
 struct StandaloneSettings {
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     static let routingKey = "standalone.routing"
     static let progressKey = "standalone.onboarding"
     static let answersKey = "standalone.aboutYou"
@@ -97,7 +97,9 @@ final class StandaloneAgentModel {
 
     @ObservationIgnored let keys: any AgentKeyStoring
     @ObservationIgnored let composio: PhoneComposioModel
-    @ObservationIgnored let approvals = ComposioApprovalCenter()
+    /// Whether the agent asks before it sends, and the tools it may run without a card. Every turn, from the chat, voice mode or the Action button, asks through `approvals`.
+    let approvalPolicy: PhoneApprovalPolicy
+    @ObservationIgnored let approvals: ComposioApprovalCenter
     @ObservationIgnored let memory: LocalMemory
     @ObservationIgnored let inbox: PhoneInbox
     @ObservationIgnored let settings: StandaloneSettings
@@ -156,6 +158,8 @@ final class StandaloneAgentModel {
         self.keys = keys
         self.composio = composio ?? PhoneComposioModel()
         self.settings = settings
+        approvalPolicy = PhoneApprovalPolicy(defaults: settings.defaults)
+        approvals = ComposioApprovalCenter(policy: approvalPolicy)
         self.transport = transport
         self.fetcher = fetcher
         self.calendar = calendar

@@ -251,16 +251,20 @@ public struct RemoteApproval: Codable, Equatable, Hashable, Identifiable, Sendab
     public var agentName: String?
     /// The device that runs the tool, for a call to a tool of another device. Nil for a tool of the device that asks.
     public var runsOn: String?
+    /// True when the card offers "Always allow" for this request. Only the phone's own agent sets it; a Mac never does.
+    public var canAlwaysAllow: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, title, detail
         case agentId = "agent_id"
         case agentName = "agent_name"
         case runsOn = "runs_on"
+        case canAlwaysAllow = "can_always_allow"
     }
 
-    public init(id: String, title: String, detail: String = "", agentId: String? = nil, agentName: String? = nil, runsOn: String? = nil) {
+    public init(id: String, title: String, detail: String = "", agentId: String? = nil, agentName: String? = nil, runsOn: String? = nil, canAlwaysAllow: Bool? = nil) {
         self.id = id; self.title = title; self.detail = detail; self.agentId = agentId; self.agentName = agentName; self.runsOn = runsOn
+        self.canAlwaysAllow = canAlwaysAllow
     }
 }
 
