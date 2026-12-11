@@ -1,0 +1,110 @@
+{
+  "children" : [
+    {
+      "children" : [
+        {
+          "action" : "g1h0",
+          "placeholder" : "Search the inbox",
+          "type" : "search",
+          "value" : ""
+        },
+        {
+          "children" : [
+            {
+              "action" : "g1h1",
+              "label" : "Source",
+              "options" : [
+                "All",
+                "Weekly review",
+                "meeting"
+              ],
+              "style" : "menu",
+              "type" : "picker",
+              "value" : "All"
+            },
+            {
+              "type" : "spacer"
+            },
+            {
+              "action" : "g1h2",
+              "label" : "Add",
+              "symbol" : "plus",
+              "type" : "button"
+            }
+          ],
+          "type" : "row"
+        },
+        {
+          "children" : [
+            {
+              "action" : "g1h3",
+              "actions" : [
+                {
+                  "action" : "g1h4",
+                  "label" : "Done",
+                  "symbol" : "checkmark",
+                  "tone" : "good"
+                },
+                {
+                  "action" : "g1h5",
+                  "label" : "Remove",
+                  "symbol" : "trash",
+                  "tone" : "bad"
+                }
+              ],
+              "caption" : "Weekly review, due 2026-12-20",
+              "symbol" : "tray",
+              "text" : "Reply to the landlord",
+              "type" : "item"
+            },
+            {
+              "action" : "g1h6",
+              "actions" : [
+                {
+                  "action" : "g1h7",
+                  "label" : "Done",
+                  "symbol" : "checkmark",
+                  "tone" : "good"
+                },
+                {
+                  "action" : "g1h8",
+                  "label" : "Remove",
+                  "symbol" : "trash",
+                  "tone" : "bad"
+                }
+              ],
+              "caption" : "meeting",
+              "symbol" : "tray",
+              "text" : "Fix the login test",
+              "type" : "item"
+            },
+            {
+              "action" : "g1h9",
+              "actions" : [
+                {
+                  "action" : "g1h10",
+                  "label" : "Done",
+                  "symbol" : "checkmark",
+                  "tone" : "good"
+                },
+                {
+                  "action" : "g1h11",
+                  "label" : "Remove",
+                  "symbol" : "trash",
+                  "tone" : "bad"
+                }
+              ],
+              "caption" : "meeting",
+              "symbol" : "tray",
+              "text" : "Book flights",
+              "type" : "item"
+            }
+          ],
+          "type" : "list"
+        }
+      ],
+      "type" : "column"
+    }
+  ],
+  "type" : "column"
+}

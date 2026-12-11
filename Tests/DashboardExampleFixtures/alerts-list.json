@@ -1,0 +1,91 @@
+{
+  "children" : [
+    {
+      "action" : "g1h0",
+      "placeholder" : "Search the alerts",
+      "type" : "search",
+      "value" : ""
+    },
+    {
+      "children" : [
+        {
+          "action" : "g1h1",
+          "label" : "Label",
+          "options" : [
+            "All",
+            "CI",
+            "Review"
+          ],
+          "style" : "menu",
+          "type" : "picker",
+          "value" : "All"
+        },
+        {
+          "type" : "spacer"
+        },
+        {
+          "action" : "g1h2",
+          "label" : "Clear all",
+          "symbol" : "trash",
+          "tone" : "bad",
+          "type" : "button"
+        }
+      ],
+      "type" : "row"
+    },
+    {
+      "children" : [
+        {
+          "action" : "g1h3",
+          "actions" : [
+            {
+              "action" : "g1h4",
+              "label" : "Dismiss",
+              "symbol" : "xmark",
+              "tone" : "bad"
+            }
+          ],
+          "badge" : "CI",
+          "caption" : "ironpet build 4812",
+          "symbol" : "bell",
+          "text" : "CI failed on main",
+          "type" : "item"
+        },
+        {
+          "action" : "g1h5",
+          "actions" : [
+            {
+              "action" : "g1h6",
+              "label" : "Dismiss",
+              "symbol" : "xmark",
+              "tone" : "bad"
+            }
+          ],
+          "badge" : "Review",
+          "caption" : "ironpet#901",
+          "symbol" : "bell",
+          "text" : "Review requested",
+          "type" : "item"
+        },
+        {
+          "action" : "g1h7",
+          "actions" : [
+            {
+              "action" : "g1h8",
+              "label" : "Dismiss",
+              "symbol" : "xmark",
+              "tone" : "bad"
+            }
+          ],
+          "badge" : "CI",
+          "caption" : "ironpet build 4813",
+          "symbol" : "bell",
+          "text" : "CI passed on dev",
+          "type" : "item"
+        }
+      ],
+      "type" : "list"
+    }
+  ],
+  "type" : "column"
+}

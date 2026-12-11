@@ -53,6 +53,10 @@ enum PreviewRenderer {
             renderDashboardBack(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-examples" {
+            renderDashboardExamples(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
             renderWeeklyReview(to: dir, config: config)
             return
@@ -1100,6 +1104,67 @@ enum PreviewRenderer {
             settle()
         }
         api.close("release")
+    }
+
+    /// The Inbox and Alerts examples from `web/content/docs/dashboards.md` (read from the working directory, so run it from the repo root),
+    /// on made-up inbox items and alerts: the list, then the detail page after a tap on the first item. Nothing is written outside a
+    /// temporary folder.
+    private static func renderDashboardExamples(to dir: URL) {
+        guard let page = try? String(contentsOfFile: "web/content/docs/dashboards.md", encoding: .utf8) else { return }
+        func block(_ heading: String, _ language: String) -> String? {
+            guard let section = page.components(separatedBy: "### \(heading)\n").dropFirst().first,
+                  let code = section.components(separatedBy: "```\(language)\n").dropFirst().first else { return nil }
+            return code.components(separatedBy: "\n```").first
+        }
+        let items: [[String: Any]] = [
+            ["id": "i1", "title": "Reply to the landlord", "notes": "Ask about **the lease**.\n\n- sign the new term\n- scan the pages", "created": "2026-12-01T09:00:00Z",
+             "due": "2026-12-20", "source": "Weekly review"],
+            ["id": "i2", "title": "Fix the flaky login test", "notes": "", "created": "2026-12-02T09:00:00Z", "source": "Standup", "url": "https://example.com/pr/7"],
+            ["id": "i3", "title": "Book flights for the offsite", "notes": "Quote from Sam: cheapest on the 14th.", "created": "2026-12-03T09:00:00Z", "source": "Standup"],
+        ]
+        let alerts: [[String: Any]] = [
+            ["id": "a1", "title": "CI failed on main", "subtitle": "ironpet build 4812", "label": "CI", "created": "2026-12-10T08:30:00Z", "url": "https://example.com/ci/4812"],
+            ["id": "a2", "title": "Review requested", "subtitle": "ironpet#901 from Sam", "label": "Review", "created": "2026-12-10T09:30:00Z"],
+            ["id": "a3", "title": "Deploy finished", "subtitle": "staging, 4 minutes", "label": "Deploy", "created": "2026-12-10T10:30:00Z"],
+        ]
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-dashboard-examples-\(UUID().uuidString)")
+        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: folder), watch: false),
+                                sources: .init(inbox: { items }, alerts: { alerts }))
+        let examples = [("inbox", "Example: Inbox", "Inbox", "tray", "blue", DashboardCapabilities(read: ["inbox"], write: ["inbox"])),
+                        ("alerts", "Example: Alerts", "Alerts", "bell", "orange", DashboardCapabilities(read: ["alerts"], write: ["alerts"]))]
+        for (id, heading, title, icon, color, capabilities) in examples {
+            guard let script = block(heading, "js"),
+                  (try? api.create(CreateDashboardRequest(id: id, title: title, icon: icon, color: color, capabilities: capabilities, script: script))) != nil else { return }
+            try? api.store.approve(id)
+        }
+        func settle(_ seconds: TimeInterval = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        for (id, _, _, _, _, _) in examples {
+            func page() -> some View {
+                DashboardPage(id: id, dashboards: api, onOpenChat: {}, pickingIcon: .constant(nil))
+                    .frame(width: 640, height: 420).background(Color(nsColor: .windowBackgroundColor))
+            }
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                Task { _ = try? await api.view(id) }
+                settle()
+                render(page(), to: dir, "dashboard-example-\(id)-list-\(suffix)", scheme: scheme)
+                Task {
+                    guard let view = try? await api.view(id), let handler = Self.firstItemAction(in: view.root) else { return }
+                    _ = try? await api.click(DashboardClickRequest(id: id, handler: handler))
+                }
+                settle()
+                render(page(), to: dir, "dashboard-example-\(id)-detail-\(suffix)", scheme: scheme)
+                Task { _ = try? await api.back(id) }
+                settle()
+            }
+            api.close(id)
+        }
+    }
+
+    /// The handler of the first list item, which opens its detail page.
+    private static func firstItemAction(in node: DashboardNode?) -> String? {
+        guard let node else { return nil }
+        if node.type == "item", let action = node.action { return action }
+        return node.children?.lazy.compactMap { firstItemAction(in: $0) }.first
     }
 
     private static func firstAction(in node: DashboardNode?) -> String? {

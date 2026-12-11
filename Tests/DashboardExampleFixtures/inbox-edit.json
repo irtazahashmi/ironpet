@@ -1,0 +1,80 @@
+{
+  "children" : [
+    {
+      "children" : [
+        {
+          "style" : "heading",
+          "text" : "Reply to the landlord",
+          "type" : "text"
+        },
+        {
+          "style" : "caption",
+          "text" : "Weekly review, due 2026-12-20",
+          "type" : "text"
+        },
+        {
+          "children" : [
+            {
+              "action" : "g9h0",
+              "label" : "Edit",
+              "symbol" : "pencil",
+              "type" : "button"
+            },
+            {
+              "action" : "g9h1",
+              "label" : "Done",
+              "symbol" : "checkmark",
+              "tone" : "good",
+              "type" : "button"
+            },
+            {
+              "action" : "g9h2",
+              "label" : "Remove",
+              "symbol" : "trash",
+              "tone" : "bad",
+              "type" : "button"
+            }
+          ],
+          "type" : "row"
+        },
+        {
+          "children" : [
+            {
+              "text" : "Ask about **the lease**.\n\n- sign\n- scan",
+              "type" : "markdown"
+            }
+          ],
+          "text" : "Notes",
+          "type" : "card"
+        }
+      ],
+      "type" : "column"
+    },
+    {
+      "action" : "g9h6",
+      "children" : [
+        {
+          "action" : "g9h3",
+          "placeholder" : "Title",
+          "type" : "textfield",
+          "value" : "Reply to the landlord"
+        },
+        {
+          "action" : "g9h4",
+          "placeholder" : "Notes, in markdown",
+          "type" : "textfield",
+          "value" : "Ask about **the lease**.\n\n- sign\n- scan"
+        },
+        {
+          "action" : "g9h5",
+          "label" : "Save",
+          "symbol" : "checkmark",
+          "type" : "button"
+        }
+      ],
+      "text" : "Edit item",
+      "type" : "sheet"
+    }
+  ],
+  "type" : "column"
+}
