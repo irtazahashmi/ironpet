@@ -230,15 +230,45 @@ package final class IronPetAPI {
             },
             spawner: stores.spawner))
         dashboards = dashboardsAPI
+        // These read the facades that are attached later, so they go through `self` once it is complete.
+        dashboardsAPI.sources.read = { [weak self] name in self?.dashboardRead(name) ?? [] }
+        dashboardsAPI.sources.search = { [weak self] name, query in self?.dashboardSearch(name, query) ?? [] }
         stores.automations.dashboards = dashboardsAPI
         // What a script reads can change without the dashboard changing, so the sidebar numbers follow these too.
         dashboardMirror = events.subscribe { [weak dashboardsAPI] event in
             switch event.kind {
-            case .suggestionsChanged, .alertsChanged, .agentsChanged: dashboardsAPI?.scheduleCounts()
+            case .suggestionsChanged: dashboardsAPI?.sourceChanged("inbox")
+            case .alertsChanged: dashboardsAPI?.sourceChanged("alerts")
+            case .agentsChanged: dashboardsAPI?.sourceChanged("agents")
+            case .notificationsChanged: dashboardsAPI?.sourceChanged("notifications")
+            case .automationsChanged: dashboardsAPI?.sourceChanged("automations")
+            case .meetingsChanged: dashboardsAPI?.sourceChanged("meetings")
             default: break
             }
         }
         served = { [unowned self] in self.servedFacades }
+    }
+
+    /// What `ironpet.notifications()`, `journal()`, `time()`, `automations()` and `meetings()` give a dashboard script, newest first.
+    private func dashboardRead(_ name: String) -> Any {
+        let limit = DashboardSnapshots.maxItems
+        switch name {
+        case "notifications": return notifications.list(ListNotificationsRequest()).notifications.prefix(limit).map(DashboardSnapshots.notification)
+        case "journal": return (journal?.days() ?? []).prefix(limit).map(DashboardSnapshots.journal)
+        case "time": return DashboardSnapshots.time(today: review.timeToday(), week: review.timeThisWeek())
+        case "automations": return automations.list().prefix(limit).map(DashboardSnapshots.automation)
+        case "meetings": return meetings.list().prefix(limit).map(DashboardSnapshots.meeting)
+        default: return []
+        }
+    }
+
+    /// What `ironpet.memorySearch(query)` and `screenSearch(query)` give a dashboard script.
+    private func dashboardSearch(_ name: String, _ query: String) -> Any {
+        switch name {
+        case "memory": return (memory?.search(query, limit: 20) ?? []).map(DashboardSnapshots.memoryHit)
+        case "screen": return (screen?.searchBlocking(query, limit: 20) ?? []).map(DashboardSnapshots.screenHit)
+        default: return []
+        }
     }
 
     /// The facades `session.hello` reports: the ones a client can call now. `memory` and `screen` join once they are attached.

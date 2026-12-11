@@ -27,7 +27,8 @@ import FoundationNetworking
 /// timers or modules. Everything it can reach goes through `ironpet.*`, and each call checks the capabilities the user approved:
 /// - `ironpet.run(cmd, args)` needs `run:<command line prefix>`, and runs without a shell.
 /// - `ironpet.fetch(url, options)` needs `network:<host>`.
-/// - `ironpet.inbox()`, `alerts()` and `agents()` need `read:<name>`; `ironpet.inboxDone(id)` and `inboxRemove(id)` need `write:inbox`.
+/// - `ironpet.inbox()`, `alerts()`, `agents()`, `notifications()`, `journal()`, `time()`, `automations()` and `meetings()` need `read:<name>`.
+///   `ironpet.memorySearch(query)` needs `read:memory` and `screenSearch(query)` needs `read:screen`; `ironpet.inboxDone(id)` and `inboxRemove(id)` need `write:inbox`.
 /// - `ironpet.prompt(text)` needs `prompt`.
 /// - `ironpet.setData(patch)`, `open(url)`, `openFile(path)` and `openChat()` need nothing. The last three act only on a click.
 /// A call that is not approved throws, and the script's error is shown on the dashboard. Nothing undeclared runs.
@@ -84,32 +85,37 @@ package enum DashboardRuntime {
         package init(run: @escaping (_ command: String, _ args: [String], _ timeout: TimeInterval) -> CommandResult = { _, _, _ in CommandResult(spawnError: "not available") },
                      fetch: @escaping (_ url: URL, _ method: String, _ headers: [String: String], _ body: String?, _ timeout: TimeInterval) -> FetchResult = { _, _, _, _, _ in FetchResult(error: "not available") },
                      read: @escaping (_ name: String) -> Any = { _ in [] },
+                     search: @escaping (_ name: String, _ query: String) -> Any = { _, _ in [] },
                      write: @escaping (_ op: String, _ id: String) -> String? = { _, _ in "not available" },
                      confirm: @escaping (_ text: String) -> Bool = { _ in false }) {
             self.run = run
             self.fetch = fetch
             self.read = read
+            self.search = search
             self.write = write
             self.confirm = confirm
         }
 
         package var run: (_ command: String, _ args: [String], _ timeout: TimeInterval) -> CommandResult
         package var fetch: (_ url: URL, _ method: String, _ headers: [String: String], _ body: String?, _ timeout: TimeInterval) -> FetchResult
-        /// The JSON-compatible value of `inbox`, `alerts` or `agents`.
+        /// The JSON-compatible value of one of `DashboardCapabilities.readable`.
         package var read: (_ name: String) -> Any
+        /// The hits of `memory` or `screen` for a search text.
+        package var search: (_ name: String, _ query: String) -> Any
         /// `inboxDone` or `inboxRemove` on an item. Returns a problem, or nil when it worked.
         package var write: (_ op: String, _ id: String) -> String?
         /// Asks the person to confirm `text` and blocks until they answer. False when they decline, or when nobody can answer.
         package var confirm: (_ text: String) -> Bool
 
         /// Runs commands for real, with no shell: `/usr/bin/env <command> <args>`.
-        package static func system(spawner: ProcessSpawner, read: @escaping (String) -> Any, write: @escaping (String, String) -> String?) -> Host {
+        package static func system(spawner: ProcessSpawner, read: @escaping (String) -> Any,
+                                      search: @escaping (String, String) -> Any = { _, _ in [] }, write: @escaping (String, String) -> String?) -> Host {
             Host(run: { command, args, timeout in
                 CommandRunner.runBlocking(executable: "/usr/bin/env", arguments: [command] + args, spawner: spawner, timeout: timeout,
                                           environment: CommandRunner.defaultEnvironment(), stdin: nil, maxBytes: CommandRunner.maxOutput)
             }, fetch: { url, method, headers, body, timeout in
                 DashboardRuntime.fetchBlocking(url: url, method: method, headers: headers, body: body, timeout: timeout)
-            }, read: read, write: write)
+            }, read: read, search: search, write: write)
         }
     }
 
@@ -438,8 +444,16 @@ package enum DashboardRuntime {
                 let result = host.fetch(url, method, headers, object["body"] as? String, min(30, remaining))
                 return .success(["status": result.status as Any? ?? NSNull(), "body": result.body, "truncated": result.truncated, "error": result.error as Any? ?? NSNull()] as [String: Any])
             case "read":
-                guard let what = object["name"] as? String, DashboardCapabilities.readable.contains(what) else { return .failure(Failure(message: "read needs inbox, alerts or agents")) }
+                guard let what = object["name"] as? String, DashboardCapabilities.readable.contains(what) else {
+                    return .failure(Failure(message: "read needs one of \(DashboardCapabilities.readable.joined(separator: ", "))"))
+                }
                 guard allowed.contains("read:\(what)") else { return .failure(Failure(message: "the dashboard may not read \(what): it is not approved")) }
+                if DashboardCapabilities.searchable.contains(what) {
+                    guard let query = (object["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty else {
+                        return .failure(Failure(message: "\(what) search needs a text to look for"))
+                    }
+                    return .success(host.search(what, String(query.prefix(200))))
+                }
                 return .success(host.read(what))
             case "inboxDone", "inboxRemove":
                 guard allowed.contains("write:inbox") else { return .failure(Failure(message: "the dashboard may not change the inbox: it is not approved")) }
@@ -525,6 +539,13 @@ package enum DashboardRuntime {
               inbox() { return __host("read", { name: "inbox" }); },
               alerts() { return __host("read", { name: "alerts" }); },
               agents() { return __host("read", { name: "agents" }); },
+              notifications() { return __host("read", { name: "notifications" }); },
+              journal() { return __host("read", { name: "journal" }); },
+              time() { return __host("read", { name: "time" }); },
+              automations() { return __host("read", { name: "automations" }); },
+              meetings() { return __host("read", { name: "meetings" }); },
+              memorySearch(query) { return __host("read", { name: "memory", query: String(query === undefined ? "" : query) }); },
+              screenSearch(query) { return __host("read", { name: "screen", query: String(query === undefined ? "" : query) }); },
               inboxDone(id) { return __host("inboxDone", { id }); },
               inboxRemove(id) { return __host("inboxRemove", { id }); },
               prompt(text) { __host("prompt", { text: String(text) }); __effect("prompt", String(text)); },

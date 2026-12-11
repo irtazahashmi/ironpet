@@ -58,6 +58,13 @@ package final class ScreenAPI {
         }.value
     }
 
+    /// The same search without waiting for the main actor, for a dashboard script that runs on its own thread.
+    package func searchBlocking(_ query: String, limit: Int = 20) -> [CaptureHit] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return [] }
+        return control.searchCaptures(query, app: nil, since: nil, until: nil, limit: limit)
+    }
+
     /// The text stored for one capture. Nil when it was deleted.
     /// The capture's public `screen_` id, for its detail page.
     package func captureRef(_ id: Int64) -> String? { control.captureRef(id) }

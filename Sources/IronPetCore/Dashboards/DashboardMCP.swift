@@ -67,6 +67,8 @@ package enum DashboardMCP {
           ironpet.run(command, [args])         returns {code, stdout, stderr, timedOut}; needs a matching "run" entry
           ironpet.fetch(url, {method?, headers?, body?})   returns {status, body}; needs the host in "network"
           ironpet.inbox() / alerts() / agents()            read ironpet data; needs "read"
+          ironpet.notifications() / journal() / time() / automations() / meetings()   read more ironpet data; each needs its name in "read"
+          ironpet.memorySearch(query) / screenSearch(query)   up to 20 hits; need "read": ["memory"] or ["screen"]
           ironpet.inboxDone(id) / inboxRemove(id)          needs "write": ["inbox"]
         The view runs on every open and every change of the saved data and must be quick and free of side effects. Put slow work (commands, \
         network) in a click handler or in an automation that posts the result with dashboards_post, and keep the view a function of ctx.data. \
@@ -85,7 +87,7 @@ package enum DashboardMCP {
             "icon": ["type": "string", "description": "An SF Symbol name, such as chart.bar"],
             "color": ["type": "string", "enum": DashboardColors.names],
             "count": ["type": "boolean", "description": "Show a number on the sidebar icon"],
-            "capabilities": ["type": "object", "description": "run (command prefixes), network (hosts), read (inbox, alerts, agents), write (inbox), prompt (true)"],
+            "capabilities": ["type": "object", "description": "run (command prefixes), network (hosts), read (inbox, alerts, agents, notifications, journal, time, memory, screen, automations, meetings), write (inbox), prompt (true)"],
             "script": ["type": "string", "description": "The dashboard's JavaScript, with a default export"],
         ]
         return [
