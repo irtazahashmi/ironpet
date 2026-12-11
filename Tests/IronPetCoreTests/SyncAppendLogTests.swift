@@ -277,6 +277,30 @@ final class SyncAppendLogTests: XCTestCase {
         XCTAssertEqual(deletes.count, 2, "each record is deleted once: \(deletes.map { "\($0.recordType)/\($0.recordID)" })")
     }
 
+    /// #859: a catch-up that read a half-removed meeting folder wrote its `meeting.id` marker again, and on Linux the `rmdir` that
+    /// followed failed with ENOTEMPTY, reported as EPERM. The catch-up is held back while the folder is removed.
+    func testTheLogDoesNotWriteIntoAMeetingFolderBeingRemoved() throws {
+        _ = try logged()
+        let files = try XCTUnwrap(SyncFiles.shared)
+        let folder = try meetingFolder()
+        try write("Notes\n", "summary.md", in: folder)
+        files.meeting(folder)
+        let marker = folder.appendingPathComponent(MeetingIdentity.markerName)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "the first read of a meeting writes its marker")
+
+        try files.removing {
+            // The folder is half removed: its text and marker are gone, its audio is not.
+            try FileManager.default.removeItem(at: marker)
+            try FileManager.default.removeItem(at: folder.appendingPathComponent("summary.md"))
+            files.scheduleMeetings(meetings)
+            Thread.sleep(forTimeInterval: 0.3)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "a catch-up must not write the marker into the folder")
+            try FileManager.default.removeItem(at: folder)
+        }
+        files.wait()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     func testAThreadWrittenAfterItsFileIsGoneIsNotLoggedAgain() throws {
         let database = try logged()
         let files = try XCTUnwrap(SyncFiles.shared)
