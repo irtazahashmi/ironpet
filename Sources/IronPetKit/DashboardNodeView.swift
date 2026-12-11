@@ -81,6 +81,8 @@ public struct DashboardNodeView: View {
             button
         case "markdown":
             markdown
+        case "web":
+            web
         case "divider":
             Divider()
         case "textfield", "search":
@@ -142,6 +144,16 @@ public struct DashboardNodeView: View {
         if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             DashboardMarkdownText(text: value, scale: scale)
         }
+    }
+
+    @ViewBuilder private var web: some View {
+        #if canImport(WebKit) && (canImport(AppKit) || canImport(UIKit))
+        if !(node.html ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            DashboardWebNode(node: node, scale: scale)
+        }
+        #else
+        EmptyView()
+        #endif
     }
 
     private var stat: some View {
