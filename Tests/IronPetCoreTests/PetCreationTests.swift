@@ -109,9 +109,9 @@ final class PetCreationTests: XCTestCase {
         let creator = SlowCreator()
         let creation = PetCreation(creator: creator) { _ in throw DrawingFailed() }
         creation.start(description: "a red fox")
-        await settle()
+        await wait { creator.isWaiting }
         creator.finish(with: sheet)
-        await settle()
+        await wait { if case .failed = creation.state { true } else { false } }
         XCTAssertEqual(creation.state, .failed(description: "a red fox", reason: "The agent stopped before it saved a sheet."))
     }
 

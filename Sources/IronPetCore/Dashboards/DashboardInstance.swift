@@ -109,7 +109,7 @@ package final class DashboardInstance: @unchecked Sendable {
                 _ = try sandbox.evaluate("(globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText))), 'ok')")
                 return try sandbox.evaluate("__render()")
             }
-            return try DashboardRuntime.decodeRendered(text, logs: sandbox.logs)
+            return try DashboardRuntime.decodeRendered(text, logs: sandbox.logs, allowed: instance.allowed)
         }
     }
 

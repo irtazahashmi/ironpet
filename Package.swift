@@ -32,11 +32,14 @@ let macDependencies: [Package.Dependency] = [
         // Mac app target only: IronPetCore, the iOS app and the Linux build never see it. scripts/bundle.sh copies it into the app.
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.9.6"),
         .package(url: "https://github.com/apple/swift-service-context.git", exact: "1.3.0"),
+        // The terminal emulator behind a dashboard's Terminal component. Pure Swift. Mac app target only: IronPetCore, IronPetKit,
+        // the iOS app and the Linux build never see it. 1.11.2 is the newest release without a Metal shader, which would need the Metal toolchain component in Xcode and on CI.
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.11.2"),
 ]
 let macTargets: [Target] = [
         .testTarget(name: "IronPetKitTests", dependencies: ["IronPetKit"], path: "Tests/IronPetKitTests"),
         .target(name: "IronPetObjC", path: "Sources/IronPetObjC"),
-        .executableTarget(name: "IronPet", dependencies: ["IronPetCore", "IronPetKit", "IronPetObjC", .product(name: "JMESPath", package: "jmespath.swift"), .product(name: "QuickJS", package: "QuickJS-Swift"), .product(name: "FluidAudio", package: "FluidAudio"), .product(name: "Hummingbird", package: "hummingbird"), .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"), .product(name: "NIOTransportServices", package: "swift-nio-transport-services"), .product(name: "Sparkle", package: "Sparkle")], path: "Sources/IronPet"),
+        .executableTarget(name: "IronPet", dependencies: ["IronPetCore", "IronPetKit", "IronPetObjC", .product(name: "JMESPath", package: "jmespath.swift"), .product(name: "QuickJS", package: "QuickJS-Swift"), .product(name: "FluidAudio", package: "FluidAudio"), .product(name: "Hummingbird", package: "hummingbird"), .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"), .product(name: "NIOTransportServices", package: "swift-nio-transport-services"), .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm")], path: "Sources/IronPet"),
         .testTarget(name: "IronPetTests", dependencies: ["IronPet", "IronPetCore"], path: "Tests/IronPetTests"),
 ]
 #endif

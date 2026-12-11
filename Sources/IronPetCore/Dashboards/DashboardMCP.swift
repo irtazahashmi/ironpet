@@ -14,7 +14,7 @@ package enum DashboardMCP {
         manifest: title, icon (an SF Symbol name such as chart.bar or tray), color (blue, indigo, purple, pink, red, orange, yellow, green, teal, gray), \
         count (true when the sidebar icon shows a number) and capabilities, what the script asks the user to allow: \
         {"run": ["gh pr list"], "network": ["api.github.com"], "read": ["inbox","alerts","agents"], "write": ["inbox"], "prompt": true}. \
-        run lists command-line prefixes, run without a shell. The user approves capabilities in ironpet's window or on the iPhone when the dashboard is added \
+        run lists command-line prefixes, run without a shell. terminal lists the command prefixes the Terminal component may open, compared word by word. The user approves capabilities in ironpet's window or on the iPhone when the dashboard is added \
         and again when an edit adds one. Until then the script runs without them, and a call that needs one throws. Declare only what the script uses.
         script: JavaScript that default-exports a view. No HTML and no web views. There is no global fetch, file or module; everything outside goes through ironpet.*, and timers go through cx.
           export default {
@@ -46,7 +46,7 @@ package enum DashboardMCP {
         Handlers get cx. For a detail view, define canGoBack() and back(cx) as above instead of drawing your own Back button: while canGoBack() is true, the back gestures run back(cx) and the dashboard stays open; when it is false or missing, they leave the dashboard. back(cx) changes fields and calls cx.notify() itself, and has the same time limit as a handler. Each render, handler, timer callback and async step has 15 seconds, and a step that throws or goes over stops the dashboard with the error shown. \
         Each open dashboard has its own instance, dropped when it closes. Fields are not saved; use ironpet.setData for what must survive. The object form above still works for a static view, and only it supports count.
         Components: Column(children), Row(children), Card({title, caption?, badge?, tone?, onClick?, children}), Text(text, {style?: "title|heading|caption|code", tone?}), \
-        Heading(text), Web({html, height?}) shows HTML your script builds, in a web view (see Web below), Markdown(text) or Markdown({text}) draws markdown the way chat does (headings, lists, code, links, tables), Sheet({title, open, onClose, children}) shows its children in a sheet while open is true and runs onClose(cx) when the person dismisses it (set the field that closes it there), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?, actions?: [{label, tone?, symbol?, onClick}]}]), Table({columns, rows}), \
+        Heading(text), Terminal({command, height?}) runs an argv array in a live terminal on the Mac (see Terminal below), Web({html, height?}) shows HTML your script builds, in a web view (see Web below), Markdown(text) or Markdown({text}) draws markdown the way chat does (headings, lists, code, links, tables), Sheet({title, open, onClose, children}) shows its children in a sheet while open is true and runs onClose(cx) when the person dismisses it (set the field that closes it there), Stat({label, value, caption?, tone?}), List([{title, caption?, badge?, tone?, symbol?, onClick?, actions?: [{label, tone?, symbol?, onClick}]}]), Table({columns, rows}), \
         Chart({kind: "line"|"bar", points, labels?, title?}), Button({label, symbol?, tone?, onClick}), \
         TextField({placeholder?, value?, onChange?, onSubmit?}), Search({placeholder?, value?, onChange?, onSubmit?}), Image({url? | path?, alt?}), Progress({value?, label?, tone?}), \
         Toggle({label, value, onChange}), Picker({label?, value, options, style?: "menu"|"segmented", onChange}), DatePicker({label?, value, onChange}), Stepper({label?, value, min?, max?, step?, onChange}), Slider({value, min?, max?, step?, onChange}), Divider(), Spacer(). tone is good, warn, bad or info. \
@@ -54,6 +54,7 @@ package enum DashboardMCP {
         Row and Column are the two directions of one flex container, so grow and Spacer() work along the main axis of both. Row children keep their natural width and pack from the leading edge, like CSS flex: none. Pass {grow: true} in the options of a child (Text, Markdown, Web, Card, Button, Chart, Table, Column, Row) \
         to give it an equal share of the leftover width, like flex: 1. Spacer() in a Row pushes the children after it to the trailing edge. Stat grows by default; {grow: false} stops it. \
         Values are strings in Stat, Table and badges; convert numbers with String().
+        Terminal({command: ["hc", "attach", "t5"], height?}) runs the command in a pseudo-terminal and draws it; keystrokes go to it. It needs capabilities.terminal, a list of command prefixes compared word by word ("hc attach" allows ["hc","attach","t5"], never ["zsh"]), and it is separate from run. The command is an argv array and no shell runs. A command that is not approved draws a card that says so. Closing the dashboard hangs up the process. The iPhone shows a placeholder. \
         Web({html, height?}) draws the HTML string in a web view, for what the native components cannot draw (a styled report, an SVG chart, a diagram). Build the string from ctx.data in view(); the view reloads only when the string changes. \
         The page has no network (images and fonts must be data: URLs, and fetch and external links to load are blocked) and no way to call back into IronPet. Inline script and style run. A clicked link opens in the default browser. \
         The card is as tall as the content, up to 600 pt, then the content scrolls inside it; height sets a fixed height in points instead. The page gets color-scheme (light or dark), the root font-size, and the CSS variable --ironpet-font-size, all equal to the dashboard text size, so use rem or var(--ironpet-font-size) and leave colours to the system. \
@@ -90,7 +91,7 @@ package enum DashboardMCP {
             "icon": ["type": "string", "description": "An SF Symbol name, such as chart.bar"],
             "color": ["type": "string", "enum": DashboardColors.names],
             "count": ["type": "boolean", "description": "Show a number on the sidebar icon"],
-            "capabilities": ["type": "object", "description": "run (command prefixes), network (hosts), read (inbox, alerts, agents, notifications, journal, time, memory, screen, automations, meetings), write (inbox), prompt (true)"],
+            "capabilities": ["type": "object", "description": "run (command prefixes), terminal (command prefixes the Terminal component may open), network (hosts), read (inbox, alerts, agents, notifications, journal, time, memory, screen, automations, meetings), write (inbox), prompt (true)"],
             "script": ["type": "string", "description": "The dashboard's JavaScript, with a default export"],
         ]
         return [
@@ -156,7 +157,7 @@ package enum DashboardMCP {
         guard let object = args["capabilities"] else { return nil }
         guard JSONSerialization.isValidJSONObject(object), let data = try? JSONSerialization.data(withJSONObject: object),
               let value = try? JSONDecoder().decode(DashboardCapabilities.self, from: data) else {
-            throw APIError.invalid("capabilities must be an object with run, network, read, write and prompt")
+            throw APIError.invalid("capabilities must be an object with run, terminal, network, read, write and prompt")
         }
         return value
     }
