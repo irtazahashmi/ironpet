@@ -289,7 +289,6 @@ jobs:
           xcodebuild test-without-building -xctestrun "$xctestrun" \
             -destination "$IOS_DESTINATION" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" \
             -retry-tests-on-failure -test-iterations 2 \
-            -parallel-testing-enabled YES -parallel-testing-worker-count 2 \
             -only-testing:IronPetRemoteUITests 2>&1 | perl -pe 'BEGIN { $| = 1; $t = time } printf "[+%4ds] ", time - $t'
 
       # The result bundles hold the failure screenshots and the view hierarchy of each failed UI test, and the
