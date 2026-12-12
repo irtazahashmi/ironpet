@@ -71,9 +71,10 @@ let package = Package(
         // Windows-only files live under Sources/IronPetHost, which the Windows CI path filters key on.
         .target(name: "IronPetHostKit", dependencies: ["IronPetCore", "IronPetKit", "IronPetServer", .product(name: "NIOPosix", package: "swift-nio"), .product(name: "NIOCore", package: "swift-nio"), .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))], path: "Sources/IronPetHost/Kit"),
         .executableTarget(name: "IronPetHost", dependencies: ["IronPetHostKit"], path: "Sources/IronPetHost/Main"),
+        // On Windows the test bundle cannot link an executable target (two `main` symbols), so windows.yml builds this product before `swift test`.
         // Speaks ACP like `cursor-agent acp` and answers every prompt with a fixed reply, so the host's smoke test needs no credentials.
         .executableTarget(name: "IronPetStubAgent", path: "Sources/IronPetHost/StubAgent"),
-        .testTarget(name: "IronPetHostTests", dependencies: ["IronPetHostKit", "IronPetStubAgent", "IronPetServer", "IronPetCore", "IronPetKit", .product(name: "NIOPosix", package: "swift-nio"), .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOHTTP1", package: "swift-nio"), .product(name: "NIOWebSocket", package: "swift-nio"), .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))], path: "Tests/IronPetHostTests"),
+        .testTarget(name: "IronPetHostTests", dependencies: ["IronPetHostKit", .target(name: "IronPetStubAgent", condition: .when(platforms: [.macOS, .linux])), "IronPetServer", "IronPetCore", "IronPetKit", .product(name: "NIOPosix", package: "swift-nio"), .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOHTTP1", package: "swift-nio"), .product(name: "NIOWebSocket", package: "swift-nio"), .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))], path: "Tests/IronPetHostTests"),
         .testTarget(name: "IronPetCoreTests", dependencies: ["IronPetCore", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))], path: "Tests/IronPetCoreTests", exclude: ["Contract/Fixtures"], resources: [.copy("Fixtures")]),
     ] + macTargets
 )

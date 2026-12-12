@@ -92,6 +92,14 @@ jobs:
           echo "$VCPKG_SQLITE\\bin" >> "$GITHUB_PATH"
           swift build --target IronPetCore -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
 
+      # The host executable, and the stub agent that its smoke test puts on PATH as cursor-agent. Built before the tests, because a Windows
+      # test bundle cannot link an executable target, so the tests do not depend on the stub.
+      - name: Build the host
+        shell: bash
+        run: |
+          export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
+          swift build --product IronPetHost --product IronPetStubAgent -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
+
       # Windows limits a command line to 32,000 characters, so there is no --filter list as on Linux. The whole suite runs.
       - name: Core tests
         shell: bash
@@ -117,13 +125,6 @@ jobs:
       - name: Test the desktop shell
         working-directory: desktop
         run: cargo test --workspace --locked
-
-      # The host executable, and the stub agent that its smoke test puts on PATH as cursor-agent.
-      - name: Build the host
-        shell: bash
-        run: |
-          export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
-          swift build --product IronPetHost --product IronPetStubAgent -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
 
       # Starts the host in the test process, pairs a client, sends a chat message to the stub agent and reads the reply from the event
       # socket. Also the HTTP behaviour tests (keep-alive, size caps, WebSocket close codes). Both ran in the step above, and run again
