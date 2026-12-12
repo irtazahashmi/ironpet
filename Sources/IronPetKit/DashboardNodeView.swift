@@ -79,6 +79,12 @@ public struct DashboardNodeView: View {
     }
 
     public var body: some View {
+        content.background(DashboardSheets(nodes: sheetParent ? kids : [], scale: scale, onAction: onAction))
+    }
+
+    private var sheetParent: Bool { node.type == "column" || node.type == "row" || node.type == "card" }
+
+    @ViewBuilder private var content: some View {
         switch node.type {
         case "column":
             DashboardFlex(node: node, direction: .column, scale: scale, onAction: onAction)
@@ -86,7 +92,7 @@ public struct DashboardNodeView: View {
             // Side by side when they fit, stacked when they do not (a phone).
             ViewThatFits(in: .horizontal) {
                 DashboardFlex(node: node, direction: .row, scale: scale, onAction: onAction)
-                VStack(alignment: .leading, spacing: 10) { children }.dashboardSheets(kids, scale: scale, onAction: onAction)
+                VStack(alignment: .leading, spacing: 10) { children }
             }
         case "card":
             card
@@ -127,7 +133,7 @@ public struct DashboardNodeView: View {
 
     private var kids: [DashboardNode] { node.children ?? [] }
 
-    /// The children that draw in the page. A `sheet` child draws nothing there, so it takes no spacing; see `dashboardSheets`.
+    /// The children that draw in the page. A `sheet` child draws nothing there, so it takes no spacing; see `DashboardSheets`.
     private var children: some View {
         ForEach(Array(kids.enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
             DashboardNodeView(node: child, scale: scale, onAction: onAction)
@@ -160,7 +166,6 @@ public struct DashboardNodeView: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08))))
-        .dashboardSheets(kids, scale: scale, onAction: onAction)
     }
 
     @ViewBuilder private var text: some View {
@@ -481,17 +486,14 @@ struct DashboardFlex: View {
     let onAction: (String) -> Void
 
     var body: some View {
-        Group {
-            switch direction {
-            case .row: HStack(alignment: .top, spacing: 10) { items }
-            case .column: VStack(alignment: .leading, spacing: 12) { items }
-            }
+        switch direction {
+        case .row: HStack(alignment: .top, spacing: 10) { items }
+        case .column: VStack(alignment: .leading, spacing: 12) { items }
         }
-        .dashboardSheets(node.children ?? [], scale: scale, onAction: onAction)
     }
 
     private var items: some View {
-        // A `sheet` is out of flow, like a CSS `position: fixed` box: no item, so no gap. `dashboardSheets` attaches it.
+        // A `sheet` is out of flow, like a CSS `position: fixed` box: no item, so no gap. `DashboardSheets` attaches it.
         ForEach(Array((node.children ?? []).enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
             if child.type == "spacer" {
                 Spacer(minLength: 0)
@@ -517,13 +519,15 @@ struct DashboardFlex: View {
     }
 }
 
-extension View {
-    /// Attaches the `sheet` nodes among `children` to this view without adding a layout item, so they take no spacing.
-    fileprivate func dashboardSheets(_ children: [DashboardNode], scale: CGFloat, onAction: @escaping (String) -> Void) -> some View {
-        background {
-            ForEach(Array(children.enumerated()).filter { $0.element.type == "sheet" }, id: \.offset) { _, child in
-                DashboardSheet(node: child, scale: scale, onAction: onAction)
-            }
+/// The `sheet` children of a `column`, `row` or `card`, attached behind it so they add no layout item and no spacing.
+struct DashboardSheets: View {
+    let nodes: [DashboardNode]
+    let scale: CGFloat
+    let onAction: (String) -> Void
+
+    var body: some View {
+        ForEach(Array(nodes.enumerated()).filter { $0.element.type == "sheet" }, id: \.offset) { _, child in
+            DashboardSheet(node: child, scale: scale, onAction: onAction)
         }
     }
 }
