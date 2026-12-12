@@ -30460,6 +30460,7 @@ static int js_create_module_bytecode_function(JSContext *ctx, JSModuleDef *m)
     JSValue func_obj, bfunc;
 
     bfunc = m->func_obj;
+    CPROBE("mbf new object");
     func_obj = JS_NewObjectProtoClass(ctx, ctx->function_proto,
                                       JS_CLASS_BYTECODE_FUNCTION);
 
@@ -30467,6 +30468,7 @@ static int js_create_module_bytecode_function(JSContext *ctx, JSModuleDef *m)
         return -1;
     m->func_obj = func_obj;
     b = JS_VALUE_GET_PTR(bfunc);
+    fprintf(stderr, "CPROBE mbf closure tag=%d closure_var_count=%d\n", (int)JS_VALUE_GET_TAG(bfunc), (int)b->closure_var_count); fflush(stderr);
     func_obj = js_closure2(ctx, func_obj, b, NULL, NULL, TRUE, m);
     if (JS_IsException(func_obj)) {
         m->func_obj = JS_UNDEFINED; /* XXX: keep it ? */
@@ -30487,12 +30489,14 @@ static int js_create_module_function(JSContext *ctx, JSModuleDef *m)
         return 0;
 
     is_c_module = (m->init_func != NULL);
+    fprintf(stderr, "CPROBE cmf is_c=%d exports=%d reqs=%d\n", (int)is_c_module, m->export_entries_count, m->req_module_entries_count); fflush(stderr);
 
     if (is_c_module) {
         /* initialize the exported variables */
         for(i = 0; i < m->export_entries_count; i++) {
             JSExportEntry *me = &m->export_entries[i];
             if (me->export_type == JS_EXPORT_TYPE_LOCAL) {
+                CPROBE("cmf var_ref");
                 var_ref = js_create_var_ref(ctx, FALSE);
                 if (!var_ref)
                     return -1;
@@ -30500,8 +30504,10 @@ static int js_create_module_function(JSContext *ctx, JSModuleDef *m)
             }
         }
     } else {
+        CPROBE("cmf bytecode");
         if (js_create_module_bytecode_function(ctx, m))
             return -1;
+        CPROBE("cmf bytecode done");
     }
     m->func_created = TRUE;
 
