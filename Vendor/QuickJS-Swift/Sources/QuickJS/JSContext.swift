@@ -85,7 +85,6 @@ public class JSContext {
     @discardableResult
     public func evaluate(_ jsCode: String, options: EvalOptions = EvalOptions()) throws -> JSValue {
         try runtime.perform {
-            qjsProbe("JS_Eval \(options.filename)")
             let value = JS_Eval(
                 core.context,
                 jsCode,
@@ -93,7 +92,6 @@ public class JSContext {
                 options.filename,
                 options.rawFlags
             )
-            qjsProbe("JS_Eval done")
             let result = makeValue(value)
             if let error = result.cachedError {
                 throw error

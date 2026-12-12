@@ -40,9 +40,6 @@
 #include <malloc_np.h>
 #endif
 
-/* TEMPORARY: progress marks for the Windows crash hunt. */
-#define CPROBE(msg) do { fprintf(stderr, "CPROBE %s\n", msg); fflush(stderr); } while (0)
-
 #include "cutils.h"
 #include "list.h"
 #include "quickjs.h"
@@ -625,7 +622,7 @@ typedef enum {
 } JSClosureTypeEnum;
 
 typedef struct JSClosureVar {
-    JSClosureTypeEnum closure_type : 3;
+    uint8_t closure_type : 3; /* JSClosureTypeEnum. IronPet: not the enum type, which is signed on Windows, so 4 to 7 read back negative and the switch aborted */
     uint8_t is_lexical : 1; /* lexical variable */
     uint8_t is_const : 1; /* const variable (is_lexical = 1 if is_const = 1 */
     uint8_t var_kind : 4; /* see JSVarKindEnum */
@@ -30460,7 +30457,6 @@ static int js_create_module_bytecode_function(JSContext *ctx, JSModuleDef *m)
     JSValue func_obj, bfunc;
 
     bfunc = m->func_obj;
-    CPROBE("mbf new object");
     func_obj = JS_NewObjectProtoClass(ctx, ctx->function_proto,
                                       JS_CLASS_BYTECODE_FUNCTION);
 
@@ -30468,7 +30464,6 @@ static int js_create_module_bytecode_function(JSContext *ctx, JSModuleDef *m)
         return -1;
     m->func_obj = func_obj;
     b = JS_VALUE_GET_PTR(bfunc);
-    fprintf(stderr, "CPROBE mbf closure tag=%d closure_var_count=%d\n", (int)JS_VALUE_GET_TAG(bfunc), (int)b->closure_var_count); fflush(stderr);
     func_obj = js_closure2(ctx, func_obj, b, NULL, NULL, TRUE, m);
     if (JS_IsException(func_obj)) {
         m->func_obj = JS_UNDEFINED; /* XXX: keep it ? */
@@ -30489,14 +30484,12 @@ static int js_create_module_function(JSContext *ctx, JSModuleDef *m)
         return 0;
 
     is_c_module = (m->init_func != NULL);
-    fprintf(stderr, "CPROBE cmf is_c=%d exports=%d reqs=%d\n", (int)is_c_module, m->export_entries_count, m->req_module_entries_count); fflush(stderr);
 
     if (is_c_module) {
         /* initialize the exported variables */
         for(i = 0; i < m->export_entries_count; i++) {
             JSExportEntry *me = &m->export_entries[i];
             if (me->export_type == JS_EXPORT_TYPE_LOCAL) {
-                CPROBE("cmf var_ref");
                 var_ref = js_create_var_ref(ctx, FALSE);
                 if (!var_ref)
                     return -1;
@@ -30504,10 +30497,8 @@ static int js_create_module_function(JSContext *ctx, JSModuleDef *m)
             }
         }
     } else {
-        CPROBE("cmf bytecode");
         if (js_create_module_bytecode_function(ctx, m))
             return -1;
-        CPROBE("cmf bytecode done");
     }
     m->func_created = TRUE;
 
@@ -31296,7 +31287,6 @@ static int js_execute_sync_module(JSContext *ctx, JSModuleDef *m,
 #endif
     if (m->init_func) {
         /* C module init : no asynchronous execution */
-        CPROBE("init_func");
         if (m->init_func(ctx, m) < 0)
             goto fail;
     } else {
@@ -37070,15 +37060,11 @@ static JSValue JS_EvalFunctionInternal(JSContext *ctx, JSValue fun_obj,
         m = JS_VALUE_GET_PTR(fun_obj);
         /* the module refcount should be >= 2 */
         JS_FreeValue(ctx, fun_obj);
-        CPROBE("create_module_function");
         if (js_create_module_function(ctx, m) < 0)
             goto fail;
-        CPROBE("link_module");
         if (js_link_module(ctx, m) < 0)
             goto fail;
-        CPROBE("evaluate_module");
         ret_val = js_evaluate_module(ctx, m);
-        CPROBE("evaluate_module done");
         if (JS_IsException(ret_val)) {
         fail:
             return JS_EXCEPTION;
@@ -37109,10 +37095,8 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
     JSFunctionDef *fd;
     JSModuleDef *m;
 
-    CPROBE("eval start");
     js_parse_init(ctx, s, input, input_len, filename);
     skip_shebang(&s->buf_ptr, s->buf_end);
-    CPROBE("eval parse_init done");
 
     eval_type = flags & JS_EVAL_TYPE_MASK;
     m = NULL;
@@ -37178,9 +37162,7 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
     push_scope(s); /* body scope */
     fd->body_scope = fd->scope_level;
 
-    CPROBE("parse_program");
     err = js_parse_program(s);
-    CPROBE("parse_program done");
     if (err) {
     fail:
         free_token(s, &s->token);
@@ -37192,18 +37174,14 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
         m->has_tla = fd->has_await;
 
     /* create the function object and all the enclosed functions */
-    CPROBE("create_function");
     fun_obj = js_create_function(ctx, fd);
-    CPROBE("create_function done");
     if (JS_IsException(fun_obj))
         goto fail1;
     /* Could add a flag to avoid resolution if necessary */
     if (m) {
         m->func_obj = fun_obj;
-        CPROBE("resolve_module");
         if (js_resolve_module(ctx, m) < 0)
             goto fail1;
-        CPROBE("resolve_module done");
         fun_obj = JS_NewModuleValue(ctx, m);
     }
     if (flags & JS_EVAL_FLAG_COMPILE_ONLY) {
