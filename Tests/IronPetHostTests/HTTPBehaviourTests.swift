@@ -163,14 +163,14 @@ final class HTTPBehaviourTests: XCTestCase {
     }
 
     #if os(Windows)
-    /// A known good client: curl.exe, which ships with Windows, sends the file in pieces of its upload buffer.
-    func testCurlUploadsAMegabyteInSixteenKiBPieces() async throws {
+    /// A known good client: curl.exe, which ships with Windows, sends the file paced at 512 KiB a second, so it reaches the server in small pieces over about two seconds.
+    func testCurlUploadsAMegabyteAtALimitedRate() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-upload-\(UUID().uuidString).bin")
         try Data(repeating: 0x41, count: 1 << 20).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "C:\\Windows\\System32\\curl.exe")
-        process.arguments = ["-sS", "-o", "NUL", "-w", "%{http_code}", "--max-time", "30", "--upload-buffersize", "16384", "-X", "POST",
+        process.arguments = ["-sS", "-o", "NUL", "-w", "%{http_code}", "--max-time", "30", "--limit-rate", "512k", "-X", "POST",
                              "-H", "Authorization: Bearer \(token)", "-H", "X-File-Name: a.bin", "--data-binary", "@\(file.path)",
                              "http://127.0.0.1:\(port)/v1/uploads"]
         let pipe = Pipe(), errors = Pipe()
