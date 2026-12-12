@@ -1,0 +1,18 @@
+//! Everything the ironpet desktop shell does that is not drawing: the protocol client, the pairing store, the sprite
+//! atlas, the chat, tasks and automations models, the notification mapping, the hotkey setting and the tray menu model. It speaks only the HTTP and WebSocket API in `docs/protocol.md`.
+
+pub mod atlas;
+pub mod automations;
+pub mod chat;
+pub mod client;
+pub mod events;
+pub mod hotkey;
+pub mod menu;
+pub mod models;
+pub mod notify;
+pub mod pairing;
+pub mod secret;
+pub mod tasks;
+
+/// The client kind this app sends when it pairs.
+pub const CLIENT_KIND: &str = "windows";

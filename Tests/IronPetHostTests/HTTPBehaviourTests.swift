@@ -114,118 +114,120 @@ final class HTTPBehaviourTests: XCTestCase {
     }
 
     func testARequestWithoutATokenIsRefusedWith401() async throws {
-        let (_, response) = try await session().data(from: URL(string: "http://127.0.0.1:\(port)/v1/chat/current")!)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 401)
-        let (_, unknown) = try await session().data(from: URL(string: "http://127.0.0.1:\(port)/v1/nothing-here")!)
-        XCTAssertEqual((unknown as? HTTPURLResponse)?.statusCode, 401, "an unknown path asks for a token first")
+        let known = try await fetch("GET", "/v1/chat/current", token: nil)
+        XCTAssertEqual(known.status, 401)
+        let unknown = try await fetch("GET", "/v1/nothing-here", token: nil)
+        XCTAssertEqual(unknown.status, 401, "an unknown path asks for a token first")
     }
 
     func testAnUnknownPathWithATokenAnswers404InTheErrorShape() async throws {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/nothing-here")!)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session().data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
-        let error = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? [String: Any]
+        let answer = try await fetch("GET", "/v1/nothing-here", token: token)
+        XCTAssertEqual(answer.status, 404)
+        let error = ((try? JSONSerialization.jsonObject(with: answer.body)) as? [String: Any])?["error"] as? [String: Any]
         XCTAssertEqual(error?["code"] as? String, "not_found")
     }
 
     // MARK: Streams
 
+    /// The body arrives in 64 KiB writes with pauses, so the server reads it as a stream and not in one read.
     func testAStreamedUploadOfSeveralMegabytesIsStored() async throws {
         let size = 3 << 20
-        let payload = Data(repeating: 0x41, count: size)
-        let stream = InputStream(data: payload)
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/uploads")!)
-        request.httpMethod = "POST"
-        request.httpBodyStream = stream
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("photo.png", forHTTPHeaderField: "X-File-Name")
-        let (data, response) = try await session().data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 201, String(decoding: data, as: UTF8.self))
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        XCTAssertEqual(object?["bytes"] as? Int, size)
+        let client = try await RawClient.connect(port: port)
+        defer { client.close() }
+        client.send("POST /v1/uploads HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nX-File-Name: photo.png\r\nContent-Length: \(size)\r\n\r\n")
+        let piece = String(repeating: "A", count: 64 << 10)
+        for index in 0..<(size / piece.utf8.count) {
+            client.send(piece)
+            if index % 8 == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        let done = await client.wait(until: { $0.contains("HTTP/1.1 201") })
+        XCTAssertTrue(done, String(client.text.prefix(300)))
+        XCTAssertTrue(client.text.contains("\"bytes\":\(size)"), String(client.text.prefix(300)))
     }
 
-    func testAnUploadOverTwentyMiBIsRefusedWith413() async throws {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/uploads")!)
-        request.httpMethod = "POST"
-        request.httpBody = Data(repeating: 0x41, count: (20 << 20) + 1)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (_, response) = try await session().data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 413)
+    func testAnUploadOverTwentyMiBIsRefusedWith413AndTheClientReadsTheAnswer() async throws {
+        let size = (20 << 20) + 1
+        let client = try await RawClient.connect(port: port)
+        defer { client.close() }
+        client.send("POST /v1/uploads HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nContent-Length: \(size)\r\n\r\n")
+        let piece = String(repeating: "A", count: 1 << 20)
+        for _ in 0..<21 { client.send(piece) }
+        client.send("A")
+        let done = await client.wait(until: { $0.contains("HTTP/1.1 413") })
+        XCTAssertTrue(done, String(client.text.prefix(300)))
+        let closed = await client.wait(until: { _ in client.isClosed })
+        XCTAssertTrue(closed, "the connection stayed open after an oversize body")
     }
 
     func testALargeChatDownloadArrivesWhole() async throws {
         let chat = try XCTUnwrap(host).api.chat.chatSession
         for index in 0..<250 { chat.appendNotice("line \(index) " + String(repeating: "x", count: 25_000)) }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/current?limit=200")!)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session().data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertGreaterThan(data.count, 4_000_000)
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let answer = try await fetch("GET", "/v1/chat/current?limit=200", token: token)
+        XCTAssertEqual(answer.status, 200)
+        XCTAssertGreaterThan(answer.body.count, 4_000_000)
+        let object = (try? JSONSerialization.jsonObject(with: answer.body)) as? [String: Any]
         XCTAssertEqual((object?["items"] as? [Any])?.count, 200)
     }
 
     // MARK: WebSocket
 
     func testAnEventSocketAnswersAPingAndClosesCleanly() async throws {
-        let delegate = SocketDelegate()
-        let task = session(delegate: delegate).webSocketTask(with: socketRequest("/v1/events"))
-        task.resume()
-        _ = try await task.receive()
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            task.sendPing { error in if let error { continuation.resume(throwing: error) } else { continuation.resume() } }
-        }
+        let socket = try await TestSocket.connect(port: port, path: "/v1/events", token: token)
+        defer { socket.drop() }
+        let hello = await socket.wait { !$0.texts.isEmpty }
+        XCTAssertTrue(hello, "the server sent no hello")
+        try await socket.ping()
+        let ponged = await socket.wait { $0.pongCount == 1 }
+        XCTAssertTrue(ponged, "the server did not answer the ping")
         let device = deviceID
         let opened = await wait { self.host?.service.socketCount(device: device) == 1 }
         XCTAssertTrue(opened, "the server did not count the open socket")
-        task.cancel(with: .normalClosure, reason: nil)
-        let ok8 = await wait { self.host?.service.socketCount(device: self.host?.service.devices.first?.id ?? "") == 0 }
-        XCTAssertTrue(ok8, "the server kept a closed socket")
+        try await socket.close()
+        let closed = await wait { self.host?.service.socketCount(device: device) == 0 }
+        XCTAssertTrue(closed, "the server kept a closed socket")
+        let echoed = await socket.wait { $0.closeCode == 1000 }
+        XCTAssertTrue(echoed, "the server did not answer the close with code 1000")
     }
 
-    func testAnOversizeSocketMessageClosesTheSocket() async throws {
-        let delegate = SocketDelegate()
-        let task = session(delegate: delegate).webSocketTask(with: socketRequest("/v1/events"))
-        task.resume()
-        _ = try await task.receive()
-        try await task.send(.string(String(repeating: "x", count: 20_000)))
-        // A socket that the server closed fails the next read, and then has its close code.
-        do {
-            while true { _ = try await task.receive() }
-        } catch {}
-        print("BEHAVIOUR oversize close code: \(task.closeCode.rawValue)")
-        XCTAssertNotEqual(task.closeCode, .normalClosure)
-        XCTAssertNotEqual(task.closeCode, .invalid, "the server dropped the socket without a close code")
+    func testAnOversizeSocketFrameClosesTheSocketWith1009() async throws {
+        let socket = try await TestSocket.connect(port: port, path: "/v1/events", token: token)
+        defer { socket.drop() }
+        _ = await socket.wait { !$0.texts.isEmpty }
+        try await socket.send(text: String(repeating: "x", count: 20_000))
+        let closed = await socket.wait { $0.closeCode != nil || $0.isClosed }
+        XCTAssertTrue(closed, "the server did not close the socket")
+        print("BEHAVIOUR oversize close code: \(socket.closeCode.map(String.init) ?? "none")")
+        XCTAssertEqual(socket.closeCode, 1009)
     }
 
     func testASocketWithoutATokenIsRefused() async throws {
-        var request = URLRequest(url: URL(string: "ws://127.0.0.1:\(port)/v1/events")!)
-        request.timeoutInterval = 5
-        let task = session().webSocketTask(with: request)
-        task.resume()
         do {
-            _ = try await task.receive()
-            XCTFail("an unauthenticated socket received a message")
-        } catch {
-            XCTAssertTrue(true)
+            let socket = try await TestSocket.connect(port: port, path: "/v1/events", token: nil)
+            socket.drop()
+            XCTFail("an unauthenticated socket was upgraded")
+        } catch is TestSocket.Refused {
+            // The client's upgrade handler fails on the 401 before the test client sees its status.
         }
+        let answer = try await fetch("GET", "/v1/events", token: nil)
+        XCTAssertEqual(answer.status, 401, "a refused upgrade falls through to the REST router")
     }
 
     // MARK: Helpers
 
-    private func socketRequest(_ path: String) -> URLRequest {
-        var request = URLRequest(url: URL(string: "ws://127.0.0.1:\(port)\(path)")!)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        return request
-    }
-
-    private func session(delegate: URLSessionDelegate? = nil) -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.connectionProxyDictionary = [:]
-        configuration.timeoutIntervalForRequest = 30
-        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    /// One request with `Connection: close`: the status and body.
+    private func fetch(_ method: String, _ path: String, token: String?) async throws -> (status: Int, body: Data) {
+        let client = try await RawClient.connect(port: port)
+        defer { client.close() }
+        let auth = token.map { "Authorization: Bearer \($0)\r\n" } ?? ""
+        client.send("\(method) \(path) HTTP/1.1\r\nHost: x\r\n\(auth)Connection: close\r\n\r\n")
+        let done = await client.wait(until: { _ in client.isClosed }, seconds: 30)
+        XCTAssertTrue(done, "the server did not close a Connection: close request")
+        let parts = client.data.range(of: Data("\r\n\r\n".utf8))
+        let head = String(decoding: parts.map { client.data[..<$0.lowerBound] } ?? client.data, as: UTF8.self)
+        let status = head.split(separator: " ").dropFirst().first.flatMap { Int($0) } ?? 0
+        let body = parts.map { client.data[$0.upperBound...] } ?? Data()
+        // A chunked body is not used by the server: it sends Content-Length.
+        return (status, Data(body))
     }
 
     private func wait(seconds: Double = 10, _ condition: @escaping () -> Bool) async -> Bool {
@@ -235,16 +237,6 @@ final class HTTPBehaviourTests: XCTestCase {
             waited += 0.05
         }
         return condition()
-    }
-}
-
-final class SocketDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var code: URLSessionWebSocketTask.CloseCode?
-    var closeCode: URLSessionWebSocketTask.CloseCode? { lock.withLock { code } }
-
-    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        lock.withLock { code = closeCode }
     }
 }
 
@@ -266,6 +258,7 @@ final class RawClient: @unchecked Sendable {
 
         func channelInactive(context: ChannelHandlerContext) { lock.withLock { closed = true } }
         var text: String { lock.withLock { String(decoding: bytes, as: UTF8.self) } }
+        var data: Data { lock.withLock { bytes } }
         var isClosed: Bool { lock.withLock { closed } }
     }
 
@@ -289,6 +282,7 @@ final class RawClient: @unchecked Sendable {
     }
 
     var text: String { state.text }
+    var data: Data { state.data }
     var isClosed: Bool { state.isClosed }
     func close() { channel.close(promise: nil) }
 

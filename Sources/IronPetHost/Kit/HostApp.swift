@@ -90,11 +90,7 @@ package final class HostApp {
     }
 
     package static var defaultSpawner: ProcessSpawner {
-        #if os(Windows)
-        return FoundationProcessSpawner()
-        #else
-        return POSIXProcessSpawner()
-        #endif
+        POSIXProcessSpawner()
     }
 
     /// Where the host writes the certificate (DER) and private key (PEM) of its identity, for the desktop app or a TLS front to read.

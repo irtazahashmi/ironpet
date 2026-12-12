@@ -1,6 +1,9 @@
 import XCTest
 @testable import IronPetCore
 
+// The tests write #!/bin/sh scripts and check their POSIX execute bit. Windows finds agent programs by file extension, and a skip in
+// setUp does not stop corelibs XCTest from running the test body, so the class is left out there.
+#if !os(Windows)
 final class AgentProgramTests: XCTestCase {
     private var dir: URL!
     private var claude: ACPAgent { AgentCatalog.agent(id: "claude")! }
@@ -123,3 +126,4 @@ private final class RecordingSpawner: ProcessSpawner, @unchecked Sendable {
     }
     func shell(command: String, environment: [String: String]?) throws -> RunningProcess { throw CocoaError(.fileNoSuchFile) }
 }
+#endif

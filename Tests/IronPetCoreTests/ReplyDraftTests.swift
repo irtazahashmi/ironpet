@@ -461,7 +461,8 @@ final class ReplyDraftTests: XCTestCase {
     }
 
     func testTheReadPathNeverPressesAnything() throws {
-        let source = try String(contentsOfFile: #filePath.replacingOccurrences(of: "Tests/IronPetCoreTests/ReplyDraftTests.swift", with: "Sources/IronPet/Capture/CaptureAXSource.swift"), encoding: .utf8)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/IronPet/Capture/CaptureAXSource.swift"), encoding: .utf8)
         XCTAssertFalse(source.contains("AXUIElementPerformAction"), "S3: reading performs no AX action")
         XCTAssertFalse(source.contains("AXPress"), "S3: reading never presses")
     }

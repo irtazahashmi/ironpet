@@ -49,11 +49,15 @@ public struct PhoneDeviceName {
     /// `utsname.machine`, or in the simulator the identifier of the model it simulates, since `machine` is then the Mac's ("arm64").
     public static func hardwareIdentifier(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         if let simulated = environment["SIMULATOR_MODEL_IDENTIFIER"], !simulated.isEmpty { return simulated }
+        #if os(Windows)
+        return "Windows" // No uname on Windows.
+        #else
         var info = utsname()
         uname(&info)
         return withUnsafeBytes(of: &info.machine) { buffer in
             String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
         }
+        #endif
     }
 
     static let models: [String: String] = [
