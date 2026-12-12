@@ -38,4 +38,5 @@ if (-not (Get-Process -Name 'IronPetHost' -ErrorAction SilentlyContinue)) {
 
 $app = Join-Path $here 'ironpet.exe'
 if ($link -and -not (Test-Path $pairingFile)) { $AppArgs = @('--pair', $link) + $AppArgs }
-Start-Process -FilePath $app -ArgumentList $AppArgs
+$appProcess = if ($AppArgs.Count -gt 0) { Start-Process -FilePath $app -ArgumentList $AppArgs -PassThru } else { Start-Process -FilePath $app -PassThru }
+"$(Get-Date -Format o) started ironpet.exe, process $($appProcess.Id)" | Add-Content -Path (Join-Path $root 'launcher.log')

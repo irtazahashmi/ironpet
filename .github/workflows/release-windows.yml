@@ -182,7 +182,7 @@ jobs:
             -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -WindowStyle Hidden
           try {
             $deadline = (Get-Date).AddSeconds(60)
-            while (-not ((Test-Path $out) -and (Select-String -Path $out -Pattern 'host listening' -Quiet))) {
+            while (-not ((Test-Path $out) -and (Select-String -Path $out -Pattern 'pairing loopback' -Quiet))) {
               if ($process.HasExited) { throw "the host exited with code $($process.ExitCode)`n$(Get-Content -Raw $err)" }
               if ((Get-Date) -gt $deadline) { throw "the host did not print its listening line in 60 seconds`n$(Get-Content -Raw $err)" }
               Start-Sleep -Milliseconds 250
@@ -191,8 +191,72 @@ jobs:
             # Any HTTP answer proves the server runs. This route needs a token, so the answer is an error status.
             $response = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/devices/me" -Method Get -SkipHttpErrorCheck -TimeoutSec 20
             "GET /v1/devices/me answered $($response.StatusCode)"
+
+            # A fresh host must serve the pet. Pair like the desktop app does, then read the manifest and download the sprite sheet.
+            $link = (Select-String -Path $out -Pattern 'pairing loopback (\S+)').Matches[0].Groups[1].Value
+            $code = [System.Uri]::UnescapeDataString(([regex]::Match($link, '[?&]c=([^&]+)')).Groups[1].Value)
+            $base = "http://127.0.0.1:$port"
+            $body = @{ code = $code; device_name = 'release-check'; device_kind = 'windows' } | ConvertTo-Json
+            $accepted = Invoke-RestMethod -Uri "$base/v1/pair" -Method Post -ContentType 'application/json' -Body $body
+            $token = $null
+            for ($i = 0; $i -lt 40 -and -not $token; $i++) {
+              $poll = Invoke-RestMethod -Uri "$base/v1/pair/$($accepted.pairing_id)" -Headers @{ 'X-Pairing-Secret' = $accepted.secret }
+              if ($poll.status -eq 'allowed') { $token = $poll.token } elseif ($poll.status -ne 'pending') { throw "pairing ended as $($poll.status)" } else { Start-Sleep -Milliseconds 250 }
+            }
+            if (-not $token) { throw 'the host did not allow the pairing' }
+            $auth = @{ Authorization = "Bearer $token" }
+            $manifest = Invoke-RestMethod -Uri "$base/v1/assets/manifest" -Headers $auth
+            $manifest.assets | Format-Table id, kind, name, bytes
+            $sprite = $manifest.assets | Where-Object { $_.id -eq 'sprite' } | Select-Object -First 1
+            if (-not $sprite) { throw 'the manifest of a fresh host has no sprite sheet' }
+            $sheet = Join-Path $env:RUNNER_TEMP 'sprite.bin'
+            Invoke-WebRequest -Uri "$base/v1/assets/$($sprite.sha256)" -Headers $auth -OutFile $sheet
+            $head = [System.IO.File]::ReadAllBytes($sheet) | Select-Object -First 4
+            "sprite sheet: $((Get-Item $sheet).Length) bytes, starts with $($head -join ' ')"
+            if ((Get-Item $sheet).Length -lt 1000 -or $head[1] -ne 80 -or $head[2] -ne 78 -or $head[3] -ne 71) { throw 'the sprite sheet is not a PNG' }
           } finally {
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
+
+      # What a user does: run the launcher from the unzipped folder, on a PATH of system folders only, with the data and pairing
+      # folders in the runner's temp folder. It must start the host and then the app. The app may fail here, which has no display,
+      # but it must be launched, and the host must answer a GET.
+      - name: Run the launcher from the unzipped folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'fresh/IronPet'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $data = Join-Path $env:RUNNER_TEMP 'launcher-data'
+          $env:IRONPET_ROOT = $data
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'launcher-appdata'
+          New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
+          try {
+            # IronPet.cmd is what a user double-clicks. It runs IronPet.ps1 and returns once the app has been started.
+            & "$env:SystemRoot\System32\cmd.exe" /c (Join-Path $folder 'IronPet.cmd')
+            "IronPet.cmd exit code: $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0) { throw 'IronPet.cmd failed' }
+
+            $hostProcess = Get-Process -Name IronPetHost -ErrorAction SilentlyContinue
+            if (-not $hostProcess) { throw 'the launcher did not leave IronPetHost running' }
+            "IronPetHost is running, process $($hostProcess.Id)"
+            $hostLog = Join-Path $data 'host.log'
+            Get-Content $hostLog
+            $port = [regex]::Match((Get-Content -Raw $hostLog), 'listening port=(\d+)').Groups[1].Value
+            if (-not $port) { throw 'host.log has no listening line' }
+            $response = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/devices/me" -Method Get -SkipHttpErrorCheck -TimeoutSec 20
+            "GET /v1/devices/me answered $($response.StatusCode) on port $port"
+
+            $launcherLog = Join-Path $data 'launcher.log'
+            if (-not (Test-Path $launcherLog)) { throw 'the launcher never started ironpet.exe (no launcher.log)' }
+            Get-Content $launcherLog
+            Start-Sleep -Seconds 5
+            $app = Get-Process -Name ironpet -ErrorAction SilentlyContinue
+            if ($app) { 'ironpet.exe is still running' } else { 'ironpet.exe has exited (expected with no display)' }
+            $pairing = Join-Path $env:APPDATA 'IronPet/desktop-pairing.json'
+            "pairing file written by the app: $(Test-Path $pairing)"
+          } finally {
+            Get-Process -Name ironpet, IronPetHost -ErrorAction SilentlyContinue | Stop-Process -Force
           }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
