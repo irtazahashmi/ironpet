@@ -4,7 +4,7 @@
 use crate::client::Client;
 use crate::desktop_settings::SettingsStore;
 use crate::hotkey::{Hotkey, DEFAULT_HOTKEY};
-use crate::models::{AgentChoice, AgentOptions, PetChoice};
+use crate::models::{AgentChoice, AgentOptions, PetChoice, RuntimeOffer};
 use crate::pairing::PairingStore;
 
 /// What the setup screens ask of the host. `Client` is the real one.
@@ -14,6 +14,7 @@ pub trait HostSetup {
     fn pets(&self) -> Result<Vec<PetChoice>, String>;
     fn select_pet(&self, id: &str) -> Result<(), String>;
     fn unpair(&self) -> Result<(), String>;
+    fn install_runtime(&self) -> Result<(), String>;
 }
 
 impl HostSetup for Client {
@@ -31,6 +32,9 @@ impl HostSetup for Client {
     }
     fn unpair(&self) -> Result<(), String> {
         Client::unpair(self).map_err(|e| e.to_string())
+    }
+    fn install_runtime(&self) -> Result<(), String> {
+        Client::install_runtime(self).map_err(|e| e.to_string())
     }
 }
 
@@ -195,6 +199,20 @@ impl OnboardingModel {
     pub fn chosen(&self) -> Option<&AgentChoice> {
         self.chosen.as_ref()
     }
+    /// The Bun download the chosen agent waits for.
+    pub fn runtime(&self) -> Option<&RuntimeOffer> {
+        self.options.runtime.as_ref()
+    }
+
+    /// Starts the Bun download on the host, then reads the host again so the button shows "Installing".
+    pub fn install_runtime(&mut self, host: &dyn HostSetup) {
+        match host.install_runtime() {
+            Ok(()) => {
+                self.load(host);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
 
     /// Reads the agents and the pets from the host.
     pub fn load(&mut self, host: &dyn HostSetup) {
@@ -309,6 +327,16 @@ impl SettingsModel {
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
+    pub fn runtime(&self) -> Option<&RuntimeOffer> {
+        self.options.runtime.as_ref()
+    }
+
+    pub fn install_runtime(&mut self, host: &dyn HostSetup) {
+        match host.install_runtime() {
+            Ok(()) => self.load(host),
+            Err(e) => self.error = Some(e),
+        }
+    }
 
     pub fn load(&mut self, host: &dyn HostSetup) {
         self.error = None;
@@ -418,6 +446,7 @@ pub(crate) mod fake {
                     ],
                     notice: Some("Cursor needs you to sign in. Do it on this PC.".into()),
                     has_answered: false,
+                    runtime: None,
                 }),
                 pets: RefCell::new(vec![pet("p1", "Ghost", true), pet("p2", "Mochi", false)]),
                 calls: RefCell::new(Vec::new()),
@@ -458,6 +487,13 @@ pub(crate) mod fake {
         fn unpair(&self) -> Result<(), String> {
             self.check("unpair".into())
         }
+        fn install_runtime(&self) -> Result<(), String> {
+            self.check("install_runtime".into())?;
+            if let Some(runtime) = self.options.borrow_mut().runtime.as_mut() {
+                runtime.installing = true;
+            }
+            Ok(())
+        }
     }
 }
 
@@ -485,6 +521,29 @@ mod tests {
             ]
         );
         assert_eq!(AgentState::NeedsSignIn.label(), "Needs sign-in");
+    }
+
+    #[test]
+    fn an_agent_that_needs_bun_gets_an_install_that_the_host_runs() {
+        let host = FakeHost::new();
+        host.options.borrow_mut().runtime = Some(RuntimeOffer {
+            agent: "Claude Code".into(),
+            name: "Bun".into(),
+            size: "about 40 MB".into(),
+            installing: false,
+            reason: String::new(),
+        });
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.load(&host);
+        model.choose_agent(&host, "claude");
+        assert_eq!(model.runtime().unwrap().button(), "Install Bun");
+        model.install_runtime(&host);
+        assert_eq!(
+            *host.calls.borrow(),
+            ["set_agent claude", "install_runtime"]
+        );
+        assert_eq!(model.runtime().unwrap().button(), "Installing Bun...");
+        assert!(model.error().is_none());
     }
 
     #[test]

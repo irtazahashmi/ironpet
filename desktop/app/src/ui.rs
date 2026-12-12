@@ -57,3 +57,34 @@ pub fn pill(text: impl Into<SharedString>, colour: u32) -> Div {
         .text_color(rgb(colour))
         .child(text.into())
 }
+
+/// What the chat and the first-run screen show while an agent waits for the Bun runtime: the line, the size, and the Install
+/// button. A press while the download runs does nothing, so the caller wires `on_install` as it is.
+pub fn runtime_card(
+    offer: &ironpet_shell_core::models::RuntimeOffer,
+    error: Option<&str>,
+    on_install: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    let installing = offer.installing;
+    let install = button(
+        "install-runtime",
+        offer.button(),
+        if installing { MUTED } else { TEXT },
+    );
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded_md()
+        .bg(rgb(FIELD_BG))
+        .child(div().text_sm().whitespace_normal().child(offer.prompt()))
+        .when_some(error.map(str::to_string), |card, e| {
+            card.child(div().text_xs().text_color(rgb(BAD)).child(e))
+        })
+        .child(div().flex().child(if installing {
+            install
+        } else {
+            install.on_click(on_install)
+        }))
+}

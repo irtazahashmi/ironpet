@@ -2885,6 +2885,7 @@ dependencies = [
  "tauri-winrt-notification",
  "tempfile",
  "tray-icon",
+ "unicode-segmentation",
 ]
 
 [[package]]

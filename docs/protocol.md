@@ -639,9 +639,10 @@ The Mac announces `_ironpet._tcp` over Bonjour while its HTTPS listener runs, wi
 
 ## Choosing an agent and a pet from a client
 
-The desktop shell's first-run screens and Settings use routes that already exist. No route was added for them.
+The desktop shell's first-run screens and Settings use routes that already exist, and one added for the Bun download (`POST /v1/chat/runtime`, below).
 
 - `GET /v1/chat/current` carries `agent` (`{id, name}`, the agent the chat uses), `options.agents` (`[{id, name}]`) and `notice`. A host without a Mac app lists in `options.agents` the agents whose program is on its PATH and starts none of them, so the list holds only installed agents. The default agent is missing from it on a machine without that CLI. `notice` is a sentence while the chat waits for something only the host can do. It names the machine the host runs on: "the Mac" on a Mac, "this PC" on Windows and "this computer" elsewhere, as in "Cursor needs you to sign in. Do it on this PC." A client takes a notice that contains "sign in" as "this agent needs a sign-in".
+- `GET /v1/chat/current` also carries `runtime` (`{agent, name, size, installing}`) while the chat waits for the Bun runtime that runs the agent's adapter. `POST /v1/chat/runtime` with `{"action": "install"}` starts the one-time download (`size` is "about 40 MB") and the chat sends the waiting message again when it ends. `{"action": "decline"}` drops the offer. Only a device paired as `windows` may call it, because the approval belongs to the person at the host's machine. Any other device gets `403 mac_only`.
 - `PATCH /v1/chat/options` with `{"agent": "<id>"}` changes the agent. It answers `409` while a turn runs and `400` for an id that is not in `options.agents`.
 - `GET /v1/settings/pets` lists the pets, and `POST /v1/settings/pet` with `{"id"}` picks one. A host with no pet folder serves Ghost, the Mac's default sheet, which it carries inside the executable.
 - `DELETE /v1/devices/me` makes the host forget the calling device.
@@ -746,6 +747,7 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/chat/background/clear` | none |
 | `POST /v1/chat/open/:id` | `chat.openThread` |
 | `POST /v1/chat/new` | `chat.newChat` |
+| `POST /v1/chat/runtime` | `chat.installRuntime`, `chat.declineRuntime` |
 | `PATCH /v1/chat/options` | `chat.setAgent`, `chat.setModel`, `chat.useFolder`, `chat.useNoProject`, `chat.setMode` |
 | `POST /v1/chat/approvals/:id` | `chat.decide` |
 | `POST /v1/chat/forms/:id` | `chat.answerForm` |

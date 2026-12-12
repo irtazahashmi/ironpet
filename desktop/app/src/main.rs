@@ -18,6 +18,7 @@ mod previews;
 mod settings_view;
 mod state;
 mod tasks_view;
+mod text_input;
 mod ui;
 mod windows;
 
@@ -73,6 +74,7 @@ fn main() {
         .with_assets(assets::Assets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
+            text_input::bind_keys(cx);
             let first_run = !setup.settings.load().onboarding_done;
             let saved_hotkey = setup.settings.load().hotkey;
             let state = cx.new(|_| {

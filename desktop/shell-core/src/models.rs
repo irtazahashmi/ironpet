@@ -123,6 +123,48 @@ pub struct ChatSnapshot {
     /// True when the host could not honour the cursor and `items` is a fresh page.
     #[serde(default)]
     pub reset: bool,
+    /// Set while the chat waits for the Bun runtime that runs the agent's adapter.
+    #[serde(default)]
+    pub runtime: Option<RuntimeOffer>,
+}
+
+/// The one-time download of the Bun runtime. The host runs the agent's adapter on it when the machine has no Node 22.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct RuntimeOffer {
+    /// The agent that waits for it, such as "Claude Code".
+    pub agent: String,
+    /// The runtime, "Bun".
+    pub name: String,
+    /// What the Mac app's prompt says, "about 40 MB".
+    pub size: String,
+    #[serde(default)]
+    pub installing: bool,
+    /// Why Node was not used, such as "No Node 22 or newer was found: there is no node on this PC's PATH."
+    #[serde(default)]
+    pub reason: String,
+}
+
+impl RuntimeOffer {
+    /// The line above the Install button. It names the runtime, not the agent, as the thing that is missing.
+    pub fn prompt(&self) -> String {
+        let reason = if self.reason.is_empty() {
+            "No Node was found.".to_string()
+        } else {
+            self.reason.clone()
+        };
+        format!(
+            "{reason} {} can run on the {} runtime instead. The download is {}.",
+            self.agent, self.name, self.size
+        )
+    }
+
+    pub fn button(&self) -> String {
+        if self.installing {
+            format!("Installing {}...", self.name)
+        } else {
+            format!("Install {}", self.name)
+        }
+    }
 }
 
 /// `POST /v1/chat/current/messages`.
@@ -211,6 +253,8 @@ pub struct AgentOptions {
     pub notice: Option<String>,
     /// The agent has answered a message in this chat, so it is signed in.
     pub has_answered: bool,
+    /// The Bun download the chat waits for, if it does.
+    pub runtime: Option<RuntimeOffer>,
 }
 
 impl AgentOptions {
@@ -240,6 +284,9 @@ impl AgentOptions {
                 .get("notice")
                 .and_then(|n| n.as_str())
                 .map(str::to_string),
+            runtime: value
+                .get("runtime")
+                .and_then(|r| serde_json::from_value(r.clone()).ok()),
             has_answered: value
                 .get("items")
                 .and_then(|i| i.as_array())

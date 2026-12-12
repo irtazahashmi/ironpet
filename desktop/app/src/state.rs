@@ -32,6 +32,8 @@ pub struct AppState {
     pub offline_detail: Option<String>,
     /// Seconds the host asked for quiet after a 429. Cleared by the next answer.
     pub throttled_for: Option<u64>,
+    /// Why the Bun download could not start. Cleared when the person tries again.
+    pub runtime_error: Option<String>,
     pub unpaired: bool,
     pub setup: Option<Setup>,
     /// A hotkey the person saved in Settings. The loop that owns the OS registration takes it and registers it.
@@ -50,6 +52,7 @@ impl AppState {
             online: true,
             offline_detail: None,
             throttled_for: None,
+            runtime_error: None,
             unpaired: false,
             setup: None,
             pending_hotkey: None,
@@ -78,6 +81,7 @@ impl AppState {
                 self.online = online;
                 self.offline_detail = detail;
             }
+            Update::RuntimeFailed(e) => self.runtime_error = Some(e),
             Update::Unpaired => self.unpaired = true,
             Update::Tasks(outcome) => self.tasks.apply(outcome),
             Update::Automations(outcome) => self.automations.apply(outcome),
@@ -127,6 +131,13 @@ impl AppState {
     /// The count the Tasks badge shows.
     pub fn open_tasks(&self) -> usize {
         self.tasks.tasks().len()
+    }
+
+    /// The person pressed Install on the Bun card. The host downloads it and sends the waiting message again.
+    pub fn install_runtime(&mut self, cx: &mut Context<Self>) {
+        self.runtime_error = None;
+        let _ = self.commands.send(Command::Runtime { install: true });
+        cx.notify();
     }
 
     pub fn stop(&self) {
@@ -180,7 +191,8 @@ pub fn throttle_notice(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::{coalesce, Command};
+    use crate::backend::{coalesce, Command, Update};
+    use gpui::AppContext as _;
     use std::sync::mpsc::channel;
 
     #[test]
@@ -194,6 +206,24 @@ mod tests {
             "{notice}"
         );
         assert!(!notice.contains("Cannot reach"));
+    }
+
+    #[gpui::test]
+    fn pressing_install_asks_the_host_for_bun_and_clears_the_last_failure(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (tx, rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        state.update(cx, |state, cx| {
+            state.apply(Update::RuntimeFailed("no network".into()), cx);
+            assert_eq!(state.runtime_error.as_deref(), Some("no network"));
+            state.install_runtime(cx);
+            assert!(state.runtime_error.is_none());
+        });
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Command::Runtime { install: true })
+        ));
     }
 
     #[test]

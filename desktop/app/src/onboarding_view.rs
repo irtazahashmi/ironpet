@@ -132,6 +132,15 @@ impl Render for OnboardingView {
                 }
             }
             Step::SignIn => {
+                if let Some(offer) = model.runtime() {
+                    body = body.child(ui::runtime_card(
+                        offer,
+                        None,
+                        cx.listener(|this, _, _, cx| {
+                            this.run(cx, |model, client| model.install_runtime(client));
+                        }),
+                    ));
+                }
                 for (ix, step) in model.sign_in_steps().into_iter().enumerate() {
                     body = body.child(
                         div()

@@ -32,4 +32,40 @@ final class ThisMachineTests: XCTestCase {
         XCTAssertEqual(RemoteChat.notice(runtime, platform: "Linux"), "Pi needs a runtime. Install it on this computer.")
         XCTAssertNil(RemoteChat.notice(options(signIn: false), platform: "Windows"))
     }
+
+    /// The desktop app on the host's own machine offers the Bun download itself, so the chat body carries what it needs.
+    func testTheChatBodyOffersTheBunDownloadWhileTheChatWaitsForIt() {
+        XCTAssertNil(RemoteChat.runtimeOffer(options(signIn: false)))
+        var waiting = options(signIn: false)
+        waiting.runtimeOffer = "Claude Code"
+        let offer = RemoteChat.runtimeOffer(waiting)
+        XCTAssertEqual(offer?["agent"] as? String, "Claude Code")
+        XCTAssertEqual(offer?["name"] as? String, "Bun")
+        XCTAssertEqual(offer?["size"] as? String, "about 40 MB")
+        XCTAssertEqual(offer?["installing"] as? Bool, false)
+        XCTAssertTrue((offer?["reason"] as? String)?.hasPrefix("No Node ") == true)
+        waiting.installingRuntime = true
+        XCTAssertEqual(RemoteChat.runtimeOffer(waiting)?["installing"] as? Bool, true)
+    }
+
+    func testOnlyADesktopAppMayApproveTheDownload() {
+        XCTAssertTrue(RemoteChat.mayApproveRuntime(kind: "windows"))
+        XCTAssertFalse(RemoteChat.mayApproveRuntime(kind: "phone"))
+        XCTAssertFalse(RemoteChat.mayApproveRuntime(kind: "mac"))
+        XCTAssertFalse(RemoteChat.mayApproveRuntime(kind: nil))
+    }
+
+    func testTheReasonSaysWhetherNodeIsMissingOrUnusable() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-node-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertEqual(ACPRuntime.nodeReport(adapter: "claude", path: "/nowhere", machine: "this PC"),
+                       "No Node 22 or newer was found: there is no node on this PC's PATH.")
+        XCTAssertTrue(ACPRuntime.nodeReport(adapter: "pi", path: "/nowhere", machine: "this PC").hasPrefix("No Node 20 or newer"))
+        let node = dir.appendingPathComponent("node")
+        try "#!/bin/sh\necho v20.1.0\n".write(to: node, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: node.path)
+        let report = ACPRuntime.nodeReport(adapter: "claude", path: dir.path, machine: "this PC")
+        XCTAssertTrue(report.contains(node.path) && report.contains("older or did not answer"), report)
+    }
 }

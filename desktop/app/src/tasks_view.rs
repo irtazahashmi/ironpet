@@ -1,74 +1,43 @@
 //! The tasks window: the host's inbox, a field to add a task, and Done and Delete on each row.
 
 use gpui::{
-    div, prelude::*, px, rgb, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
-    SharedString, Window,
+    div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
 use ironpet_shell_core::tasks::TasksModel;
 
 use crate::state::AppState;
+use crate::text_input::{InputEvent, TextInput};
 
 pub struct TasksView {
     state: Entity<AppState>,
-    focus: FocusHandle,
-    draft: String,
+    input: Entity<TextInput>,
 }
 
 impl TasksView {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         state.read(cx).refresh_lists();
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        Self {
-            state,
-            focus,
-            draft: String::new(),
-        }
-    }
-
-    fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let key = &event.keystroke;
-        let modifiers = key.modifiers;
-        if (modifiers.control || modifiers.platform) && key.key == "v" {
-            if let Some(text) = cx
-                .read_from_clipboard()
-                .and_then(|item: ClipboardItem| item.text())
-            {
-                self.draft.push_str(&text.replace(['\r', '\n'], " "));
-                cx.notify();
-            }
-            return;
-        }
-        match key.key.as_str() {
-            "enter" => {
-                if self.state.read(cx).add_task(&self.draft) {
-                    self.draft.clear();
+        let input = cx.new(|cx| TextInput::new("Add a task and press Enter", cx));
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        cx.subscribe(&input, |this, input, event: &InputEvent, cx| match event {
+            InputEvent::Submit => {
+                let draft = input.read(cx).text().to_string();
+                if this.state.read(cx).add_task(&draft) {
+                    input.update(cx, |input, cx| {
+                        input.take_text(cx);
+                    });
                 }
                 cx.notify();
             }
-            "backspace" => {
-                self.draft.pop();
-                cx.notify();
-            }
-            _ => {
-                if modifiers.control || modifiers.platform || modifiers.alt {
-                    return;
-                }
-                if let Some(text) = &key.key_char {
-                    if !text.chars().any(char::is_control) {
-                        self.draft.push_str(text);
-                        cx.notify();
-                    }
-                }
-            }
-        }
+        })
+        .detach();
+        Self { state, input }
     }
 }
 
 impl Focusable for TasksView {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.input.read(cx).focus_handle(cx)
     }
 }
 
@@ -111,21 +80,8 @@ impl Render for TasksView {
             .collect();
         let none = rows.is_empty();
 
-        let draft: SharedString = if self.draft.is_empty() {
-            "Add a task and press Enter".into()
-        } else {
-            self.draft.clone().into()
-        };
-        let draft_colour = if self.draft.is_empty() {
-            0x6b7280
-        } else {
-            0xffffff
-        };
-
         div()
             .id("tasks")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .flex()
             .flex_col()
@@ -139,8 +95,8 @@ impl Render for TasksView {
                     .rounded_md()
                     .bg(rgb(0x2a2d36))
                     .text_sm()
-                    .text_color(rgb(draft_colour))
-                    .child(draft),
+                    .text_color(rgb(0xffffff))
+                    .child(self.input.clone()),
             )
             .child(
                 div()

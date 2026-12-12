@@ -845,6 +845,10 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.chat(context, request) { try await $0.setOptions(body) }
         }
+        router.post("/v1/chat/runtime") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.chat(context, request) { try await $0.runtime(body) }
+        }
         router.post("/v1/chat/new") { [self] request, context in await self.chat(context, request) { try await $0.newChat() } }
         router.post("/v1/chat/approvals/:id") { [self] request, context in
             let id = Self.parameter(context, "id")

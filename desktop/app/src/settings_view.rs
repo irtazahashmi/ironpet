@@ -1,21 +1,20 @@
 //! The Settings screen: the agent, the pet, the global hotkey and the host this app is paired with.
 
 use gpui::{
-    div, prelude::*, px, rgb, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
-    SharedString, Window,
+    div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
 use ironpet_shell_core::pairing::PairingStore;
 use ironpet_shell_core::setup::SettingsModel;
 
 use crate::state::AppState;
+use crate::text_input::{InputEvent, TextInput};
 use crate::ui::{self, button, heading, muted, pill};
 
 pub struct SettingsView {
     state: Entity<AppState>,
     model: SettingsModel,
-    focus: FocusHandle,
-    /// What is typed in the hotkey field.
-    hotkey_draft: String,
+    /// The hotkey field.
+    hotkey: Entity<TextInput>,
 }
 
 impl SettingsView {
@@ -26,11 +25,11 @@ impl SettingsView {
             None => (String::new(), None),
         };
         let model = SettingsModel::new(host, hotkey.as_deref());
+        let hotkey_input = Self::hotkey_input(model.hotkey(), cx);
         let mut view = Self {
-            hotkey_draft: model.hotkey().to_string(),
+            hotkey: hotkey_input,
             state,
             model,
-            focus: cx.focus_handle(),
         };
         view.run(cx, |model, client| model.load(client));
         view
@@ -43,12 +42,26 @@ impl SettingsView {
         model: SettingsModel,
         cx: &mut Context<Self>,
     ) -> Self {
+        let hotkey = Self::hotkey_input(model.hotkey(), cx);
         Self {
-            hotkey_draft: model.hotkey().to_string(),
+            hotkey,
             state,
             model,
-            focus: cx.focus_handle(),
         }
+    }
+
+    /// The hotkey field, filled with the saved combination. Enter saves it.
+    fn hotkey_input(saved: &str, cx: &mut Context<Self>) -> Entity<TextInput> {
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new("Ctrl+Alt+Space", cx);
+            input.set_text(saved, cx);
+            input
+        });
+        cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Submit => this.save_hotkey(cx),
+        })
+        .detach();
+        input
     }
 
     /// The host may have changed while another screen was open, so the lists are read again when Settings is shown.
@@ -112,55 +125,19 @@ impl SettingsView {
         let Some(setup) = self.state.read(cx).setup.clone() else {
             return;
         };
-        if self
-            .model
-            .set_hotkey(&self.hotkey_draft, &setup.settings)
-            .is_ok()
-        {
+        let draft = self.hotkey.read(cx).text().to_string();
+        if self.model.set_hotkey(&draft, &setup.settings).is_ok() {
             let text = self.model.hotkey().to_string();
             self.state
                 .update(cx, |state, _| state.pending_hotkey = Some(text));
         }
         cx.notify();
     }
-
-    fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let key = &event.keystroke;
-        let modifiers = key.modifiers;
-        if (modifiers.control || modifiers.platform) && key.key == "v" {
-            if let Some(text) = cx
-                .read_from_clipboard()
-                .and_then(|item: ClipboardItem| item.text())
-            {
-                self.hotkey_draft.push_str(&text.replace(['\r', '\n'], ""));
-                cx.notify();
-            }
-            return;
-        }
-        match key.key.as_str() {
-            "enter" => self.save_hotkey(cx),
-            "backspace" => {
-                self.hotkey_draft.pop();
-                cx.notify();
-            }
-            _ => {
-                if modifiers.control || modifiers.platform || modifiers.alt {
-                    return;
-                }
-                if let Some(text) = &key.key_char {
-                    if !text.chars().any(char::is_control) {
-                        self.hotkey_draft.push_str(text);
-                        cx.notify();
-                    }
-                }
-            }
-        }
-    }
 }
 
 impl Focusable for SettingsView {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.hotkey.read(cx).focus_handle(cx)
     }
 }
 
@@ -218,11 +195,6 @@ impl Render for SettingsView {
             );
         }
 
-        let draft: SharedString = if self.hotkey_draft.is_empty() {
-            "Ctrl+Alt+Space".into()
-        } else {
-            self.hotkey_draft.clone().into()
-        };
         let message: SharedString = model
             .error()
             .or(model.notice())
@@ -242,8 +214,6 @@ impl Render for SettingsView {
 
         div()
             .id("settings")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .overflow_y_scroll()
             .bg(rgb(ui::CONTENT_BG))
@@ -293,12 +263,8 @@ impl Render for SettingsView {
                                     .rounded_md()
                                     .bg(rgb(ui::FIELD_BG))
                                     .text_sm()
-                                    .text_color(rgb(if self.hotkey_draft.is_empty() {
-                                        ui::MUTED
-                                    } else {
-                                        0xffffff
-                                    }))
-                                    .child(draft),
+                                    .text_color(rgb(0xffffff))
+                                    .child(self.hotkey.clone()),
                             ),
                     )
                     .child(
@@ -465,7 +431,7 @@ mod tests {
         let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
         window
             .update(cx, |v, _, cx| {
-                v.hotkey_draft = "Ctrl+Shift+J".into();
+                v.hotkey.update(cx, |i, cx| i.set_text("Ctrl+Shift+J", cx));
                 v.save_hotkey(cx);
             })
             .unwrap();
@@ -476,7 +442,7 @@ mod tests {
         // Text that is not a hotkey is refused and nothing is handed on.
         window
             .update(cx, |v, _, cx| {
-                v.hotkey_draft = "J".into();
+                v.hotkey.update(cx, |i, cx| i.set_text("J", cx));
                 v.save_hotkey(cx);
             })
             .unwrap();

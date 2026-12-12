@@ -18,6 +18,7 @@ ironpet-shell-core = { path = "../shell-core" }
 ironpet-front = { path = "../front" }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+unicode-segmentation = "1"
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

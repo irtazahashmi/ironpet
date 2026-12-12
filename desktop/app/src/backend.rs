@@ -27,6 +27,10 @@ pub enum Command {
         client_id: String,
     },
     Stop,
+    /// The person allowed the one-time Bun download (`install`) or turned it down.
+    Runtime {
+        install: bool,
+    },
     /// A `chat.item` or `chat.state` event arrived, or the person asked for a refresh.
     RefreshChat,
     /// The host cannot replay events. Read the chat in full.
@@ -83,6 +87,8 @@ pub enum Update {
         online: bool,
         detail: Option<String>,
     },
+    /// The Bun download could not be started.
+    RuntimeFailed(String),
     /// The host answered 429 and asked for `seconds` of quiet. It is up, so the chat stays online.
     Throttled {
         seconds: u64,
@@ -293,6 +299,23 @@ fn run_worker(
                         .send_message(&text, &client_id)
                         .map_err(|e| e.to_string());
                     let _ = updates.send(Update::SendDone { client_id, result });
+                    refresh_chat(
+                        &client,
+                        &mut cursor,
+                        &updates,
+                        &mut report,
+                        &mut blocked_until,
+                    );
+                }
+                Command::Runtime { install } => {
+                    let result = if install {
+                        client.install_runtime()
+                    } else {
+                        client.decline_runtime()
+                    };
+                    if let Err(e) = result {
+                        let _ = updates.send(Update::RuntimeFailed(e.to_string()));
+                    }
                     refresh_chat(
                         &client,
                         &mut cursor,

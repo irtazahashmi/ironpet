@@ -38,6 +38,13 @@ package struct ACPRuntime {
         return nil
     }
 
+    /// Why no Node was used, for the person who sees the Bun offer. It does not start Node: it only looks for it on `path`.
+    package static func nodeReport(adapter: String, path: String = LoginShell.path, machine: String) -> String {
+        let need = "Node \(minimumNodeMajor(adapter: adapter)) or newer"
+        guard let node = LoginShell.find("node", path: path) else { return "No \(need) was found: there is no node on \(machine)'s PATH." }
+        return "No \(need) was found: the node at \(node.path) is older or did not answer `node --version`."
+    }
+
     /// Runs `node --version`. A node that does not answer within `timeout` is killed and counts as unusable.
     private static func major(of node: URL, spawner: ProcessSpawner, timeout: TimeInterval) -> Int? {
         guard let process = try? spawner.spawn(ProcessSpec(executable: node.path, arguments: ["--version"], error: .null, ownProcessGroup: true)) else { return nil }

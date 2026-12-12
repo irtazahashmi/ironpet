@@ -300,6 +300,19 @@ impl Client {
         Ok(AgentOptions::from_chat(&value))
     }
 
+    /// `POST /v1/chat/runtime` with `install`: the host downloads Bun once, then sends the waiting message again. Only a desktop app
+    /// paired with the host may ask for it.
+    pub fn install_runtime(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/chat/runtime", json!({ "action": "install" }))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/chat/runtime` with `decline`: the chat stops waiting for the download.
+    pub fn decline_runtime(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/chat/runtime", json!({ "action": "decline" }))
+            .map(|_| ())
+    }
+
     /// `PATCH /v1/chat/options`: the chat runs with this agent from now on. The host refuses while a turn runs.
     pub fn set_agent(&self, id: &str) -> Result<(), ClientError> {
         self.patch::<serde_json::Value>("/v1/chat/options", json!({ "agent": id }))
@@ -527,6 +540,31 @@ mod tests {
         assert_eq!(clamp_retry_after(None), Duration::from_secs(5));
         assert_eq!(clamp_retry_after(Some(0)), Duration::from_secs(1));
         assert_eq!(clamp_retry_after(Some(300)), MAX_RETRY_AFTER);
+    }
+
+    #[test]
+    fn the_runtime_offer_is_read_and_the_install_goes_to_the_runtime_route() {
+        let fake = serve(vec![
+            (
+                200,
+                r#"{"items":[],"runtime":{"agent":"Claude Code","name":"Bun","size":"about 40 MB","installing":false,"reason":"No Node 22 or newer was found: there is no node on this PC's PATH."}}"#,
+            ),
+            (200, r#"{"accepted":true}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let snapshot = client.chat(None).unwrap();
+        let offer = snapshot.runtime.unwrap();
+        assert_eq!(offer.button(), "Install Bun");
+        assert!(offer.prompt().starts_with("No Node 22 or newer was found"));
+        assert!(offer.prompt().contains("Bun runtime") && offer.prompt().contains("about 40 MB"));
+        assert!(!offer.prompt().contains("Install it on the Mac"));
+        client.install_runtime().unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[1].line, "POST /v1/chat/runtime HTTP/1.1");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[1].body).unwrap(),
+            json!({"action":"install"})
+        );
     }
 
     #[test]

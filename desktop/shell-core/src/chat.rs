@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::models::{ChatItem, ChatSnapshot, SendResult};
+use crate::models::{ChatItem, ChatSnapshot, RuntimeOffer, SendResult};
 
 /// A message the person typed that the host has not yet shown back as a chat item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,7 @@ pub struct ChatModel {
     running: bool,
     activity: Option<String>,
     notice: Option<String>,
+    runtime: Option<RuntimeOffer>,
     cursor: Option<(i64, String)>,
 }
 
@@ -52,6 +53,11 @@ impl ChatModel {
 
     pub fn activity(&self) -> Option<&str> {
         self.activity.as_deref()
+    }
+
+    /// The Bun download the chat waits for.
+    pub fn runtime(&self) -> Option<&RuntimeOffer> {
+        self.runtime.as_ref()
     }
 
     /// Something only the host can do, such as signing in the agent.
@@ -162,6 +168,7 @@ impl ChatModel {
         self.running = snapshot.running;
         self.activity = snapshot.activity;
         self.notice = snapshot.notice;
+        self.runtime = snapshot.runtime;
         if let (Some(seq), Some(epoch)) = (snapshot.seq, snapshot.epoch) {
             self.cursor = Some((seq, epoch));
         }
@@ -228,6 +235,7 @@ mod tests {
             running,
             activity: None,
             notice: None,
+            runtime: None,
             items,
             epoch: Some("e1".into()),
             seq: Some(seq),
