@@ -19,6 +19,20 @@ public enum DictationLanguage: String, CaseIterable, Codable, Sendable, Identifi
     /// Serbian is told to the model as Croatian. Parakeet writes Serbian in Cyrillic when it hears it, and the Croatian hint keeps the
     /// text in Latin script (issue #546).
     public var usesCroatianHint: Bool { self == .serbian || self == .croatian }
+
+    /// The language code Whisper takes, or nil to let Whisper detect the language. Whisper has its own Serbian, `sr`, and writes it in
+    /// Cyrillic, so `writesLatin` makes the transcriber convert that to Latin script.
+    public var whisperCode: String? {
+        switch self {
+        case .automatic: nil
+        case .english: "en"
+        case .serbian: "sr"
+        case .croatian: "hr"
+        }
+    }
+
+    /// The text must come back in Latin script. Serbian is the only choice that needs it: Croatian and English are Latin already.
+    public var writesLatin: Bool { self == .serbian }
 }
 
 /// A model the phone can download and run.
@@ -26,6 +40,7 @@ public enum SpeechModelID: String, CaseIterable, Codable, Sendable, Identifiable
     case parakeetUltra = "parakeet-ultra"
     case kokoro = "kokoro-82m"
     case speakerLabels = "speaker-labels"
+    case whisperTurbo = "whisper-turbo"
 
     public var id: String { rawValue }
 }
@@ -47,6 +62,7 @@ public struct SpeechModel: Identifiable, Equatable, Sendable {
 public enum SpeechModelCatalog {
     public static let all: [SpeechModel] = [
         SpeechModel(id: .parakeetUltra, kind: .transcription, name: "Parakeet Ultra", detail: "Speech to text, for dictation, voice mode and meetings", estimatedBytes: 500_000_000),
+        SpeechModel(id: .whisperTurbo, kind: .transcription, name: "Whisper Large v3 Turbo", detail: "Speech to text, better for Serbian and Croatian", estimatedBytes: 632_000_000),
         SpeechModel(id: .kokoro, kind: .speech, name: "Kokoro 82M", detail: "Text to speech, for spoken replies", estimatedBytes: 110_000_000),
         SpeechModel(id: .speakerLabels, kind: .speakers, name: "Speaker labels", detail: "Tells voices apart in a meeting", estimatedBytes: 21_000_000),
     ]
@@ -186,10 +202,13 @@ public protocol SpeechTranscribing: Sendable {
     func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment]
     /// Loads the model, so the first `transcribe` does not wait for it. A call while a load runs joins it. The default does nothing.
     func warmUp() async throws
+    /// Drops the loaded model and its memory. The next `transcribe` or `warmUp` loads it again. The default does nothing.
+    func unload() async
 }
 
 extension SpeechTranscribing {
     public func warmUp() async throws {}
+    public func unload() async {}
 }
 
 public protocol SpeechSynthesizing: Sendable {

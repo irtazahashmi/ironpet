@@ -43,9 +43,13 @@ package struct Transcriber {
         usageFeature: UsageFeature? = nil,
         usageStore: UsageStore? = nil,
         prompt: String? = nil,
-        onDevice: OnDeviceSpeech? = nil
+        onDevice: OnDeviceSpeech? = nil,
+        onDeviceModel: SpeechModelID = .parakeetUltra,
+        onDeviceLanguage: DictationLanguage = .automatic
     ) {
         self.onDevice = onDevice
+        self.onDeviceModel = onDeviceModel
+        self.onDeviceLanguage = onDeviceLanguage
         self.baseURL = baseURL
         self.model = model
         self.apiKey = apiKey
@@ -71,6 +75,9 @@ package struct Transcriber {
     package var prompt: String?
     /// When set, audio is transcribed by the models on this Mac and nothing is sent anywhere. Nil uses the server.
     package var onDevice: OnDeviceSpeech?
+    /// The on-device engine and the dictation language. Used only with `onDevice`.
+    package var onDeviceModel = SpeechModelID.parakeetUltra
+    package var onDeviceLanguage = DictationLanguage.automatic
 
     /// The transcriber for `voice`: on-device when the user chose it, the server at `voice.baseUrl` otherwise.
     package static func configured(
@@ -79,7 +86,8 @@ package struct Transcriber {
     ) -> Transcriber {
         Transcriber(baseURL: voice.baseUrl, model: voice.model, apiKey: apiKey, timeout: timeout,
                     usageFeature: usageFeature, prompt: prompt,
-                    onDevice: voice.provider == .onDevice ? OnDeviceSpeech.shared : nil)
+                    onDevice: voice.provider == .onDevice ? OnDeviceSpeech.shared : nil,
+                    onDeviceModel: voice.transcriptionModel, onDeviceLanguage: voice.dictationLanguage)
     }
 
     /// A voice note. Asks for timed segments and drops the ones the audio does not support (see `SegmentFilter`), so
@@ -110,7 +118,7 @@ package struct Transcriber {
         let engine = try onDevice.requireEngine()
         let samples = WAV.floatSamples(of: wav)
         guard !samples.isEmpty else { return [] }
-        return SegmentFilter.filter(try await engine.transcribe(samples: samples), wav: wav)
+        return SegmentFilter.filter(try await engine.transcribe(samples: samples, model: onDeviceModel, language: onDeviceLanguage), wav: wav)
     }
 
     private func segments(of wav: Data, filename: String, mime: String) async throws -> [TimedSegment] {

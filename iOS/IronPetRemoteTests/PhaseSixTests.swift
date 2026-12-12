@@ -369,6 +369,23 @@ final class PhaseSixTests: XCTestCase {
         XCTAssertNil(model.loadingLabel)
     }
 
+    /// S2: while Whisper compiles for this device, the user sees that it is preparing, and the timeout does not run during the load.
+    func testTheLabelSaysWhisperIsPreparingWhileItLoadsForTheFirstTime() async {
+        let gate = AsyncStream<Void>.makeStream()
+        let log = Log()
+        var preparing = true
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
+        model.warmUp = { for await _ in gate.stream { break } }
+        model.preparing = { preparing }
+        await model.micTapped()
+        XCTAssertEqual(model.loadingLabel, "Preparing Whisper for this device…")
+        preparing = false
+        XCTAssertEqual(model.loadingLabel, "Loading the voice model…", "once Whisper is compiled a load is an ordinary load")
+        gate.continuation.yield()
+        await settle { !model.modelLoading }
+        XCTAssertNil(model.loadingLabel)
+    }
+
     func testTheMicAndVoiceModeStartTheWarmUpOnceWhileItRuns() async {
         let gate = AsyncStream<Void>.makeStream()
         var calls = 0

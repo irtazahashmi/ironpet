@@ -8,10 +8,12 @@ let macDependencies: [Package.Dependency] = []
 let macTargets: [Target] = []
 let kitSpeechDependencies: [Target.Dependency] = []
 #else
-// IronPetKit runs the on-device speech models (FluidAudio) on the iPhone and the Mac. Linux has neither, so the target never links it there.
-let kitSpeechDependencies: [Target.Dependency] = [.product(name: "FluidAudio", package: "FluidAudio")]
+// IronPetKit runs the on-device speech models (FluidAudio, and WhisperKit for Whisper) on the iPhone and the Mac. Linux has neither, so the target never links it there.
+let kitSpeechDependencies: [Target.Dependency] = [.product(name: "FluidAudio", package: "FluidAudio"), .product(name: "WhisperKit", package: "WhisperKit")]
 let macDependencies: [Package.Dependency] = [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3"),
+        // Whisper Large v3 Turbo, the second speech-to-text engine. Needs only swift-argument-parser, which resolves to a release that builds on Swift 6.1.
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.1.1"),
         // Pinned to releases whose manifests need Swift 6.1 or older, because CI builds with 6.1 and later ones declare tools 6.2.
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.16.0"),
         .package(url: "https://github.com/hummingbird-project/hummingbird-websocket.git", exact: "2.6.0"),

@@ -57,7 +57,14 @@ final class VoiceModel {
     /// True while the speech models of this phone load. The recording and the text wait for it, and the transcribe timer starts after it.
     private(set) var modelLoading = false
     /// The line the UI shows above the composer while the user waits for the model, nil otherwise. Loading in the background shows nothing.
-    var loadingLabel: String? { modelLoading && state != .idle ? Self.loadingLabel : nil }
+    var loadingLabel: String? {
+        guard modelLoading, state != .idle else { return nil }
+        return preparing?() == true ? Self.preparingLabel : Self.loadingLabel
+    }
+    /// What the UI shows while Whisper loads for the first time on this device, when Core ML compiles it.
+    static let preparingLabel = "Preparing Whisper for this device…"
+    /// True while the speech model on the phone is preparing. Nil when a computer does the speech.
+    @ObservationIgnored var preparing: (@MainActor () -> Bool)?
     /// True when `errorMessage` is about microphone permission, so the view offers a way to the Settings app.
     var needsSettings: Bool { errorMessage == MicError.denied.errorDescription }
     /// Whether a dictated message is sent at once instead of landing in the composer.

@@ -190,10 +190,12 @@
           },
           "voice" : {
             "baseUrl" : "http://localhost:8000/v1",
+            "dictationLanguage" : "automatic",
             "enabled" : false,
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",
-            "provider" : "server"
+            "provider" : "server",
+            "transcriptionModel" : "parakeet-ultra"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
@@ -406,10 +408,12 @@
           },
           "voice" : {
             "baseUrl" : "http://localhost:8000/v1",
+            "dictationLanguage" : "automatic",
             "enabled" : false,
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",
-            "provider" : "server"
+            "provider" : "server",
+            "transcriptionModel" : "parakeet-ultra"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,
@@ -619,10 +623,12 @@
           },
           "voice" : {
             "baseUrl" : "http://localhost:8000/v1",
+            "dictationLanguage" : "automatic",
             "enabled" : false,
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",
-            "provider" : "server"
+            "provider" : "server",
+            "transcriptionModel" : "parakeet-ultra"
           },
           "voiceMode" : {
             "endPauseSeconds" : 2.5,

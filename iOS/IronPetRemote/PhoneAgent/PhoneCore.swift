@@ -52,6 +52,7 @@ final class PhoneCore {
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
         }, makeMic: { EngineMicSource(voiceProcessing: true) })
         voice.warmUp = { [weak agent] in await agent?.warmUpVoice() }
+        voice.preparing = { [weak agent] in agent?.speech.whisperPreparing ?? false }
         // After a voice message the app keeps its models loaded for the time the user chose, then lets go of them and of the microphone.
         voice.keepReady = VoiceKeepAlive(engine: MutedAudioEngine(), release: { [weak agent] in await agent?.speech.releaseModels() })
         voice.keepReadySetting = { [weak agent] in agent?.settings.voice.keepVoiceReady ?? .off }
