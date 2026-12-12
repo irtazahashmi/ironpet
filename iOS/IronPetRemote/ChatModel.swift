@@ -1198,8 +1198,8 @@ final class ChatModel: SocketModel {
 
     // MARK: Approvals and forms
 
-    func decide(_ approval: RemoteApproval, allow: Bool) async {
-        if await run({ try await self.client.decide(approval: approval.id, allow: allow, agentId: self.agentId) }) != nil { await reload() }
+    func decide(_ approval: RemoteApproval, allow: Bool, always: Bool = false) async {
+        if await run({ try await self.client.decide(approval: approval.id, allow: allow, always: always, agentId: self.agentId) }) != nil { await reload() }
     }
 
     /// The choice shows on the next frame. The Mac's answer settles it, and a refusal puts the old choice back with the Mac's reason.

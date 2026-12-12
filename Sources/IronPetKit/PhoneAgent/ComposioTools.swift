@@ -8,6 +8,14 @@ public protocol ComposioCalling: Sendable {
 /// Asks the user before an action that sends, posts, deletes or pays. `title` names the actions and `detail` shows their arguments.
 public protocol ComposioApprover: Sendable {
     func approve(title: String, detail: String) async -> Bool
+    /// The same question with the action slugs it covers, so an approver can remember or skip single actions. The default asks without them.
+    func approve(title: String, detail: String, slugs: [String]) async -> Bool
+}
+
+extension ComposioApprover {
+    public func approve(title: String, detail: String, slugs: [String]) async -> Bool {
+        await approve(title: title, detail: detail)
+    }
 }
 
 /// The phone agent's way into the user's apps through Composio: find an action, then run it. Mail, calendar, Slack and the rest come from
@@ -59,7 +67,7 @@ public enum ComposioTools {
                     }
                     return [slug, body].compactMap { $0 }.joined(separator: "\n")
                 }.joined(separator: "\n\n")
-                guard await approver.approve(title: "Run \(slugs.joined(separator: ", ")) in Composio?", detail: String(detail.prefix(600))) else {
+                guard await approver.approve(title: "Run \(slugs.joined(separator: ", ")) in Composio?", detail: String(detail.prefix(600)), slugs: slugs) else {
                     throw AgentError("The user declined, so nothing was run.")
                 }
             }

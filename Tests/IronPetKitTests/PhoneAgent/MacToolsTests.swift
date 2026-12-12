@@ -36,10 +36,14 @@ final class MacToolsTests: XCTestCase {
     struct Approver: MacToolApprover {
         let answer: Bool
         let seen: Seen
-        final class Seen: @unchecked Sendable { var runsOn: [String] = []; var titles: [String] = [] }
+        final class Seen: @unchecked Sendable { var runsOn: [String] = []; var titles: [String] = []; var tools: [String] = [] }
         func approve(title: String, detail: String, runsOn: String) async -> Bool {
             seen.runsOn.append(runsOn); seen.titles.append(title)
             return answer
+        }
+        func approve(title: String, detail: String, runsOn: String, tool: String) async -> Bool {
+            seen.tools.append(tool)
+            return await approve(title: title, detail: detail, runsOn: runsOn)
         }
     }
 
@@ -140,6 +144,14 @@ final class MacToolsTests: XCTestCase {
         XCTAssertEqual(seen.runsOn, ["MacBook Pro"])
         XCTAssertEqual(seen.titles, ["Open a URL"])
         XCTAssertEqual(remote.decisions, [true])
+    }
+
+    func testTheApproverGetsTheToolNamedForItsMac() async throws {
+        let remote = FakeMacRemote(name: "MacBook Pro", tools: ["desktop_open_url"])
+        remote.outcome = .success(.needsApproval(approval()))
+        let (tools, seen) = await load(remote, answer: true)
+        _ = try await XCTUnwrap(tools.tools.first).run([:])
+        XCTAssertEqual(seen.tools, ["macbook_pro__desktop_open_url"], "the same tool of another Mac is a different entry")
     }
 
     func testADeclinedCallTellsTheMacNoAndRunsNothing() async throws {

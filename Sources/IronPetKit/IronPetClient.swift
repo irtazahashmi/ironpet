@@ -419,8 +419,9 @@ public final class IronPetClient: @unchecked Sendable {
         _ = try await perform(request("PATCH", APIPath.chatOptions, query: Self.agentQuery(agentId), body: try JSONSerialization.data(withJSONObject: change.json)))
     }
 
-    public func decide(approval id: String, allow: Bool, agentId: String? = nil) async throws {
-        try await post(APIPath.chatApproval(id), query: Self.agentQuery(agentId), json: ["allow": allow])
+    /// `always` also remembers the tool, for the phone's own agent. A Mac ignores it.
+    public func decide(approval id: String, allow: Bool, always: Bool = false, agentId: String? = nil) async throws {
+        try await post(APIPath.chatApproval(id), query: Self.agentQuery(agentId), json: always ? ["allow": allow, "always": true] : ["allow": allow])
     }
 
     public func answer(form id: String, answers: [String: RemoteFormAnswer], agentId: String? = nil) async throws {
