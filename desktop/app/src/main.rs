@@ -7,6 +7,7 @@ mod chat_view;
 #[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
 mod notifier;
+mod phone;
 mod pet_view;
 #[cfg(feature = "previews")]
 mod previews;
@@ -34,9 +35,14 @@ fn main() {
     {
         return previews::run(std::path::PathBuf::from(dir));
     }
+    if let Some(link) = std::env::args().skip_while(|a| a != "--phone-link").nth(1) {
+        std::process::exit(phone::print_phone_link(&link));
+    }
     let Some(pairing) = connect_or_pair() else {
         std::process::exit(2)
     };
+    // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
+    let front = phone::start_front(&pairing.base_url);
     // A click on a notification arrives on another thread. The loop below opens the window it names.
     let (clicks_tx, clicks_rx) = channel();
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
@@ -85,6 +91,8 @@ fn main() {
             })
             .detach();
         });
+    // `run` returns when the app quits. Closing the front here ends every phone connection.
+    drop(front);
 }
 
 #[cfg(any(windows, target_os = "macos"))]

@@ -26,7 +26,7 @@ IronPetHost [--port N] [--bind 127.0.0.1|none] [--name NAME] [--auto-allow]
 
 - The port is `remote.port` from `config.json`, the same default as the Mac app. `--port` overrides it.
 - The host listens for plain HTTP on `127.0.0.1` only. The desktop app and the command line use that. `--bind` accepts only `127.0.0.1` or `none`, and any other address is an error.
-- The host has no HTTPS yet, so an iPhone cannot pair with it directly. It writes its self-signed certificate (`cert.der`) and private key (`key.pem`) to the `tls` folder in the data folder, for a front that terminates TLS. The key file is readable by your user only.
+- The host has no HTTPS of its own, so an iPhone cannot pair with it directly. It writes its self-signed certificate (`cert.der`) and private key (`key.pem`) to the `tls` folder in the data folder, for the desktop app's TLS front (see below). The key file is readable by your user only.
 
 When it is listening, it prints one line you can wait for, a pairing link and the certificate folder:
 
@@ -37,6 +37,23 @@ tls folder C:\Users\you\AppData\Local\IronPet\tls
 ```
 
 A code works once.
+
+## Pairing an iPhone
+
+An iPhone pairs over HTTPS and pins the host's certificate. The desktop app does the TLS part. While it runs, it listens on port 47381 on every network interface, ends TLS with the host's certificate and forwards the traffic to the host on `127.0.0.1`. The host never listens on the network. Set `IRONPET_FRONT_PORT` to use another port.
+
+Phone pairing on Windows needs the desktop app running. When you quit the app, nothing listens on port 47381 and a phone cannot pair or reach the host. Start the host once before the app, because the app reads the certificate the host wrote.
+
+To pair a phone, give the app the pairing link the host printed. It prints the link for the phone, with this PC's address, port 47381 and the certificate's fingerprint:
+
+```
+ironpet --phone-link "ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=..."
+ironpet://pair?u=https%3A%2F%2F192.168.1.20%3A47381&c=...&f=...
+```
+
+Open that link on the iPhone, or turn it into a QR code. `IRONPET_LAN_HOST` replaces the address when the PC has several. Windows Defender Firewall asks once whether to allow the app on private networks. Allow it, or the phone times out.
+
+Without a display, run `ironpet-front` instead of the app. It is the same front: `ironpet-front [--tls-folder DIR] [--host-port N] [--listen ADDR:PORT]` prints `front listening addr=... fingerprint=...` and runs until you stop it, and `ironpet-front link <link>` prints the phone link.
 
 ## Allowing a device
 
