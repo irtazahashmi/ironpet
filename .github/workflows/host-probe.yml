@@ -1,0 +1,35 @@
+# Throwaway: builds IronPetHost on Windows from the feat/271-win-host branch. Deleted before this branch ships.
+name: host-probe
+
+on:
+  push:
+    branches: [feat/271-win-host]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          swift-version: swift-6.1-release
+          swift-build: 6.1-RELEASE
+      - name: Probe Hummingbird, NIOSSL and the websocket client
+        working-directory: probe
+        run: |
+          swift build -v 2>&1 | Tee-Object -FilePath ../probe-build.log
+          swift run Probe 2>&1 | Tee-Object -FilePath ../probe-run.log
+        continue-on-error: true
+      - name: Build the server and the host (needs IronPetCore, which may not build yet)
+        run: |
+          swift build --target IronPetServer 2>&1 | Tee-Object -FilePath server-build.log
+          swift build --product IronPetHost 2>&1 | Tee-Object -FilePath host-build.log
+        continue-on-error: true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            *.log
+          if-no-files-found: warn
