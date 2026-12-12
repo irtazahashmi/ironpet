@@ -2,10 +2,10 @@ import Foundation
 
 /// Where ironpet keeps its data on this machine. `Paths.root` is the answer for the running process.
 package enum DataFolder {
-    package enum Platform: Equatable, Sendable {
+    package enum OS: Equatable, Sendable {
         case macOS, windows, other
 
-        package static var current: Platform {
+        package static var current: OS {
             #if os(Windows)
             return .windows
             #elseif os(macOS)
@@ -19,7 +19,7 @@ package enum DataFolder {
     /// `IRONPET_ROOT` when it is set and not empty, so a test or a second copy of the app keeps its own data. Otherwise
     /// `%LOCALAPPDATA%\IronPet` on Windows, falling back to `<home>\AppData\Local\IronPet` when that variable is missing,
     /// and `<home>/.ironpet` on macOS and every other platform.
-    package static func resolve(environment: [String: String], home: URL, platform: Platform) -> URL {
+    package static func resolve(environment: [String: String], home: URL, platform: OS) -> URL {
         if let root = environment["IRONPET_ROOT"], !root.isEmpty { return URL(fileURLWithPath: root) }
         switch platform {
         case .windows:

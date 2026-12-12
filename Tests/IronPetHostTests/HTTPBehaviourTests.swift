@@ -22,7 +22,7 @@ final class HTTPBehaviourTests: XCTestCase {
         try await app.start()
         host = app
         port = try XCTUnwrap(app.server.port)
-        let paired = try await PairingFlow(link: try XCTUnwrap(app.pairingLink(network: false)), deviceName: "HTTP client", kind: .windows,
+        let paired = try await PairingFlow(link: try XCTUnwrap(app.pairingLink()), deviceName: "HTTP client", kind: .windows,
                                            pollInterval: .milliseconds(50)).run()
         token = paired.token
         deviceID = paired.deviceID

@@ -15,16 +15,16 @@ final class BoundaryTests: XCTestCase {
     static let adapters: Set<String> = [
         "Bridge/MCPEndpoint.swift", "Tasks/TaskMCP.swift", "Tasks/TaskJSON.swift", "Automations/AutomationMCP.swift",
         "Capture/ScreenMCP.swift", "Desktop/DesktopMCP.swift", "Jobs/AssistantMCP.swift", "Telegram/TelegramBridge.swift",
-        "Notifications/NotificationMCP.swift", "Agents/AgentMCP.swift", "Remote/RemoteServer.swift", "Remote/RemoteTasks.swift",
+        "Notifications/NotificationMCP.swift", "Agents/AgentMCP.swift", "RemoteServer.swift", "Remote/RemoteTasks.swift",
     ]
 
     /// Files that build every store from sample data to render screenshots and clips. They are a test harness, not a client.
     static let harnesses: Set<String> = ["App/PreviewRenderer.swift", "App/PreviewVideos.swift"]
 
-    /// The Mac target and the portable core. A path below is relative to whichever folder holds the file.
+    /// The Mac target, the portable core and the server both apps run. A path below is relative to whichever folder holds the file.
     private static var sourceRoots: [URL] {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return ["Sources/IronPet", "Sources/IronPetCore"].map { repo.appendingPathComponent($0) }
+        return ["Sources/IronPet", "Sources/IronPetCore", "Sources/IronPetServer"].map { repo.appendingPathComponent($0) }
     }
 
     private static func swiftFiles() -> [(path: String, text: String)] {

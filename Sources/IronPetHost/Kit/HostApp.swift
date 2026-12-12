@@ -29,6 +29,8 @@ package struct HostSettings: Sendable {
 package final class HostApp {
     package let api: IronPetAPI
     package let service: RemoteService
+    /// The agents the chat can start. A test points agent 1 at the stub CLI through it.
+    package let registry: AgentRegistry
     package let server: RemoteServer
     package let database: Database
     package let settings: HostSettings
@@ -78,6 +80,7 @@ package final class HostApp {
         api.attach(jobHost: database, thisName: { name })
         clients.registerLocal(name: name, kind: Self.kind, capabilities: [])
 
+        self.registry = registry
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: FileKeyStorage()), now: now)
         service.hostName = { name }
         server = RemoteServer(api: api, service: service, transport: HostTransport.make())
@@ -94,37 +97,44 @@ package final class HostApp {
         #endif
     }
 
-    /// Starts listening: HTTP on 127.0.0.1 for the desktop shell and the CLI, and HTTPS on the network address for a phone. Returns the
-    /// port and the address the HTTPS listener took, nil when there is none.
+    /// Where the host writes the certificate (DER) and private key (PEM) of its identity, for the desktop app or a TLS front to read.
+    package static var tlsFolder: URL { Paths.root.appendingPathComponent("tls", isDirectory: true) }
+
+    /// Starts listening: plain HTTP on 127.0.0.1 for the desktop shell and the CLI. The host has no TLS of its own, so it refuses any
+    /// other address. Returns the port.
     @discardableResult
-    package func start() async throws -> (port: Int, secureAddress: String?) {
+    package func start() async throws -> Int {
         let config = api.settings.config.remote
         let port = settings.port ?? config.port
-        var address = settings.bindAddress ?? ProcessInfo.processInfo.environment["IRONPET_BIND"]
-        if address == nil, !config.address.isEmpty, RemoteEndpointText.isIPv4(config.address) { address = config.address }
-        if address == nil { address = await HostNetwork.primaryIPv4() }
-        if address == "none" { address = nil }
-        // Anyone on the network could pair without an Allow, so auto-allow is for a host that listens on this machine only.
-        if settings.autoAllowPairing, let address, address != "127.0.0.1" { throw HostError.autoAllowOnNetwork(address) }
+        let address = settings.bindAddress ?? ProcessInfo.processInfo.environment["IRONPET_BIND"]
+        if let address, address != "none", address != "127.0.0.1" {
+            if settings.autoAllowPairing { throw HostError.autoAllowOnNetwork(address) }
+            throw HostError.loopbackOnly(address)
+        }
         service.identity.ensure()
-        try await server.start(port: port, secureAddress: address)
-        return (server.port ?? port, server.secureAddress)
+        try writeIdentity()
+        try await server.start(port: port, secureAddress: nil)
+        return server.port ?? port
+    }
+
+    /// Writes `cert.der` and `key.pem` into `tlsFolder`. The key file is readable by this user only.
+    private func writeIdentity() throws {
+        let material = service.identity.material
+        try FileManager.default.createDirectory(at: Self.tlsFolder, withIntermediateDirectories: true)
+        try material.der.write(to: Self.tlsFolder.appendingPathComponent("cert.der"), options: .atomic)
+        let key = Self.tlsFolder.appendingPathComponent("key.pem")
+        try Data(material.key.pemRepresentation.utf8).write(to: key, options: .atomic)
+        #if !os(Windows)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: key.path)
+        #endif
     }
 
     package func stop() async { await server.stop() }
 
-    /// A link that pairs a client with this host, with a new single-use code. `network` is the HTTPS link a phone pins by its
-    /// certificate, and `loopback` is the plain HTTP link for a client on this machine. Nil when the host does not listen that way.
-    package func pairingLink(network: Bool) -> PairingLink? {
-        guard let port = server.port else { return nil }
-        let code = service.newPairingCode().code
-        if network {
-            guard let address = server.secureAddress, let fingerprint = server.servedFingerprint,
-                  let url = URL(string: "https://\(address):\(port)") else { return nil }
-            return PairingLink(baseURL: url, code: code, fingerprint: fingerprint)
-        }
-        guard let url = URL(string: "http://127.0.0.1:\(port)") else { return nil }
-        return PairingLink(baseURL: url, code: code)
+    /// A link that pairs a client with this host, with a new single-use code, over plain HTTP on 127.0.0.1. Nil while it does not listen.
+    package func pairingLink() -> PairingLink? {
+        guard let port = server.port, let url = URL(string: "http://127.0.0.1:\(port)") else { return nil }
+        return PairingLink(baseURL: url, code: service.newPairingCode().code)
     }
 
     /// The `ironpet://pair` text of a link, which the iPhone app scans or pastes.
@@ -140,11 +150,14 @@ package final class HostApp {
 
 package enum HostError: Error, LocalizedError, Equatable {
     case autoAllowOnNetwork(String)
+    case loopbackOnly(String)
 
     package var errorDescription: String? {
         switch self {
         case .autoAllowOnNetwork(let address):
-            return "--auto-allow would let any device on the network pair without an Allow, and the host would listen on \(address). Use --bind none or --bind 127.0.0.1 with it."
+            return "--auto-allow would let any device on the network pair without an Allow, and \(address) is on the network. The host listens on 127.0.0.1 only."
+        case .loopbackOnly(let address):
+            return "the host listens on 127.0.0.1 only, so it cannot bind \(address). A phone on the network needs a TLS front."
         }
     }
 }

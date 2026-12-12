@@ -3,9 +3,10 @@ import IronPetCore
 import IronPetServer
 import struct IronPetKit.PairingLink
 import struct IronPetKit.ServerEndpoint
-import HummingbirdCore
-import Hummingbird
+import Network
+import NIOCore
 import NIOTransportServices
+import Security
 import SwiftUI
 
 /// Runs the remote API for the Mac app: starts and stops the server when the settings change, shows the pairing bubble, and holds what the
@@ -129,14 +130,29 @@ final class RemoteController: ObservableObject {
 
     /// Network.framework for both listeners, and a temporary keychain that holds the certificate it needs as a `SecIdentity`.
     static let transport = RemoteTransport(
-        eventLoopGroup: .shared(NIOTSEventLoopGroup.singleton),
+        eventLoopGroup: NIOTSEventLoopGroup.singleton,
         hasAddress: { address in RemoteNetwork.interfaces().contains { $0.ip == address } },
+        bind: { host, port, initializer in
+            NIOTSListenerBootstrap(group: NIOTSEventLoopGroup.singleton)
+                .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+                .childChannelInitializer(initializer)
+                .bind(host: host, port: port)
+        },
         makeTLS: { material in
             RemoteTLSKeychain.removeStale()
             let keychain = try RemoteTLSKeychain(material)
             keychain.keepUnlocked()
-            guard let options = TSTLSOptions.options(serverIdentity: .secIdentity(keychain.identity)) else { throw RemoteTLSKeychain.Failure.identity(0) }
-            return RemoteTLS(configure: { $0.tlsOptions = options }, close: { keychain.close() }, handle: keychain)
+            let options = NWProtocolTLS.Options()
+            guard let identity = sec_identity_create(keychain.identity) else { throw RemoteTLSKeychain.Failure.identity(0) }
+            sec_protocol_options_set_local_identity(options.securityProtocolOptions, identity)
+            let tls = TLSBox(options)
+            return RemoteTLS(bind: { host, port, initializer in
+                NIOTSListenerBootstrap(group: NIOTSEventLoopGroup.singleton)
+                    .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+                    .tlsOptions(tls.options)
+                    .childChannelInitializer(initializer)
+                    .bind(host: host, port: port)
+            }, close: { keychain.close() }, handle: keychain)
         })
 
     /// Makes the server match the settings: listening on the port when the API is on, closed when it is off. Safe to call often.
@@ -432,4 +448,10 @@ final class RemoteController: ObservableObject {
     /// The command that points Tailscale at the loopback port, shown under Add custom address. Checked against `tailscale serve --help`
     /// of Tailscale 1.102, not run against a tailnet.
     static func serveCommand(port: Int) -> String { "tailscale serve --bg --https=443 http://127.0.0.1:\(port)" }
+}
+
+/// `NWProtocolTLS.Options` is not `Sendable`. The listener reads it from the bind closure only, after it is set up.
+private struct TLSBox: @unchecked Sendable {
+    let options: NWProtocolTLS.Options
+    init(_ options: NWProtocolTLS.Options) { self.options = options }
 }

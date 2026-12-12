@@ -14,7 +14,7 @@ struct IronPetHostMain {
             case "--name": settings.name = arguments.popFirst()
             case "--auto-allow": settings.autoAllowPairing = true
             default:
-                FileHandle.standardError.write(Data("usage: IronPetHost [--port N] [--bind ADDRESS|none] [--name NAME] [--auto-allow]\n".utf8))
+                FileHandle.standardError.write(Data("usage: IronPetHost [--port N] [--bind 127.0.0.1|none] [--name NAME] [--auto-allow]\n".utf8))
                 exit(2)
             }
         }
@@ -22,9 +22,9 @@ struct IronPetHostMain {
             let host = try HostApp(settings: settings)
             let listening = try await host.start()
             // One line a script can wait for.
-            print("ironpet host listening port=\(listening.port) secure=\(listening.secureAddress ?? "none") kind=\(HostApp.kind.rawValue)")
-            if let link = host.pairingLink(network: true) { print("pairing network \(HostApp.text(of: link))") }
-            if let link = host.pairingLink(network: false) { print("pairing loopback \(HostApp.text(of: link))") }
+            print("ironpet host listening port=\(listening) secure=none kind=\(HostApp.kind.rawValue)")
+            if let link = host.pairingLink() { print("pairing loopback \(HostApp.text(of: link))") }
+            print("tls folder \(HostApp.tlsFolder.path)")
             fflush(stdout)
             if !host.settings.autoAllowPairing { Prompt.watch(host) }
             while true { try await Task.sleep(for: .seconds(3600)) }
