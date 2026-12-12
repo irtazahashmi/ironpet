@@ -13,8 +13,8 @@ final class HostSmokeTests: XCTestCase {
         let bin = root.appendingPathComponent("bin")
         try? FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         // `Paths.root` reads these once, so they are set before anything touches it.
-        if getenv("IRONPET_ROOT") == nil { setenv("IRONPET_ROOT", root.appendingPathComponent("data").path, 1) }
-        setenv("IRONPET_LOGIN_PATH", bin.path, 1)
+        if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil { setEnvironment("IRONPET_ROOT", root.appendingPathComponent("data").path) }
+        setEnvironment("IRONPET_LOGIN_PATH", bin.path)
         return root
     }()
 
@@ -56,7 +56,7 @@ final class HostSmokeTests: XCTestCase {
     func testDataFolderIsCreatedAndTheHostListensOnLoopback() async throws {
         let app = try await startHost(bind: "none")
         XCTAssertTrue(FileManager.default.fileExists(atPath: Paths.root.appendingPathComponent("ironpet.db").path))
-        XCTAssertEqual(Paths.root.path, getenv("IRONPET_ROOT").map { String(cString: $0) })
+        XCTAssertEqual(Paths.root.path, ProcessInfo.processInfo.environment["IRONPET_ROOT"])
         XCTAssertNotNil(app.server.port)
         XCTAssertNil(app.server.secureAddress)
     }

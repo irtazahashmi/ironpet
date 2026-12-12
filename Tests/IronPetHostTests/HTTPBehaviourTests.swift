@@ -17,7 +17,7 @@ final class HTTPBehaviourTests: XCTestCase {
 
     override func setUp() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-http-\(UUID().uuidString)")
-        if getenv("IRONPET_ROOT") == nil { setenv("IRONPET_ROOT", root.path, 1) }
+        if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil { setEnvironment("IRONPET_ROOT", root.path) }
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "HTTP host", autoAllowPairing: true))
         try await app.start()
         host = app
