@@ -15,17 +15,11 @@ jobs:
         with:
           swift-version: swift-6.1-release
           swift-build: 6.1-RELEASE
-      - name: Probe Hummingbird, NIOSSL and the websocket client
-        working-directory: probe
+      - name: Probe plain SwiftNIO, HTTP and WebSocket
+        working-directory: probe2
         run: |
-          swift build -v 2>&1 | Tee-Object -FilePath ../probe-build.log
-          swift run Probe 2>&1 | Tee-Object -FilePath ../probe-run.log
-        continue-on-error: true
-      - name: Build the server and the host (needs IronPetCore, which may not build yet)
-        run: |
-          swift build --target IronPetServer 2>&1 | Tee-Object -FilePath server-build.log
-          swift build --product IronPetHost 2>&1 | Tee-Object -FilePath host-build.log
-        continue-on-error: true
+          swift build 2>&1 | Tee-Object -FilePath ../probe2-build.log
+          swift run Probe2 2>&1 | Tee-Object -FilePath ../probe2-run.log
       - if: always()
         uses: actions/upload-artifact@v4
         with:
