@@ -96,6 +96,10 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
     private var requestEnded = false
     private var responseWritten = false
     private static let maxDropped = 256 << 20
+    /// For `IRONPET_HTTP_TRACE`: the reads and bytes of the body of this request.
+    private var traceReads = 0
+    private var traceBytes = 0
+    private static let trace = ProcessInfo.processInfo.environment["IRONPET_HTTP_TRACE"] != nil
 
     init(router: Router) { self.router = router }
 
@@ -104,6 +108,9 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
         case .head(let head):
             self.head = head
             body = ByteBuffer()
+            traceReads = 0
+            traceBytes = 0
+            if Self.trace { print("HTTP head \(head.method) \(URI(head.uri).path) length \(head.headers.first(name: "content-length") ?? "-")") }
             answered = false
             dropped = 0
             requestEnded = false
@@ -116,6 +123,8 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
                 respond(context, exceeded: true)
             }
         case .body(var part):
+            traceReads += 1
+            traceBytes += part.readableBytes
             if answered {
                 dropped += part.readableBytes
                 if dropped > Self.maxDropped { context.close(promise: nil) }
@@ -128,6 +137,7 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
                 body.writeBuffer(&part)
             }
         case .end:
+            if Self.trace { print("HTTP end after \(traceReads) reads, \(traceBytes) bytes") }
             if answered {
                 requestEnded = true
                 if responseWritten { context.close(promise: nil) }
@@ -181,9 +191,14 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
         return done
     }
 
+    func channelInactive(context: ChannelHandlerContext) {
+        if Self.trace, head != nil { print("HTTP connection closed mid-request after \(traceReads) reads, \(traceBytes) bytes") }
+        context.fireChannelInactive()
+    }
+
     func errorCaught(context: ChannelHandlerContext, error: Error) {
         // The log has no paths or tokens. This is for finding why a connection ended, so it prints only when asked.
-        if ProcessInfo.processInfo.environment["IRONPET_HTTP_TRACE"] != nil { print("HTTP connection error: \(error)") }
+        if Self.trace { print("HTTP connection error after \(traceReads) reads, \(traceBytes) bytes: \(error)") }
         context.close(promise: nil)
     }
 }

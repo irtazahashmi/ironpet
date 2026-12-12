@@ -132,13 +132,13 @@ final class HTTPBehaviourTests: XCTestCase {
     // MARK: Streams
 
     /// A body that arrives in many writes, with pauses, so the server reads it as a stream and not in one read.
-    private func upload(size: Int, piece pieceSize: Int, pauseEvery: Int) async throws {
+    private func upload(size: Int, piece pieceSize: Int, pauseEvery: Int, awaited: Bool = false) async throws {
         let client = try await RawClient.connect(port: port)
         defer { client.close() }
         client.send("POST /v1/uploads HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nX-File-Name: photo.png\r\nContent-Length: \(size)\r\n\r\n")
         let piece = String(repeating: "A", count: pieceSize)
         for index in 0..<(size / pieceSize) {
-            client.send(piece)
+            if awaited { try await client.sendAwaited(piece) } else { client.send(piece) }
             if index % pauseEvery == 0 { try await Task.sleep(for: .milliseconds(5)) }
         }
         let done = await client.wait(until: { $0.contains("HTTP/1.1 201") || $0.contains("HTTP/1.1 4") || $0.contains("HTTP/1.1 5") }, seconds: 30)
@@ -151,6 +151,36 @@ final class HTTPBehaviourTests: XCTestCase {
     func testASmallUploadInOneWriteIsStored() async throws {
         try await upload(size: 200_000, piece: 200_000, pauseEvery: 1)
     }
+
+    /// A TLS front forwards a phone's upload in pieces of 16 KiB or less, so a large body reaches the host as many small writes.
+    func testAMegabyteInSixteenKiBWritesIsStored() async throws {
+        try await upload(size: 1 << 20, piece: 16 << 10, pauseEvery: 1_000_000)
+    }
+
+    /// The same, with each write awaited, to tell a server fault from a client that does not wait for its writes.
+    func testAMegabyteInSixteenKiBAwaitedWritesIsStored() async throws {
+        try await upload(size: 1 << 20, piece: 16 << 10, pauseEvery: 1_000_000, awaited: true)
+    }
+
+    #if os(Windows)
+    /// A known good client: curl.exe, which ships with Windows, sends the file in pieces of its upload buffer.
+    func testCurlUploadsAMegabyteInSixteenKiBPieces() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-upload-\(UUID().uuidString).bin")
+        try Data(repeating: 0x41, count: 1 << 20).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "C:\\Windows\\System32\\curl.exe")
+        process.arguments = ["-s", "-o", "NUL", "-w", "%{http_code}", "--max-time", "30", "--upload-buffersize", "16384", "-X", "POST",
+                             "-H", "Authorization: Bearer \(token)", "-H", "X-File-Name: a.bin", "--data-binary", "@\(file.path)",
+                             "http://127.0.0.1:\(port)/v1/uploads"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        process.waitUntilExit()
+        let code = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertEqual(code, "201", "curl.exe got \(code)")
+    }
+    #endif
 
     func testAOneMegabyteUploadInOneWriteIsStored() async throws {
         try await upload(size: 1 << 20, piece: 1 << 20, pauseEvery: 1)
@@ -307,6 +337,12 @@ final class RawClient: @unchecked Sendable {
     }
 
     var text: String { state.text }
+
+    func sendAwaited(_ text: String) async throws {
+        var buffer = channel.allocator.buffer(capacity: text.utf8.count)
+        buffer.writeString(text)
+        try await channel.writeAndFlush(buffer).get()
+    }
     var data: Data { state.data }
     var isClosed: Bool { state.isClosed }
     var error: String { state.error }
