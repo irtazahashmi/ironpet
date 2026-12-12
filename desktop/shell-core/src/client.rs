@@ -122,6 +122,14 @@ impl Client {
         Self::decode(Self::finish(self.request("POST", path).send_json(body))?)
     }
 
+    fn patch<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<T, ClientError> {
+        Self::decode(Self::finish(self.request("PATCH", path).send_json(body))?)
+    }
+
     // Pairing
 
     pub fn pair(&self, body: &PairRequest) -> Result<PairAccepted, ClientError> {
@@ -141,6 +149,11 @@ impl Client {
         Self::finish(self.request("GET", "/v1/devices/me").call()).map(|_| ())
     }
 
+    /// `DELETE /v1/devices/me`: the host forgets this device and its token.
+    pub fn unpair(&self) -> Result<(), ClientError> {
+        Self::finish(self.request("DELETE", "/v1/devices/me").call()).map(|_| ())
+    }
+
     // Pet
 
     pub fn pet(&self) -> Result<Pet, ClientError> {
@@ -149,6 +162,12 @@ impl Client {
 
     pub fn pets(&self) -> Result<Vec<PetChoice>, ClientError> {
         Ok(self.get::<PetChoiceList>("/v1/settings/pets")?.pets)
+    }
+
+    /// `POST /v1/settings/pet`: makes the pet of this id the host's pet.
+    pub fn select_pet(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/settings/pet", json!({ "id": id }))
+            .map(|_| ())
     }
 
     pub fn asset_manifest(&self) -> Result<Vec<Asset>, ClientError> {
@@ -233,6 +252,18 @@ impl Client {
             None => "/v1/chat/current".to_string(),
         };
         self.get(&path)
+    }
+
+    /// The agent the chat uses and the agents the host found installed, read from the chat the host has open.
+    pub fn agent_options(&self) -> Result<AgentOptions, ClientError> {
+        let value: serde_json::Value = self.get("/v1/chat/current")?;
+        Ok(AgentOptions::from_chat(&value))
+    }
+
+    /// `PATCH /v1/chat/options`: the chat runs with this agent from now on. The host refuses while a turn runs.
+    pub fn set_agent(&self, id: &str) -> Result<(), ClientError> {
+        self.patch::<serde_json::Value>("/v1/chat/options", json!({ "agent": id }))
+            .map(|_| ())
     }
 
     /// `client_id` is a UUID made for this message, so a resend after a lost answer creates one message.
@@ -503,6 +534,47 @@ mod tests {
     fn an_id_cannot_leave_its_path_segment() {
         assert_eq!(path_segment("a_1-b.c"), "a_1-b.c");
         assert_eq!(path_segment("../x?y#z"), "..%2Fx%3Fy%23z");
+    }
+
+    #[test]
+    fn agent_options_read_the_current_agent_the_installed_ones_and_the_notice() {
+        let fake = serve(vec![(
+            200,
+            r#"{"state":"idle","items":[],"agent":{"id":"cursor","name":"Cursor"},"notice":"Cursor needs you to sign in. Do it on this PC.","options":{"agents":[{"id":"claude","name":"Claude Code"},{"id":"cursor","name":"Cursor"}],"models":[]}}"#,
+        )]);
+        let options = Client::new(&fake.url, Some("t".into()))
+            .agent_options()
+            .unwrap();
+        assert_eq!(options.current.as_ref().unwrap().id, "cursor");
+        assert_eq!(options.installed.len(), 2);
+        assert!(options.needs_sign_in());
+        assert!(!options.has_answered);
+        assert_eq!(
+            fake.seen.lock().unwrap()[0].line,
+            "GET /v1/chat/current HTTP/1.1"
+        );
+    }
+
+    #[test]
+    fn setup_calls_use_the_chat_options_pet_and_device_routes() {
+        let fake = serve(vec![
+            (200, r#"{"changed":true}"#),
+            (200, r#"{"selected":"abc"}"#),
+            (200, r#"{}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.set_agent("claude").unwrap();
+        client.select_pet("abc").unwrap();
+        client.unpair().unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "PATCH /v1/chat/options HTTP/1.1");
+        let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+        assert_eq!(body, json!({"agent":"claude"}));
+        assert_eq!(seen[1].line, "POST /v1/settings/pet HTTP/1.1");
+        let body: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+        assert_eq!(body, json!({"id":"abc"}));
+        assert_eq!(seen[2].line, "DELETE /v1/devices/me HTTP/1.1");
+        assert_eq!(seen[2].header("authorization"), Some("Bearer t"));
     }
 
     #[test]

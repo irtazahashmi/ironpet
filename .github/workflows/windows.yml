@@ -134,3 +134,16 @@ jobs:
         run: |
           export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
           swift test --filter "HostSmokeTests|HTTPBehaviourTests|WebSocketBackpressureTests" -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
+
+      # Phone pairing on Windows (S3). The test starts the real IronPetHost on loopback with the stub agent as cursor-agent and runs the
+      # desktop app's TLS front on the host's own certificate. A client that pins the certificate's fingerprint then pairs, opens the event
+      # socket and chats, all through the front. The step above skips the test, because it needs the two executables built earlier.
+      - name: Phone pairing through the TLS front
+        shell: bash
+        run: |
+          export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
+          bin="$(swift build --show-bin-path)"
+          ls "$bin"/IronPetHost.exe "$bin"/IronPetStubAgent.exe
+          cd desktop
+          IRONPET_HOST_EXE="$(cygpath -w "$bin/IronPetHost.exe")" IRONPET_STUB_EXE="$(cygpath -w "$bin/IronPetStubAgent.exe")" \
+            cargo test -p ironpet-front --test host_e2e --locked -- --ignored --nocapture

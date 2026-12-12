@@ -194,3 +194,60 @@ pub struct Bubble {
 pub(crate) struct BubbleList {
     pub bubbles: Vec<Bubble>,
 }
+
+/// One agent CLI the host can run.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct AgentChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The agent part of `GET /v1/chat/current`: the agent the chat uses, the agents the host found on its PATH, and the line the host
+/// shows while the chat waits for the user (a sign-in, a folder).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentOptions {
+    pub current: Option<AgentChoice>,
+    pub installed: Vec<AgentChoice>,
+    pub notice: Option<String>,
+    /// The agent has answered a message in this chat, so it is signed in.
+    pub has_answered: bool,
+}
+
+impl AgentOptions {
+    /// The host's notice names a sign-in the user has to do.
+    pub fn needs_sign_in(&self) -> bool {
+        self.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("sign in"))
+    }
+
+    pub(crate) fn from_chat(value: &serde_json::Value) -> Self {
+        let choice = |v: &serde_json::Value| -> Option<AgentChoice> {
+            Some(AgentChoice {
+                id: v.get("id")?.as_str()?.to_string(),
+                name: v.get("name")?.as_str()?.to_string(),
+            })
+        };
+        Self {
+            current: value.get("agent").and_then(choice),
+            installed: value
+                .get("options")
+                .and_then(|o| o.get("agents"))
+                .and_then(|a| a.as_array())
+                .map(|list| list.iter().filter_map(choice).collect())
+                .unwrap_or_default(),
+            notice: value
+                .get("notice")
+                .and_then(|n| n.as_str())
+                .map(str::to_string),
+            has_answered: value
+                .get("items")
+                .and_then(|i| i.as_array())
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|i| i.get("kind").and_then(|k| k.as_str()) == Some("assistant"))
+                }),
+        }
+    }
+}

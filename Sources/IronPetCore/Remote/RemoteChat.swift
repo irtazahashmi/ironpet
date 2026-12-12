@@ -272,10 +272,11 @@ package struct RemoteChat {
     }
 
     /// What the Mac chat waits for that only the Mac can do.
-    private nonisolated static func notice(_ options: ChatOptions) -> String? {
-        if options.needsFolder { return "Choose a folder for this chat on the Mac." }
-        if let offer = options.runtimeOffer { return "\(offer) needs a runtime. Install it on the Mac." }
-        if !options.signInMethods.isEmpty { return "\(options.agent.name) needs you to sign in. Do it on the Mac." }
+    package nonisolated static func notice(_ options: ChatOptions, platform: String = PlatformName.current) -> String? {
+        let machine = ThisMachine.phrase(platform: platform)
+        if options.needsFolder { return "Choose a folder for this chat on \(machine)." }
+        if let offer = options.runtimeOffer { return "\(offer) needs a runtime. Install it on \(machine)." }
+        if !options.signInMethods.isEmpty { return ThisMachine.signInNeeded(agent: options.agent.name, platform: platform) }
         return nil
     }
 

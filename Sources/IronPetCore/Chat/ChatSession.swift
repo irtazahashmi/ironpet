@@ -769,6 +769,13 @@ package final class ChatSession {
         if !found.contains(agent), items.isEmpty, !isRunning, let first = found.first { select(first) }
     }
 
+    /// Lists the agents whose program is on the PATH, without starting any of them. A host with no Mac app around it uses this where
+    /// the Mac probes each agent with `initialize` (`refreshAgents`), which costs a process per agent. The list holds only agents that
+    /// are installed, so the default agent is missing from it on a machine that does not have that CLI.
+    package func listInstalledAgents() {
+        agents = AgentCatalog.present()
+    }
+
     package static func cachedModels(for agent: ACPAgent) -> [ChatModel] {
         (UserDefaults.standard.array(forKey: "cachedModels.\(agent.id)") as? [[String]] ?? []).compactMap {
             $0.count == 2 ? ChatModel(id: $0[0], name: $0[1]) : nil
@@ -1861,8 +1868,9 @@ package final class ChatSession {
             signInOptions = methods
             items.append(Item(kind: .error("\(agent.name) needs you to sign in.")))
             state = .failed
-            finishTurn(error: "\(agent.name) needs you to sign in on the Mac.")
-            restoreQueue(reason: "\(agent.name) needs you to sign in on the Mac.")
+            let message = "\(agent.name) needs you to sign in on \(ThisMachine.phrase())."
+            finishTurn(error: message)
+            restoreQueue(reason: message)
             onSpokenTurnEnded?(true)
         case .needsRuntime:
             endTurn()

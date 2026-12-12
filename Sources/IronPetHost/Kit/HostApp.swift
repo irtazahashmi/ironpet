@@ -62,6 +62,8 @@ package final class HostApp {
         let registry = AgentRegistry(database: database)
         registry.adoptLegacySettings(pet: config.config.pet)
         chat.attach(registry: registry)
+        // The desktop shell's first-run screen lists these, so the user picks an agent that is installed.
+        chat.listInstalledAgents()
         let tasks = TaskStore(database: database)
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))

@@ -1,21 +1,24 @@
 ---
 title: Windows app
-description: The ironpet desktop shell for Windows, with a tray icon, the pet on your desktop, chat, tasks, automations, notifications and a global hotkey.
+description: The ironpet desktop shell for Windows, with a tray icon, the pet on your desktop, one main window with chat, tasks, automations and settings, notifications and a global hotkey.
 section: Features
 order: 14.5
 ---
 
-The Windows app shows your pet on the desktop and opens a chat window with the agent. It does not run the agent itself. It talks to the ironpet host on the same PC, the program that runs the agents and keeps your data.
+The Windows app shows your pet on the desktop and opens a main window with the chat, your tasks, your automations and the settings. It does not run the agent itself. It talks to the ironpet host on the same PC, the program that runs the agents and keeps your data.
 
 ## What you see
 
 - **The pet.** A transparent window without a border that stays above other windows. It plays the idle animation of your pet's sprite sheet. Drag it to move it. Click it to open the chat.
 - **The tray icon.** Right-click it for Chat, Tasks, Automations, Show pet or Hide pet, and Quit. Quit closes the pet, every window and the tray icon.
-- **The chat window.** Type a message and press Enter. The reply appears as the agent writes it. Escape stops the running turn.
-- **The tasks window.** It lists the tasks in the host's inbox, each with its due date and labels. Type a title in the field and press Enter to add a task. Done marks a task done and Delete removes it. Both leave the list, and the host and every other device see the change.
-- **The automations window.** It lists each automation with its schedule, whether it is active or paused, its last run and its next run. Pause stops an automation and Resume starts it again. An automation that waits for your approval shows no button, because you approve it on the host.
-- **Notifications.** When the pet shows a bubble on the host, the app shows a Windows notification with the same title and text, and clicking it opens the chat. When an automation needs your approval, the notification says so and clicking it opens the automations window. On Windows the notification names PowerShell as its source until the installer ships. On a Mac the notification appears but a click does not open a window.
-- **The global hotkey.** Press `Ctrl+Alt+Space` in any app to open the chat and focus it. If the chat is open, the hotkey brings it to the front.
+- **The main window.** One window with a sidebar on the left: Chat, Tasks and Automations, and Settings at the bottom. Click the pet, an entry of the tray menu, a notification or the hotkey and the window opens on the matching item, or switches to it when it is already open. The button at the top of the sidebar collapses it to a rail of icons, where Tasks shows its count as a badge on the icon. The app remembers the choice.
+- **Chat.** Type a message and press Enter. The reply appears as the agent writes it. Escape stops the running turn.
+- **Tasks.** It lists the tasks in the host's inbox, each with its due date and labels. Type a title in the field and press Enter to add a task. Done marks a task done and Delete removes it. Both leave the list, and the host and every other device see the change.
+- **Automations.** It lists each automation with its schedule, whether it is active or paused, its last run and its next run. Pause stops an automation and Resume starts it again. An automation that waits for your approval shows no button, because you approve it on the host.
+- **Settings.** Pick the agent and the pet, change the global hotkey, and see which host the app is paired with. Unpair makes the host forget this device and deletes the stored pairing. The app then needs a new pairing link.
+- **The first start.** Before the sidebar appears, the app lists the agent CLIs the host found on its PATH, with the state of each: found, needs sign-in, or signed in. Pick one, follow the sign-in steps for your system, then pick a pet. The screens do not come back once you finish them.
+- **Notifications.** When the pet shows a bubble on the host, the app shows a Windows notification with the same title and text, and clicking it opens the chat. When an automation needs your approval, the notification says so and clicking it opens Automations in the main window. On Windows the notification names PowerShell as its source until the installer ships. On a Mac the notification appears but a click does not open a window.
+- **The global hotkey.** Press `Ctrl+Alt+Space` in any app to open the main window on Chat and focus it. If the window is open, the hotkey brings it to the front. Change the combination under Settings, or with `--hotkey` as below.
 
 The pet's sprite sheet comes from the host, so the pet you chose on your Mac or in the host's settings is the one you see.
 
@@ -41,7 +44,7 @@ The app only connects to a host on the same PC (`127.0.0.1`, `[::1]` or `localho
 
 ## Change the hotkey
 
-Pass the combination with `--hotkey`, or set `IRONPET_HOTKEY`:
+Type the combination under Settings and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:
 
 ```
 ironpet.exe --hotkey "Ctrl+Shift+J"

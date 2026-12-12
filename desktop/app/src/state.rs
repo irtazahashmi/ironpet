@@ -6,10 +6,21 @@ use std::sync::Arc;
 use gpui::Context;
 use ironpet_shell_core::automations::{AutomationCommand, AutomationsModel};
 use ironpet_shell_core::chat::{new_client_id, ChatModel};
+use ironpet_shell_core::client::Client;
+use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
 use ironpet_shell_core::tasks::{TaskCommand, TasksModel};
 
 use crate::backend::{Command, Sheet, Update};
+
+/// What the setup screens need to reach the host and the files of this app. Previews and tests leave it unset.
+#[derive(Clone)]
+pub struct Setup {
+    pub client: Arc<Client>,
+    pub settings: Arc<SettingsStore>,
+    /// The name of the paired host, or its address.
+    pub host_name: String,
+}
 
 pub struct AppState {
     pub chat: ChatModel,
@@ -20,6 +31,9 @@ pub struct AppState {
     pub online: bool,
     pub offline_detail: Option<String>,
     pub unpaired: bool,
+    pub setup: Option<Setup>,
+    /// A hotkey the person saved in Settings. The loop that owns the OS registration takes it and registers it.
+    pub pending_hotkey: Option<String>,
     commands: Sender<Command>,
 }
 
@@ -34,6 +48,8 @@ impl AppState {
             online: true,
             offline_detail: None,
             unpaired: false,
+            setup: None,
+            pending_hotkey: None,
             commands,
         }
     }
@@ -96,6 +112,11 @@ impl AppState {
         } else {
             None
         }
+    }
+
+    /// The count the Tasks badge shows.
+    pub fn open_tasks(&self) -> usize {
+        self.tasks.tasks().len()
     }
 
     pub fn stop(&self) {
