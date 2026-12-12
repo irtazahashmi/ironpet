@@ -67,6 +67,7 @@ impl Sheet {
     }
 
     /// Cuts the frames from decoded pixels in the atlas layout.
+    #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
     pub fn from_rgba(rgba: &image::RgbaImage) -> Result<Self, String> {
         let atlas = Atlas::new(rgba.width(), rgba.height()).map_err(|e| e.to_string())?;
         let animations = [

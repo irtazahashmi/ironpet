@@ -15,11 +15,13 @@ pub const PET_HEIGHT: f32 = 156.0;
 /// How far the pointer travels with the button down before a press is a drag and not a click.
 const DRAG_DISTANCE: f32 = 4.0;
 
+type ClickHandler = Box<dyn Fn(&mut Window, &mut gpui::App)>;
+
 pub struct PetView {
     state: Entity<AppState>,
     started: Instant,
     pressed_at: Option<Point<Pixels>>,
-    on_click: Box<dyn Fn(&mut Window, &mut gpui::App)>,
+    on_click: ClickHandler,
 }
 
 impl PetView {
