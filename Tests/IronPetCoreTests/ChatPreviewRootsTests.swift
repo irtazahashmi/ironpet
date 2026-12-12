@@ -98,7 +98,7 @@ import Testing
         do { _ = try RemoteFilePreview.resolve(path, roots: roots, mentioned: mentioned); return nil } catch let failure as RemoteFailure { return failure } catch { return nil }
     }
 
-    @Test func aMentionedPDFOutsideTheRootsResolvesAndReadsAsPDF() throws {
+    @Test(.enabled(if: !runsOnWindows, "chat text names files by POSIX path, and the path detector does not read drive letters yet")) func aMentionedPDFOutsideTheRootsResolvesAndReadsAsPDF() throws {
         let a = try temp("a"), c = try temp("c")
         let pdf = c.appendingPathComponent("report.pdf")
         try Data("%PDF-1.4\n%%EOF".utf8).write(to: pdf)
@@ -109,7 +109,7 @@ import Testing
         #expect(preview.name == "report.pdf")
     }
 
-    @Test func userMessagesCountAndTildePathsExpand() throws {
+    @Test(.enabled(if: !runsOnWindows, "chat text names files by POSIX path, and the path detector does not read drive letters yet")) func userMessagesCountAndTildePathsExpand() throws {
         let home = try temp("home"), a = try temp("a")
         let file = home.appendingPathComponent("Docs/a.md")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

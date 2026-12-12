@@ -25,7 +25,7 @@ package enum ChatPreviewRoots {
         var seen = Set<String>()
         return candidates.filter { path in
             let resolved = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
-            guard !isFilesystemRoot(resolved), resolved != homePath else { return false }
+            guard !isFilesystemRoot(path), !isFilesystemRoot(resolved), resolved != homePath else { return false }
             return seen.insert(path).inserted
         }
     }

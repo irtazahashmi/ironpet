@@ -116,12 +116,18 @@ final class ACPRuntimeTests: XCTestCase {
     }
 
     func testUsesTheUsersNodeWhenItIsNewEnough() throws {
+        #if os(Windows)
+        throw XCTSkip("writes shell scripts as fake node and bun programs, which Windows cannot run")
+        #endif
         let path = try fakeNode(version: "v22.21.1", in: "n22")
         let runtime = ACPRuntime.resolve(adapter: "claude", path: path, bun: dir.appendingPathComponent("no-bun"), spawner: POSIXProcessSpawner())
         XCTAssertEqual(runtime?.kind, .node)
     }
 
     func testOldNodeFallsBackToDownloadedBunThenToNothing() throws {
+        #if os(Windows)
+        throw XCTSkip("writes shell scripts as fake node and bun programs, which Windows cannot run")
+        #endif
         let path = try fakeNode(version: "v20.11.0", in: "n20")
         let bun = dir.appendingPathComponent("bun")
         XCTAssertNil(ACPRuntime.resolve(adapter: "claude", path: path, bun: bun, spawner: POSIXProcessSpawner()), "Node 20 is too old for the Claude adapter")
@@ -158,6 +164,9 @@ final class ACPRuntimeTests: XCTestCase {
     }
 
     func testExecutablesAreFoundOnTheGivenPath() throws {
+        #if os(Windows)
+        throw XCTSkip("writes shell scripts as fake node and bun programs, which Windows cannot run")
+        #endif
         let bin = try fakeNode(version: "v1", in: "nvm/bin")
         XCTAssertEqual(LoginShell.find("node", path: "/nowhere:\(bin)")?.path, "\(bin)/node")
         XCTAssertNil(LoginShell.find("codex", path: "/nowhere:\(bin)"))

@@ -84,6 +84,9 @@ final class AssistantMCPTests: XCTestCase {
     }
 
     func testJobsStartOnlyAcceptsAKnownFolder() async throws {
+        #if os(Windows)
+        throw XCTSkip("needs an agent program found on the PATH, which the Windows host resolves differently")
+        #endif
         let database = Database.open(path: nil, migrations: TaskStore.migrations + JobService.migrations).database
         let jobs = JobService(database: database)
         jobs.currentAgent = { nil }

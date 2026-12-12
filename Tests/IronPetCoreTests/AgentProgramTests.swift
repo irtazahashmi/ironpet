@@ -6,6 +6,9 @@ final class AgentProgramTests: XCTestCase {
     private var claude: ACPAgent { AgentCatalog.agent(id: "claude")! }
 
     override func setUpWithError() throws {
+        #if os(Windows)
+        throw XCTSkip("the tests write #!/bin/sh scripts and check their POSIX execute bit; Windows finds agent programs by file extension")
+        #endif
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("agent-program-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }

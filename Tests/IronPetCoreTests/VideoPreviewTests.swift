@@ -69,7 +69,7 @@ import Testing
     }
 
     // NTFS makes no sparse file by truncating, so on Windows the 500 MB file is real, and the first reads of it are slow on the runner's disk.
-    @Test(.enabled(if: !isWindows, "NTFS does not create sparse files by truncating")) func aRangeOnALargeSparseFileReadsOnlyTheRequestedBytes() throws {
+    @Test(.enabled(if: !runsOnWindows, "NTFS does not create sparse files by truncating")) func aRangeOnALargeSparseFileReadsOnlyTheRequestedBytes() throws {
         // 500 MB with no data on disk. Reading all of it into memory would take far longer than a seek and one chunk.
         let file = try temp().appendingPathComponent("big.mp4")
         FileManager.default.createFile(atPath: file.path, contents: nil)
@@ -115,11 +115,3 @@ import Testing
         }
     }
 }
-
-private let isWindows: Bool = {
-    #if os(Windows)
-    return true
-    #else
-    return false
-    #endif
-}()
