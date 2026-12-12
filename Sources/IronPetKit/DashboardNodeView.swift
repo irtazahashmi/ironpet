@@ -297,9 +297,37 @@ public struct DashboardNodeView: View {
                 .font(.system(size: 12 * scale))
                 .lineLimit(1)
             }
-            .buttonStyle(.bordered)
-            .tint(node.tone == nil ? nil : DashboardColors.tone(node.tone))
+            .modifier(DashboardButtonStyle(tone: node.tone))
         }
+    }
+}
+
+/// A button's look. Without a tone it is the system bordered button. With one, the label is in the tone's colour on a tinted fill,
+/// the same on the Mac and the iPhone, because macOS ignores `.tint` on `.bordered`.
+private struct DashboardButtonStyle: ViewModifier {
+    let tone: String?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if tone == nil {
+            content.buttonStyle(.bordered)
+        } else {
+            content.buttonStyle(DashboardToneButtonStyle(color: DashboardColors.tone(tone)))
+        }
+    }
+}
+
+private struct DashboardToneButtonStyle: ButtonStyle {
+    let color: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(color.opacity(configuration.isPressed ? 0.3 : 0.15)))
+            .opacity(isEnabled ? 1 : 0.5)
+            .contentShape(RoundedRectangle(cornerRadius: 7))
     }
 }
 

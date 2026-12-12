@@ -1026,6 +1026,13 @@ enum PreviewRenderer {
             DashboardNode(type: "datepicker", label: "Due", value: "2026-12-24", action: "h3"),
             DashboardNode(type: "stepper", label: "Count (max 3)", value: "3", action: "h4", min: 0, max: 3, step: 1),
             DashboardNode(type: "slider", label: "Volume", value: "35", action: "h5", min: 0, max: 100, step: 5),
+            DashboardNode(type: "row", children: [
+                DashboardNode(type: "button", label: "Plain", action: "b0"),
+                DashboardNode(type: "button", label: "Good", tone: "good", symbol: "checkmark", action: "b1"),
+                DashboardNode(type: "button", label: "Warn", tone: "warn", action: "b2"),
+                DashboardNode(type: "button", label: "Bad", tone: "bad", symbol: "trash", action: "b3"),
+                DashboardNode(type: "button", label: "Info", tone: "info", action: "b4"),
+            ]),
         ])
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let view = DashboardNodeView(node: controls, onAction: { _ in })
