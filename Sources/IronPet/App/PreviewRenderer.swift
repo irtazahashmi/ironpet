@@ -37,6 +37,7 @@ enum PreviewRenderer {
             ConfigStore.shared.usePreview(on)
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(Form { SpeakerSettings(meetings: nil) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers" + suffix, scheme: scheme)
+                render(Form { SpeakerSettings(meetings: nil, previewLocked: true) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers-locked" + suffix, scheme: scheme)
             }
             return
         }

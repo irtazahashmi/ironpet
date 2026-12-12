@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var taskStore: TaskStore?
     /// The named voices, shared by the meeting recorder and the regenerator, and kept in step with the change log (`voiceSync`).
     private var voiceStore: VoiceStore?
+    private var voiceKeys: VoiceKeyProvider?
     private var voiceSync: SyncVoices?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
@@ -225,7 +226,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         announcer.urlOpener = platform.opener
         chat.speech.voiceKey = voiceKey
         let keyCache = MeetingController.KeyCache(voiceKey: voiceKey)
-        let voiceStore = VoiceStore(url: VoiceStore.defaultURL, key: { [secrets = platform.secrets] in VoiceStoreKey(store: secrets).load() })
+        let voiceKeys = VoiceKeyProvider(key: VoiceStoreKey(store: platform.secrets))
+        self.voiceKeys = voiceKeys
+        let voiceStore = VoiceStore(url: VoiceStore.defaultURL, key: { voiceKeys.current() })
+        voiceStore.keyReady = { voiceKeys.isLoaded }
         self.voiceStore = voiceStore
         for owner in [meeting] {
             owner.spawner = platform.processes
@@ -468,7 +472,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
         // Named voices sync to the paired devices. The log holds each voiceprint sealed under the voice store's key.
-        if let voiceStore { voiceSync = SyncVoices(database: database, store: voiceStore) }
+        // The key loads on a background queue and without a dialog. When the Keychain would ask, the voices stay locked until a
+        // meeting or Settings needs them, and the catch-up runs then.
+        if let voiceStore, let voiceKeys {
+            let sync = SyncVoices(database: database, store: voiceStore, catchUp: false)
+            voiceSync = sync
+            voiceKeys.didLoad = { sync.catchUp() }
+            if sync.needsCatchUp { voiceKeys.warm(allowingPrompt: false) }
+        }
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
         // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)

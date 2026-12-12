@@ -19,12 +19,13 @@ package final class SyncVoices: @unchecked Sendable {
 
     /// Starts keeping `store` and the log of `database` in step: logs the voices already stored that the log lacks, and stores the ones
     /// the log has that the store lacks, which a quit between the two leaves behind.
-    package init(database: Database, store: VoiceStore) {
+    /// `catchUp` false leaves `catchUp()` to the caller, for a store whose key is not loaded yet.
+    package init(database: Database, store: VoiceStore, catchUp: Bool = true) {
         self.database = database
         self.store = store
         database.attach(voices: self)
         store.observer = { [weak self] change in self?.record(change) }
-        reconcile()
+        if catchUp { self.catchUp() }
     }
 
     // MARK: Fields
@@ -163,8 +164,9 @@ package final class SyncVoices: @unchecked Sendable {
     // MARK: Catching up
 
     /// Logs the stored voices the log does not have yet, then stores what the log has. Does nothing for a device with no voices.
-    private func reconcile() {
-        guard let database, store.hasFile || hasLoggedVoices(database) else { return }
+    package func catchUp() {
+        guard needsCatchUp else { return }
+        guard let database else { return }
         do {
             try database.write { db in
                 for voice in store.voices() where try !Self.deleted(db, voice.id) { try SyncLog.log(db, Self.snapshot(voice), agent: nil) }
@@ -174,6 +176,12 @@ package final class SyncVoices: @unchecked Sendable {
         } catch {
             NSLog("ironpet: could not bring the voices and the change log in step: \(error.localizedDescription)")
         }
+    }
+
+    /// False for a device with no voices, where catching up reads no key.
+    package var needsCatchUp: Bool {
+        guard let database else { return false }
+        return store.hasFile || hasLoggedVoices(database)
     }
 
     private func hasLoggedVoices(_ database: Database) -> Bool {

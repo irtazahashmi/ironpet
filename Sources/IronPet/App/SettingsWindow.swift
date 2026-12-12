@@ -968,9 +968,12 @@ private struct MeetingSettings: View {
 /// The "Recognise speakers in meetings" section: the toggle, the one-time model download and the stored voices.
 struct SpeakerSettings: View {
     let meetings: MeetingsAPI?
+    /// For `--render-previews`: shows the locked notice with no store behind it.
+    var previewLocked = false
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var models = SpeakerModels.shared
     @State private var voices: [StoredVoice] = []
+    @State private var locked = false
     @State private var confirmForgetAll = false
     @State private var renaming: String?
     @State private var draft = ""
@@ -982,6 +985,13 @@ struct SpeakerSettings: View {
                 get: { store.config.meetings.recogniseSpeakers }, set: setEnabled))
             if store.config.meetings.recogniseSpeakers {
                 status
+            }
+            if locked {
+                HStack {
+                    Text("Voices are locked. ironpet is waiting for Keychain access to the voice key.").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try again") { reload() }.controlSize(.small)
+                }
             }
             if !voices.isEmpty {
                 ForEach(voices) { voice in
@@ -1011,6 +1021,13 @@ struct SpeakerSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear(perform: reload)
+        .task(id: locked) {
+            // Watches the state without reading voices, so a denied dialog is not asked again every second.
+            while locked, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if meetings?.voicesLocked != true { reload() }
+            }
+        }
     }
 
     private func commitRename(_ voice: StoredVoice) {
@@ -1045,7 +1062,10 @@ struct SpeakerSettings: View {
         if on { models.prepare() }
     }
 
-    private func reload() { voices = meetings?.voiceprints() ?? [] }
+    private func reload() {
+        voices = meetings?.voiceprints() ?? []
+        locked = previewLocked || meetings?.voicesLocked == true
+    }
 }
 
 // MARK: - Integrations
