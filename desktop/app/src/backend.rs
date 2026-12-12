@@ -44,8 +44,14 @@ impl Sheet {
 
     /// Decodes a PNG or WebP atlas and cuts one image per frame. GPUI draws BGRA, so the channels are swapped here.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let atlas = Atlas::parse(bytes).map_err(|e| e.to_string())?;
+        Atlas::parse(bytes).map_err(|e| e.to_string())?;
         let rgba = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
+        Self::from_rgba(&rgba)
+    }
+
+    /// Cuts the frames from decoded pixels in the atlas layout.
+    pub fn from_rgba(rgba: &image::RgbaImage) -> Result<Self, String> {
+        let atlas = Atlas::new(rgba.width(), rgba.height()).map_err(|e| e.to_string())?;
         let animations = [
             AtlasRow::idle(),
             AtlasRow::run_right(),
@@ -62,7 +68,7 @@ impl Sheet {
             let mut frames = Vec::new();
             for frame in 0..row.frame_count() {
                 let Some(cell) = atlas.cell(&row, frame) else { break };
-                let mut part = image::imageops::crop_imm(&rgba, cell.x, cell.y, CELL_WIDTH, CELL_HEIGHT).to_image();
+                let mut part = image::imageops::crop_imm(rgba, cell.x, cell.y, CELL_WIDTH, CELL_HEIGHT).to_image();
                 for pixel in part.chunks_exact_mut(4) {
                     pixel.swap(0, 2);
                 }

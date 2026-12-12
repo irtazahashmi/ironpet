@@ -3,25 +3,28 @@
 
 mod backend;
 mod chat_view;
+#[cfg(feature = "previews")]
+mod previews;
 mod pet_view;
 mod state;
+mod windows;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{
-    px, size, App, AppContext as _, Bounds, QuitMode, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions,
-};
+use gpui::{App, AppContext as _, QuitMode};
 use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
 use ironpet_shell_core::pairing::{self, Pairing, PairingLink, PairingStore, Reconnect};
 
-use crate::chat_view::ChatView;
-use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
 use crate::state::AppState;
+use crate::windows::{open_chat, open_pet, Windows};
 
 fn main() {
+    #[cfg(feature = "previews")]
+    if let Some(dir) = std::env::args().skip_while(|a| a != "--render-previews").nth(1) {
+        return previews::run(std::path::PathBuf::from(dir));
+    }
     let Some(pairing) = connect_or_pair() else { std::process::exit(2) };
     let backend = backend::start(pairing);
     let commands_for_state = backend.commands.clone();
@@ -53,81 +56,6 @@ fn main() {
         })
         .detach();
     });
-}
-
-#[derive(Default)]
-struct Windows {
-    pet: Option<WindowHandle<PetView>>,
-    chat: Option<WindowHandle<ChatView>>,
-}
-
-fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>) {
-    let display = cx.primary_display().map(|d| d.bounds());
-    let (width, height) = (px(PET_WIDTH), px(PET_HEIGHT));
-    // The bottom-right corner of the screen, above the task bar.
-    let origin = display
-        .map(|b| gpui::point(b.right() - width - px(48.0), b.bottom() - height - px(96.0)))
-        .unwrap_or_else(|| gpui::point(px(100.0), px(100.0)));
-    let state = state.clone();
-    let click_state = state.clone();
-    let click_windows = windows.clone();
-    let handle = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size(width, height)))),
-            titlebar: None,
-            focus: false,
-            show: true,
-            kind: WindowKind::PopUp,
-            is_movable: true,
-            is_resizable: false,
-            is_minimizable: false,
-            window_background: WindowBackgroundAppearance::Transparent,
-            app_id: Some("ai.ironpet.desktop".into()),
-            ..Default::default()
-        },
-        move |_, cx| {
-            cx.new(|cx| {
-                PetView::new(
-                    state,
-                    move |_, cx| open_chat(cx, &click_state, &click_windows),
-                    cx,
-                )
-            })
-        },
-    );
-    let windows = windows.clone();
-    cx.spawn(async move |_| {
-        if let Ok(handle) = handle.await {
-            windows.borrow_mut().pet = Some(handle);
-        }
-    })
-    .detach();
-}
-
-fn open_chat(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>) {
-    if let Some(chat) = windows.borrow().chat {
-        if chat.update(cx, |_, window, _| window.activate_window()).is_ok() {
-            return;
-        }
-    }
-    let bounds = Bounds::centered(None, size(px(440.0), px(600.0)), cx);
-    let state = state.clone();
-    let task = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("ironpet".into()), ..Default::default() }),
-            app_id: Some("ai.ironpet.desktop".into()),
-            ..Default::default()
-        },
-        move |window, cx| cx.new(|cx| ChatView::new(state, window, cx)),
-    );
-    let windows = windows.clone();
-    cx.spawn(async move |_| {
-        if let Ok(handle) = task.await {
-            windows.borrow_mut().chat = Some(handle);
-        }
-    })
-    .detach();
 }
 
 #[cfg(any(windows, target_os = "macos"))]
