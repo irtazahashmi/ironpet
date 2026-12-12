@@ -155,13 +155,8 @@ final class HostSmokeTests: XCTestCase {
     func testTheChatOptionsListTheAgentsFoundOnThePath() async throws {
         let app = try await startHost(bind: "none")
         let paired = try await pair(app)
-        let port = try XCTUnwrap(app.server.port)
-        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/chat/current")))
-        request.setValue("Bearer \(paired.token)", forHTTPHeaderField: "Authorization")
-        let (data, _) = try await URLSession.shared.data(for: request)
-        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let options = try XCTUnwrap(body["options"] as? [String: Any])
-        let ids = (options["agents"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        let client = IronPetClient(endpoint: paired.endpoint, token: paired.token)
+        let ids = try await client.chat().options.agents.map(\.id)
         XCTAssertTrue(ids.contains("cursor"), "agents: \(ids)")
         XCTAssertFalse(ids.contains("goose"), "agents: \(ids)")
     }
