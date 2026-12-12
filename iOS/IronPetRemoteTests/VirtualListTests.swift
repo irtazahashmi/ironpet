@@ -13,6 +13,17 @@ final class VirtualListTests: XCTestCase {
         var height: CGFloat { CGFloat(40 + (Int(id.dropFirst()) ?? 0) % 7 * 25) }
     }
 
+    /// A row like an attachment whose image loads after the row built: 60 pt high at first, 110 pt after a moment.
+    struct LateGrowRow: View {
+        @State private var grown = false
+        var body: some View {
+            Color.blue.frame(maxWidth: .infinity).frame(height: grown ? 110 : 60).task {
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                grown = true
+            }
+        }
+    }
+
     private func rows(_ range: ClosedRange<Int>) -> [TestRow] { range.map { TestRow(id: "r\($0)", text: "Row \($0)") } }
 
     private struct Harness {
@@ -39,7 +50,7 @@ final class VirtualListTests: XCTestCase {
 
     private func update(_ harness: Harness, _ rows: [TestRow], context: Int = 0) {
         harness.controller.update(rows: rows, context: context, environment: EnvironmentValues()) { row in
-            AnyView(Text(row.text).frame(maxWidth: .infinity, minHeight: row.height, alignment: .leading))
+            row.text == "late" ? AnyView(LateGrowRow()) : AnyView(Text(row.text).frame(maxWidth: .infinity, minHeight: row.height, alignment: .leading))
         }
         harness.controller.view.layoutIfNeeded()
     }
@@ -181,12 +192,13 @@ final class VirtualListTests: XCTestCase {
         let step: CGFloat = 37
         var checked = 0
         for number in 1...60 {
-            // The row under the reader is the first one whose bottom is below the top bar.
+            // The row under the reader is the first one that starts below the top bar. The row that crosses the bar measures itself
+            // when it scrolls in, and its change in height moves the rows below it, so the list holds the first row that starts on screen.
             let watched = list.indexPathsForVisibleItems.sorted().compactMap { path -> (String, CGRect)? in
                 guard let cell = list.cellForItem(at: path) else { return nil }
                 let id = "r\(1 + path.item)"
                 let frame = cell.convert(cell.bounds, to: nil)
-                return frame.maxY > 100 ? (id, frame) : nil
+                return frame.minY >= 100 && frame.maxY < 700 ? (id, frame) : nil
             }.first
             guard let (id, before) = watched else { return XCTFail("a row is on screen in step \(number)") }
             list.contentOffset.y -= step
@@ -197,6 +209,31 @@ final class VirtualListTests: XCTestCase {
             XCTAssertEqual(after.minY - before.minY, step, accuracy: 1, "\(id) follows the finger in step \(number)")
         }
         XCTAssertGreaterThan(checked, 40)
+    }
+
+    /// Rows above the reader whose content grows after they built (an image that loads) are as tall as they grew, and no cell overlaps the next.
+    func testRowsThatGrowAfterTheyBuiltDoNotOverlapWhileScrollingUp() async {
+        let all = (1...2000).map { TestRow(id: "r\($0)", text: $0 % 4 == 0 ? "late" : "Row \($0)") }
+        let harness = harness(all)
+        await settle()
+        harness.handle.scroll(toRow: "r1500")
+        harness.controller.view.layoutIfNeeded()
+        await settle()
+        let list = harness.controller.collectionView
+        for number in 1...70 {
+            list.contentOffset.y -= 29
+            list.layoutIfNeeded()
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            list.layoutIfNeeded()
+            let cells = list.indexPathsForVisibleItems.sorted().compactMap { path in list.cellForItem(at: path).map { (path, $0) } }
+            for (path, cell) in cells {
+                let expected = (path.item + 1) % 4 == 0 ? 110 : TestRow(id: "r\(1 + path.item)", text: "").height
+                XCTAssertGreaterThanOrEqual(cell.frame.height, expected - 0.5, "row \(path.item) is shorter than its content (\(cell.frame.height) of \(expected)) in step \(number)")
+            }
+            for (a, b) in zip(cells, cells.dropFirst()) {
+                XCTAssertLessThanOrEqual(a.1.frame.maxY, b.1.frame.minY + 0.5, "rows \(a.0.item) and \(b.0.item) overlap in step \(number)")
+            }
+        }
     }
 
     /// The height of the attachment view at the width of a chat row.

@@ -79,21 +79,53 @@ private final class ListView: UICollectionView {
         super.layoutSubviews()
         anchoring = true
         // The row may be somewhere else after the rows around it were measured. The offset puts it back at its distance from the top.
-        if let frame = layoutAttributesForItem(at: anchor.path)?.frame {
+        // Laying out again can measure more rows above the row, so the offset is set again until the row stays.
+        for _ in 0..<5 {
+            guard let frame = layoutAttributesForItem(at: anchor.path)?.frame else { break }
             let moved = (frame.minY - (contentOffset.y + adjustedContentInset.top)) - anchor.distance
-            if abs(moved) > 0.5 {
-                contentOffset.y += moved
-                super.layoutSubviews()
-            }
+            if abs(moved) <= 0.5 { break }
+            contentOffset.y += moved
+            super.layoutSubviews()
         }
         anchoring = false
+        remeasureShortCells(above: anchor.path)
         onLayout?()
     }
+
+    /// A row above the kept row that grew after it was measured (an image that loaded) can stay at its old height, and then its
+    /// content is drawn over the row below it. The cell is asked to measure again.
+    private func remeasureShortCells(above path: IndexPath) {
+        let above = indexPathsForVisibleItems.filter { $0 < path }
+        // A row that left the screen starts again with no asks, and so does a row that is as tall as its content.
+        remeasureAsked = remeasureAsked.filter { above.contains($0.key) }
+        var remeasured = false
+        for other in above {
+            guard let cell = cellForItem(at: other) else { continue }
+            let target = CGSize(width: cell.bounds.width, height: UIView.layoutFittingCompressedSize.height)
+            let fitted = ceil(cell.contentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height - 0.01)
+            if abs(fitted - cell.frame.height) <= 0.5 {
+                remeasureAsked[other] = nil
+                continue
+            }
+            // A cell that does not take the new height after a few asks is left alone, or the list would lay out for ever.
+            let asks = remeasureAsked[other, default: 0]
+            guard asks < 3 else { continue }
+            remeasureAsked[other] = asks + 1
+            cell.invalidateIntrinsicContentSize()
+            remeasured = true
+        }
+        if remeasured { setNeedsLayout() }
+    }
+    private var remeasureAsked: [IndexPath: Int] = [:]
 
     private func firstVisibleRow() -> (path: IndexPath, distance: CGFloat)? {
         let top = contentOffset.y + adjustedContentInset.top
         let attributes = collectionViewLayout.layoutAttributesForElements(in: CGRect(x: 0, y: top, width: bounds.width, height: bounds.height)) ?? []
-        guard let first = attributes.filter({ $0.representedElementCategory == .cell && $0.frame.maxY > top }).min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
+        let cells = attributes.filter { $0.representedElementCategory == .cell && $0.frame.maxY > top }
+        // The row that crosses the top edge is the one that measures itself when it scrolls in, and every row below it moves with its
+        // change. The first row that starts on screen does not move when the row above it changes, so it is the anchor.
+        let startsOnScreen = cells.filter { $0.frame.minY >= top - 0.5 }
+        guard let first = (startsOnScreen.isEmpty ? cells : startsOnScreen).min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
         return (first.indexPath, first.frame.minY - top)
     }
 }
@@ -284,11 +316,16 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
     private func firstVisibleAnchor() -> Anchor? {
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let candidates = collectionView.indexPathsForVisibleItems.sorted()
+        var crossing: Anchor?
         for path in candidates {
             guard let id = dataSource.itemIdentifier(for: path), !movingRows.contains(id), let cell = collectionView.cellForItem(at: path) else { continue }
-            if cell.frame.maxY > top { return Anchor(id: id, index: path.item, offset: cell.frame.minY - top) }
+            guard cell.frame.maxY > top else { continue }
+            let anchor = Anchor(id: id, index: path.item, offset: cell.frame.minY - top)
+            // The same row `ListView` keeps in place: the first one that starts on screen, or the one crossing the top edge when none does.
+            if cell.frame.minY >= top - 0.5 { return anchor }
+            if crossing == nil { crossing = anchor }
         }
-        return nil
+        return crossing
     }
 
     private func restore(_ anchor: Anchor) {

@@ -65,7 +65,7 @@ final class ThreadPagingUITests: XCTestCase {
                     // at all. It never moves the other way. Rows that come in from above are measured as they show, so a few of them can push
                     // the message down by a row or two more. A jump to the top of the new page is 50 rows.
                     // Only the drag that asks for the older page may leave the message where it was, because the list holds it in place then.
-                    let lowest = asked() ? -2 : dragDistance * 0.1
+                    let lowest = asked() ? -2 : dragDistance * 0.25
                     XCTAssertTrue((lowest...dragDistance + 300).contains(delta), "\(before.id) moved with the finger in drag \(drags), also when the older page went in, by \(delta) pt for a drag of \(dragDistance)")
                 } else {
                     XCTAssertGreaterThan(expected, window.height - 250, "\(before.id) is gone from the screen after drag \(drags), at \(expected) it would show")
