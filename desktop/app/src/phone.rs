@@ -2,16 +2,12 @@
 //! TLS front (`ironpet-front`) listens on the LAN port and forwards to the host. When the app quits, nothing listens.
 
 use ironpet_front::{
-    default_tls_folder, lan_address, phone_link, upstream_of, Front, FrontConfig, Identity,
-    DEFAULT_FRONT_PORT,
+    default_tls_folder, lan_address, phone_link, upstream_of, Front, FrontConfig, Identity, DEFAULT_FRONT_PORT,
 };
 
 /// The LAN port: `IRONPET_FRONT_PORT`, else 47381.
 fn front_port() -> u16 {
-    std::env::var("IRONPET_FRONT_PORT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(DEFAULT_FRONT_PORT)
+    std::env::var("IRONPET_FRONT_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_FRONT_PORT)
 }
 
 fn identity() -> Result<Identity, String> {
@@ -34,11 +30,7 @@ pub fn start_front(host_base_url: &str) -> Option<Front> {
         }
     };
     let listen = ([0, 0, 0, 0], front_port()).into();
-    match Front::start(FrontConfig {
-        listen,
-        upstream,
-        identity,
-    }) {
+    match Front::start(FrontConfig { listen, upstream, identity }) {
         Ok(front) => {
             eprintln!(
                 "ironpet: phones can pair on port {} while this app runs. Certificate SHA-256 {}. \
@@ -49,10 +41,7 @@ pub fn start_front(host_base_url: &str) -> Option<Front> {
             Some(front)
         }
         Err(e) => {
-            eprintln!(
-                "ironpet: phone pairing is off. Cannot listen on port {}: {e}",
-                front_port()
-            );
+            eprintln!("ironpet: phone pairing is off. Cannot listen on port {}: {e}", front_port());
             None
         }
     }
@@ -68,10 +57,7 @@ pub fn print_phone_link(loopback_link: &str) -> i32 {
             return 2;
         }
     };
-    let Some(host) = std::env::var("IRONPET_LAN_HOST")
-        .ok()
-        .or_else(|| lan_address().map(|ip| ip.to_string()))
-    else {
+    let Some(host) = std::env::var("IRONPET_LAN_HOST").ok().or_else(|| lan_address().map(|ip| ip.to_string())) else {
         eprintln!("ironpet: cannot find this machine's LAN address. Set IRONPET_LAN_HOST.");
         return 2;
     };
