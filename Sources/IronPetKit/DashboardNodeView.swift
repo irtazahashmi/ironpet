@@ -86,7 +86,7 @@ public struct DashboardNodeView: View {
             // Side by side when they fit, stacked when they do not (a phone).
             ViewThatFits(in: .horizontal) {
                 DashboardFlex(node: node, direction: .row, scale: scale, onAction: onAction)
-                VStack(alignment: .leading, spacing: 10) { children }
+                VStack(alignment: .leading, spacing: 10) { children }.dashboardSheets(kids, scale: scale, onAction: onAction)
             }
         case "card":
             card
@@ -127,8 +127,11 @@ public struct DashboardNodeView: View {
 
     private var kids: [DashboardNode] { node.children ?? [] }
 
+    /// The children that draw in the page. A `sheet` child draws nothing there, so it takes no spacing; see `dashboardSheets`.
     private var children: some View {
-        ForEach(Array(kids.enumerated()), id: \.offset) { _, child in DashboardNodeView(node: child, scale: scale, onAction: onAction) }
+        ForEach(Array(kids.enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
+            DashboardNodeView(node: child, scale: scale, onAction: onAction)
+        }
     }
 
     private func tap<V: View>(_ action: String?, _ content: V) -> some View {
@@ -157,6 +160,7 @@ public struct DashboardNodeView: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08))))
+        .dashboardSheets(kids, scale: scale, onAction: onAction)
     }
 
     @ViewBuilder private var text: some View {
@@ -477,14 +481,18 @@ struct DashboardFlex: View {
     let onAction: (String) -> Void
 
     var body: some View {
-        switch direction {
-        case .row: HStack(alignment: .top, spacing: 10) { items }
-        case .column: VStack(alignment: .leading, spacing: 12) { items }
+        Group {
+            switch direction {
+            case .row: HStack(alignment: .top, spacing: 10) { items }
+            case .column: VStack(alignment: .leading, spacing: 12) { items }
+            }
         }
+        .dashboardSheets(node.children ?? [], scale: scale, onAction: onAction)
     }
 
     private var items: some View {
-        ForEach(Array((node.children ?? []).enumerated()), id: \.offset) { _, child in
+        // A `sheet` is out of flow, like a CSS `position: fixed` box: no item, so no gap. `dashboardSheets` attaches it.
+        ForEach(Array((node.children ?? []).enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
             if child.type == "spacer" {
                 Spacer(minLength: 0)
             } else if grows(child) {
@@ -506,6 +514,17 @@ struct DashboardFlex: View {
 
     private func view(_ child: DashboardNode) -> DashboardNodeView {
         DashboardNodeView(node: child, scale: scale, onAction: onAction)
+    }
+}
+
+extension View {
+    /// Attaches the `sheet` nodes among `children` to this view without adding a layout item, so they take no spacing.
+    fileprivate func dashboardSheets(_ children: [DashboardNode], scale: CGFloat, onAction: @escaping (String) -> Void) -> some View {
+        background {
+            ForEach(Array(children.enumerated()).filter { $0.element.type == "sheet" }, id: \.offset) { _, child in
+                DashboardSheet(node: child, scale: scale, onAction: onAction)
+            }
+        }
     }
 }
 
