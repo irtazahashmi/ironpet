@@ -68,11 +68,17 @@ impl Identity {
             std::fs::read(tls_folder.join(name)).map_err(|e| {
                 io::Error::new(
                     e.kind(),
-                    format!("cannot read {} ({e}). Start IronPetHost once so it writes its certificate", tls_folder.join(name).display()),
+                    format!(
+                        "cannot read {} ({e}). Start IronPetHost once so it writes its certificate",
+                        tls_folder.join(name).display()
+                    ),
                 )
             })
         };
-        Ok(Self { cert_der: read("cert.der")?, key_pem: read("key.pem")? })
+        Ok(Self {
+            cert_der: read("cert.der")?,
+            key_pem: read("key.pem")?,
+        })
     }
 
     /// The SHA-256 of the certificate as lowercase hex, which is what a pairing link carries as `f`.
@@ -123,10 +129,16 @@ impl Front {
         let upstream = config.upstream;
         runtime.spawn(async move {
             // The conversion needs the runtime, so it happens here and not above.
-            let Ok(listener) = TcpListener::from_std(listener) else { return };
+            let Ok(listener) = TcpListener::from_std(listener) else {
+                return;
+            };
             accept_loop(listener, acceptor, upstream).await;
         });
-        Ok(Self { addr, fingerprint, runtime: Some(runtime) })
+        Ok(Self {
+            addr,
+            fingerprint,
+            runtime: Some(runtime),
+        })
     }
 
     /// The address the front listens on. With port 0 in the config, this holds the port the system chose.
@@ -183,7 +195,9 @@ async fn accept_loop(listener: TcpListener, acceptor: TlsAcceptor, upstream: Soc
                 continue;
             }
         };
-        let Ok(permit) = permits.clone().try_acquire_owned() else { continue };
+        let Ok(permit) = permits.clone().try_acquire_owned() else {
+            continue;
+        };
         let acceptor = acceptor.clone();
         tokio::spawn(async move {
             let _ = serve(tcp, acceptor, upstream).await;
@@ -220,7 +234,12 @@ pub enum LinkError {
 
 /// Turns the pairing link the host prints (`ironpet://pair?u=http://127.0.0.1:<port>&c=<code>`) into the link a phone scans:
 /// the same code, the front's LAN address and the certificate fingerprint.
-pub fn phone_link(loopback_link: &str, lan_host: &str, port: u16, fingerprint: &str) -> Result<String, LinkError> {
+pub fn phone_link(
+    loopback_link: &str,
+    lan_host: &str,
+    port: u16,
+    fingerprint: &str,
+) -> Result<String, LinkError> {
     let link = url::Url::parse(loopback_link.trim()).map_err(|_| LinkError::NotALink)?;
     if link.scheme() != "ironpet" || link.host_str() != Some("pair") {
         return Err(LinkError::NotALink);
@@ -230,7 +249,11 @@ pub fn phone_link(loopback_link: &str, lan_host: &str, port: u16, fingerprint: &
         .find(|(k, v)| k == "c" && !v.is_empty())
         .map(|(_, v)| v.into_owned())
         .ok_or(LinkError::MissingCode)?;
-    let host = if lan_host.contains(':') && !lan_host.starts_with('[') { format!("[{lan_host}]") } else { lan_host.to_string() };
+    let host = if lan_host.contains(':') && !lan_host.starts_with('[') {
+        format!("[{lan_host}]")
+    } else {
+        lan_host.to_string()
+    };
     let mut out = url::Url::parse("ironpet://pair").map_err(|_| LinkError::NotALink)?;
     out.query_pairs_mut()
         .append_pair("u", &format!("https://{host}:{port}"))
@@ -264,7 +287,10 @@ pub fn lan_address() -> Option<IpAddr> {
 /// dates and the issuer do not matter, which is why the host can use a self-signed certificate.
 pub fn pinned_client_config(fingerprint: &str) -> io::Result<ClientConfig> {
     let provider = provider();
-    let verifier = Pinned { fingerprint: fingerprint.to_ascii_lowercase(), provider: provider.clone() };
+    let verifier = Pinned {
+        fingerprint: fingerprint.to_ascii_lowercase(),
+        provider: provider.clone(),
+    };
     Ok(ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?
@@ -296,20 +322,44 @@ impl ServerCertVerifier for Pinned {
         if fingerprint(end_entity.as_ref()) == self.fingerprint {
             Ok(ServerCertVerified::assertion())
         } else {
-            Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))
+            Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ))
         }
     }
 
-    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
-    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider.signature_verification_algorithms.supported_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 
@@ -319,14 +369,28 @@ mod tests {
 
     #[test]
     fn fingerprint_is_lowercase_sha256_hex() {
-        assert_eq!(fingerprint(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            fingerprint(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
     fn phone_link_keeps_the_code_and_points_at_the_front() {
-        let link = phone_link("ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=abc123", "192.168.1.20", 47381, "ff00").unwrap();
+        let link = phone_link(
+            "ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=abc123",
+            "192.168.1.20",
+            47381,
+            "ff00",
+        )
+        .unwrap();
         let parsed = url::Url::parse(&link).unwrap();
-        let get = |name: &str| parsed.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
+        let get = |name: &str| {
+            parsed
+                .query_pairs()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.into_owned())
+        };
         assert_eq!(get("u").as_deref(), Some("https://192.168.1.20:47381"));
         assert_eq!(get("c").as_deref(), Some("abc123"));
         assert_eq!(get("f").as_deref(), Some("ff00"));
@@ -336,22 +400,43 @@ mod tests {
     #[test]
     fn phone_link_brackets_an_ipv6_host() {
         let link = phone_link("ironpet://pair?u=x&c=k", "fe80::1", 1, "aa").unwrap();
-        let u = url::Url::parse(&link).unwrap().query_pairs().find(|(k, _)| k == "u").unwrap().1.into_owned();
+        let u = url::Url::parse(&link)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "u")
+            .unwrap()
+            .1
+            .into_owned();
         assert_eq!(u, "https://[fe80::1]:1");
     }
 
     #[test]
     fn the_upstream_is_the_loopback_port_the_app_paired_with() {
-        assert_eq!(upstream_of("http://127.0.0.1:47380"), Some("127.0.0.1:47380".parse().unwrap()));
-        assert_eq!(upstream_of("http://localhost:5000/"), Some("127.0.0.1:5000".parse().unwrap()));
+        assert_eq!(
+            upstream_of("http://127.0.0.1:47380"),
+            Some("127.0.0.1:47380".parse().unwrap())
+        );
+        assert_eq!(
+            upstream_of("http://localhost:5000/"),
+            Some("127.0.0.1:5000".parse().unwrap())
+        );
         assert_eq!(upstream_of("http://192.168.1.5:47380"), None);
         assert_eq!(upstream_of("not a url"), None);
     }
 
     #[test]
     fn phone_link_rejects_other_text() {
-        assert_eq!(phone_link("https://example.com", "h", 1, "aa"), Err(LinkError::NotALink));
-        assert_eq!(phone_link("ironpet://pair?u=x", "h", 1, "aa"), Err(LinkError::MissingCode));
-        assert_eq!(phone_link("ironpet://other?c=1", "h", 1, "aa"), Err(LinkError::NotALink));
+        assert_eq!(
+            phone_link("https://example.com", "h", 1, "aa"),
+            Err(LinkError::NotALink)
+        );
+        assert_eq!(
+            phone_link("ironpet://pair?u=x", "h", 1, "aa"),
+            Err(LinkError::MissingCode)
+        );
+        assert_eq!(
+            phone_link("ironpet://other?c=1", "h", 1, "aa"),
+            Err(LinkError::NotALink)
+        );
     }
 }

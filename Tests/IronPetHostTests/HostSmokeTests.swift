@@ -131,6 +131,41 @@ final class HostSmokeTests: XCTestCase {
                       "state \(snapshot.state), items \(snapshot.items.map { "\($0.kind): \($0.text ?? "")" })")
     }
 
+    /// A fresh data folder has a pet: the Ghost sheet the Mac ships, in the gallery, on `GET /v1/pet` and as a downloadable asset.
+    func testAFreshDataFolderServesTheDefaultPetSheet() async throws {
+        let app = try await startHost(bind: "none")
+        let paired = try await pair(app)
+        let client = IronPetClient(endpoint: paired.endpoint, token: paired.token)
+
+        let pets = try await client.pets()
+        XCTAssertEqual(pets.first?.name, "Ghost", "pets: \(pets.map(\.name))")
+        XCTAssertTrue(pets.contains { $0.selected && $0.name == "Ghost" })
+
+        let pet = try await client.pet()
+        let sprite = try XCTUnwrap(pet.sprite, "GET /v1/pet names no sprite")
+        let manifest = try await client.assetManifest()
+        let asset = try XCTUnwrap(manifest.first { $0.id == sprite }, "the manifest lacks \(sprite)")
+        let bytes = try await client.downloadAsset(sha256: asset.sha256)
+        XCTAssertEqual(bytes, HostDefaultPet.png)
+        XCTAssertNotNil(Atlas.load(data: bytes), "the served sheet is not in the atlas layout")
+    }
+
+    /// The first-run screen of the desktop shell lists the agents the host found on its PATH: the stub installed as `cursor-agent` is one,
+    /// and an agent that is not installed is not listed.
+    func testTheChatOptionsListTheAgentsFoundOnThePath() async throws {
+        let app = try await startHost(bind: "none")
+        let paired = try await pair(app)
+        let port = try XCTUnwrap(app.server.port)
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/chat/current")))
+        request.setValue("Bearer \(paired.token)", forHTTPHeaderField: "Authorization")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let options = try XCTUnwrap(body["options"] as? [String: Any])
+        let ids = (options["agents"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        XCTAssertTrue(ids.contains("cursor"), "agents: \(ids)")
+        XCTAssertFalse(ids.contains("goose"), "agents: \(ids)")
+    }
+
     // MARK: Helpers
 
     /// The stub echoes the whole prompt, which the chat starts with its own instructions, so the reply holds the user's text last.

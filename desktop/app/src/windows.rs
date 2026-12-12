@@ -1,4 +1,4 @@
-//! Opening the pet and chat windows.
+//! Opening the pet window and the main window.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -7,101 +7,76 @@ use gpui::{
     px, size, App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
-
+use ironpet_shell_core::nav::Nav;
 use ironpet_shell_core::notify::Target;
 
-use crate::automations_view::AutomationsView;
-use crate::chat_view::ChatView;
+use crate::main_window::MainView;
 use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
 use crate::state::AppState;
-use crate::tasks_view::TasksView;
 
 #[derive(Default)]
 pub struct Windows {
     pub pet: Option<WindowHandle<PetView>>,
-    pub chat: Option<WindowHandle<ChatView>>,
-    pub tasks: Option<WindowHandle<TasksView>>,
-    pub automations: Option<WindowHandle<AutomationsView>>,
+    pub main: Option<WindowHandle<MainView>>,
 }
 
-/// Opens a window, or raises and focuses it when it is already open. Used by the tray, the hotkey and notification clicks.
+/// Opens the main window on the item the target names, or raises it and switches it when it is open. Used by the tray, the hotkey,
+/// notification clicks and the pet.
 pub fn open_target(
     cx: &mut App,
     state: &gpui::Entity<AppState>,
     windows: &Rc<RefCell<Windows>>,
     target: Target,
 ) {
-    match target {
-        Target::Chat => open_chat(cx, state, windows),
-        Target::Tasks => open_tasks(cx, state, windows),
-        Target::Automations => open_automations(cx, state, windows),
+    let open = windows.borrow().main;
+    if let Some(handle) = open {
+        let shown = handle
+            .update(cx, |view, window, cx| {
+                view.open(target, window, cx);
+                window.activate_window();
+            })
+            .is_ok();
+        if shown {
+            return;
+        }
     }
-}
-
-/// Raises a window that is open. False when there is none, or the person closed it.
-fn raise<V: 'static>(cx: &mut App, handle: Option<WindowHandle<V>>) -> bool {
-    handle.is_some_and(|h| {
-        h.update(cx, |_, window, _| window.activate_window())
-            .is_ok()
+    let state = state.clone();
+    let options = main_window_options(cx);
+    let task = cx.open_window(options, move |window, cx| {
+        let nav = match state.read(cx).setup.clone() {
+            Some(setup) => Nav::load(setup.settings),
+            None => Nav::in_memory(false, false),
+        };
+        cx.new(|cx| {
+            let mut view = MainView::new(state, nav, window, cx);
+            view.open(target, window, cx);
+            view
+        })
+    });
+    let windows = windows.clone();
+    cx.spawn(async move |_| {
+        if let Ok(handle) = task.await {
+            windows.borrow_mut().main = Some(handle);
+        }
     })
+    .detach();
 }
 
-fn window_options(title: &'static str, width: f32, height: f32, cx: &mut App) -> WindowOptions {
+fn main_window_options(cx: &mut App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(width), px(height)),
+            size(px(960.0), px(680.0)),
             cx,
         ))),
         titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
+            title: Some("ironpet".into()),
             ..Default::default()
         }),
+        window_min_size: Some(size(px(560.0), px(400.0))),
         app_id: Some("ai.ironpet.desktop".into()),
         ..Default::default()
     }
-}
-
-pub fn open_tasks(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>) {
-    let open = windows.borrow().tasks;
-    if raise(cx, open) {
-        return;
-    }
-    let state = state.clone();
-    let options = window_options("ironpet tasks", 420.0, 520.0, cx);
-    let task = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| TasksView::new(state, window, cx))
-    });
-    let windows = windows.clone();
-    cx.spawn(async move |_| {
-        if let Ok(handle) = task.await {
-            windows.borrow_mut().tasks = Some(handle);
-        }
-    })
-    .detach();
-}
-
-pub fn open_automations(
-    cx: &mut App,
-    state: &gpui::Entity<AppState>,
-    windows: &Rc<RefCell<Windows>>,
-) {
-    let open = windows.borrow().automations;
-    if raise(cx, open) {
-        return;
-    }
-    let state = state.clone();
-    let options = window_options("ironpet automations", 460.0, 520.0, cx);
-    let task = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| AutomationsView::new(state, window, cx))
-    });
-    let windows = windows.clone();
-    cx.spawn(async move |_| {
-        if let Ok(handle) = task.await {
-            windows.borrow_mut().automations = Some(handle);
-        }
-    })
-    .detach();
 }
 
 pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>) {
@@ -135,7 +110,7 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
             cx.new(|cx| {
                 PetView::new(
                     state,
-                    move |_, cx| open_chat(cx, &click_state, &click_windows),
+                    move |_, cx| open_target(cx, &click_state, &click_windows, Target::Chat),
                     cx,
                 )
             })
@@ -150,25 +125,6 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
     .detach();
 }
 
-pub fn open_chat(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>) {
-    let open = windows.borrow().chat;
-    if raise(cx, open) {
-        return;
-    }
-    let state = state.clone();
-    let options = window_options("ironpet", 440.0, 600.0, cx);
-    let task = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| ChatView::new(state, window, cx))
-    });
-    let windows = windows.clone();
-    cx.spawn(async move |_| {
-        if let Ok(handle) = task.await {
-            windows.borrow_mut().chat = Some(handle);
-        }
-    })
-    .detach();
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::channel;
@@ -178,7 +134,7 @@ mod tests {
     use super::*;
 
     #[gpui::test]
-    fn clicking_the_pet_opens_the_chat_once(cx: &mut TestAppContext) {
+    fn clicking_the_pet_opens_the_main_window_once(cx: &mut TestAppContext) {
         let (commands, _unused) = channel();
         let state = cx.new(|_| AppState::new(commands));
         let windows = Rc::new(RefCell::new(Windows::default()));
@@ -186,48 +142,47 @@ mod tests {
         cx.update(|cx| open_pet(cx, &state, &windows));
         cx.run_until_parked();
         let pet = windows.borrow().pet.expect("the pet window opened");
-        assert!(windows.borrow().chat.is_none());
+        assert!(windows.borrow().main.is_none());
 
         let mut pet_cx = VisualTestContext::from_window(pet.into(), cx);
         pet_cx.run_until_parked();
         pet_cx.simulate_click(point(px(40.0), px(40.0)), Modifiers::none());
         pet_cx.run_until_parked();
         assert!(
-            windows.borrow().chat.is_some(),
-            "a click on the pet opens the chat window"
+            windows.borrow().main.is_some(),
+            "a click on the pet opens the main window"
         );
         assert_eq!(cx.update(|cx| cx.windows().len()), 2);
 
-        // A second click raises the open chat and does not open another.
+        // A second click raises the open window and does not open another.
         pet_cx.simulate_click(point(px(40.0), px(40.0)), Modifiers::none());
         pet_cx.run_until_parked();
         assert_eq!(cx.update(|cx| cx.windows().len()), 2);
     }
 
     #[gpui::test]
-    fn each_target_opens_one_window_and_a_second_request_raises_it(cx: &mut TestAppContext) {
+    fn every_target_uses_the_one_main_window_and_picks_its_item(cx: &mut TestAppContext) {
+        use ironpet_shell_core::nav::NavItem;
         let (commands, _unused) = channel();
         let state = cx.new(|_| AppState::new(commands));
         let windows = Rc::new(RefCell::new(Windows::default()));
 
-        for (target, expected) in [
-            (Target::Chat, 1),
-            (Target::Tasks, 2),
-            (Target::Automations, 3),
+        for (target, item) in [
+            (Target::Chat, NavItem::Chat),
+            (Target::Tasks, NavItem::Tasks),
+            (Target::Automations, NavItem::Automations),
+            (Target::Tasks, NavItem::Tasks),
         ] {
             cx.update(|cx| open_target(cx, &state, &windows, target));
             cx.run_until_parked();
-            assert_eq!(cx.update(|cx| cx.windows().len()), expected, "{target:?}");
-            // The same request again, as a second hotkey press or a second click does.
-            cx.update(|cx| open_target(cx, &state, &windows, target));
-            cx.run_until_parked();
-            assert_eq!(
-                cx.update(|cx| cx.windows().len()),
-                expected,
-                "{target:?} again"
-            );
+            assert_eq!(cx.update(|cx| cx.windows().len()), 1, "{target:?}");
+            let handle = windows.borrow().main.expect("the main window is open");
+            let shown = cx.update(|cx| {
+                handle
+                    .read_with(cx, |view, _| view.nav().selected())
+                    .unwrap()
+            });
+            assert_eq!(shown, item, "{target:?}");
         }
-        let windows = windows.borrow();
-        assert!(windows.chat.is_some() && windows.tasks.is_some() && windows.automations.is_some());
     }
 }

@@ -637,6 +637,15 @@ Limits: 5 asks a minute, 3 open requests, 1 waiting Allow bubble, 120 seconds to
 
 The Mac announces `_ironpet._tcp` over Bonjour while its HTTPS listener runs, with its computer name as the service name, its port, and a TXT record `v=1`. Nothing secret is in it.
 
+## Choosing an agent and a pet from a client
+
+The desktop shell's first-run screens and Settings use routes that already exist. No route was added for them.
+
+- `GET /v1/chat/current` carries `agent` (`{id, name}`, the agent the chat uses), `options.agents` (`[{id, name}]`) and `notice`. A host without a Mac app lists in `options.agents` the agents whose program is on its PATH and starts none of them, so the list holds only installed agents. The default agent is missing from it on a machine without that CLI. `notice` is a sentence while the chat waits for something only the host can do. It names the machine the host runs on: "the Mac" on a Mac, "this PC" on Windows and "this computer" elsewhere, as in "Cursor needs you to sign in. Do it on this PC." A client takes a notice that contains "sign in" as "this agent needs a sign-in".
+- `PATCH /v1/chat/options` with `{"agent": "<id>"}` changes the agent. It answers `409` while a turn runs and `400` for an id that is not in `options.agents`.
+- `GET /v1/settings/pets` lists the pets, and `POST /v1/settings/pet` with `{"id"}` picks one. A host with no pet folder serves Ghost, the Mac's default sheet, which it carries inside the executable.
+- `DELETE /v1/devices/me` makes the host forget the calling device.
+
 ## REST routes
 
 Every route `RemoteServer` registers, and the method that serves the same call. Routes with no method are about pairing, devices, uploads,

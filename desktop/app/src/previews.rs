@@ -20,10 +20,17 @@ use ironpet_shell_core::models::{
 use ironpet_shell_core::notify::{request_for_approval, request_for_bubble, NotificationRequest};
 use ironpet_shell_core::tasks::{run_task_command, TaskCommand};
 
+use ironpet_shell_core::models::{AgentChoice, AgentOptions, PetChoice};
+use ironpet_shell_core::nav::{Nav, NavItem};
+use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel};
+
 use crate::automations_view::AutomationsView;
 use crate::backend::{Sheet, Update};
 use crate::chat_view::ChatView;
+use crate::main_window::{MainView, Screens};
+use crate::onboarding_view::OnboardingView;
 use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
+use crate::settings_view::SettingsView;
 use crate::state::AppState;
 use crate::tasks_view::TasksView;
 
@@ -297,6 +304,67 @@ impl Render for NotificationPreview {
     }
 }
 
+/// A host that answers the setup screens from made-up data, for a preview with no host.
+struct SampleHost;
+
+impl HostSetup for SampleHost {
+    fn agent_options(&self) -> Result<AgentOptions, String> {
+        let agent = |id: &str, name: &str| AgentChoice {
+            id: id.into(),
+            name: name.into(),
+        };
+        Ok(AgentOptions {
+            current: Some(agent("cursor", "Cursor")),
+            installed: vec![
+                agent("claude", "Claude Code"),
+                agent("codex", "Codex"),
+                agent("cursor", "Cursor"),
+            ],
+            notice: Some("Cursor needs you to sign in. Do it on this PC.".into()),
+            has_answered: false,
+        })
+    }
+    fn set_agent(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn pets(&self) -> Result<Vec<PetChoice>, String> {
+        let pet = |id: &str, name: &str, selected| PetChoice {
+            id: id.into(),
+            name: name.into(),
+            built_in: true,
+            selected,
+        };
+        Ok(["Ghost", "Mochi", "Hamster", "Panda", "Bunny", "Cat"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| pet(&format!("p{i}"), n, i == 0))
+            .collect())
+    }
+    fn select_pet(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn unpair(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// The setup screens read their data through the same models the app uses. With a host they read it from the host.
+fn load_setup(host: Option<(&str, &str)>) -> (SettingsModel, OnboardingModel) {
+    let client;
+    let source: &dyn HostSetup = match host {
+        Some((url, token)) => {
+            client = Client::new(url, Some(token.to_string()));
+            &client
+        }
+        None => &SampleHost,
+    };
+    let mut settings = SettingsModel::new("Office PC", None);
+    settings.load(source);
+    let mut onboarding = OnboardingModel::new(Platform::Windows);
+    onboarding.load(source);
+    (settings, onboarding)
+}
+
 fn options(width: f32, height: f32, popup: bool) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -317,6 +385,109 @@ fn options(width: f32, height: f32, popup: bool) -> WindowOptions {
         },
         ..Default::default()
     }
+}
+
+/// One main window in a given state: which item, whether the sidebar is collapsed, and which first-run step.
+struct Shot {
+    name: &'static str,
+    item: NavItem,
+    collapsed: bool,
+    /// None draws the window as it is after the first run. Some(n) draws first-run step n (0 agent, 1 sign-in, 2 pet).
+    onboarding_step: Option<usize>,
+}
+
+const SHOTS: [Shot; 8] = [
+    Shot {
+        name: "main-chat-expanded",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+    },
+    Shot {
+        name: "main-chat-collapsed",
+        item: NavItem::Chat,
+        collapsed: true,
+        onboarding_step: None,
+    },
+    Shot {
+        name: "main-tasks",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+    },
+    Shot {
+        name: "main-automations",
+        item: NavItem::Automations,
+        collapsed: false,
+        onboarding_step: None,
+    },
+    Shot {
+        name: "main-settings",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+    },
+    Shot {
+        name: "onboarding-1-agent",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(0),
+    },
+    Shot {
+        name: "onboarding-2-sign-in",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(1),
+    },
+    Shot {
+        name: "onboarding-3-pet",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(2),
+    },
+];
+
+fn open_shot(
+    cx: &mut App,
+    state: &gpui::Entity<AppState>,
+    shot: &Shot,
+    host: Option<(&str, &str)>,
+) -> gpui::Task<gpui::Result<gpui::WindowHandle<MainView>>> {
+    let (settings, mut onboarding) = load_setup(host);
+    let source: &dyn HostSetup = &SampleHost;
+    match shot.onboarding_step {
+        Some(step) if step >= 1 => {
+            onboarding.choose_agent(source, "claude");
+            if step >= 2 {
+                onboarding.continue_to_pet();
+            }
+        }
+        _ => {}
+    }
+    let nav = {
+        let mut nav = Nav::in_memory(shot.collapsed, shot.onboarding_step.is_some());
+        nav.select(shot.item);
+        nav
+    };
+    let state = state.clone();
+    // Settings is longer than the window, so its preview is taller to show the host section.
+    let height = if shot.item == NavItem::Settings && shot.onboarding_step.is_none() {
+        940.0
+    } else {
+        680.0
+    };
+    let mut opts = options(1000.0, height, false);
+    opts.titlebar = None;
+    cx.open_window(opts, move |window, cx| {
+        let screens = Screens {
+            chat: cx.new(|cx| ChatView::new(state.clone(), window, cx)),
+            tasks: cx.new(|cx| TasksView::new(state.clone(), window, cx)),
+            automations: cx.new(|cx| AutomationsView::new(state.clone(), window, cx)),
+            settings: cx.new(|cx| SettingsView::with_model(state.clone(), settings, cx)),
+            onboarding: cx.new(|_| OnboardingView::with_model(state.clone(), onboarding)),
+        };
+        cx.new(|cx| MainView::from_screens(state, nav, screens, window, cx))
+    })
 }
 
 /// `--host <url> --token <token>` takes the pet and its sheet from a host. Without them the preview uses a made-up sheet.
@@ -342,92 +513,108 @@ pub fn run(dir: PathBuf) {
         },
         _ => None,
     };
-    gpui_platform::application().run(move |cx: &mut App| {
-        let notifications = lists.notifications.clone();
-        let state = sample_state(cx, host, lists);
-        let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
-            let state = state.clone();
-            move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
-        });
-        let chat = cx.open_window(options(440.0, 600.0, false), {
-            let state = state.clone();
-            move |window, cx| cx.new(|cx| ChatView::new(state, window, cx))
-        });
-        let menu = cx.open_window(options(180.0, 164.0, false), |_, cx| {
-            cx.new(|_| MenuPreview { pet_visible: true })
-        });
-        let tasks = cx.open_window(options(420.0, 520.0, false), {
-            let state = state.clone();
-            move |window, cx| cx.new(|cx| TasksView::new(state, window, cx))
-        });
-        let automations = cx.open_window(options(460.0, 520.0, false), {
-            let state = state.clone();
-            move |window, cx| cx.new(|cx| AutomationsView::new(state, window, cx))
-        });
-        let toast_height = 24.0 + 100.0 * notifications.len().max(1) as f32;
-        let toast = cx.open_window(options(380.0, toast_height, false), move |_, cx| {
-            cx.new(|_| NotificationPreview {
-                requests: notifications,
-            })
-        });
-        cx.spawn(async move |cx| {
-            // Let each window draw its first frame.
-            cx.background_executor()
-                .timer(Duration::from_millis(600))
-                .await;
-            let (Ok(pet), Ok(chat), Ok(menu), Ok(tasks), Ok(automations), Ok(toast)) = (
-                pet.await,
-                chat.await,
-                menu.await,
-                tasks.await,
-                automations.await,
-                toast.await,
-            ) else {
-                eprintln!("ironpet: a preview window did not open");
-                std::process::exit(1);
-            };
-            fn shoot<V: 'static>(
-                cx: &mut gpui::AsyncApp,
-                handle: gpui::WindowHandle<V>,
-            ) -> gpui::Result<RgbaImage> {
-                cx.update(|cx| handle.update(cx, |_, w, _| w.render_to_image()))
-                    .and_then(|r| r)
-            }
-            let shots: [(&str, gpui::Result<RgbaImage>); 6] = [
-                ("pet", shoot(cx, pet)),
-                ("chat", shoot(cx, chat)),
-                ("tray-menu", shoot(cx, menu)),
-                ("tasks", shoot(cx, tasks)),
-                ("automations", shoot(cx, automations)),
-                ("notifications", shoot(cx, toast)),
-            ];
-            for (name, shot) in shots {
-                match shot {
-                    Ok(image) => {
-                        image
-                            .save(dir.join(format!("{name}.png")))
-                            .expect("cannot write the preview");
-                        if name == "pet" {
-                            // The pet window is transparent, so also save it over a flat desktop colour to be visible in a PR.
-                            let mut flat = RgbaImage::from_pixel(
-                                image.width(),
-                                image.height(),
-                                Rgba([0x3b, 0x4a, 0x5f, 0xff]),
-                            );
-                            image::imageops::overlay(&mut flat, &image, 0, 0);
-                            flat.save(dir.join("pet-on-desktop.png"))
-                                .expect("cannot write the preview");
+    let host_args = value("--host").zip(value("--token"));
+    gpui_platform::application()
+        .with_assets(crate::assets::Assets)
+        .run(move |cx: &mut App| {
+            let notifications = lists.notifications.clone();
+            let state = sample_state(cx, host, lists);
+            let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
+                let state = state.clone();
+                move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
+            });
+            let menu = cx.open_window(options(180.0, 164.0, false), |_, cx| {
+                cx.new(|_| MenuPreview { pet_visible: true })
+            });
+            let toast_height = 24.0 + 100.0 * notifications.len().max(1) as f32;
+            let toast = cx.open_window(options(380.0, toast_height, false), move |_, cx| {
+                cx.new(|_| NotificationPreview {
+                    requests: notifications,
+                })
+            });
+            let shots: Vec<_> = SHOTS
+                .iter()
+                .map(|shot| {
+                    let host = host_args.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
+                    (shot.name, open_shot(cx, &state, shot, host))
+                })
+                .collect();
+            cx.spawn(async move |cx| {
+                // Let each window draw its first frame.
+                cx.background_executor()
+                    .timer(Duration::from_millis(1000))
+                    .await;
+                let (Ok(pet), Ok(menu), Ok(toast)) = (pet.await, menu.await, toast.await) else {
+                    eprintln!("ironpet: a preview window did not open");
+                    std::process::exit(1);
+                };
+                fn shoot<V: 'static>(
+                    cx: &mut gpui::AsyncApp,
+                    handle: gpui::WindowHandle<V>,
+                ) -> gpui::Result<RgbaImage> {
+                    cx.update(|cx| handle.update(cx, |_, w, _| w.render_to_image()))
+                        .and_then(|r| r)
+                }
+                let mut images: Vec<(String, gpui::Result<RgbaImage>)> = vec![
+                    ("pet".into(), shoot(cx, pet)),
+                    ("tray-menu".into(), shoot(cx, menu)),
+                    ("notifications".into(), shoot(cx, toast)),
+                ];
+                for (name, task) in shots {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
                         }
-                        println!("wrote {name}.png ({}x{})", image.width(), image.height());
-                    }
-                    Err(e) => {
-                        eprintln!("ironpet: cannot render {name}: {e}");
-                        std::process::exit(1);
                     }
                 }
-            }
-            cx.update(|cx| cx.quit());
-        })
-        .detach();
-    });
+                for (name, shot) in images {
+                    match shot {
+                        Ok(image) => {
+                            image
+                                .save(dir.join(format!("{name}.png")))
+                                .expect("cannot write the preview");
+                            if name == "pet" {
+                                // The pet window must be transparent: the corners of the frame and every pixel outside the sprite
+                                // have no alpha. A dark rectangle behind the pet has alpha.
+                                let corners = [
+                                    (0, 0),
+                                    (image.width() - 1, 0),
+                                    (0, image.height() - 1),
+                                    (image.width() - 1, image.height() - 1),
+                                ];
+                                let clear = corners.iter().all(|&(x, y)| image.get_pixel(x, y)[3] == 0);
+                                let transparent = image.pixels().filter(|p| p[3] == 0).count();
+                                println!(
+                                    "pet window: corners transparent={clear}, {} of {} pixels fully transparent",
+                                    transparent,
+                                    image.width() * image.height()
+                                );
+                                if !clear {
+                                    eprintln!("ironpet: the pet window has a background");
+                                    std::process::exit(1);
+                                }
+                                // Also saved over a flat desktop colour, to be visible in a PR.
+                                let mut flat = RgbaImage::from_pixel(
+                                    image.width(),
+                                    image.height(),
+                                    Rgba([0x3b, 0x4a, 0x5f, 0xff]),
+                                );
+                                image::imageops::overlay(&mut flat, &image, 0, 0);
+                                flat.save(dir.join("pet-on-desktop.png"))
+                                    .expect("cannot write the preview");
+                            }
+                            println!("wrote {name}.png ({}x{})", image.width(), image.height());
+                        }
+                        Err(e) => {
+                            eprintln!("ironpet: cannot render {name}: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
 }

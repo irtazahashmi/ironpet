@@ -1,0 +1,53 @@
+//! The sidebar icons, compiled into the binary. GPUI draws an SVG as a mask in the text colour.
+
+use std::borrow::Cow;
+
+use gpui::{AssetSource, Result, SharedString};
+
+pub struct Assets;
+
+const ICONS: [(&str, &str); 6] = [
+    ("icons/chat.svg", include_str!("../assets/icons/chat.svg")),
+    ("icons/tasks.svg", include_str!("../assets/icons/tasks.svg")),
+    (
+        "icons/automations.svg",
+        include_str!("../assets/icons/automations.svg"),
+    ),
+    (
+        "icons/settings.svg",
+        include_str!("../assets/icons/settings.svg"),
+    ),
+    (
+        "icons/sidebar.svg",
+        include_str!("../assets/icons/sidebar.svg"),
+    ),
+    ("icons/check.svg", include_str!("../assets/icons/check.svg")),
+];
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICONS
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, svg)| Cow::Borrowed(svg.as_bytes())))
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(ICONS
+            .iter()
+            .filter(|(name, _)| name.starts_with(path))
+            .map(|(name, _)| SharedString::from(*name))
+            .collect())
+    }
+}
+
+/// The icon file of a sidebar item.
+pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
+    use ironpet_shell_core::nav::NavItem;
+    match item {
+        NavItem::Chat => "icons/chat.svg",
+        NavItem::Tasks => "icons/tasks.svg",
+        NavItem::Automations => "icons/automations.svg",
+        NavItem::Settings => "icons/settings.svg",
+    }
+}

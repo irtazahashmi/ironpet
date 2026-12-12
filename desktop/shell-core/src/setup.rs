@@ -1,0 +1,630 @@
+//! The first-run screens (choose an agent, sign in, choose a pet) and the Settings screen. Both read and change the host through the
+//! `HostSetup` calls, so a test drives them against a fake host.
+
+use crate::client::Client;
+use crate::desktop_settings::SettingsStore;
+use crate::hotkey::{Hotkey, DEFAULT_HOTKEY};
+use crate::models::{AgentChoice, AgentOptions, PetChoice};
+use crate::pairing::PairingStore;
+
+/// What the setup screens ask of the host. `Client` is the real one.
+pub trait HostSetup {
+    fn agent_options(&self) -> Result<AgentOptions, String>;
+    fn set_agent(&self, id: &str) -> Result<(), String>;
+    fn pets(&self) -> Result<Vec<PetChoice>, String>;
+    fn select_pet(&self, id: &str) -> Result<(), String>;
+    fn unpair(&self) -> Result<(), String>;
+}
+
+impl HostSetup for Client {
+    fn agent_options(&self) -> Result<AgentOptions, String> {
+        Client::agent_options(self).map_err(|e| e.to_string())
+    }
+    fn set_agent(&self, id: &str) -> Result<(), String> {
+        Client::set_agent(self, id).map_err(|e| e.to_string())
+    }
+    fn pets(&self) -> Result<Vec<PetChoice>, String> {
+        Client::pets(self).map_err(|e| e.to_string())
+    }
+    fn select_pet(&self, id: &str) -> Result<(), String> {
+        Client::select_pet(self, id).map_err(|e| e.to_string())
+    }
+    fn unpair(&self) -> Result<(), String> {
+        Client::unpair(self).map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Mac,
+    Linux,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::Mac
+        } else {
+            Self::Linux
+        }
+    }
+
+    fn terminal(self) -> &'static str {
+        match self {
+            Self::Windows => "PowerShell",
+            Self::Mac => "Terminal",
+            Self::Linux => "a terminal",
+        }
+    }
+}
+
+/// How far the host's agent is along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentState {
+    /// The CLI is on the host's PATH. Whether it is signed in is not known until it answers a message.
+    Found,
+    /// The host reported that the agent asked for a sign-in.
+    NeedsSignIn,
+    /// The agent answered a message in this chat.
+    SignedIn,
+}
+
+impl AgentState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Found => "Found",
+            Self::NeedsSignIn => "Needs sign-in",
+            Self::SignedIn => "Signed in",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRow {
+    pub id: String,
+    pub name: String,
+    pub state: AgentState,
+    pub current: bool,
+}
+
+/// The rows for the agents the host found, with the state of each as far as the host reports it.
+pub fn agent_rows(options: &AgentOptions) -> Vec<AgentRow> {
+    options
+        .installed
+        .iter()
+        .map(|agent| {
+            let current = options.current.as_ref().is_some_and(|c| c.id == agent.id);
+            let state = match (current, options.needs_sign_in(), options.has_answered) {
+                (true, true, _) => AgentState::NeedsSignIn,
+                (true, false, true) => AgentState::SignedIn,
+                _ => AgentState::Found,
+            };
+            AgentRow {
+                id: agent.id.clone(),
+                name: agent.name.clone(),
+                state,
+                current,
+            }
+        })
+        .collect()
+}
+
+/// The steps that sign an agent in on this machine. The sign-in is the agent's own, so the steps send the user to its CLI.
+pub fn sign_in_steps(agent: &AgentChoice, platform: Platform) -> Vec<String> {
+    let terminal = platform.terminal();
+    let open = format!("Open {terminal} on this computer.");
+    let finish = "Finish in the browser window it opens, then come back here.".to_string();
+    match agent.id.as_str() {
+        "claude" => vec![
+            open,
+            "Run `claude`.".into(),
+            "Type `/login` and pick how you want to sign in.".into(),
+            finish,
+        ],
+        "codex" => vec![open, "Run `codex login`.".into(), finish],
+        "cursor" => vec![open, "Run `cursor-agent login`.".into(), finish],
+        "gemini" => vec![
+            open,
+            "Run `gemini` and choose to sign in with Google.".into(),
+            finish,
+        ],
+        _ => vec![
+            open,
+            format!("Start {} once and follow its sign-in prompt.", agent.name),
+            finish,
+        ],
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Agent,
+    SignIn,
+    Pet,
+}
+
+#[derive(Clone)]
+pub struct OnboardingModel {
+    step: Step,
+    platform: Platform,
+    options: AgentOptions,
+    rows: Vec<AgentRow>,
+    pets: Vec<PetChoice>,
+    chosen: Option<AgentChoice>,
+    error: Option<String>,
+    loaded: bool,
+    finished: bool,
+}
+
+impl OnboardingModel {
+    pub fn new(platform: Platform) -> Self {
+        Self {
+            step: Step::Agent,
+            platform,
+            options: AgentOptions::default(),
+            rows: Vec::new(),
+            pets: Vec::new(),
+            chosen: None,
+            error: None,
+            loaded: false,
+            finished: false,
+        }
+    }
+
+    pub fn step(&self) -> Step {
+        self.step
+    }
+    pub fn agents(&self) -> &[AgentRow] {
+        &self.rows
+    }
+    pub fn pets(&self) -> &[PetChoice] {
+        &self.pets
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+    pub fn chosen(&self) -> Option<&AgentChoice> {
+        self.chosen.as_ref()
+    }
+
+    /// Reads the agents and the pets from the host.
+    pub fn load(&mut self, host: &dyn HostSetup) {
+        self.error = None;
+        match host.agent_options() {
+            Ok(options) => {
+                self.rows = agent_rows(&options);
+                self.options = options;
+            }
+            Err(e) => self.error = Some(e),
+        }
+        match host.pets() {
+            Ok(pets) => self.pets = pets,
+            Err(e) => self.error = self.error.take().or(Some(e)),
+        }
+        self.loaded = true;
+    }
+
+    /// Makes the agent the chat's agent and moves on to its sign-in steps.
+    pub fn choose_agent(&mut self, host: &dyn HostSetup, id: &str) {
+        let Some(agent) = self.options.installed.iter().find(|a| a.id == id).cloned() else {
+            self.error = Some("The host does not list that agent.".into());
+            return;
+        };
+        match host.set_agent(id) {
+            Ok(()) => {
+                self.error = None;
+                self.chosen = Some(agent);
+                self.step = Step::SignIn;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub fn sign_in_steps(&self) -> Vec<String> {
+        self.chosen
+            .as_ref()
+            .map(|a| sign_in_steps(a, self.platform))
+            .unwrap_or_default()
+    }
+
+    pub fn continue_to_pet(&mut self) {
+        if self.step == Step::SignIn {
+            self.step = Step::Pet;
+        }
+    }
+
+    pub fn back(&mut self) {
+        self.error = None;
+        self.step = match self.step {
+            Step::Pet => Step::SignIn,
+            _ => Step::Agent,
+        };
+    }
+
+    /// Makes the pet the host's pet. The first-run screens are finished after it.
+    pub fn choose_pet(&mut self, host: &dyn HostSetup, id: &str) {
+        match host.select_pet(id) {
+            Ok(()) => {
+                self.error = None;
+                for pet in &mut self.pets {
+                    pet.selected = pet.id == id;
+                }
+                self.finished = true;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+}
+
+/// What the Settings screen shows and changes.
+#[derive(Clone)]
+pub struct SettingsModel {
+    options: AgentOptions,
+    rows: Vec<AgentRow>,
+    pets: Vec<PetChoice>,
+    host: String,
+    hotkey: String,
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+impl SettingsModel {
+    /// `host` is the name of the paired host, or its address. `hotkey` is the saved setting.
+    pub fn new(host: impl Into<String>, hotkey: Option<&str>) -> Self {
+        Self {
+            options: AgentOptions::default(),
+            rows: Vec::new(),
+            pets: Vec::new(),
+            host: host.into(),
+            hotkey: hotkey.unwrap_or(DEFAULT_HOTKEY).to_string(),
+            error: None,
+            notice: None,
+        }
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn hotkey(&self) -> &str {
+        &self.hotkey
+    }
+    pub fn agents(&self) -> &[AgentRow] {
+        &self.rows
+    }
+    pub fn pets(&self) -> &[PetChoice] {
+        &self.pets
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    pub fn load(&mut self, host: &dyn HostSetup) {
+        self.error = None;
+        match host.agent_options() {
+            Ok(options) => {
+                self.rows = agent_rows(&options);
+                self.options = options;
+            }
+            Err(e) => self.error = Some(e),
+        }
+        match host.pets() {
+            Ok(pets) => self.pets = pets,
+            Err(e) => self.error = self.error.take().or(Some(e)),
+        }
+    }
+
+    pub fn choose_agent(&mut self, host: &dyn HostSetup, id: &str) {
+        self.notice = None;
+        match host.set_agent(id) {
+            Ok(()) => self.load(host),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub fn choose_pet(&mut self, host: &dyn HostSetup, id: &str) {
+        self.notice = None;
+        match host.select_pet(id) {
+            Ok(()) => self.load(host),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Saves a hotkey the person typed. Text that does not parse is refused and the old hotkey stays.
+    pub fn set_hotkey(&mut self, text: &str, store: &SettingsStore) -> Result<(), String> {
+        match Hotkey::parse(text) {
+            Ok(_) => {
+                let text = text.trim().to_string();
+                store.update(|s| s.hotkey = Some(text.clone()));
+                self.hotkey = text;
+                self.error = None;
+                self.notice = Some("Hotkey saved.".into());
+                Ok(())
+            }
+            Err(e) => {
+                let message = e.to_string();
+                self.error = Some(message.clone());
+                Err(message)
+            }
+        }
+    }
+
+    /// Tells the host to forget this device, then deletes the stored pairing. The pairing file stays when the host cannot be reached,
+    /// so the person can try again.
+    pub fn unpair(&mut self, host: &dyn HostSetup, pairing: &PairingStore) -> Result<(), String> {
+        match host.unpair() {
+            Ok(()) => {
+                pairing.clear();
+                self.error = None;
+                Ok(())
+            }
+            Err(e) => {
+                self.error = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// A host that answers from fields and records what it was asked.
+    pub struct FakeHost {
+        pub options: RefCell<AgentOptions>,
+        pub pets: RefCell<Vec<PetChoice>>,
+        pub calls: RefCell<Vec<String>>,
+        pub fail: RefCell<Option<String>>,
+    }
+
+    pub fn agent(id: &str, name: &str) -> AgentChoice {
+        AgentChoice {
+            id: id.into(),
+            name: name.into(),
+        }
+    }
+
+    pub fn pet(id: &str, name: &str, selected: bool) -> PetChoice {
+        PetChoice {
+            id: id.into(),
+            name: name.into(),
+            built_in: true,
+            selected,
+        }
+    }
+
+    impl FakeHost {
+        pub fn new() -> Self {
+            Self {
+                options: RefCell::new(AgentOptions {
+                    current: Some(agent("cursor", "Cursor")),
+                    installed: vec![
+                        agent("claude", "Claude Code"),
+                        agent("codex", "Codex"),
+                        agent("cursor", "Cursor"),
+                    ],
+                    notice: Some("Cursor needs you to sign in. Do it on this PC.".into()),
+                    has_answered: false,
+                }),
+                pets: RefCell::new(vec![pet("p1", "Ghost", true), pet("p2", "Mochi", false)]),
+                calls: RefCell::new(Vec::new()),
+                fail: RefCell::new(None),
+            }
+        }
+
+        fn check(&self, call: String) -> Result<(), String> {
+            self.calls.borrow_mut().push(call);
+            match self.fail.borrow().clone() {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
+        }
+    }
+
+    impl HostSetup for FakeHost {
+        fn agent_options(&self) -> Result<AgentOptions, String> {
+            Ok(self.options.borrow().clone())
+        }
+        fn set_agent(&self, id: &str) -> Result<(), String> {
+            self.check(format!("set_agent {id}"))?;
+            let mut options = self.options.borrow_mut();
+            options.current = options.installed.iter().find(|a| a.id == id).cloned();
+            options.notice = None;
+            Ok(())
+        }
+        fn pets(&self) -> Result<Vec<PetChoice>, String> {
+            Ok(self.pets.borrow().clone())
+        }
+        fn select_pet(&self, id: &str) -> Result<(), String> {
+            self.check(format!("select_pet {id}"))?;
+            for pet in self.pets.borrow_mut().iter_mut() {
+                pet.selected = pet.id == id;
+            }
+            Ok(())
+        }
+        fn unpair(&self) -> Result<(), String> {
+            self.check("unpair".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::*;
+    use super::*;
+
+    #[test]
+    fn the_list_shows_what_the_host_found_with_each_state() {
+        let host = FakeHost::new();
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.load(&host);
+        let rows: Vec<_> = model
+            .agents()
+            .iter()
+            .map(|r| (r.name.as_str(), r.state))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Claude Code", AgentState::Found),
+                ("Codex", AgentState::Found),
+                ("Cursor", AgentState::NeedsSignIn),
+            ]
+        );
+        assert_eq!(AgentState::NeedsSignIn.label(), "Needs sign-in");
+    }
+
+    #[test]
+    fn an_agent_that_answered_is_signed_in() {
+        let host = FakeHost::new();
+        {
+            let mut options = host.options.borrow_mut();
+            options.notice = None;
+            options.has_answered = true;
+        }
+        let rows = agent_rows(&host.options.borrow());
+        assert_eq!(rows[2].state, AgentState::SignedIn);
+        assert_eq!(rows[0].state, AgentState::Found);
+    }
+
+    #[test]
+    fn a_host_with_no_agents_gives_an_empty_list() {
+        let host = FakeHost::new();
+        host.options.borrow_mut().installed.clear();
+        let mut model = OnboardingModel::new(Platform::Linux);
+        model.load(&host);
+        assert!(model.loaded());
+        assert!(model.agents().is_empty());
+    }
+
+    #[test]
+    fn choosing_an_agent_sets_it_on_the_host_and_shows_its_sign_in_steps() {
+        let host = FakeHost::new();
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.load(&host);
+        model.choose_agent(&host, "claude");
+        assert_eq!(*host.calls.borrow(), ["set_agent claude"]);
+        assert_eq!(model.step(), Step::SignIn);
+        let steps = model.sign_in_steps();
+        assert_eq!(steps[0], "Open PowerShell on this computer.");
+        assert!(steps.iter().any(|s| s.contains("`/login`")));
+    }
+
+    #[test]
+    fn sign_in_steps_follow_the_platform() {
+        let codex = agent("codex", "Codex");
+        assert_eq!(
+            sign_in_steps(&codex, Platform::Mac)[0],
+            "Open Terminal on this computer."
+        );
+        assert_eq!(
+            sign_in_steps(&codex, Platform::Linux)[0],
+            "Open a terminal on this computer."
+        );
+        assert!(sign_in_steps(&codex, Platform::Windows)[1].contains("codex login"));
+        let other = sign_in_steps(&agent("goose", "Goose"), Platform::Windows);
+        assert!(other[1].contains("Goose"));
+    }
+
+    #[test]
+    fn a_refused_choice_stays_on_the_agent_step_and_says_why() {
+        let host = FakeHost::new();
+        *host.fail.borrow_mut() = Some("The agent is working. Stop it first.".into());
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.load(&host);
+        model.choose_agent(&host, "codex");
+        assert_eq!(model.step(), Step::Agent);
+        assert_eq!(model.error(), Some("The agent is working. Stop it first."));
+        model.choose_agent(&host, "not-listed");
+        assert_eq!(model.error(), Some("The host does not list that agent."));
+    }
+
+    #[test]
+    fn the_steps_run_agent_sign_in_pet_and_the_pet_finishes_them() {
+        let host = FakeHost::new();
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.load(&host);
+        assert_eq!(model.step(), Step::Agent);
+        model.choose_agent(&host, "codex");
+        model.continue_to_pet();
+        assert_eq!(model.step(), Step::Pet);
+        assert!(!model.finished());
+        model.choose_pet(&host, "p2");
+        assert!(model.finished());
+        assert_eq!(*host.calls.borrow(), ["set_agent codex", "select_pet p2"]);
+        assert!(model.pets().iter().any(|p| p.id == "p2" && p.selected));
+    }
+
+    #[test]
+    fn back_returns_to_the_step_before() {
+        let host = FakeHost::new();
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.load(&host);
+        model.choose_agent(&host, "codex");
+        model.continue_to_pet();
+        model.back();
+        assert_eq!(model.step(), Step::SignIn);
+        model.back();
+        assert_eq!(model.step(), Step::Agent);
+    }
+
+    #[test]
+    fn settings_change_the_agent_and_the_pet_and_reread_the_host() {
+        let host = FakeHost::new();
+        let mut model = SettingsModel::new("Office PC", None);
+        model.load(&host);
+        assert_eq!(model.host(), "Office PC");
+        assert_eq!(model.hotkey(), DEFAULT_HOTKEY);
+        model.choose_agent(&host, "claude");
+        assert!(model.agents().iter().any(|a| a.id == "claude" && a.current));
+        model.choose_pet(&host, "p2");
+        assert!(model.pets().iter().any(|p| p.id == "p2" && p.selected));
+        assert!(!model.pets().iter().any(|p| p.id == "p1" && p.selected));
+    }
+
+    #[test]
+    fn a_hotkey_is_checked_and_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().join("s.json"));
+        let mut model = SettingsModel::new("PC", None);
+        assert!(model.set_hotkey("Ctrl+Shift+P", &store).is_ok());
+        assert_eq!(model.hotkey(), "Ctrl+Shift+P");
+        assert_eq!(store.load().hotkey.as_deref(), Some("Ctrl+Shift+P"));
+        assert!(model.set_hotkey("P", &store).is_err());
+        assert!(model.error().unwrap().contains("needs Ctrl"));
+        assert_eq!(model.hotkey(), "Ctrl+Shift+P");
+        assert_eq!(store.load().hotkey.as_deref(), Some("Ctrl+Shift+P"));
+    }
+
+    #[test]
+    fn unpair_tells_the_host_then_forgets_the_pairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let pairing_path = dir.path().join("p.json");
+        std::fs::write(&pairing_path, "{}").unwrap();
+        let pairing = PairingStore::new(&pairing_path);
+        let host = FakeHost::new();
+        let mut model = SettingsModel::new("PC", None);
+        *host.fail.borrow_mut() = Some("cannot reach the host".into());
+        assert!(model.unpair(&host, &pairing).is_err());
+        assert!(
+            pairing_path.exists(),
+            "the pairing stays when the host did not answer"
+        );
+        *host.fail.borrow_mut() = None;
+        assert!(model.unpair(&host, &pairing).is_ok());
+        assert!(!pairing_path.exists());
+    }
+}

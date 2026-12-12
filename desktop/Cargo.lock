@@ -2881,6 +2881,7 @@ dependencies = [
  "ironpet-shell-core",
  "notify-rust",
  "tauri-winrt-notification",
+ "tempfile",
  "tray-icon",
 ]
 

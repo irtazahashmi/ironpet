@@ -13,7 +13,8 @@ use std::path::PathBuf;
 use std::process::exit;
 
 use ironpet_front::{
-    default_tls_folder, lan_address, phone_link, Front, FrontConfig, Identity, DEFAULT_FRONT_PORT, DEFAULT_HOST_PORT,
+    default_tls_folder, lan_address, phone_link, Front, FrontConfig, Identity, DEFAULT_FRONT_PORT,
+    DEFAULT_HOST_PORT,
 };
 
 fn main() {
@@ -29,7 +30,10 @@ fn main() {
     let mut loopback_link = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
-        let mut value = |name: &str| iter.next().unwrap_or_else(|| fail(&format!("{name} needs a value")));
+        let mut value = |name: &str| {
+            iter.next()
+                .unwrap_or_else(|| fail(&format!("{name} needs a value")))
+        };
         match arg.as_str() {
             "--tls-folder" => tls_folder = Some(PathBuf::from(value("--tls-folder"))),
             "--host-port" => host_port = value("--host-port").parse().unwrap_or_else(|_| fail("--host-port needs a port number")),
@@ -40,11 +44,14 @@ fn main() {
             _ => fail("usage: ironpet-front [--tls-folder DIR] [--host-port N] [--listen ADDR:PORT] | ironpet-front link <link> [--lan-host H] [--port N]"),
         }
     }
-    let folder = tls_folder.or_else(default_tls_folder).unwrap_or_else(|| fail("cannot find the data folder, set IRONPET_ROOT or --tls-folder"));
+    let folder = tls_folder
+        .or_else(default_tls_folder)
+        .unwrap_or_else(|| fail("cannot find the data folder, set IRONPET_ROOT or --tls-folder"));
     let identity = Identity::load(&folder).unwrap_or_else(|e| fail(&e.to_string()));
 
     if link {
-        let loopback = loopback_link.unwrap_or_else(|| fail("link needs the pairing link the host printed"));
+        let loopback =
+            loopback_link.unwrap_or_else(|| fail("link needs the pairing link the host printed"));
         let host = lan_host
             .or_else(|| lan_address().map(|ip| ip.to_string()))
             .unwrap_or_else(|| fail("cannot find this machine's LAN address, pass --lan-host"));
@@ -56,9 +63,16 @@ fn main() {
     }
 
     let fingerprint = identity.fingerprint();
-    let config = FrontConfig { listen, upstream: ([127, 0, 0, 1], host_port).into(), identity };
+    let config = FrontConfig {
+        listen,
+        upstream: ([127, 0, 0, 1], host_port).into(),
+        identity,
+    };
     let front = Front::start(config).unwrap_or_else(|e| fail(&format!("cannot start: {e}")));
-    println!("front listening addr={} fingerprint={fingerprint}", front.local_addr());
+    println!(
+        "front listening addr={} fingerprint={fingerprint}",
+        front.local_addr()
+    );
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
     loop {

@@ -6,7 +6,9 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
 
-use ironpet_front::{fingerprint, pinned_client_config, pinned_server_name, Front, FrontConfig, Identity};
+use ironpet_front::{
+    fingerprint, pinned_client_config, pinned_server_name, Front, FrontConfig, Identity,
+};
 use rustls::{ClientConnection, StreamOwned};
 use sha2::{Digest, Sha256};
 use tungstenite::Message;
@@ -19,7 +21,10 @@ fn identity() -> Identity {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// A host that answers `GET /hello`, takes `POST /upload` (201 and the SHA-256 of the body) and serves a WebSocket on `/v1/events`:
@@ -48,7 +53,9 @@ fn handle(mut stream: TcpStream) -> std::io::Result<()> {
         }
     }
     if peek.starts_with(b"GET /v1/events") {
-        let Ok(mut socket) = tungstenite::accept(stream) else { return Ok(()) };
+        let Ok(mut socket) = tungstenite::accept(stream) else {
+            return Ok(());
+        };
         let _ = socket.send(Message::text(r#"{"kind":"hello","seq":0}"#));
         while let Ok(message) = socket.read() {
             match message {
@@ -76,7 +83,11 @@ fn handle(mut stream: TcpStream) -> std::io::Result<()> {
     let line = head.lines().next().unwrap_or("").to_string();
     let length: usize = head
         .lines()
-        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .map(|v| v.trim().parse().unwrap_or(0))
+        })
         .unwrap_or(0);
     let mut body = vec![0u8; length];
     stream.read_exact(&mut body)?;
@@ -85,12 +96,21 @@ fn handle(mut stream: TcpStream) -> std::io::Result<()> {
     } else {
         ("200 OK", "hello from the host".to_string())
     };
-    write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len())?;
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+        reply.len()
+    )?;
     Ok(())
 }
 
 fn start_front(upstream: SocketAddr) -> Front {
-    Front::start(FrontConfig { listen: "127.0.0.1:0".parse().unwrap(), upstream, identity: identity() }).unwrap()
+    Front::start(FrontConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstream,
+        identity: identity(),
+    })
+    .unwrap()
 }
 
 fn tls_client(front: SocketAddr, pin: &str) -> Tls {
@@ -114,7 +134,11 @@ fn request(tls: &mut Tls, head: &str, body_pieces: &[&[u8]]) -> std::io::Result<
         Err(e) => return Err(e),
     }
     let text = String::from_utf8_lossy(&raw).into_owned();
-    let status = text.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let status = text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
     Ok((status, body))
 }
@@ -124,7 +148,12 @@ fn request(tls: &mut Tls, head: &str, body_pieces: &[&[u8]]) -> std::io::Result<
 fn an_http_request_reaches_the_host_and_the_answer_comes_back() {
     let front = start_front(fake_host());
     let mut tls = tls_client(front.local_addr(), front.fingerprint());
-    let (status, body) = request(&mut tls, "GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", &[]).unwrap();
+    let (status, body) = request(
+        &mut tls,
+        "GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        &[],
+    )
+    .unwrap();
     assert_eq!((status, body.as_str()), (200, "hello from the host"));
 }
 
@@ -134,11 +163,18 @@ fn a_one_mib_upload_in_record_sized_pieces_answers_201() {
     let front = start_front(fake_host());
     let upload: Vec<u8> = (0..1024 * 1024u32).map(|i| (i % 251) as u8).collect();
     let pieces: Vec<&[u8]> = upload.chunks(16 * 1024).collect();
-    let head = format!("POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", upload.len());
+    let head = format!(
+        "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        upload.len()
+    );
     let mut tls = tls_client(front.local_addr(), front.fingerprint());
     let (status, body) = request(&mut tls, &head, &pieces).unwrap();
     assert_eq!(status, 201);
-    assert_eq!(body, sha256_hex(&upload), "the host got different bytes than the client sent");
+    assert_eq!(
+        body,
+        sha256_hex(&upload),
+        "the host got different bytes than the client sent"
+    );
 }
 
 /// S1: the event stream. Text and binary frames pass in both directions unchanged.
@@ -146,9 +182,16 @@ fn a_one_mib_upload_in_record_sized_pieces_answers_201() {
 fn a_websocket_reaches_the_host_and_its_frames_come_back_unchanged() {
     let front = start_front(fake_host());
     let tls = tls_client(front.local_addr(), front.fingerprint());
-    let (mut socket, response) = tungstenite::client(format!("ws://127.0.0.1:{}/v1/events", front.local_addr().port()), tls).unwrap();
+    let (mut socket, response) = tungstenite::client(
+        format!("ws://127.0.0.1:{}/v1/events", front.local_addr().port()),
+        tls,
+    )
+    .unwrap();
     assert_eq!(response.status().as_u16(), 101);
-    assert_eq!(socket.read().unwrap(), Message::text(r#"{"kind":"hello","seq":0}"#));
+    assert_eq!(
+        socket.read().unwrap(),
+        Message::text(r#"{"kind":"hello","seq":0}"#)
+    );
     socket.send(Message::text("ping")).unwrap();
     assert_eq!(socket.read().unwrap(), Message::text("echo:ping"));
     let big: Vec<u8> = (0..100_000u32).map(|i| (i % 253) as u8).collect();
@@ -163,15 +206,24 @@ fn a_client_that_pins_another_fingerprint_fails_the_handshake() {
     let other = fingerprint(b"another certificate");
     assert_ne!(other, front.fingerprint());
     let mut tls = tls_client(front.local_addr(), &other);
-    let error = request(&mut tls, "GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", &[]).unwrap_err();
-    assert!(error.to_string().to_lowercase().contains("certificate"), "unexpected error: {error}");
+    let error = request(
+        &mut tls,
+        "GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        &[],
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().to_lowercase().contains("certificate"),
+        "unexpected error: {error}"
+    );
 }
 
 #[test]
 fn a_client_that_speaks_plain_http_gets_no_answer() {
     let front = start_front(fake_host());
     let mut tcp = TcpStream::connect(front.local_addr()).unwrap();
-    tcp.write_all(b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    tcp.write_all(b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
+        .unwrap();
     let mut raw = Vec::new();
     let _ = tcp.read_to_end(&mut raw);
     assert!(!String::from_utf8_lossy(&raw).contains("hello from the host"));
@@ -180,10 +232,18 @@ fn a_client_that_speaks_plain_http_gets_no_answer() {
 #[test]
 fn a_host_that_is_down_answers_502() {
     // A port that was free a moment ago and has nothing on it.
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
     let front = start_front(closed);
     let mut tls = tls_client(front.local_addr(), front.fingerprint());
-    let (status, _) = request(&mut tls, "GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", &[]).unwrap();
+    let (status, _) = request(
+        &mut tls,
+        "GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        &[],
+    )
+    .unwrap();
     assert_eq!(status, 502);
 }
 
@@ -194,9 +254,17 @@ fn nothing_listens_on_the_lan_port_once_the_front_stops() {
     let addr = front.local_addr();
     assert!(TcpStream::connect(addr).is_ok());
     front.stop();
-    assert_eq!(TcpStream::connect(addr).unwrap_err().kind(), std::io::ErrorKind::ConnectionRefused);
+    assert_eq!(
+        TcpStream::connect(addr).unwrap_err().kind(),
+        std::io::ErrorKind::ConnectionRefused
+    );
     // A new front takes the same port.
-    let again = Front::start(FrontConfig { listen: addr, upstream: fake_host(), identity: identity() }).unwrap();
+    let again = Front::start(FrontConfig {
+        listen: addr,
+        upstream: fake_host(),
+        identity: identity(),
+    })
+    .unwrap();
     assert!(TcpStream::connect(again.local_addr()).is_ok());
 }
 
@@ -205,20 +273,35 @@ fn nothing_listens_on_the_lan_port_once_the_front_stops() {
 fn stopping_the_front_closes_open_connections() {
     let front = start_front(fake_host());
     let tls = tls_client(front.local_addr(), front.fingerprint());
-    let (mut socket, _) = tungstenite::client(format!("ws://127.0.0.1:{}/v1/events", front.local_addr().port()), tls).unwrap();
+    let (mut socket, _) = tungstenite::client(
+        format!("ws://127.0.0.1:{}/v1/events", front.local_addr().port()),
+        tls,
+    )
+    .unwrap();
     assert!(socket.read().unwrap().is_text());
     front.stop();
-    assert!(socket.read().is_err(), "the socket stayed open after the front stopped");
+    assert!(
+        socket.read().is_err(),
+        "the socket stayed open after the front stopped"
+    );
 }
 
 #[test]
 fn a_taken_port_and_a_wrong_key_are_errors_at_start() {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
-    let config = FrontConfig { listen: taken.local_addr().unwrap(), upstream: fake_host(), identity: identity() };
+    let config = FrontConfig {
+        listen: taken.local_addr().unwrap(),
+        upstream: fake_host(),
+        identity: identity(),
+    };
     assert!(Front::start(config).is_err());
 
     let mut broken = identity();
     broken.key_pem = b"not a key".to_vec();
-    let config = FrontConfig { listen: "127.0.0.1:0".parse().unwrap(), upstream: fake_host(), identity: broken };
+    let config = FrontConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstream: fake_host(),
+        identity: broken,
+    };
     assert!(Front::start(config).is_err());
 }

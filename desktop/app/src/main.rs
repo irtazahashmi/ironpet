@@ -1,30 +1,39 @@
-//! ironpet desktop shell. It shows a tray icon, the pet window and the chat window, and talks to the host only through the API in
+//! ironpet desktop shell. It shows a tray icon, the pet window and one main window, and talks to the host only through the API in
 //! `docs/protocol.md`. Run it once with `--pair <link>` (or `IRONPET_PAIR_LINK`); later starts use the stored pairing.
 
+mod assets;
 mod automations_view;
 mod backend;
 mod chat_view;
 #[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
+mod main_window;
 mod notifier;
-mod phone;
+mod onboarding_view;
 mod pet_view;
+mod phone;
 #[cfg(feature = "previews")]
 mod previews;
+mod settings_view;
 mod state;
 mod tasks_view;
+mod ui;
 mod windows;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::channel;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, QuitMode};
+use ironpet_shell_core::client::Client;
+use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
+use ironpet_shell_core::notify::Target;
 use ironpet_shell_core::pairing::{self, Pairing, PairingLink, PairingStore, Reconnect};
 
-use crate::state::AppState;
+use crate::state::{AppState, Setup};
 use crate::windows::{open_pet, open_target, Windows};
 
 fn main() {
@@ -45,21 +54,43 @@ fn main() {
     let front = phone::start_front(&pairing.base_url);
     // A click on a notification arrives on another thread. The loop below opens the window it names.
     let (clicks_tx, clicks_rx) = channel();
+    let setup = Setup {
+        client: Arc::new(Client::new(&pairing.base_url, Some(pairing.token.clone()))),
+        settings: Arc::new(SettingsStore::new(
+            SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into()),
+        )),
+        host_name: pairing
+            .host_name
+            .clone()
+            .unwrap_or_else(|| pairing.base_url.clone()),
+    };
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
     let updates = backend.updates;
 
     gpui_platform::application()
+        .with_assets(assets::Assets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
-            let state = cx.new(|_| AppState::new(commands_for_state));
+            let first_run = !setup.settings.load().onboarding_done;
+            let saved_hotkey = setup.settings.load().hotkey;
+            let state = cx.new(|_| {
+                let mut state = AppState::new(commands_for_state);
+                state.setup = Some(setup);
+                state
+            });
             let windows = Rc::new(RefCell::new(Windows::default()));
             open_pet(cx, &state, &windows);
+            if first_run {
+                // The first start leads the person through choosing an agent and a pet.
+                open_target(cx, &state, &windows, Target::Chat);
+            }
 
             #[cfg(any(windows, target_os = "macos"))]
             let mut tray = tray::Tray::new(true);
             #[cfg(any(windows, target_os = "macos"))]
-            let hotkey = hotkey::GlobalHotkey::register(hotkey::setting().as_deref());
+            let mut hotkey =
+                hotkey::GlobalHotkey::register(hotkey::setting().or(saved_hotkey).as_deref());
 
             let poll_state = state.clone();
             let poll_windows = windows.clone();
@@ -73,6 +104,12 @@ fn main() {
                     }
                     while let Ok(target) = clicks_rx.try_recv() {
                         open_target(cx, &poll_state, &poll_windows, target);
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    if let Some(text) = poll_state.update(cx, |s, _| s.pending_hotkey.take()) {
+                        // The old registration is released first, so a small change of the same combination is not refused.
+                        drop(hotkey.take());
+                        hotkey = hotkey::GlobalHotkey::register(Some(&text));
                     }
                     #[cfg(any(windows, target_os = "macos"))]
                     if hotkey.as_ref().is_some_and(|h| h.pressed()) {

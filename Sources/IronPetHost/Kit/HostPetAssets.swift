@@ -18,6 +18,9 @@ struct HostPetAssets: PetAssets {
             let beside = executableFolder?.appendingPathComponent("pets")
             bundledFolder = beside.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         }
+        // The default pet is Ghost, as on the Mac. A folder with no Ghost sheet gets the compiled-in one, so a fresh data folder has a pet.
+        let hasGhost = PetLibrary.sheetFiles(in: bundledFolder).contains { $0.deletingPathExtension().lastPathComponent.lowercased() == "ghost" }
+        if !hasGhost { bundledFolder = HostDefaultPet.install(into: root.appendingPathComponent("bundled-pets")) ?? bundledFolder }
     }
 
     var builtInNames: [String] { PetLibrary.builtInNames }

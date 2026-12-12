@@ -12,7 +12,9 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ironpet_front::{lan_address, phone_link, pinned_client_config, pinned_server_name, Front, FrontConfig, Identity};
+use ironpet_front::{
+    lan_address, phone_link, pinned_client_config, pinned_server_name, Front, FrontConfig, Identity,
+};
 use rustls::{ClientConnection, StreamOwned};
 use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
@@ -35,15 +37,27 @@ fn env_path(name: &str) -> PathBuf {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 fn start_host(data: &std::path::Path, bin: &std::path::Path, port: u16) -> Host {
     let mut path = vec![bin.to_path_buf()];
-    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
     let path = std::env::join_paths(path).unwrap();
     let mut child = Command::new(env_path("IRONPET_HOST_EXE"))
-        .args(["--port", &port.to_string(), "--auto-allow", "--name", "E2E host"])
+        .args([
+            "--port",
+            &port.to_string(),
+            "--auto-allow",
+            "--name",
+            "E2E host",
+        ])
         .env("IRONPET_ROOT", data)
         .env("IRONPET_LOGIN_PATH", &path)
         .env("PATH", &path)
@@ -89,10 +103,21 @@ fn connect(front: SocketAddr, fingerprint: &str) -> Tls {
 }
 
 /// One request on a new connection. Returns the status and the JSON body.
-fn call(front: SocketAddr, fingerprint: &str, method: &str, path: &str, token: Option<&str>, extra: &[(&str, &str)], body: Option<Value>) -> (u16, Value) {
+fn call(
+    front: SocketAddr,
+    fingerprint: &str,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    extra: &[(&str, &str)],
+    body: Option<Value>,
+) -> (u16, Value) {
     let mut tls = connect(front, fingerprint);
     let body = body.map(|b| b.to_string()).unwrap_or_default();
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {front}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {front}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
     if !body.is_empty() {
         head.push_str("Content-Type: application/json\r\n");
     }
@@ -102,11 +127,16 @@ fn call(front: SocketAddr, fingerprint: &str, method: &str, path: &str, token: O
     for (name, value) in extra {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
-    tls.write_all(format!("{head}\r\n{body}").as_bytes()).unwrap();
+    tls.write_all(format!("{head}\r\n{body}").as_bytes())
+        .unwrap();
     let mut raw = Vec::new();
     let _ = tls.read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw).into_owned();
-    let status = text.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let status = text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
     (status, serde_json::from_str(body).unwrap_or(Value::Null))
 }
@@ -118,7 +148,11 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     let data = work.path().join("data");
     let bin = work.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let agent = if cfg!(windows) { "cursor-agent.exe" } else { "cursor-agent" };
+    let agent = if cfg!(windows) {
+        "cursor-agent.exe"
+    } else {
+        "cursor-agent"
+    };
     std::fs::copy(env_path("IRONPET_STUB_EXE"), bin.join(agent)).unwrap();
 
     let port = free_port();
@@ -129,24 +163,62 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     // The front reads the certificate the host wrote and listens on a port of its own.
     let identity = Identity::load(&data.join("tls")).unwrap();
     let fingerprint = identity.fingerprint();
-    let front = Front::start(FrontConfig { listen: "127.0.0.1:0".parse().unwrap(), upstream: ([127, 0, 0, 1], port).into(), identity }).unwrap();
+    let front = Front::start(FrontConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstream: ([127, 0, 0, 1], port).into(),
+        identity,
+    })
+    .unwrap();
     let front_addr = front.local_addr();
 
     // The link a phone scans: the host's code, the front's address and the fingerprint.
-    let link = phone_link(&loopback_link, &lan_address().map(|a| a.to_string()).unwrap_or_else(|| "127.0.0.1".into()), front_addr.port(), &fingerprint).unwrap();
+    let link = phone_link(
+        &loopback_link,
+        &lan_address()
+            .map(|a| a.to_string())
+            .unwrap_or_else(|| "127.0.0.1".into()),
+        front_addr.port(),
+        &fingerprint,
+    )
+    .unwrap();
     let link = url::Url::parse(&link).unwrap();
-    let param = |name: &str| link.query_pairs().find(|(k, _)| k == name).unwrap().1.into_owned();
+    let param = |name: &str| {
+        link.query_pairs()
+            .find(|(k, _)| k == name)
+            .unwrap()
+            .1
+            .into_owned()
+    };
     assert!(param("u").starts_with("https://"));
     assert_eq!(param("f"), fingerprint);
 
     // Pair the way the iPhone does: POST the code, poll with the secret until the host allows it.
-    let (status, accepted) = call(front_addr, &fingerprint, "POST", "/v1/pair", None, &[], Some(json!({ "code": param("c"), "device_name": "E2E phone", "device_kind": "phone" })));
+    let (status, accepted) = call(
+        front_addr,
+        &fingerprint,
+        "POST",
+        "/v1/pair",
+        None,
+        &[],
+        Some(json!({ "code": param("c"), "device_name": "E2E phone", "device_kind": "phone" })),
+    );
     assert_eq!(status, 202, "pair answered {accepted}");
-    let id = accepted["pairing_id"].as_str().expect("pairing_id").to_string();
+    let id = accepted["pairing_id"]
+        .as_str()
+        .expect("pairing_id")
+        .to_string();
     let secret = accepted["secret"].as_str().expect("secret").to_string();
     let mut token = None;
     for _ in 0..100 {
-        let (status, polled) = call(front_addr, &fingerprint, "GET", &format!("/v1/pair/{id}"), None, &[("X-Pairing-Secret", &secret)], None);
+        let (status, polled) = call(
+            front_addr,
+            &fingerprint,
+            "GET",
+            &format!("/v1/pair/{id}"),
+            None,
+            &[("X-Pairing-Secret", &secret)],
+            None,
+        );
         assert_eq!(status, 200, "poll answered {polled}");
         if polled["status"] == "allowed" {
             token = polled["token"].as_str().map(str::to_string);
@@ -155,7 +227,15 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let token = token.expect("the host never allowed the device");
-    let (status, me) = call(front_addr, &fingerprint, "GET", "/v1/devices/me", Some(&token), &[], None);
+    let (status, me) = call(
+        front_addr,
+        &fingerprint,
+        "GET",
+        "/v1/devices/me",
+        Some(&token),
+        &[],
+        None,
+    );
     assert_eq!(status, 200, "devices/me answered {me}");
 
     // A phone sends a photo as a stream of TLS records. On Windows the host reads it with one recv per readiness event, and this is
@@ -169,18 +249,44 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     let mut raw = Vec::new();
     let _ = tls.read_to_end(&mut raw);
     let answer = String::from_utf8_lossy(&raw).into_owned();
-    assert!(answer.starts_with("HTTP/1.1 201"), "upload answered {}", answer.chars().take(300).collect::<String>());
-    assert!(answer.contains(&format!("\"bytes\":{size}")), "upload answered {answer}");
+    assert!(
+        answer.starts_with("HTTP/1.1 201"),
+        "upload answered {}",
+        answer.chars().take(300).collect::<String>()
+    );
+    assert!(
+        answer.contains(&format!("\"bytes\":{size}")),
+        "upload answered {answer}"
+    );
 
     // Open the event socket through the front, then send a message and wait for the stub's reply.
-    let mut request = format!("ws://127.0.0.1:{}/v1/events", front_addr.port()).into_client_request().unwrap();
-    request.headers_mut().insert("Authorization", format!("Bearer {token}").parse().unwrap());
-    let (mut socket, _) = tungstenite::client(request, connect(front_addr, &fingerprint)).expect("the event socket did not open");
-    let (status, sent) = call(front_addr, &fingerprint, "POST", "/v1/chat/current/messages", Some(&token), &[], Some(json!({ "text": "hello through the front", "client_id": "6f1d2a40-5b0c-4a53-9c55-0d6a1f7e2b11" })));
+    let mut request = format!("ws://127.0.0.1:{}/v1/events", front_addr.port())
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+    let (mut socket, _) = tungstenite::client(request, connect(front_addr, &fingerprint))
+        .expect("the event socket did not open");
+    let (status, sent) = call(
+        front_addr,
+        &fingerprint,
+        "POST",
+        "/v1/chat/current/messages",
+        Some(&token),
+        &[],
+        Some(
+            json!({ "text": "hello through the front", "client_id": "6f1d2a40-5b0c-4a53-9c55-0d6a1f7e2b11" }),
+        ),
+    );
     assert_eq!(status, 200, "send answered {sent}");
 
     // The read blocks, so a stuck host would hang the test. A timeout on the socket turns that into a failure.
-    socket.get_mut().sock.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    socket
+        .get_mut()
+        .sock
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut arrived = false;
     while Instant::now() < deadline && !arrived {
@@ -194,9 +300,21 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
 
     let mut reply = false;
     for _ in 0..50 {
-        let (_, chat) = call(front_addr, &fingerprint, "GET", "/v1/chat/current", Some(&token), &[], None);
+        let (_, chat) = call(
+            front_addr,
+            &fingerprint,
+            "GET",
+            "/v1/chat/current",
+            Some(&token),
+            &[],
+            None,
+        );
         reply = chat["items"].as_array().is_some_and(|items| {
-            items.iter().any(|i| i["text"].as_str().is_some_and(|t| t.starts_with("stub reply to: ") && t.contains("hello through the front")))
+            items.iter().any(|i| {
+                i["text"].as_str().is_some_and(|t| {
+                    t.starts_with("stub reply to: ") && t.contains("hello through the front")
+                })
+            })
         });
         if reply {
             break;
