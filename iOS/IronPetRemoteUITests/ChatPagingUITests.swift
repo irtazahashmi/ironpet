@@ -133,7 +133,7 @@ class ChatPagingUITests: XCTestCase {
                     // The list may hold the message in place only in the drag that brings the older page in: the Mac was asked for it, or
                     // the first messages of the page are on screen.
                     let olderPageWentIn = (surface == .mac && server.requests.contains { $0.query.contains("before=") }) || (251...256).contains { any("bubble-\(bubbleID("p-\($0)"))").exists }
-                    let lowest = olderPageWentIn ? -2 : dragDistance * 0.1
+                    let lowest = olderPageWentIn ? -2 : dragDistance * 0.25
                     XCTAssertTrue((lowest...dragDistance + 300).contains(delta), "\(before.id) moved with the finger in drag \(swipes), also when the older page went in, by \(delta) pt for a drag of \(dragDistance)")
                 } else {
                     // It may have left the screen at the bottom. Anywhere else, the list jumped.

@@ -137,8 +137,10 @@ package struct Config: Codable, Equatable {
             holdToTalk: Bool = true,
             provider: VoiceProvider = .server,
             transcriptionModel: SpeechModelID = .parakeetUltra,
-            dictationLanguage: DictationLanguage = .automatic
+            dictationLanguage: DictationLanguage = .automatic,
+            removeFillerWords: Bool = true
         ) {
+            self.removeFillerWords = removeFillerWords
             self.provider = provider
             self.transcriptionModel = transcriptionModel
             self.dictationLanguage = dictationLanguage
@@ -173,7 +175,11 @@ package struct Config: Codable, Equatable {
             provider = try c.decodeIfPresent(VoiceProvider.self, forKey: .provider) ?? provider
             transcriptionModel = try c.decodeIfPresent(SpeechModelID.self, forKey: .transcriptionModel) ?? transcriptionModel
             dictationLanguage = try c.decodeIfPresent(DictationLanguage.self, forKey: .dictationLanguage) ?? dictationLanguage
+            removeFillerWords = try c.decodeIfPresent(Bool.self, forKey: .removeFillerWords) ?? removeFillerWords
         }
+        /// Takes "um", "uh" and stutters out of every final transcript (`TranscriptCleanup`). The Mac has no language setting, so only
+        /// the tokens that are not a word in any language go.
+        package var removeFillerWords = true
     }
 
     /// Spoken replies: Ghost reads chat replies aloud with a voice from an OpenAI-compatible speech server. Uses the

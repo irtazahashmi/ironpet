@@ -1,9 +1,12 @@
 import Foundation
 
-/// The language the user dictates in. Parakeet detects the language on its own, so only the choices that change how the text is written
-/// need a value.
+/// The language the user dictates in. Parakeet detects the language on its own, so a choice is needed only where it changes how the
+/// text is written (Serbian, Croatian) or which filler words `TranscriptCleanup` may remove. Automatic removes only the tokens that
+/// are not a word in any language.
 public enum DictationLanguage: String, CaseIterable, Codable, Sendable, Identifiable {
     case automatic, english, serbian, croatian
+    case bosnian, bulgarian, czech, danish, dutch, finnish, french, german, greek, hungarian, italian, norwegian, polish, portuguese
+    case romanian, russian, slovak, slovenian, spanish, swedish, ukrainian
 
     public var id: String { rawValue }
 
@@ -13,12 +16,33 @@ public enum DictationLanguage: String, CaseIterable, Codable, Sendable, Identifi
         case .english: "English"
         case .serbian: "Serbian (Latin script)"
         case .croatian: "Croatian"
+        case .bosnian: "Bosnian"
+        case .bulgarian: "Bulgarian"
+        case .czech: "Czech"
+        case .danish: "Danish"
+        case .dutch: "Dutch"
+        case .finnish: "Finnish"
+        case .french: "French"
+        case .german: "German"
+        case .greek: "Greek"
+        case .hungarian: "Hungarian"
+        case .italian: "Italian"
+        case .norwegian: "Norwegian"
+        case .polish: "Polish"
+        case .portuguese: "Portuguese"
+        case .romanian: "Romanian"
+        case .russian: "Russian"
+        case .slovak: "Slovak"
+        case .slovenian: "Slovenian"
+        case .spanish: "Spanish"
+        case .swedish: "Swedish"
+        case .ukrainian: "Ukrainian"
         }
     }
 
     /// Serbian is told to the model as Croatian. Parakeet writes Serbian in Cyrillic when it hears it, and the Croatian hint keeps the
-    /// text in Latin script (issue #546).
-    public var usesCroatianHint: Bool { self == .serbian || self == .croatian }
+    /// text in Latin script (issue #546). Bosnian is written in Latin script too.
+    public var usesCroatianHint: Bool { self == .serbian || self == .croatian || self == .bosnian }
 
     /// The language code Whisper takes, or nil to let Whisper detect the language. Whisper has its own Serbian, `sr`, and writes it in
     /// Cyrillic, so `writesLatin` makes the transcriber convert that to Latin script.
@@ -28,6 +52,27 @@ public enum DictationLanguage: String, CaseIterable, Codable, Sendable, Identifi
         case .english: "en"
         case .serbian: "sr"
         case .croatian: "hr"
+        case .bosnian: "bs"
+        case .bulgarian: "bg"
+        case .czech: "cs"
+        case .danish: "da"
+        case .dutch: "nl"
+        case .finnish: "fi"
+        case .french: "fr"
+        case .german: "de"
+        case .greek: "el"
+        case .hungarian: "hu"
+        case .italian: "it"
+        case .norwegian: "no"
+        case .polish: "pl"
+        case .portuguese: "pt"
+        case .romanian: "ro"
+        case .russian: "ru"
+        case .slovak: "sk"
+        case .slovenian: "sl"
+        case .spanish: "es"
+        case .swedish: "sv"
+        case .ukrainian: "uk"
         }
     }
 
@@ -72,13 +117,15 @@ public enum SpeechModelCatalog {
     public static func model(_ id: SpeechModelID) -> SpeechModel { all.first { $0.id == id }! }
 }
 
-/// The voice choices of a phone that runs on its own. All three take effect on the next recording or reply.
+/// The voice choices of a phone that runs on its own. All of them take effect on the next recording or reply.
 public struct PhoneVoiceSettings: Codable, Equatable, Sendable {
     /// The model that turns speech into text.
     public var transcriptionModel: SpeechModelID = .parakeetUltra
     /// Replies are read aloud in voice mode. Off keeps voice mode silent, and the speaker button of a message still reads it.
     public var spokenReplies = true
     public var dictationLanguage: DictationLanguage = .automatic
+    /// Takes "um", "uh" and stutters out of the final text of dictation, voice mode and meetings (`TranscriptCleanup`).
+    public var removeFillerWords = true
     /// How long the phone keeps the speech model loaded in the background after a voice message.
     public var keepVoiceReady: KeepVoiceReady = .tenMinutes
 
@@ -91,6 +138,7 @@ public struct PhoneVoiceSettings: Codable, Equatable, Sendable {
         spokenReplies = try values.decodeIfPresent(Bool.self, forKey: .spokenReplies) ?? spokenReplies
         dictationLanguage = try values.decodeIfPresent(DictationLanguage.self, forKey: .dictationLanguage) ?? dictationLanguage
         keepVoiceReady = try values.decodeIfPresent(KeepVoiceReady.self, forKey: .keepVoiceReady) ?? keepVoiceReady
+        removeFillerWords = try values.decodeIfPresent(Bool.self, forKey: .removeFillerWords) ?? removeFillerWords
     }
 }
 

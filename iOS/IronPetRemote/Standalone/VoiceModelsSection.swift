@@ -100,10 +100,11 @@ struct VoiceSettingsRows: View {
             Picker("Dictation language", selection: $agent.voiceSettings.dictationLanguage) {
                 ForEach(DictationLanguage.allCases) { Text($0.title).tag($0) }
             }.accessibilityIdentifier("voice-language")
+            Toggle("Remove filler words", isOn: $agent.voiceSettings.removeFillerWords).accessibilityIdentifier("voice-remove-fillers")
         } header: {
             Text("Voice")
         } footer: {
-            Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only. Keep voice ready runs a muted audio engine in the background after a voice message, so the speech model stays loaded. It stops, and the model is released, when the time is up.")
+            Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only. Remove filler words takes \"um\", \"uh\" and stutters out of what you dictate. Pick the dictation language so words that are fillers only in it go too. Keep voice ready runs a muted audio engine in the background after a voice message, so the speech model stays loaded. It stops, and the model is released, when the time is up.")
         }
         VoiceModelRows(models: agent.speech, allowsRemove: true)
     }

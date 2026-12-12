@@ -50,6 +50,7 @@ Turn on **Voice notes** under **Settings → Voice → Talk to …** (your pet's
 | Voice shortcut | `hotkeys.voice` | Default <kbd>⌥⌘V</kbd>. Registered only while voice notes are on |
 | Dictation shortcut | `hotkeys.dictation` | Default <kbd>⌃⌥Space</kbd>, empty turns it off. Any key combination with ⌘, ⌥ or ⌃, a function key, <kbd>§</kbd> alone or with modifiers, or `fn` for Fn hold-to-talk. Registered only while voice notes are on. See [Dictation in other apps](#dictation-in-other-apps) |
 | Hold to talk | `voice.holdToTalk` | Default on: hold the shortcut to record and release to transcribe. Off: press once to start and again to stop |
+| Remove filler words | `voice.removeFillerWords` | Default on. Takes "um", "uh" and stutters out of every transcript. See [Filler words](#filler-words) |
 
 **Test connection** sends a one-second tone and shows the server's answer or the error.
 
@@ -94,6 +95,21 @@ macOS asks for Input Monitoring only when you choose Fn, and ironpet installs a 
 The text goes in through Accessibility. In a web editor inside a Chromium or Electron app, such as Discord or Gmail in Chrome, ironpet pastes instead, because an Accessibility write leaves the editor's cursor state stale. If the app ignores an Accessibility write, or has no Accessibility text field as in many terminals, ironpet pastes it with <kbd>⌘V</kbd> and puts your earlier clipboard back, unless you copied something else in the meantime. Password fields never get text. When the app does not read the paste, or Accessibility isn't allowed, the transcript stays on the clipboard and a notice says so.
 
 Dictation uses the same transcription server as voice notes and needs Microphone and Accessibility access. It doesn't touch the chat's own voice note.
+
+## Filler words
+
+Settings, Voice has a **Remove filler words** switch, on by default. It cleans the final text of every transcript: voice notes, dictation, spoken messages, meetings and voice from the iPhone app. Live captions while you speak are not cleaned. The switch is the same on the iPhone, under More, Settings, Voice. It runs on the device after the speech model, with no extra model and no network request.
+
+Two kinds of filler go:
+
+- Sounds that are not a word in any language. Drawn-out "eee", "aaa", "yyy", "ööö", "ăăă", "эээ", "ммм", "εεε" and "μμμ", and "uh", "uhm", "umm", "hm", "hmm", "mmm", "хм". These go in every language, also on Automatic.
+- Sounds that are fillers in one language and a real word in another. English "um", "er" and "ah", German "äh" and "ähm", French "euh", and similar lists for 24 European languages. These go only when the dictation language is set. German "um" ("at") and Portuguese "um" ("a") stay.
+
+A word said three or more times in a row becomes one: "I I I I want" is "I want". Two repeats such as "no no" stay. A comma or full stop that follows a filler goes with it, and the next word takes the capital when the filler opened the sentence: "Um, so I think" is "So I think".
+
+Real words that people use as fillers, such as "like", "also", "well" and "ovaj", stay. Removing them needs a model that reads the sentence.
+
+On the iPhone, the dictation language picker lists the languages above. The Mac has no language picker, so it removes only the sounds that are not a word in any language. Serbian and Bosnian dictation still go to the model as Croatian, so the text stays in Latin script.
 
 ## Word list
 

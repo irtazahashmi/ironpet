@@ -195,6 +195,7 @@
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",
             "provider" : "server",
+            "removeFillerWords" : true,
             "transcriptionModel" : "parakeet-ultra"
           },
           "voiceMode" : {
@@ -413,6 +414,7 @@
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",
             "provider" : "server",
+            "removeFillerWords" : true,
             "transcriptionModel" : "parakeet-ultra"
           },
           "voiceMode" : {
@@ -628,6 +630,7 @@
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",
             "provider" : "server",
+            "removeFillerWords" : true,
             "transcriptionModel" : "parakeet-ultra"
           },
           "voiceMode" : {

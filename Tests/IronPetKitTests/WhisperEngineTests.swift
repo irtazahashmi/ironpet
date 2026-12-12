@@ -37,6 +37,9 @@ final class WhisperEngineTests: XCTestCase {
         XCTAssertEqual(DictationLanguage.english.whisperCode, "en")
         XCTAssertEqual(DictationLanguage.serbian.whisperCode, "sr")
         XCTAssertEqual(DictationLanguage.croatian.whisperCode, "hr")
+        XCTAssertEqual(DictationLanguage.bosnian.whisperCode, "bs")
+        XCTAssertEqual(DictationLanguage.german.whisperCode, "de")
+        XCTAssertFalse(DictationLanguage.allCases.contains { $0 != .automatic && $0.whisperCode == nil }, "every named language has a code")
         XCTAssertEqual(DictationLanguage.allCases.filter(\.writesLatin), [.serbian], "only Serbian needs converting to Latin")
     }
 
