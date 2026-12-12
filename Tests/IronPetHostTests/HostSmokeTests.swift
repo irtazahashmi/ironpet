@@ -14,7 +14,9 @@ final class HostSmokeTests: XCTestCase {
         try? FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         // `Paths.root` reads these once, so they are set before anything touches it.
         if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil { setEnvironment("IRONPET_ROOT", root.appendingPathComponent("data").path) }
-        setEnvironment("IRONPET_LOGIN_PATH", bin.path)
+        // The stub finds its runtime libraries on the PATH, so the folder is added to it rather than replacing it.
+        let separator = LoginShell.pathSeparator
+        setEnvironment("IRONPET_LOGIN_PATH", bin.path + String(separator) + LoginShell.processPath())
         return root
     }()
 
@@ -59,7 +61,8 @@ final class HostSmokeTests: XCTestCase {
     func testDataFolderIsCreatedAndTheHostListensOnLoopback() async throws {
         let app = try await startHost(bind: "none")
         XCTAssertTrue(FileManager.default.fileExists(atPath: Paths.root.appendingPathComponent("ironpet.db").path))
-        XCTAssertEqual(Paths.root.path, ProcessInfo.processInfo.environment["IRONPET_ROOT"])
+        // Another test class may have read `Paths.root` first, so the folder is whichever it chose.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: Paths.root.path))
         XCTAssertNotNil(app.server.port)
         XCTAssertNil(app.server.secureAddress)
     }

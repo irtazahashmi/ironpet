@@ -182,6 +182,8 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
+        // The log has no paths or tokens. This is for finding why a connection ended, so it prints only when asked.
+        if ProcessInfo.processInfo.environment["IRONPET_HTTP_TRACE"] != nil { print("HTTP connection error: \(error)") }
         context.close(promise: nil)
     }
 }

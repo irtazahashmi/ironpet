@@ -26,7 +26,15 @@ package struct POSIXProcessSpawner: ProcessSpawner {
 
     package func spawn(_ spec: ProcessSpec) throws -> RunningProcess {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: spec.executable)
+        // `Process` does not search PATH, so a program name such as `cmd.exe` is looked up here, first in the spec's own PATH.
+        var program = URL(fileURLWithPath: spec.executable)
+        if !LoginShell.isAbsolute(spec.executable) {
+            let own = LoginShell.processPath(spec.environment ?? ProcessInfo.processInfo.environment)
+            program = LoginShell.find(spec.executable, path: own) ?? LoginShell.find(spec.executable, path: LoginShell.processPath())
+                ?? ProcessInfo.processInfo.environment["ComSpec"].flatMap { spec.executable.lowercased() == "cmd.exe" ? URL(fileURLWithPath: $0) : nil }
+                ?? program
+        }
+        process.executableURL = program
         process.arguments = spec.arguments
         if let environment = spec.environment { process.environment = environment }
         if let directory = spec.directory { process.currentDirectoryURL = URL(fileURLWithPath: directory) }

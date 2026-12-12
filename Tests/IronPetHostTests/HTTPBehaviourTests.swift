@@ -16,6 +16,7 @@ final class HTTPBehaviourTests: XCTestCase {
     private var port = 0
 
     override func setUp() async throws {
+        setEnvironment("IRONPET_HTTP_TRACE", "1")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-http-\(UUID().uuidString)")
         if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil { setEnvironment("IRONPET_ROOT", root.path) }
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "HTTP host", autoAllowPairing: true))
@@ -140,7 +141,7 @@ final class HTTPBehaviourTests: XCTestCase {
             if index % pauseEvery == 0 { try await Task.sleep(for: .milliseconds(5)) }
         }
         let done = await client.wait(until: { $0.contains("HTTP/1.1 201") || $0.contains("HTTP/1.1 4") || $0.contains("HTTP/1.1 5") }, seconds: 30)
-        let note = "received \(client.data.count) bytes, closed \(client.isClosed): \(client.text.prefix(300))"
+        let note = "received \(client.data.count) bytes, closed \(client.isClosed), client error \(client.error): \(client.text.prefix(300))"
         XCTAssertTrue(done, note)
         XCTAssertTrue(client.text.contains("HTTP/1.1 201"), note)
         XCTAssertTrue(client.text.contains("\"bytes\":\(size)"), note)
@@ -266,6 +267,14 @@ final class RawClient: @unchecked Sendable {
         }
 
         func channelInactive(context: ChannelHandlerContext) { lock.withLock { closed = true } }
+
+        func errorCaught(context: ChannelHandlerContext, error: Error) {
+            lock.withLock { failure = "\(error)" }
+            context.close(promise: nil)
+        }
+
+        private var failure = ""
+        var error: String { lock.withLock { failure } }
         var text: String { lock.withLock { String(decoding: bytes, as: UTF8.self) } }
         var data: Data { lock.withLock { bytes } }
         var isClosed: Bool { lock.withLock { closed } }
@@ -293,6 +302,7 @@ final class RawClient: @unchecked Sendable {
     var text: String { state.text }
     var data: Data { state.data }
     var isClosed: Bool { state.isClosed }
+    var error: String { state.error }
     func close() { channel.close(promise: nil) }
 
     func wait(until condition: @escaping (String) -> Bool, seconds: Double = 10) async -> Bool {
