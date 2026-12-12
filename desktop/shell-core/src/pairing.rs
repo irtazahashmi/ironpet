@@ -1,0 +1,371 @@
+//! Pairing with the host and keeping the result, so the next start reconnects without asking again.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::client::{Client, ClientError};
+use crate::models::{PairRequest, PairStatus};
+use crate::CLIENT_KIND;
+
+/// `ironpet://pair?u=<base URL>&c=<code>&f=<fingerprint>`, as the QR code and the copyable link on the host carry it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingLink {
+    pub base_url: String,
+    pub code: String,
+    pub fingerprint: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkError {
+    NotALink,
+    MissingAddress,
+    MissingCode,
+    BadAddress,
+    BadFingerprint,
+    /// The address is not on this machine. The shell speaks plain HTTP and only to a host on the same machine.
+    NotLoopback,
+}
+
+/// Whether `address` is an `http` URL of this machine: `127.0.0.1`, `[::1]` or `localhost`.
+pub fn is_loopback_url(address: &str) -> bool {
+    let Ok(url) = Url::parse(address) else { return false };
+    url.scheme() == "http"
+        && match url.host() {
+            Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        }
+}
+
+impl PairingLink {
+    pub fn parse(text: &str) -> Result<Self, LinkError> {
+        let url = Url::parse(text.trim()).map_err(|_| LinkError::NotALink)?;
+        if url.scheme() != "ironpet" || url.host_str().map(str::to_lowercase).as_deref() != Some("pair") {
+            return Err(LinkError::NotALink);
+        }
+        let value = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
+        let address = value("u").filter(|v| !v.is_empty()).ok_or(LinkError::MissingAddress)?;
+        let code = value("c").filter(|v| !v.is_empty()).ok_or(LinkError::MissingCode)?;
+        let parsed = Url::parse(&address).map_err(|_| LinkError::BadAddress)?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().map_or(true, str::is_empty) {
+            return Err(LinkError::BadAddress);
+        }
+        if !is_loopback_url(&address) {
+            return Err(LinkError::NotLoopback);
+        }
+        let fingerprint = match value("f").filter(|v| !v.is_empty()) {
+            Some(raw) => Some(normalize_fingerprint(&raw).ok_or(LinkError::BadFingerprint)?),
+            None => None,
+        };
+        Ok(Self { base_url: address.trim_end_matches('/').to_string(), code, fingerprint })
+    }
+}
+
+/// Lowercase hex without colons or spaces. `None` unless the text is a SHA-256 (64 hex digits).
+pub fn normalize_fingerprint(text: &str) -> Option<String> {
+    let clean: String = text.to_lowercase().chars().filter(|c| *c != ':' && *c != ' ').collect();
+    (clean.len() == 64 && clean.chars().all(|c| c.is_ascii_hexdigit())).then_some(clean)
+}
+
+/// What a finished pairing leaves on disk.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Pairing {
+    pub base_url: String,
+    pub token: String,
+    pub device_id: String,
+    pub node_id: Option<String>,
+    pub host_name: Option<String>,
+    pub fingerprint: Option<String>,
+}
+
+/// One JSON file. The file holds the token, so it is readable by its owner only where the platform has such a mode, and sits in the
+/// user's own app-data folder on Windows.
+pub struct PairingStore {
+    path: PathBuf,
+}
+
+impl PairingStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// `%APPDATA%\IronPet\desktop-pairing.json` on Windows, `$XDG_CONFIG_HOME` or `~/.config` elsewhere, `~/Library/Application Support`
+    /// on macOS.
+    pub fn default_path() -> Option<PathBuf> {
+        let dir = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("APPDATA")?)
+        } else if cfg!(target_os = "macos") {
+            PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support")
+        } else {
+            match std::env::var_os("XDG_CONFIG_HOME") {
+                Some(x) if !x.is_empty() => PathBuf::from(x),
+                _ => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
+            }
+        };
+        Some(dir.join("IronPet").join("desktop-pairing.json"))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// `None` when there is no file or it is not a pairing.
+    pub fn load(&self) -> Option<Pairing> {
+        serde_json::from_slice(&std::fs::read(&self.path).ok()?).ok()
+    }
+
+    pub fn save(&self, pairing: &Pairing) -> std::io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let data = serde_json::to_vec_pretty(pairing).map_err(std::io::Error::other)?;
+        let temp = self.path.with_extension("tmp");
+        std::fs::write(&temp, data)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::rename(&temp, &self.path)
+    }
+
+    pub fn clear(&self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[derive(Debug)]
+pub enum PairError {
+    Client(ClientError),
+    Denied,
+    Expired,
+    /// The host said `allowed` without a token or device id.
+    Incomplete,
+    Store(std::io::Error),
+}
+
+impl std::fmt::Display for PairError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Client(e) => e.fmt(f),
+            Self::Denied => write!(f, "the pairing was denied on the host"),
+            Self::Expired => write!(f, "the pairing request expired before it was allowed"),
+            Self::Incomplete => write!(f, "the host allowed the pairing but sent no token"),
+            Self::Store(e) => write!(f, "cannot save the pairing: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for PairError {}
+
+impl From<ClientError> for PairError {
+    fn from(e: ClientError) -> Self {
+        Self::Client(e)
+    }
+}
+
+/// Asks the host to pair, polls until the person allows it on the host, and stores the result.
+/// `on_waiting` runs once, when the host has the request and shows its Allow bubble.
+pub fn pair(
+    link: &PairingLink,
+    device_name: &str,
+    store: &PairingStore,
+    poll_interval: Duration,
+    on_waiting: impl FnOnce(),
+) -> Result<Pairing, PairError> {
+    let client = Client::new(&link.base_url, None);
+    let accepted = client.pair(&PairRequest {
+        code: link.code.clone(),
+        device_name: device_name.to_string(),
+        node_id: None,
+        device_kind: CLIENT_KIND.to_string(),
+    })?;
+    on_waiting();
+    let deadline = Instant::now() + Duration::from_secs(accepted.expires_in.max(1));
+    while Instant::now() < deadline {
+        let poll = client.poll_pairing(&accepted.pairing_id, &accepted.secret)?;
+        match poll.status {
+            PairStatus::Pending => std::thread::sleep(poll_interval),
+            PairStatus::Denied => return Err(PairError::Denied),
+            PairStatus::Expired => return Err(PairError::Expired),
+            PairStatus::Allowed => {
+                let (Some(token), Some(device_id)) = (poll.token, poll.device_id) else {
+                    return Err(PairError::Incomplete);
+                };
+                let pairing = Pairing {
+                    base_url: link.base_url.clone(),
+                    token,
+                    device_id,
+                    node_id: poll.node_id,
+                    host_name: poll.name,
+                    fingerprint: link.fingerprint.clone(),
+                };
+                store.save(&pairing).map_err(PairError::Store)?;
+                return Ok(pairing);
+            }
+        }
+    }
+    Err(PairError::Expired)
+}
+
+#[derive(Debug)]
+pub enum Reconnect {
+    /// The stored pairing works. Use this client.
+    Connected(Pairing),
+    /// Nothing stored, or the host refused the token and the stored pairing was removed. Pair again.
+    NeedsPairing,
+    /// The host is not reachable. The pairing is kept, so the next start tries again.
+    Unreachable(ClientError),
+}
+
+/// What a start does first: read the stored pairing and check the token, so a second start does not pair again.
+pub fn reconnect(store: &PairingStore) -> Reconnect {
+    let Some(pairing) = store.load() else { return Reconnect::NeedsPairing };
+    if !is_loopback_url(&pairing.base_url) {
+        store.clear();
+        return Reconnect::NeedsPairing;
+    }
+    match Client::new(&pairing.base_url, Some(pairing.token.clone())).check_token() {
+        Ok(()) => Reconnect::Connected(pairing),
+        Err(e) if e.is_unauthorized() => {
+            store.clear();
+            Reconnect::NeedsPairing
+        }
+        Err(e) => Reconnect::Unreachable(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::fake::serve;
+
+    const FP: &str = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899";
+
+    #[test]
+    fn parses_a_pairing_link() {
+        let link = PairingLink::parse(&format!("ironpet://pair?u=http://127.0.0.1:7777&c=482913&f={FP}")).unwrap();
+        assert_eq!(link.base_url, "http://127.0.0.1:7777");
+        assert_eq!(link.code, "482913");
+        assert_eq!(link.fingerprint.as_deref(), Some(FP));
+    }
+
+    #[test]
+    fn rejects_bad_links() {
+        assert_eq!(PairingLink::parse("https://pair"), Err(LinkError::NotALink));
+        assert_eq!(PairingLink::parse("ironpet://pair?c=1"), Err(LinkError::MissingAddress));
+        assert_eq!(PairingLink::parse("ironpet://pair?u=http://localhost"), Err(LinkError::MissingCode));
+        assert_eq!(PairingLink::parse("ironpet://pair?u=ftp://h&c=1"), Err(LinkError::BadAddress));
+        assert_eq!(PairingLink::parse("ironpet://pair?u=http://192.168.1.5:7777&c=1"), Err(LinkError::NotLoopback));
+        assert_eq!(PairingLink::parse("ironpet://pair?u=https://127.0.0.1:7777&c=1"), Err(LinkError::NotLoopback));
+        assert_eq!(PairingLink::parse("ironpet://pair?u=http://localhost&c=1&f=xyz"), Err(LinkError::BadFingerprint));
+    }
+
+    #[test]
+    fn only_this_machine_is_loopback() {
+        assert!(is_loopback_url("http://127.0.0.1:1"));
+        assert!(is_loopback_url("http://[::1]:1"));
+        assert!(is_loopback_url("http://localhost:1"));
+        assert!(!is_loopback_url("http://example.com"));
+        assert!(!is_loopback_url("http://127.0.0.1.evil.com"));
+    }
+
+    #[test]
+    fn store_round_trips_and_clears() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("nested/pairing.json"));
+        assert_eq!(store.load(), None);
+        let p = Pairing {
+            base_url: "http://h".into(),
+            token: "t".into(),
+            device_id: "d".into(),
+            node_id: Some("node_1".into()),
+            host_name: None,
+            fingerprint: None,
+        };
+        store.save(&p).unwrap();
+        assert_eq!(store.load(), Some(p));
+        store.clear();
+        assert_eq!(store.load(), None);
+    }
+
+    #[test]
+    fn pairing_polls_until_allowed_then_stores() {
+        let fake = serve(vec![
+            (202, r#"{"pairing_id":"p1","secret":"s1","expires_in":30}"#),
+            (200, r#"{"status":"pending"}"#),
+            (200, r#"{"status":"allowed","token":"tok","device_id":"dev_9","node_id":"node_ab","name":"Host"}"#),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let link = PairingLink { base_url: fake.url.clone(), code: "111111".into(), fingerprint: None };
+        let mut waited = false;
+        let pairing = pair(&link, "My PC", &store, Duration::from_millis(1), || waited = true).unwrap();
+        assert!(waited);
+        assert_eq!(pairing.token, "tok");
+        assert_eq!(store.load(), Some(pairing));
+        let seen = fake.seen.lock().unwrap();
+        assert!(seen[0].body.contains(r#""device_kind":"windows""#));
+    }
+
+    #[test]
+    fn denied_pairing_stores_nothing() {
+        let fake = serve(vec![
+            (202, r#"{"pairing_id":"p1","secret":"s1","expires_in":30}"#),
+            (200, r#"{"status":"denied"}"#),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let link = PairingLink { base_url: fake.url.clone(), code: "1".into(), fingerprint: None };
+        let err = pair(&link, "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        assert!(matches!(err, PairError::Denied));
+        assert_eq!(store.load(), None);
+    }
+
+    #[test]
+    fn second_start_reconnects_without_pairing() {
+        let fake = serve(vec![(200, r#"{"id":"dev_9"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let saved = Pairing {
+            base_url: fake.url.clone(),
+            token: "tok".into(),
+            device_id: "dev_9".into(),
+            node_id: None,
+            host_name: None,
+            fingerprint: None,
+        };
+        store.save(&saved).unwrap();
+        assert!(matches!(reconnect(&store), Reconnect::Connected(p) if p == saved));
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].line, "GET /v1/devices/me HTTP/1.1");
+        assert_eq!(seen[0].header("authorization"), Some("Bearer tok"));
+    }
+
+    #[test]
+    fn refused_token_clears_the_pairing() {
+        let fake = serve(vec![(401, r#"{"error":{"code":"unauthorized","message":"no"}}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        store
+            .save(&Pairing { base_url: fake.url.clone(), token: "t".into(), device_id: "d".into(), node_id: None, host_name: None, fingerprint: None })
+            .unwrap();
+        assert!(matches!(reconnect(&store), Reconnect::NeedsPairing));
+        assert_eq!(store.load(), None);
+    }
+
+    #[test]
+    fn unreachable_host_keeps_the_pairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let p = Pairing { base_url: "http://127.0.0.1:1".into(), token: "t".into(), device_id: "d".into(), node_id: None, host_name: None, fingerprint: None };
+        store.save(&p).unwrap();
+        assert!(matches!(reconnect(&store), Reconnect::Unreachable(_)));
+        assert_eq!(store.load(), Some(p));
+    }
+}

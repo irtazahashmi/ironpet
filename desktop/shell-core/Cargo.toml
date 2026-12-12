@@ -1,0 +1,17 @@
+[package]
+name = "ironpet-shell-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Protocol client, pairing store, sprite atlas, chat model and tray menu model of the ironpet desktop shell. No GUI code."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.12", default-features = false, features = ["json"] }
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+imagesize = "0.13"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

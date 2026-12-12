@@ -1,0 +1,19 @@
+[package]
+name = "ironpet-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The ironpet desktop shell: tray icon, pet window and chat window, built with GPUI."
+
+[[bin]]
+name = "ironpet"
+path = "src/main.rs"
+
+[dependencies]
+ironpet-shell-core = { path = "../shell-core" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "=0.28.0"

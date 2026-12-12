@@ -1,0 +1,236 @@
+//! The threads that talk to the host. The window code never blocks on the network: it sends a `Command` and reads `Update`s.
+
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use gpui::RenderImage;
+use ironpet_shell_core::atlas::{Atlas, AtlasRow, CELL_HEIGHT, CELL_WIDTH};
+use ironpet_shell_core::client::Client;
+use ironpet_shell_core::events::{Event, EventError, EventStream};
+use ironpet_shell_core::models::{ChatSnapshot, Pet, SendResult};
+use ironpet_shell_core::pairing::Pairing;
+
+pub enum Command {
+    Send { text: String, client_id: String },
+    Stop,
+    /// A `chat.item` or `chat.state` event arrived, or the person asked for a refresh.
+    RefreshChat,
+    /// The host cannot replay events. Read the chat in full.
+    ResyncChat,
+    RefreshPet,
+}
+
+pub enum Update {
+    Pet { pet: Pet, sheet: Option<Arc<Sheet>> },
+    Chat(ChatSnapshot),
+    SendDone { client_id: String, result: Result<SendResult, String> },
+    /// The host is reachable or not.
+    Connection { online: bool, detail: Option<String> },
+    /// The host no longer knows the token. The app must be paired again.
+    Unpaired,
+}
+
+/// The frames of every animation row of the sheet, ready to draw.
+pub struct Sheet {
+    rows: Vec<Vec<Arc<RenderImage>>>,
+}
+
+impl Sheet {
+    pub fn frames(&self, row: &AtlasRow) -> Option<&[Arc<RenderImage>]> {
+        self.rows.get(row.index as usize).filter(|f| !f.is_empty()).map(Vec::as_slice)
+    }
+
+    /// Decodes a PNG or WebP atlas and cuts one image per frame. GPUI draws BGRA, so the channels are swapped here.
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let atlas = Atlas::parse(bytes).map_err(|e| e.to_string())?;
+        let rgba = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
+        let animations = [
+            AtlasRow::idle(),
+            AtlasRow::run_right(),
+            AtlasRow::run_left(),
+            AtlasRow::waving(),
+            AtlasRow::jumping(),
+            AtlasRow::failed(),
+            AtlasRow::waiting(),
+            AtlasRow::running(),
+            AtlasRow::review(),
+        ];
+        let mut rows = vec![Vec::new(); atlas.row_count() as usize];
+        for row in animations {
+            let mut frames = Vec::new();
+            for frame in 0..row.frame_count() {
+                let Some(cell) = atlas.cell(&row, frame) else { break };
+                let mut part = image::imageops::crop_imm(&rgba, cell.x, cell.y, CELL_WIDTH, CELL_HEIGHT).to_image();
+                for pixel in part.chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
+                frames.push(Arc::new(RenderImage::new(vec![image::Frame::new(part)])));
+            }
+            rows[row.index as usize] = frames;
+        }
+        Ok(Self { rows })
+    }
+}
+
+pub struct Backend {
+    pub commands: Sender<Command>,
+    pub updates: Receiver<Update>,
+}
+
+pub fn start(pairing: Pairing) -> Backend {
+    let (command_tx, command_rx) = channel::<Command>();
+    let (update_tx, update_rx) = channel::<Update>();
+
+    let events_commands = command_tx.clone();
+    let events_updates = update_tx.clone();
+    let events_pairing = pairing.clone();
+    thread::spawn(move || run_events(events_pairing, events_commands, events_updates));
+    thread::spawn(move || run_worker(pairing, command_rx, update_tx));
+
+    let _ = command_tx.send(Command::RefreshPet);
+    let _ = command_tx.send(Command::RefreshChat);
+    Backend { commands: command_tx, updates: update_rx }
+}
+
+fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Update>) {
+    let mut backoff = Duration::from_secs(1);
+    let mut last: Option<(i64, String)> = None;
+    loop {
+        let resume = last.as_ref().map(|(seq, epoch)| (*seq, epoch.as_str()));
+        match EventStream::connect(&pairing.base_url, &pairing.token, resume) {
+            Err(EventError::Unauthorized) => {
+                let _ = updates.send(Update::Unpaired);
+                return;
+            }
+            Err(_) => {}
+            Ok(mut stream) => {
+                backoff = Duration::from_secs(1);
+                let mut epoch: Option<String> = None;
+                // Events may have passed before the socket opened.
+                let _ = commands.send(Command::RefreshChat);
+                let _ = commands.send(Command::RefreshPet);
+                loop {
+                    match stream.next(Duration::from_secs(30)) {
+                        Ok(None) => continue,
+                        Ok(Some(Event::Hello { epoch: e, .. })) => epoch = e,
+                        Ok(Some(Event::Resumed { .. })) => {}
+                        Ok(Some(Event::Resync { .. })) => {
+                            let _ = commands.send(Command::ResyncChat);
+                            let _ = commands.send(Command::RefreshPet);
+                        }
+                        Ok(Some(Event::Changed { seq, kind, .. })) => {
+                            if let Some(epoch) = &epoch {
+                                last = Some((seq, epoch.clone()));
+                            }
+                            if kind.starts_with("chat.") {
+                                let _ = commands.send(Command::RefreshChat);
+                            } else if kind.starts_with("pet.") || kind == "assets.changed" {
+                                let _ = commands.send(Command::RefreshPet);
+                            }
+                        }
+                        Ok(Some(Event::Other)) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+        }
+        thread::sleep(backoff);
+        backoff = (backoff * 2).min(Duration::from_secs(10));
+    }
+}
+
+fn run_worker(pairing: Pairing, commands: Receiver<Command>, updates: Sender<Update>) {
+    let client = Client::new(&pairing.base_url, Some(pairing.token.clone()));
+    let mut cursor: Option<(i64, String)> = None;
+    let mut sheet_sha: Option<String> = None;
+    let mut online: Option<bool> = None;
+
+    let mut report = |result: &Result<(), String>, updates: &Sender<Update>| {
+        let now = result.is_ok();
+        if online != Some(now) {
+            online = Some(now);
+            let _ = updates.send(Update::Connection { online: now, detail: result.clone().err() });
+        }
+    };
+
+    loop {
+        // The host is polled every 20 s as well, in case an event was lost.
+        let command = match commands.recv_timeout(Duration::from_secs(20)) {
+            Ok(c) => c,
+            Err(RecvTimeoutError::Timeout) => Command::RefreshChat,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        match command {
+            Command::Send { text, client_id } => {
+                let result = client.send_message(&text, &client_id).map_err(|e| e.to_string());
+                let _ = updates.send(Update::SendDone { client_id, result });
+                refresh_chat(&client, &mut cursor, &updates, &mut report);
+            }
+            Command::Stop => {
+                let _ = client.stop_chat();
+                refresh_chat(&client, &mut cursor, &updates, &mut report);
+            }
+            Command::RefreshChat => refresh_chat(&client, &mut cursor, &updates, &mut report),
+            Command::ResyncChat => {
+                cursor = None;
+                refresh_chat(&client, &mut cursor, &updates, &mut report);
+            }
+            Command::RefreshPet => match client.pet() {
+                Ok(pet) => {
+                    let sheet = load_sheet(&client, &pet, &mut sheet_sha);
+                    let _ = updates.send(Update::Pet { pet, sheet });
+                    report(&Ok(()), &updates);
+                }
+                Err(e) if e.is_unauthorized() => {
+                    let _ = updates.send(Update::Unpaired);
+                    return;
+                }
+                Err(e) => report(&Err(e.to_string()), &updates),
+            },
+        }
+    }
+}
+
+fn refresh_chat(
+    client: &Client,
+    cursor: &mut Option<(i64, String)>,
+    updates: &Sender<Update>,
+    report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+) {
+    let after = cursor.as_ref().map(|(seq, epoch)| (*seq, epoch.as_str()));
+    match client.chat(after) {
+        Ok(snapshot) => {
+            if let (Some(seq), Some(epoch)) = (snapshot.seq, snapshot.epoch.clone()) {
+                *cursor = Some((seq, epoch));
+            }
+            let _ = updates.send(Update::Chat(snapshot));
+            report(&Ok(()), updates);
+        }
+        Err(e) if e.is_unauthorized() => {
+            let _ = updates.send(Update::Unpaired);
+        }
+        Err(e) => report(&Err(e.to_string()), updates),
+    }
+}
+
+/// Downloads the sheet the host names, once per content hash. `None` means keep the sheet the window already has.
+fn load_sheet(client: &Client, pet: &Pet, current: &mut Option<String>) -> Option<Arc<Sheet>> {
+    let id = pet.sprite.as_deref()?;
+    let asset = client.asset_manifest().ok()?.into_iter().find(|a| a.id == id)?;
+    if current.as_deref() == Some(asset.sha256.as_str()) {
+        return None;
+    }
+    let bytes = client.download_asset(&asset.sha256).ok()?;
+    match Sheet::decode(&bytes) {
+        Ok(sheet) => {
+            *current = Some(asset.sha256);
+            Some(Arc::new(sheet))
+        }
+        Err(e) => {
+            eprintln!("ironpet: cannot read the pet sheet: {e}");
+            None
+        }
+    }
+}

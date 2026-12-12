@@ -1,0 +1,133 @@
+//! The REST bodies the shell reads and writes. Keys are the snake_case ones the host sends.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PairRequest {
+    pub code: String,
+    pub device_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub device_kind: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct PairAccepted {
+    pub pairing_id: String,
+    pub secret: String,
+    #[serde(default = "default_expiry")]
+    pub expires_in: u64,
+}
+
+fn default_expiry() -> u64 {
+    300
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PairStatus {
+    Pending,
+    Denied,
+    Expired,
+    Allowed,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct PairPoll {
+    pub status: PairStatus,
+    pub token: Option<String>,
+    pub device_id: Option<String>,
+    pub node_id: Option<String>,
+    pub name: Option<String>,
+}
+
+/// `GET /v1/pet`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Pet {
+    pub name: String,
+    #[serde(default)]
+    pub mood: String,
+    #[serde(default)]
+    pub badge: i64,
+    #[serde(default)]
+    pub tricks: Vec<String>,
+    /// The asset id of the sprite sheet in the manifest, `pet.sprite` when there is one.
+    pub sprite: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct PetChoice {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub built_in: bool,
+    #[serde(default)]
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct PetChoiceList {
+    pub pets: Vec<PetChoice>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Asset {
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub content_type: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AssetManifest {
+    pub assets: Vec<Asset>,
+}
+
+/// One message of the chat. The host may add kinds, so `kind` stays a string.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ChatItem {
+    pub id: String,
+    /// `user`, `assistant`, `tool`, `error`, `screenshot` or `form` today.
+    pub kind: String,
+    pub order: Option<i64>,
+    pub text: Option<String>,
+}
+
+/// `GET /v1/chat/current`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ChatSnapshot {
+    #[serde(default)]
+    pub title: String,
+    /// `idle`, `running`, `done` or `failed`.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub running: bool,
+    pub activity: Option<String>,
+    pub notice: Option<String>,
+    #[serde(default)]
+    pub items: Vec<ChatItem>,
+    pub epoch: Option<String>,
+    pub seq: Option<i64>,
+    /// True when `items` holds only the messages that changed after the cursor sent.
+    #[serde(default)]
+    pub delta: bool,
+    /// True when the host could not honour the cursor and `items` is a fresh page.
+    #[serde(default)]
+    pub reset: bool,
+}
+
+/// `POST /v1/chat/current/messages`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct SendResult {
+    pub outcome: String,
+    pub item_id: Option<String>,
+}
