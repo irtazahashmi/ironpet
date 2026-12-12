@@ -27,7 +27,10 @@ final class HostSmokeTests: XCTestCase {
         #else
         let name = "cursor-agent", stubName = "IronPetStubAgent"
         #endif
-        let stub = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent(stubName)
+        // Next to the test bundle on macOS and Linux. On Windows the bundle is in the triple folder and the products in `debug` or `release`.
+        let folder = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let candidates = [folder, folder.appendingPathComponent("debug"), folder.appendingPathComponent("release")].map { $0.appendingPathComponent(stubName) }
+        let stub = try XCTUnwrap(candidates.first { FileManager.default.fileExists(atPath: $0.path) }, "build IronPetStubAgent first: \(candidates.map(\.path))")
         let target = bin.appendingPathComponent(name)
         if !FileManager.default.fileExists(atPath: target.path) { try FileManager.default.copyItem(at: stub, to: target) }
     }

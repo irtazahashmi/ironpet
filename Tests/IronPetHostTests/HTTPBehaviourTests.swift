@@ -129,20 +129,29 @@ final class HTTPBehaviourTests: XCTestCase {
 
     // MARK: Streams
 
-    /// The body arrives in 64 KiB writes with pauses, so the server reads it as a stream and not in one read.
-    func testAStreamedUploadOfSeveralMegabytesIsStored() async throws {
-        let size = 3 << 20
+    /// A body that arrives in many writes, with pauses, so the server reads it as a stream and not in one read.
+    private func upload(size: Int, piece pieceSize: Int, pauseEvery: Int) async throws {
         let client = try await RawClient.connect(port: port)
         defer { client.close() }
         client.send("POST /v1/uploads HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nX-File-Name: photo.png\r\nContent-Length: \(size)\r\n\r\n")
-        let piece = String(repeating: "A", count: 64 << 10)
-        for index in 0..<(size / piece.utf8.count) {
+        let piece = String(repeating: "A", count: pieceSize)
+        for index in 0..<(size / pieceSize) {
             client.send(piece)
-            if index % 8 == 0 { try await Task.sleep(for: .milliseconds(5)) }
+            if index % pauseEvery == 0 { try await Task.sleep(for: .milliseconds(5)) }
         }
-        let done = await client.wait(until: { $0.contains("HTTP/1.1 201") })
-        XCTAssertTrue(done, String(client.text.prefix(300)))
-        XCTAssertTrue(client.text.contains("\"bytes\":\(size)"), String(client.text.prefix(300)))
+        let done = await client.wait(until: { $0.contains("HTTP/1.1 201") || $0.contains("HTTP/1.1 4") || $0.contains("HTTP/1.1 5") }, seconds: 30)
+        let note = "received \(client.data.count) bytes, closed \(client.isClosed): \(client.text.prefix(300))"
+        XCTAssertTrue(done, note)
+        XCTAssertTrue(client.text.contains("HTTP/1.1 201"), note)
+        XCTAssertTrue(client.text.contains("\"bytes\":\(size)"), note)
+    }
+
+    func testASmallUploadInOneWriteIsStored() async throws {
+        try await upload(size: 200_000, piece: 200_000, pauseEvery: 1)
+    }
+
+    func testAStreamedUploadOfSeveralMegabytesIsStored() async throws {
+        try await upload(size: 3 << 20, piece: 64 << 10, pauseEvery: 8)
     }
 
     func testAnUploadOverTwentyMiBIsRefusedWith413AndTheClientReadsTheAnswer() async throws {
