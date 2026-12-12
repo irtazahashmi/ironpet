@@ -109,7 +109,7 @@ jobs:
           export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
           for t in testStateGoesInAndOutAndActionsComeBack testARunawayLoopIsStopped testAMemoryBombFailsWithoutTakingTheAppDown testRunningOutOfMemoryOnSmallObjectsFailsWithoutCrashing; do
             swift test --skip-build --filter "AutomationScriptTests/$t" > "diag-$t.log" 2>&1; code=$?
-            echo "DIAG $t exit $code"; grep -a "^CRASH" "diag-$t.log"; echo "DIAG end"
+            echo "DIAG $t exit $code"; cat "diag-$t.log" | tail -40; echo "DIAG end"
           done
           # Name the code at the crash addresses. The debug build has PDB files next to the test executable.
           exe=$(find .build -name 'IronPetPackageTests.xctest' -type f | head -1)
