@@ -19,6 +19,14 @@ The Windows app shows your pet on the desktop and opens a chat window with the a
 
 The pet's sprite sheet comes from the host, so the pet you chose on your Mac or in the host's settings is the one you see.
 
+## Download and start it
+
+A release that changes the Windows app has a file named `IronPet-<version>-windows-x64-unsigned.zip` on its GitHub Releases page. Unzip it anywhere and double-click `IronPet.cmd`. It starts `IronPetHost.exe` in the background and then the app, so you do not start the host yourself. The first start also pairs the app with the host. The host's output goes to `%LOCALAPPDATA%\IronPet\host.log`.
+
+The zip holds everything the two programs need, so it runs on a PC with no Swift or Visual C++ install. It is not signed, so Windows SmartScreen warns about it. Choose More info, then Run anyway. A release that changes only the Mac app has no Windows file, so the newest Windows download can be older than the newest Mac one.
+
+To stop ironpet, choose Quit in the tray menu, then end `IronPetHost.exe` in Task Manager.
+
 ## Pair it once
 
 The first start needs the pairing link the host shows. Start the app with it:
