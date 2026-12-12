@@ -207,7 +207,7 @@ jobs:
             $auth = @{ Authorization = "Bearer $token" }
             $manifest = Invoke-RestMethod -Uri "$base/v1/assets/manifest" -Headers $auth
             $manifest.assets | Format-Table id, kind, name, bytes
-            $sprite = $manifest.assets | Where-Object { $_.id -eq 'sprite' } | Select-Object -First 1
+            $sprite = $manifest.assets | Where-Object { $_.id -eq 'pet.sprite' } | Select-Object -First 1
             if (-not $sprite) { throw 'the manifest of a fresh host has no sprite sheet' }
             $sheet = Join-Path $env:RUNNER_TEMP 'sprite.bin'
             Invoke-WebRequest -Uri "$base/v1/assets/$($sprite.sha256)" -Headers $auth -OutFile $sheet
