@@ -158,4 +158,69 @@ final class VirtualListTests: XCTestCase {
         find.step(by: 1)
         XCTAssertEqual(find.current?.itemID, "m1990")
     }
+
+    func testRowsInsertedBetweenVisibleRowsAreMeasuredAgain() async {
+        let harness = harness(rows(1...100))
+        await settle()
+        var all = rows(1...100)
+        all.insert(TestRow(id: "r200", text: "summary"), at: 99)
+        update(harness, all)
+        await settle()
+        guard let a = frame(harness, "r99"), let b = frame(harness, "r200"), let c = frame(harness, "r100") else { return XCTFail("rows are built") }
+        XCTAssertLessThanOrEqual(a.maxY, b.minY + 0.5)
+        XCTAssertLessThanOrEqual(b.maxY, c.minY + 0.5)
+    }
+
+    func testRowsAboveMeasureWhileScrollingUpWithoutMovingTheRowUnderTheReader() async {
+        let harness = harness(rows(1...2000))
+        await settle()
+        harness.handle.scroll(toRow: "r1500")
+        harness.controller.view.layoutIfNeeded()
+        await settle()
+        let list = harness.controller.collectionView
+        let step: CGFloat = 37
+        var checked = 0
+        for number in 1...60 {
+            // The row under the reader is the first one whose bottom is below the top bar.
+            let watched = list.indexPathsForVisibleItems.sorted().compactMap { path -> (String, CGRect)? in
+                guard let cell = list.cellForItem(at: path) else { return nil }
+                let id = "r\(1 + path.item)"
+                let frame = cell.convert(cell.bounds, to: nil)
+                return frame.maxY > 100 ? (id, frame) : nil
+            }.first
+            guard let (id, before) = watched else { return XCTFail("a row is on screen in step \(number)") }
+            list.contentOffset.y -= step
+            list.layoutIfNeeded()
+            guard let after = frame(harness, id) else { continue }
+            checked += 1
+            // The rows above come into the buffer and measure themselves, which must not move this row away from the finger.
+            XCTAssertEqual(after.minY - before.minY, step, accuracy: 1, "\(id) follows the finger in step \(number)")
+        }
+        XCTAssertGreaterThan(checked, 40)
+    }
+
+    /// The height of the attachment view at the width of a chat row.
+    private func attachmentHeight(photo: Data?, images: ChatImages?) -> CGFloat {
+        let view = Attachment(name: "ab12cd34-shot.png", isImage: true, photo: photo, mine: false, messageID: "m1", images: images)
+        return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 358, height: CGFloat.greatestFiniteMagnitude)).height
+    }
+
+    func testAnImageRowHasTheSameHeightBeforeAndAfterTheImageLoads() {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        for size in [CGSize(width: 1200, height: 800), CGSize(width: 600, height: 900), CGSize(width: 90, height: 40)] {
+            let png = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+                UIColor.systemTeal.setFill(); context.fill(CGRect(origin: .zero, size: size))
+            }
+            // The view is not in a window, so its load never starts and the chip stays as the row shows it while the image is on its way.
+            let loading = attachmentHeight(photo: nil, images: ChatImages(fetch: { _ in Data() }))
+            let loaded = attachmentHeight(photo: png, images: nil)
+            XCTAssertEqual(loading, loaded, accuracy: 0.5, "a \(Int(size.width))x\(Int(size.height)) image changes the row height from \(loading) to \(loaded)")
+        }
+    }
+
+    func testAnUnloadedImageReservesTheThumbnailHeight() {
+        XCTAssertEqual(AttachmentLayout.chipHeight(isImage: true, mayLoad: true), AttachmentLayout.thumbnailHeight)
+        XCTAssertEqual(AttachmentLayout.chipHeight(isImage: true, mayLoad: false), AttachmentLayout.chipMinHeight)
+        XCTAssertEqual(AttachmentLayout.chipHeight(isImage: false, mayLoad: true), AttachmentLayout.chipMinHeight)
+    }
 }

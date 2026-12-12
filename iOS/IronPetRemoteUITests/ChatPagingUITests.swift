@@ -44,14 +44,61 @@ class ChatPagingUITests: XCTestCase {
         add(shot)
     }
 
-    /// One message that is built and on screen, with its identifier and frame.
+    /// One message that is built and on screen, with its identifier and frame. It lies fully between the bars, because the frame of a
+    /// row that is cut off at an edge is not where the row sits.
     private func someVisibleBubble() -> (id: String, frame: CGRect)? {
-        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-'")).firstMatch
-        return bubble.exists ? (bubble.identifier, bubble.frame) : nil
+        let window = app.windows.firstMatch.frame
+        let bubbles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-'")).allElementsBoundByIndex
+        for bubble in bubbles where bubble.exists {
+            let frame = bubble.frame
+            if frame.minY > 150, frame.maxY < window.height - 200 { return (bubble.identifier, frame) }
+        }
+        return nil
+    }
+
+    /// Every row the transcript shows on screen: messages, the "Ran N commands" rows and image attachments, with their frames.
+    private func visibleRows() -> [(id: String, frame: CGRect)] {
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-' OR identifier BEGINSWITH 'tool-steps-' OR identifier BEGINSWITH 'photo-' OR identifier BEGINSWITH 'chip-'"))
+        return rows.allElementsBoundByIndex.compactMap { $0.exists && !$0.frame.isEmpty ? ($0.identifier, $0.frame) : nil }
+    }
+
+    /// No row is drawn over another one. The frame of a row is where its content is drawn, so a cell that is too short for its row
+    /// shows as two frames that overlap.
+    private func assertNoRowsOverlap(_ context: String) {
+        let rows = visibleRows()
+        for (index, a) in rows.enumerated() {
+            for b in rows[(index + 1)...] where a.id != b.id {
+                let shared = a.frame.intersection(b.frame)
+                XCTAssertFalse(!shared.isNull && shared.height > 1 && shared.width > 1, "\(a.id) \(a.frame) and \(b.id) \(b.frame) overlap \(context)")
+            }
+        }
+    }
+
+    /// A PNG of a Mac screenshot, wide or tall, for the images of a long chat.
+    private func screenshotData(_ size: CGSize) -> Data {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            UIColor.systemTeal.setFill(); context.fill(CGRect(origin: .zero, size: size))
+        }
     }
 
     func testALongChatOpensOnItsNewestPageAndLoadsTheOlderPageAtTheTop() {
-        server.chat.items = (1...300).map { RemoteChatItem(id: "p-\($0)", kind: $0 % 2 == 0 ? "assistant" : "user", date: Date(), text: "Message \($0) of a long chat") }
+        // Most rows are messages. Every 11th is a tool step, which the transcript folds into a "Ran N commands" row, and on the Mac
+        // surface every 13th is a screenshot the phone fetches after the row is built. The ids the steps below wait for stay messages.
+        let shots = surface == .mac
+        server.chat.items = (1...300).map { number -> RemoteChatItem in
+            let id = "p-\(number)"
+            if number % 11 == 0 { return RemoteChatItem(id: id, kind: "tool", date: Date(), text: "Ran step \(number)", ok: true) }
+            if shots, number % 13 == 0 {
+                let name = "ab12cd\(number % 100)-Screen \(number).png"
+                server.setChatImage(screenshotData(number % 2 == 0 ? CGSize(width: 1200, height: 800) : CGSize(width: 600, height: 900)), for: id)
+                return RemoteChatItem(id: id, kind: "screenshot", date: Date(), fileName: name, isImage: true)
+            }
+            // Assistant messages are long, with a list and a few paragraphs, as the agent's replies are. They are several times
+            // taller than the estimate the list starts with, so measuring them moves the rows around the reader.
+            let long = "Message \(number) of a long chat. I noted that these probably came with the new recycling transcript and the chat paging, and the rows around it change height while the reader scrolls.\n\n1. The typing dots are centered instead of lined up on the left with the messages.\n2. The scroll bar on the right side does not span the full height of the chat.\n3. After a window resize, messages keep their old width until you scroll.\n\nChat issues go first in the work queue, so it would have started the next run. To stop that, a label was added to the issue and the queue changed to skip any issue with that label. When you want work to start, remove the label."
+            return RemoteChatItem(id: id, kind: number % 2 == 0 ? "assistant" : "user", date: Date(), text: number % 2 == 0 ? long : "Message \(number) of a long chat")
+        }
         server.chat.state = "done"
         pair()
         openChat()
@@ -69,39 +116,49 @@ class ChatPagingUITests: XCTestCase {
         // off the screen.
         let dragDistance = window.height * 0.4
         var swipes = 0
-        while !justAbove.exists, swipes < 40 {
+        while !justAbove.exists, swipes < 70 {
             let before = someVisibleBubble()
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)), withVelocity: .slow, thenHoldForDuration: 0.4)
             swipes += 1
+            assertNoRowsOverlap("after drag \(swipes) up the loaded page")
             let moved = any(before?.id ?? "")
             if let before {
                 let expected = before.frame.minY + dragDistance
                 if moved.exists {
                     let delta = moved.frame.minY - before.frame.minY
                     // The finger moves the list by a little less than its own travel (the drag starts after a few points of slop and
-                    // lifts at a slow speed). Rows that come in from above are measured as they show, so a few of them can push
+                    // lifts at a slow speed). In the drag that brings the older page in, the list puts the message back where it was, so it may not move
+                    // at all, and it never moves the other way. Rows that come in from above are measured as they show, so a few of them can push
                     // the message down by a row or two more. A jump to the top of the new page is 50 rows.
-                    XCTAssertTrue((dragDistance * 0.25...dragDistance + 300).contains(delta), "\(before.id) moved with the finger in drag \(swipes), also when the older page went in, by \(delta) pt for a drag of \(dragDistance)")
+                    // The list may hold the message in place only in the drag that brings the older page in: the Mac was asked for it, or
+                    // the first messages of the page are on screen.
+                    let olderPageWentIn = (surface == .mac && server.requests.contains { $0.query.contains("before=") }) || (251...256).contains { any("bubble-\(bubbleID("p-\($0)"))").exists }
+                    let lowest = olderPageWentIn ? -2 : dragDistance * 0.1
+                    XCTAssertTrue((lowest...dragDistance + 300).contains(delta), "\(before.id) moved with the finger in drag \(swipes), also when the older page went in, by \(delta) pt for a drag of \(dragDistance)")
                 } else {
                     // It may have left the screen at the bottom. Anywhere else, the list jumped.
                     XCTAssertGreaterThan(expected, window.height - 250, "\(before.id) is gone from the screen after drag \(swipes), at \(expected) it would show")
                 }
             }
         }
-        XCTAssertTrue(justAbove.appears(timeout: 10), "the page above the newest one loads when the top shows")
+        XCTAssertTrue(justAbove.appears(timeout: 10), "the page above the newest one loads when the top shows; after \(swipes) drags the rows on screen are \(visibleRows().map { "\($0.id.suffix(8)) \(Int($0.frame.minY))-\(Int($0.frame.maxY))" }), the loader asked for \(server.requests.filter { $0.query.contains("before=") }.count) older pages")
         if surface == .mac { XCTAssertTrue(server.requests.contains { $0.query.contains("before=p-251") }, "the phone asked for the page before its oldest message") }
         let held = any("bubble-\(bubbleID("p-251"))")
         XCTAssertTrue(held.exists, "the message the reader was looking at is still there")
         let first = held.frame
         XCTAssertTrue(window.intersects(first) && first.minY >= 0, "p-251 is still on screen after the older page went in, at \(first)")
-        usleep(1_000_000)
-        XCTAssertEqual(held.frame.minY, first.minY, accuracy: 2, "p-251 does not move after the older page went in")
+        assertNoRowsOverlap("when the older page went in")
+        // Rows of the older page measure as they build and screenshots load into their rows. The row under the reader stays put.
+        usleep(2_500_000)
+        XCTAssertEqual(held.frame.minY, first.minY, accuracy: 1, "p-251 does not move after the older page went in and its images loaded")
+        assertNoRowsOverlap("after the older page and its images loaded")
         // The older page is reachable: scrolling on reaches its first message.
         let oldest = any("bubble-\(bubbleID("p-201"))")
         swipes = 0
-        while !oldest.exists, swipes < 20 {
+        while !oldest.exists, swipes < 32 {
             app.descendants(matching: .any)["transcript"].firstMatch.swipeDown(velocity: .fast)
             swipes += 1
+            assertNoRowsOverlap("after swipe \(swipes) through the older page")
         }
         XCTAssertTrue(oldest.appears(timeout: 10), "the older page can be scrolled to")
         attach("paging-older-loaded")

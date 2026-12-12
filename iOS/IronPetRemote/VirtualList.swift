@@ -62,12 +62,39 @@ struct VirtualList<Row: Identifiable & Equatable, Content: View>: UIViewControll
 }
 
 /// A collection view that tells its owner after each layout, which a view controller does not hear when rows measure themselves.
+/// It also keeps the first visible row where it was: rows above or below it measure themselves while the reader scrolls, and the
+/// row the reader looks at must not move when they do.
 private final class ListView: UICollectionView {
     var onLayout: (() -> Void)?
+    /// False while the list follows its end or sets itself up, when the owner places the content itself.
+    var keepsFirstVisibleRow: () -> Bool = { false }
+    private var anchoring = false
 
     override func layoutSubviews() {
+        guard !anchoring, keepsFirstVisibleRow(), let anchor = firstVisibleRow() else {
+            super.layoutSubviews()
+            onLayout?()
+            return
+        }
         super.layoutSubviews()
+        anchoring = true
+        // The row may be somewhere else after the rows around it were measured. The offset puts it back at its distance from the top.
+        if let frame = layoutAttributesForItem(at: anchor.path)?.frame {
+            let moved = (frame.minY - (contentOffset.y + adjustedContentInset.top)) - anchor.distance
+            if abs(moved) > 0.5 {
+                contentOffset.y += moved
+                super.layoutSubviews()
+            }
+        }
+        anchoring = false
         onLayout?()
+    }
+
+    private func firstVisibleRow() -> (path: IndexPath, distance: CGFloat)? {
+        let top = contentOffset.y + adjustedContentInset.top
+        let attributes = collectionViewLayout.layoutAttributesForElements(in: CGRect(x: 0, y: top, width: bounds.width, height: bounds.height)) ?? []
+        guard let first = attributes.filter({ $0.representedElementCategory == .cell && $0.frame.maxY > top }).min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
+        return (first.indexPath, first.frame.minY - top)
     }
 }
 
@@ -84,23 +111,11 @@ private final class RowCell: UICollectionViewCell {
     }
 }
 
-/// A flow layout that moves the content when a row above the visible area is measured, so the rows the reader sees stay where they are.
-private final class RowLayout: UICollectionViewFlowLayout {
-    override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
-                                      withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
-        let context = super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
-        if let collectionView, original.frame.minY < collectionView.contentOffset.y + collectionView.adjustedContentInset.top {
-            context.contentOffsetAdjustment.y += preferred.size.height - original.size.height
-        }
-        return context
-    }
-}
-
 @MainActor
 final class VirtualListController<Row: Identifiable & Equatable, Content: View>: UIViewController, UICollectionViewDelegate where Row.ID == String {
     let collectionView: UICollectionView
     private let listView: ListView
-    private let layout: RowLayout
+    private let layout: UICollectionViewFlowLayout
     var stats: VirtualListStats?
     var onWillShow: (String) -> Void = { _ in }
     var movingRows: Set<String> = []
@@ -132,7 +147,7 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
 
     init(handle: VirtualListHandle) {
         self.handle = handle
-        let layout = RowLayout()
+        let layout = UICollectionViewFlowLayout()
         layout.minimumLineSpacing = 10
         layout.sectionInset = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
         layout.estimatedItemSize = CGSize(width: 358, height: 72)
@@ -141,6 +156,10 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         collectionView = listView
         super.init(nibName: nil, bundle: nil)
         listView.onLayout = { [weak self] in self?.didLayout() }
+        listView.keepsFirstVisibleRow = { [weak self] in
+            guard let self else { return false }
+            return !self.settingUp && !self.order.isEmpty && !(self.handle.follow.pinned && self.followsEnd)
+        }
         handle.scrollToBottom = { [weak self] in self?.scrollToEnd() }
         handle.scrollToRow = { [weak self] id in self?.scroll(toRow: id) }
     }

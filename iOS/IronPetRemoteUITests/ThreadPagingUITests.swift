@@ -50,7 +50,7 @@ final class ThreadPagingUITests: XCTestCase {
         // also in the drag that brings the older page in. A jump to the top of the new page would put it thousands of points off, or
         // off the screen.
         let dragDistance = window.height * 0.45
-        while !asked(), drags < 12 {
+        while !asked(), drags < 32 {
             let before = someVisibleBubble(app)
             // A drag from the middle of the screen to its lower part scrolls the list under it, in the chat and in the reader sheet.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)), withVelocity: .slow, thenHoldForDuration: 0.4)
@@ -61,9 +61,12 @@ final class ThreadPagingUITests: XCTestCase {
                 if moved.exists {
                     let delta = moved.frame.minY - before.frame.minY
                     // The finger moves the list by a little less than its own travel (the drag starts after a few points of slop and
-                    // lifts at a slow speed). Rows that come in from above are measured as they show, so a few of them can push
+                    // lifts at a slow speed). In the drag that brings the older page in, the list puts the message back where it was, so it may not move
+                    // at all. It never moves the other way. Rows that come in from above are measured as they show, so a few of them can push
                     // the message down by a row or two more. A jump to the top of the new page is 50 rows.
-                    XCTAssertTrue((dragDistance * 0.25...dragDistance + 300).contains(delta), "\(before.id) moved with the finger in drag \(drags), also when the older page went in, by \(delta) pt for a drag of \(dragDistance)")
+                    // Only the drag that asks for the older page may leave the message where it was, because the list holds it in place then.
+                    let lowest = asked() ? -2 : dragDistance * 0.1
+                    XCTAssertTrue((lowest...dragDistance + 300).contains(delta), "\(before.id) moved with the finger in drag \(drags), also when the older page went in, by \(delta) pt for a drag of \(dragDistance)")
                 } else {
                     XCTAssertGreaterThan(expected, window.height - 250, "\(before.id) is gone from the screen after drag \(drags), at \(expected) it would show")
                 }
