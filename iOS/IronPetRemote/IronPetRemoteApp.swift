@@ -96,13 +96,13 @@ struct RootView: View {
         // The phone syncs its data with each paired Mac: when the app opens and each time it comes back to the front. The loop also runs
         // every 60 s and shortly after each change made on the phone. The demo's sample Mac syncs nothing.
         // The tool channels follow the same rule, so a Mac reaches the phone's tools only while the app is in front.
-        .onAppear { phone.sync.start(); phone.toolLinks.start() }
+        .onAppear { phone.sync.start(); phone.toolLinks.start(); phone.voice.warmModels() }
         .onDisappear { phone.sync.stop(); phone.toolLinks.stop() }
         // A Mac paired or removed in Settings, or a token renewed, gets its loop started or stopped here.
         .onChange(of: model.syncDevices) { _, devices in phone.sync.follow(devices); phone.toolLinks.follow(devices) }
         .onChange(of: scenePhase) { _, next in
             switch next {
-            case .active: phone.sync.start(); phone.toolLinks.start()
+            case .active: phone.sync.start(); phone.toolLinks.start(); phone.voice.warmModels()
             case .background: phone.sync.stop(); phone.toolLinks.stop()
             default: break
             }

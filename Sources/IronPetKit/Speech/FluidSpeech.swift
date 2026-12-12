@@ -31,9 +31,10 @@ public enum ParakeetSegmenter {
 }
 
 /// Parakeet Ultra on this device. The model loads from the files `FluidSpeechModelProvider` downloaded and never fetches anything, so a
-/// phone with no network keeps working. It loads on first use and stays loaded.
+/// phone with no network keeps working. It loads on first use or at `warmUp`, once for any number of callers, and stays loaded.
 public actor ParakeetTranscriber: SpeechTranscribing {
     private var manager: AsrManager?
+    private var loading: Task<AsrManager, Error>?
     private let version = AsrModelVersion.ultra
 
     public init() {}
@@ -48,17 +49,38 @@ public actor ParakeetTranscriber: SpeechTranscribing {
         return ParakeetSegmenter.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
     }
 
-    /// Drops the loaded model, so Remove can delete its files.
-    public func unload() { manager = nil }
+    public func warmUp() async throws { _ = try await loadedManager() }
 
+    /// Drops the loaded model, so Remove can delete its files.
+    public func unload() {
+        loading?.cancel()
+        loading = nil
+        manager = nil
+    }
+
+    /// A call while the model loads joins that load, so a warm-up and a transcription never load it twice.
     private func loadedManager() async throws -> AsrManager {
         if let manager { return manager }
+        if let loading { return try await loading.value }
+        let version = version
+        let task = Task { try await Self.load(version) }
+        loading = task
+        do {
+            let loaded = try await task.value
+            if loading == task { manager = loaded; loading = nil }
+            return loaded
+        } catch {
+            if loading == task { loading = nil }
+            throw error
+        }
+    }
+
+    private static func load(_ version: AsrModelVersion) async throws -> AsrManager {
         guard AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: version), version: version) else { throw OnDeviceSpeechError.notSetUp }
         do {
             let models = try await AsrModels.loadFromCache(version: version)
             let loaded = AsrManager(config: .default)
             try await loaded.loadModels(models)
-            manager = loaded
             return loaded
         } catch {
             throw OnDeviceSpeechError.failed(error.localizedDescription)
@@ -70,6 +92,7 @@ public actor ParakeetTranscriber: SpeechTranscribing {
 public actor KokoroSynthesizer: SpeechSynthesizing {
     public static let voice = "af_heart"
     private var manager: KokoroAneManager?
+    private var loading: Task<KokoroAneManager, Error>?
     private let speed: Double
 
     public init(speed: Double = 1.0) { self.speed = speed }
@@ -94,18 +117,36 @@ public actor KokoroSynthesizer: SpeechSynthesizing {
         }
     }
 
+    public func warmUp() async throws { _ = try await loadedManager() }
+
     public func unload() async {
+        loading?.cancel()
+        loading = nil
         if let manager { await manager.cleanup() }
         manager = nil
     }
 
+    /// A call while the model loads joins that load, so a warm-up and a reply never load it twice.
     private func loadedManager() async throws -> KokoroAneManager {
         if let manager { return manager }
+        if let loading { return try await loading.value }
+        let task = Task { try await Self.load() }
+        loading = task
+        do {
+            let loaded = try await task.value
+            if loading == task { manager = loaded; loading = nil }
+            return loaded
+        } catch {
+            if loading == task { loading = nil }
+            throw error
+        }
+    }
+
+    private static func load() async throws -> KokoroAneManager {
         guard FluidSpeechModelProvider.speechFilesPresent() else { throw OnDeviceSpeechError.notSetUp }
         do {
-            let loaded = KokoroAneManager(defaultVoice: Self.voice, directory: FluidSpeechModelProvider.speechRoot)
+            let loaded = KokoroAneManager(defaultVoice: voice, directory: FluidSpeechModelProvider.speechRoot)
             try await loaded.initialize()
-            manager = loaded
             return loaded
         } catch {
             throw OnDeviceSpeechError.modelFailed(error.localizedDescription)

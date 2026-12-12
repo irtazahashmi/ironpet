@@ -49,9 +49,15 @@ final class VoiceModel {
     }
 
     static let sendKey = "voice.sendAtOnce"
+    /// What the UI shows while the speech model loads on the phone.
+    static let loadingLabel = "Loading the voice model…"
 
-    private(set) var state: State = .idle { didSet { updateScreenAwake() } }
+    private(set) var state: State = .idle { didSet { updateScreenAwake(); if state != oldValue { voiceActivityChanged() } } }
     var errorMessage: String?
+    /// True while the speech models of this phone load. The recording and the text wait for it, and the transcribe timer starts after it.
+    private(set) var modelLoading = false
+    /// The line the UI shows above the composer while the user waits for the model, nil otherwise. Loading in the background shows nothing.
+    var loadingLabel: String? { modelLoading && state != .idle ? Self.loadingLabel : nil }
     /// True when `errorMessage` is about microphone permission, so the view offers a way to the Settings app.
     var needsSettings: Bool { errorMessage == MicError.denied.errorDescription }
     /// Whether a dictated message is sent at once instead of landing in the composer.
@@ -61,7 +67,7 @@ final class VoiceModel {
     /// True from the voice mode tap until the user turns it off. The phone ends each message itself after a pause. Silence only ends
     /// the turn: listening starts again. A message sent, or a reply that finishes, brings it back to listening.
     private(set) var voiceModeOn = false {
-        didSet { if voiceModeOn != oldValue { onVoiceModeChange?(voiceModeOn) } }
+        didSet { if voiceModeOn != oldValue { onVoiceModeChange?(voiceModeOn); voiceActivityChanged() } }
     }
     /// Called when voice mode turns on or off, so the Live Activity that shows it follows.
     @ObservationIgnored var onVoiceModeChange: ((Bool) -> Void)?
@@ -81,6 +87,7 @@ final class VoiceModel {
     private(set) var speaking = false {
         didSet {
             updateScreenAwake()
+            if speaking != oldValue { voiceActivityChanged() }
             // The reply is read out, so the next turn starts.
             if oldValue, !speaking {
                 endHold()
@@ -131,6 +138,14 @@ final class VoiceModel {
     /// Streams the phone sends itself, so `resend` asks the Mac only for the text.
     @ObservationIgnored private var carried: Set<String> = []
     @ObservationIgnored private var savedWaiter: CheckedContinuation<SavedTranscript, Never>?
+
+    /// Loads the speech models and returns when they are loaded or cannot be. Nil when a computer does the speech. Calls share one load.
+    @ObservationIgnored var warmUp: (@MainActor () async -> Void)?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    /// Keeps the app and the loaded model alive in the background after a voice message. Nil when a computer does the speech.
+    @ObservationIgnored var keepReady: VoiceKeepAlive?
+    @ObservationIgnored var keepReadySetting: () -> KeepVoiceReady = { .off }
+    @ObservationIgnored private var keepReadyTail: Task<Void, Never>?
 
     @ObservationIgnored let player: ReplyPlayer
     @ObservationIgnored private let screen: ScreenAwake
@@ -197,10 +212,42 @@ final class VoiceModel {
         state = .idle
     }
 
+    // MARK: Speech model
+
+    /// A recording takes the audio session, so the muted engine steps aside. When the voice message, voice mode and the reply are all
+    /// over, the engine runs for the time the user chose.
+    private func voiceActivityChanged() {
+        guard let keepReady else { return }
+        // Each call waits for the one before, so a start and an end reach the engine in the order they happened.
+        let previous = keepReadyTail
+        if state == .recording {
+            keepReadyTail = Task { await previous?.value; await keepReady.voiceActivityStarted() }
+        } else if state == .idle, !voiceModeOn, !speaking {
+            let keep = keepReadySetting()
+            keepReadyTail = Task { await previous?.value; await keepReady.voiceActivityEnded(keep: keep) }
+        }
+    }
+
+    /// Starts loading the speech models, at low priority and off the main actor. Does nothing while a load runs. After one finished it
+    /// asks again, and the models answer at once when they are loaded, so an app that was active before the download still loads.
+    func warmModels() {
+        guard let warmUp, loadTask == nil else { return }
+        modelLoading = true
+        loadTask = Task(priority: .utility) { [weak self] in
+            await warmUp()
+            self?.modelLoading = false
+            self?.loadTask = nil
+        }
+    }
+
+    /// Returns when no model load runs.
+    private func waitForModels() async { await loadTask?.value }
+
     // MARK: Microphone
 
     /// Starts a recording, or ends the one that runs.
     func micTapped() async {
+        warmModels()
         switch state {
         case .idle: await beginRecording()
         case .recording: await endRecording()
@@ -210,6 +257,7 @@ final class VoiceModel {
 
     /// Starts voice mode, or ends it without sending anything when it runs. The message is sent when the phone hears the pause.
     func voiceModeTapped() async {
+        warmModels()
         switch state {
         case .idle: await beginRecording(voiceMode: true)
         default:
@@ -517,6 +565,8 @@ final class VoiceModel {
     private func watchForText(_ id: String) {
         let timeout = Self.transcribeTimeout
         Task { [weak self] in
+            // The phone loads its speech model when the first message needs it. That time is not the answer's time.
+            await self?.waitForModels()
             try? await Task.sleep(for: timeout)
             guard let self, state == .transcribing, streamID == id else { return }
             finishSaved(.failed("The Mac did not send the text back. Try again."))

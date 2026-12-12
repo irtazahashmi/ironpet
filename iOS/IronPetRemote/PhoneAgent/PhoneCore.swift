@@ -13,6 +13,7 @@ final class PhoneCore {
     let toolLinks: PhoneToolLinks
 
     init(model: AppModel, agent: StandaloneAgentModel? = nil) {
+        _ = SpeechModelsModel.launchedAt
         if agent == nil {
             StandaloneAgentModel.adoptPhoneAgentConfig()
             // A phone that already has chats of its own ran on its own before this version.
@@ -50,5 +51,9 @@ final class PhoneCore {
         voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
         }, makeMic: { EngineMicSource(voiceProcessing: true) })
+        voice.warmUp = { [weak agent] in await agent?.warmUpVoice() }
+        // After a voice message the app keeps its models loaded for the time the user chose, then lets go of them and of the microphone.
+        voice.keepReady = VoiceKeepAlive(engine: MutedAudioEngine(), release: { [weak agent] in await agent?.speech.releaseModels() })
+        voice.keepReadySetting = { [weak agent] in agent?.settings.voice.keepVoiceReady ?? .off }
     }
 }
