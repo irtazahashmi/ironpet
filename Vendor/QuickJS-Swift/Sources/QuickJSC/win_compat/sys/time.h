@@ -5,6 +5,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <time.h>
+#include <malloc.h> /* alloca, which quickjs.c takes from <malloc.h> on Linux only */
 
 #ifndef CLOCK_REALTIME
 #define CLOCK_REALTIME 0

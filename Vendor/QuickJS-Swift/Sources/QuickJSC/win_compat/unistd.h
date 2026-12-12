@@ -2,6 +2,8 @@
 #ifndef IRONPET_WIN_UNISTD_H
 #define IRONPET_WIN_UNISTD_H
 
+#include <stdio.h>
+#include <malloc.h>
 #include <io.h>
 #include <direct.h>
 #include <process.h>
@@ -41,6 +43,15 @@ typedef unsigned short mode_t;
 #define S_ISSOCK(m) 0
 #endif
 
+#ifndef S_IFIFO
+#define S_IFIFO 0x1000
+#endif
+#ifndef S_IFBLK
+#define S_IFBLK 0x6000
+#endif
+
+#define popen _popen
+#define pclose _pclose
 #define lstat stat
 #define usleep(us) Sleep((us) / 1000)
 
