@@ -114,8 +114,11 @@ jobs:
           # Name the code at the crash addresses. The debug build has PDB files next to the test executable.
           exe=$(find .build -name 'IronPetPackageTests.xctest' -type f | head -1)
           echo "DIAG exe $exe"
-          # swift test hides the exit code of the test process. Run the test executable itself in PowerShell to read it.
-          pwsh -NoProfile -Command "\$env:Path += ';$(cygpath -w "$(cygpath -u "$VCPKG_SQLITE\\bin")")'; & '$exe' 'IronPetCoreTests.AutomationScriptTests/testStateGoesInAndOutAndActionsComeBack' 2>&1 | Select-Object -Last 15; Write-Output ('DIAG EXITCODE ' + \$LASTEXITCODE.ToString('X'))"
+          # swift test hides the exit code of the test process. -v prints the runner's command line, which is run again in PowerShell.
+          swift test --skip-build -v --filter "AutomationScriptTests/testStateGoesInAndOutAndActionsComeBack" 2>&1 | grep -aiE "xctest" | head -5
+          runner=$(find "$LOCALAPPDATA/Programs/Swift/Platforms" -iname 'xctest.exe' | head -1)
+          echo "DIAG runner $runner"
+          pwsh -NoProfile -Command "\$env:Path += ';$(cygpath -w "$(cygpath -u "$VCPKG_SQLITE\\bin")")'; & '$runner' '$(cygpath -w "$PWD/$exe")' 2>&1 | Select-Object -Last 15; Write-Output ('DIAG EXITCODE ' + \$LASTEXITCODE.ToString('X'))"
           rvas=$(grep -ahE "^CRASH (rip_rva|stack_rvas)=" diag-testStateGoesInAndOutAndActionsComeBack.log | sed -E 's/^CRASH [a-z_]+=//' | tr ' ' '\n' | head -40)
           if [ -n "$exe" ] && [ -n "$rvas" ]; then
             echo "$rvas" | llvm-symbolizer --obj="$exe" --functions=short --demangle 2>&1 | head -150
