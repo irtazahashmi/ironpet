@@ -25,7 +25,7 @@ package enum ChatPreviewRoots {
         var seen = Set<String>()
         return candidates.filter { path in
             let resolved = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
-            guard resolved != "/", resolved != homePath else { return false }
+            guard !isFilesystemRoot(resolved), resolved != homePath else { return false }
             return seen.insert(path).inserted
         }
     }
@@ -40,8 +40,14 @@ package enum ChatPreviewRoots {
             if entry.isEmpty { return nil }
             if entry == "~" { return home }
             if entry.hasPrefix("~/") { return home + entry.dropFirst() }
-            if entry.hasPrefix("/") { return entry }
+            if isAbsolutePath(entry) { return entry }
             return project + "/" + entry
         }
+    }
+
+    /// `/`, and on Windows a drive root such as `C:/` or `C:\`.
+    static func isFilesystemRoot(_ path: String) -> Bool {
+        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/\\"))
+        return trimmed.isEmpty || (trimmed.hasSuffix(":") && trimmed.count == 2)
     }
 }

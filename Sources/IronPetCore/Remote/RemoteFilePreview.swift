@@ -60,18 +60,6 @@ package enum RemoteFilePreview {
         return paths
     }
 
-    /// A path that starts at the root: `/` on the Mac and Linux, and a drive letter or `\\` on Windows.
-    private static func isAbsolute(_ path: String) -> Bool {
-        #if os(Windows)
-        let letters = Array(path.utf8.prefix(3))
-        if letters.count == 3, letters[1] == UInt8(ascii: ":"), letters[2] == UInt8(ascii: "/") || letters[2] == UInt8(ascii: "\\"),
-           (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(letters[0] & 0xDF) { return true }
-        return path.hasPrefix("\\\\") || path.hasPrefix("/")
-        #else
-        return path.hasPrefix("/")
-        #endif
-    }
-
     private static func canonical(_ path: String) -> URL {
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
     }
@@ -81,11 +69,11 @@ package enum RemoteFilePreview {
     package static func resolve(_ raw: String, roots: [String], mentioned: [String] = [], home: String = NSHomeDirectory()) throws -> URL {
         var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if path.hasPrefix("~/") { path = home + path.dropFirst() }
-        guard isAbsolute(path), !path.contains("\0") else { throw RemoteFailure.invalid("a file path must be absolute") }
+        guard isAbsolutePath(path), !path.contains("\0") else { throw RemoteFailure.invalid("a file path must be absolute") }
         let file = canonical(path)
         let inside = roots.contains { root in
             let base = canonical(root).path
-            return base != "/" && !base.hasSuffix(":/") && (file.path == base || file.path.hasPrefix(base + "/"))
+            return !ChatPreviewRoots.isFilesystemRoot(base) && (file.path == base || file.path.hasPrefix(base + "/"))
         }
         guard inside || mentioned.contains(where: { canonical($0).path == file.path }) else {
             throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac only previews files inside the folders its chat works in, or files the chat mentioned")
@@ -114,9 +102,11 @@ package enum RemoteFilePreview {
         }
         guard isDirectory.boolValue else { throw RemoteFailure.invalid("this is a file, not a folder") }
         let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
-        guard let urls = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+        guard let found = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
             throw RemoteFailure(status: 404, code: "not_found", message: "the Mac cannot read this folder")
         }
+        // Windows marks a file hidden by an attribute, not by a leading dot, so the dot is checked here too.
+        let urls = found.filter { !$0.lastPathComponent.hasPrefix(".") }
         var entries: [FolderEntry] = []
         for url in urls where !isSecret(url) {
             let values = try? url.resourceValues(forKeys: Set(keys))
