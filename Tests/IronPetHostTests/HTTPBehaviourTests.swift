@@ -170,15 +170,17 @@ final class HTTPBehaviourTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "C:\\Windows\\System32\\curl.exe")
-        process.arguments = ["-s", "-o", "NUL", "-w", "%{http_code}", "--max-time", "30", "--upload-buffersize", "16384", "-X", "POST",
+        process.arguments = ["-sS", "-o", "NUL", "-w", "%{http_code}", "--max-time", "30", "--upload-buffersize", "16384", "-X", "POST",
                              "-H", "Authorization: Bearer \(token)", "-H", "X-File-Name: a.bin", "--data-binary", "@\(file.path)",
                              "http://127.0.0.1:\(port)/v1/uploads"]
-        let pipe = Pipe()
+        let pipe = Pipe(), errors = Pipe()
         process.standardOutput = pipe
+        process.standardError = errors
         try process.run()
         process.waitUntilExit()
         let code = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        XCTAssertEqual(code, "201", "curl.exe got \(code)")
+        let complaint = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertEqual(code, "201", "curl.exe got \(code), exit \(process.terminationStatus), stderr: \(complaint)")
     }
     #endif
 
