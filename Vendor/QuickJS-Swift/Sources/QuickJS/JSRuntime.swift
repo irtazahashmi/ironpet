@@ -122,7 +122,9 @@ public final class JSRuntime {
     }
 
     public init?(options: JSRuntimeOptions = JSRuntimeOptions(), eventLoop: JSEventLoop? = nil) {
+        qjsProbe("JS_NewRuntime")
         guard let runtime = JS_NewRuntime() else { return nil }
+        qjsProbe("JS_NewRuntime done")
 
         self.jsInstance = runtime
         self.options = options
@@ -131,10 +133,12 @@ public final class JSRuntime {
         self.rejectionBox = RejectionBox()
 
         QuickJSClass.register(on: runtime)
+        qjsProbe("class registered")
 
         if let limit = options.memoryLimit {
             JS_SetMemoryLimit(runtime, limit)
         }
+        qjsProbe("limit set")
 
         if let handler = options.interruptHandler {
             let box = InterruptBox(handler)
@@ -200,7 +204,9 @@ public final class JSRuntime {
             if enableStdModules {
                 ctx = JSRuntime.contextBuilder(jsInstance)
             } else {
+                qjsProbe("JS_NewContext")
                 ctx = JS_NewContext(jsInstance)
+                qjsProbe("JS_NewContext done")
                 if options.enableHelpers, let ctx = ctx {
                     js_std_add_helpers(ctx, -1, nil)
                 }

@@ -192,12 +192,15 @@ package enum AutomationScript {
             var options = JSRuntimeOptions(memoryLimit: AutomationScript.memoryLimit, enableStdModules: false, enableHelpers: false,
                                            interruptHandler: { Date().timeIntervalSince(started) > deadline }, flushJobsAfterEval: true)
             options.enableStdModules = false
+            ironpetProbe("sandbox init")
             guard let runtime = JSRuntime(options: options), let context = runtime.createContext() else {
                 throw Failure(message: "could not start the script engine")
             }
             self.runtime = runtime
             self.context = context
+            ironpetProbe("installHost")
             installHost(host)
+            ironpetProbe("installHost done")
         }
 
         private var remaining: TimeInterval { max(1, limit - Date().timeIntervalSince(started)) }

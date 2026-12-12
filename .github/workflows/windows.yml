@@ -109,13 +109,11 @@ jobs:
           export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
           for t in testStateGoesInAndOutAndActionsComeBack testARunawayLoopIsStopped testAMemoryBombFailsWithoutTakingTheAppDown testRunningOutOfMemoryOnSmallObjectsFailsWithoutCrashing; do
             swift test --skip-build --filter "AutomationScriptTests/$t" > "diag-$t.log" 2>&1; code=$?
-            echo "DIAG $t exit $code"; cat "diag-$t.log" | tail -40; echo "DIAG end"
+            echo "DIAG $t exit $code"; grep -a PROBE "diag-$t.log" | tail -12; echo "DIAG end"
           done
           # Name the code at the crash addresses. The debug build has PDB files next to the test executable.
           exe=$(find .build -name 'IronPetPackageTests.xctest' -type f | head -1)
           echo "DIAG exe $exe"
-          # swift test hides the exit code of the test process, so start the test executable in PowerShell and read it.
-          pwsh -NoProfile -Command "\$env:Path += ';$(cygpath -w "$(cygpath -u "$VCPKG_SQLITE\\bin")")'; \$p = Start-Process -FilePath '$(cygpath -w "$PWD/$exe")' -ArgumentList 'AutomationScriptTests/testStateGoesInAndOutAndActionsComeBack' -Wait -PassThru -NoNewWindow; Write-Output ('DIAG EXITCODE ' + \$p.ExitCode.ToString('X'))" 2>&1 | tail -20
           rvas=$(grep -ahE "^CRASH (rip_rva|stack_rvas)=" diag-testStateGoesInAndOutAndActionsComeBack.log | sed -E 's/^CRASH [a-z_]+=//' | tr ' ' '\n' | head -40)
           if [ -n "$exe" ] && [ -n "$rvas" ]; then
             echo "$rvas" | llvm-symbolizer --obj="$exe" --functions=short --demangle 2>&1 | head -150
