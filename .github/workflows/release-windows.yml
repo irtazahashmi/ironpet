@@ -125,16 +125,20 @@ jobs:
           test -f "$HOST_EXE"
           test -f desktop/target/release/ironpet.exe
           # Where the DLLs of the Swift runtime, the Swift SDK and SQLite are. package.sh copies the ones the executables load.
+          # gha-setup-swift installs under %LOCALAPPDATA%\Programs\Swift. Every folder there that holds a DLL is searched.
           dirs=""
           if [ -n "${SDKROOT:-}" ]; then dirs="$(cygpath -u "$SDKROOT")/usr/bin"; fi
-          for d in "/c/Program Files/Swift/runtimes"/*/usr/bin "/c/Program Files/Swift/toolchains"/*/usr/bin "/c/Program Files/Swift/icu-"*/usr/bin; do
-            if [ -d "$d" ]; then dirs="$dirs:$d"; fi
+          for root in "$(cygpath -u "$LOCALAPPDATA")/Programs/Swift" "/c/Program Files/Swift"; do
+            if [ -d "$root" ]; then
+              while IFS= read -r d; do dirs="$dirs:$d"; done < <(find "$root" -iname '*.dll' -printf '%h\n' | sort -u)
+            fi
           done
           dirs="$dirs:$(cygpath -u "$VCPKG_SQLITE")/bin"
           export DLL_DIRS="${dirs#:}"
           export SYSTEM_DIR="$(cygpath -u "$SYSTEMROOT")/System32"
           export DESKTOP_EXE=desktop/target/release/ironpet.exe PETS_DIR=pets
           export OBJDUMP=llvm-objdump
+          echo "searching: $DLL_DIRS" | tr ':' '\n'
           ./desktop/release/package.sh stage/IronPet
           ls -l stage/IronPet
 
