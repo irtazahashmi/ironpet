@@ -172,6 +172,10 @@ targets:
       - IronPetRemoteTests
       - ../Tests/IronPetKitTests/Support/MockIronPetServer.swift
       - ../Tests/IronPetKitTests/Support/TestSheets.swift
+      # The trees the dashboard examples draw, written by Tests/IronPetCoreTests/DashboardExamplesTests.swift.
+      - path: ../Tests/DashboardExampleFixtures
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: IronPetRemote
       - package: IronPetKit
