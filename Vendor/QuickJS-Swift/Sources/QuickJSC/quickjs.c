@@ -40,6 +40,9 @@
 #include <malloc_np.h>
 #endif
 
+/* TEMPORARY: progress marks for the Windows crash hunt. */
+#define CPROBE(msg) do { fprintf(stderr, "CPROBE %s\n", msg); fflush(stderr); } while (0)
+
 #include "cutils.h"
 #include "list.h"
 #include "quickjs.h"
@@ -31287,6 +31290,7 @@ static int js_execute_sync_module(JSContext *ctx, JSModuleDef *m,
 #endif
     if (m->init_func) {
         /* C module init : no asynchronous execution */
+        CPROBE("init_func");
         if (m->init_func(ctx, m) < 0)
             goto fail;
     } else {
@@ -37060,11 +37064,15 @@ static JSValue JS_EvalFunctionInternal(JSContext *ctx, JSValue fun_obj,
         m = JS_VALUE_GET_PTR(fun_obj);
         /* the module refcount should be >= 2 */
         JS_FreeValue(ctx, fun_obj);
+        CPROBE("create_module_function");
         if (js_create_module_function(ctx, m) < 0)
             goto fail;
+        CPROBE("link_module");
         if (js_link_module(ctx, m) < 0)
             goto fail;
+        CPROBE("evaluate_module");
         ret_val = js_evaluate_module(ctx, m);
+        CPROBE("evaluate_module done");
         if (JS_IsException(ret_val)) {
         fail:
             return JS_EXCEPTION;
@@ -37095,8 +37103,10 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
     JSFunctionDef *fd;
     JSModuleDef *m;
 
+    CPROBE("eval start");
     js_parse_init(ctx, s, input, input_len, filename);
     skip_shebang(&s->buf_ptr, s->buf_end);
+    CPROBE("eval parse_init done");
 
     eval_type = flags & JS_EVAL_TYPE_MASK;
     m = NULL;
@@ -37162,7 +37172,9 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
     push_scope(s); /* body scope */
     fd->body_scope = fd->scope_level;
 
+    CPROBE("parse_program");
     err = js_parse_program(s);
+    CPROBE("parse_program done");
     if (err) {
     fail:
         free_token(s, &s->token);
@@ -37174,14 +37186,18 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
         m->has_tla = fd->has_await;
 
     /* create the function object and all the enclosed functions */
+    CPROBE("create_function");
     fun_obj = js_create_function(ctx, fd);
+    CPROBE("create_function done");
     if (JS_IsException(fun_obj))
         goto fail1;
     /* Could add a flag to avoid resolution if necessary */
     if (m) {
         m->func_obj = fun_obj;
+        CPROBE("resolve_module");
         if (js_resolve_module(ctx, m) < 0)
             goto fail1;
+        CPROBE("resolve_module done");
         fun_obj = JS_NewModuleValue(ctx, m);
     }
     if (flags & JS_EVAL_FLAG_COMPILE_ONLY) {
