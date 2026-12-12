@@ -70,6 +70,13 @@ package final class VoiceStore {
     /// Called after a change made here, outside the store's lock. Not called for a change `applySynced` makes. Set once at launch.
     package var observer: (@Sendable (Change) -> Void)?
 
+    /// Whether the key is in memory. `AppDelegate` points it at `VoiceKeyProvider.isLoaded`; a store with its own key closure is always ready.
+    package var keyReady: @Sendable () -> Bool = { true }
+
+    /// True when a voice file exists and its key is not loaded: a Keychain dialog is pending or was denied. Settings shows voices as
+    /// locked then, and nothing else in the app waits.
+    package var isLocked: Bool { hasFile && !keyReady() }
+
     /// The key that encrypts the file, which also seals voiceprints in the change log. Nil when the key does not load.
     package func sealingKey() -> SymmetricKey? { key() }
 
@@ -290,16 +297,109 @@ package struct VoiceStoreKey: Sendable {
 
     package var store: SecretStore
 
-    package func load() -> SymmetricKey? {
+    /// What a read of the key found.
+    package enum Outcome {
+        case key(SymmetricKey)
+        /// An item exists that this build may not read without a dialog, or the user denied it. Never answered with a new key,
+        /// because that would replace the item and orphan every stored voice.
+        case locked
+        /// The secret store cannot keep a key at all.
+        case unavailable
+    }
+
+    /// With `allowingPrompt` false the read fails with `.locked` where the Keychain would ask the user.
+    package func read(allowingPrompt: Bool) -> Outcome {
         if CommandLine.arguments.contains("--test-mode") {
             if Self.processKey == nil { Self.processKey = SymmetricKey(size: .bits256) }
-            return Self.processKey
+            return .key(Self.processKey!)
         }
-        if let data = try? store.get(service: Self.service, account: Self.account), data.count == 32 {
-            return SymmetricKey(data: data)
+        let existing: Data?
+        do {
+            existing = try store.get(service: Self.service, account: Self.account, allowingPrompt: allowingPrompt)
+        } catch {
+            return .locked
         }
+        if let existing, existing.count == 32 { return .key(SymmetricKey(data: existing)) }
         let fresh = SymmetricKey(size: .bits256)
-        guard (try? store.set(fresh.withUnsafeBytes { Data($0) }, service: Self.service, account: Self.account)) != nil else { return nil }
-        return fresh
+        guard (try? store.set(fresh.withUnsafeBytes { Data($0) }, service: Self.service, account: Self.account)) != nil else { return .unavailable }
+        return .key(fresh)
+    }
+
+    package func load() -> SymmetricKey? {
+        if case .key(let key) = read(allowingPrompt: true) { return key }
+        return nil
+    }
+}
+
+/// Keeps the voice key in memory once it has loaded, and keeps every Keychain read off the main thread. A read on the main thread
+/// answers nil and starts the load on a background queue, so a Keychain dialog never stalls the app. Voices read as locked until the
+/// key is in.
+package final class VoiceKeyProvider: @unchecked Sendable { // `cached` and `loading` are touched only under `lock`.
+    package init(key: VoiceStoreKey, isMainThread: @escaping @Sendable () -> Bool = { Thread.isMainThread }) {
+        self.loader = key
+        self.isMainThread = isMainThread
+    }
+
+    private let loader: VoiceStoreKey
+    private let isMainThread: @Sendable () -> Bool
+    private let lock = NSLock()
+    private var cached: SymmetricKey?
+    private var loading = false
+    private var lockedByKeychain = false
+    private var onLoad: (@Sendable () -> Void)?
+
+    /// True once the key is in memory.
+    package var isLoaded: Bool { lock.lock(); defer { lock.unlock() }; return cached != nil }
+
+    /// True after a read the Keychain refused without a dialog, or that the user denied, and until a read succeeds.
+    package var isLocked: Bool { lock.lock(); defer { lock.unlock() }; return lockedByKeychain }
+
+    /// The key for `VoiceStore`. Nil on the main thread until `warm` has finished.
+    package func current() -> SymmetricKey? {
+        lock.lock()
+        let hit = cached
+        lock.unlock()
+        if let hit { return hit }
+        if isMainThread() {
+            warm(allowingPrompt: true)
+            return nil
+        }
+        return fetch(allowingPrompt: true)
+    }
+
+    /// Runs on a background queue after the first time the key loads, never inline in the read that loaded it.
+    package var didLoad: (@Sendable () -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return onLoad }
+        set { lock.lock(); onLoad = newValue; lock.unlock() }
+    }
+
+    /// Loads the key on a background queue.
+    package func warm(allowingPrompt: Bool) {
+        lock.lock()
+        if cached != nil || loading { lock.unlock(); return }
+        loading = true
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).async { [self] in
+            _ = fetch(allowingPrompt: allowingPrompt)
+            lock.lock(); loading = false; lock.unlock()
+        }
+    }
+
+    private func fetch(allowingPrompt: Bool) -> SymmetricKey? {
+        let outcome = loader.read(allowingPrompt: allowingPrompt)
+        lock.lock()
+        switch outcome {
+        case .key(let key):
+            let first = cached == nil
+            cached = key
+            lockedByKeychain = false
+            let callback = first ? onLoad : nil
+            lock.unlock()
+            // Asynchronously: `current()` runs inside `VoiceStore`'s non-recursive lock, and the callback reads the store again.
+            if let callback { DispatchQueue.global(qos: .utility).async { callback() } }
+            return key
+        case .locked: lockedByKeychain = true; lock.unlock(); return nil
+        case .unavailable: lock.unlock(); return nil
+        }
     }
 }
