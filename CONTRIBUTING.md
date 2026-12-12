@@ -107,7 +107,7 @@ A release run of `release.yml` also builds `IronPet-<version>-windows-x64-unsign
 
 `release-windows.yml` builds the zip on `windows-2022` and publishes nothing. The `publish-windows` job in `release.yml`, which runs after `publish`, uploads the zip to the draft. None of the three Windows jobs has a signing secret or an environment, and the Mac jobs are as they were. The zip holds `IronPetHost.exe`, `ironpet.exe`, the DLLs they load (the Swift runtime, `sqlite3.dll` and the Visual C++ runtime), the six pet sheets in `pets\`, and `IronPet.cmd`, which starts the host in the background and then the app. `desktop/release/package.sh` copies the DLLs by reading each executable's imports, and `desktop/release/test_package.sh` checks that walk with a fake `objdump`. Before the upload, the workflow unzips the file into a fresh folder, sets `PATH` to the system folders only, starts `IronPetHost.exe` and sends it a GET on its loopback port.
 
-To try the build without a release, run **Release Windows** from the Actions tab on any branch, or push a change under `desktop/release/` to a `feat/271-*` branch. Both build the zip and keep it as the `windows-dist` artifact for 7 days.
+To try the build without a release, run **Release Windows** from the Actions tab on any branch. It builds the zip and keep it as the `windows-dist` artifact for 7 days.
 
 ### Windows app
 

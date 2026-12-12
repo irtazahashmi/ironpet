@@ -6,8 +6,7 @@ name: Release Windows
 #
 # This workflow holds no signing secret, uses no environment and has contents: read. The zip is not signed (signing is a later phase).
 #
-# To try it without a release, run it from the Actions tab on any branch (it takes a version, which only names the zip), or push a
-# change under desktop/release/ to a feat/271-* branch.
+# To try it without a release, run it from the Actions tab (it takes a version, which only names the zip).
 
 on:
   workflow_call:
@@ -21,11 +20,6 @@ on:
       version:
         description: Version for the zip's name (for example 0.1.0). Nothing is published.
         required: true
-  push:
-    branches: ['feat/271-*']
-    paths:
-      - 'desktop/release/**'
-      - '.github/workflows/release-windows.yml'
 
 permissions:
   contents: read
@@ -80,8 +74,6 @@ jobs:
         run: |
           set -euo pipefail
           version="$INPUT_VERSION"
-          # A push has no input. The file names the zip then.
-          if [ -z "$version" ]; then version=$(tr -d '[:space:]' < VERSION); fi
           if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?$ ]]; then
             echo "error: the version is not like 0.1.0 or 0.1.0-beta.1" >&2
             exit 1
