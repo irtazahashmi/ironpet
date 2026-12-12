@@ -38,6 +38,9 @@ final class EchoHandler: ChannelInboundHandler {
     }
 }
 
+// A hang is a failure: end after 40 seconds.
+Thread.detachNewThread { Thread.sleep(forTimeInterval: 40); print("PROBE2 timeout"); exit(1) }
+
 let group = MultiThreadedEventLoopGroup.singleton
 
 let upgrader = NIOWebSocketServerUpgrader(
@@ -47,9 +50,12 @@ let upgrader = NIOWebSocketServerUpgrader(
 let server = try await ServerBootstrap(group: group)
     .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
     .childChannelInitializer { channel in
-        let config: NIOHTTPServerUpgradeConfiguration = (upgraders: [upgrader], completionHandler: { _ in })
+        let handler = HTTPHandler()
+        let config: NIOHTTPServerUpgradeConfiguration = (upgraders: [upgrader], completionHandler: { context in
+            context.pipeline.removeHandler(handler, promise: nil)
+        })
         return channel.pipeline.configureHTTPServerPipeline(withServerUpgrade: config).flatMap {
-            channel.pipeline.addHandler(HTTPHandler())
+            channel.pipeline.addHandler(handler)
         }
     }
     .bind(host: "127.0.0.1", port: 0).get()
@@ -91,7 +97,7 @@ final class ClientEcho: ChannelInboundHandler {
     typealias OutboundOut = WebSocketFrame
     let promise: EventLoopPromise<String>
     init(_ promise: EventLoopPromise<String>) { self.promise = promise }
-    func channelActive(context: ChannelHandlerContext) {
+    func handlerAdded(context: ChannelHandlerContext) {
         var buffer = context.channel.allocator.buffer(capacity: 2)
         buffer.writeString("hi")
         context.writeAndFlush(wrapOutboundOut(WebSocketFrame(fin: true, opcode: .text, maskKey: .random(), data: buffer)), promise: nil)
