@@ -11,14 +11,21 @@ use gpui::{
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use image::{Rgba, RgbaImage};
+use ironpet_shell_core::automations::{run_automation_command, AutomationCommand};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::menu::{tray_menu, MenuEntry};
-use ironpet_shell_core::models::{ChatItem, ChatSnapshot, Pet};
+use ironpet_shell_core::models::{
+    Automation, AutomationRun, Bubble, ChatItem, ChatSnapshot, Pet, Task,
+};
+use ironpet_shell_core::notify::{request_for_approval, request_for_bubble, NotificationRequest};
+use ironpet_shell_core::tasks::{run_task_command, TaskCommand};
 
+use crate::automations_view::AutomationsView;
 use crate::backend::{Sheet, Update};
 use crate::chat_view::ChatView;
 use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
 use crate::state::AppState;
+use crate::tasks_view::TasksView;
 
 /// A made-up sprite sheet in the atlas layout: one round ghost per cell that bobs and blinks with the frame number.
 fn sample_sheet() -> Sheet {
@@ -61,6 +68,104 @@ fn item(id: &str, kind: &str, order: i64, text: &str) -> ChatItem {
     }
 }
 
+/// What the previews draw besides the pet: the host's tasks, automations and notifications, or made-up ones.
+struct Lists {
+    tasks: ironpet_shell_core::tasks::TasksOutcome,
+    automations: ironpet_shell_core::automations::AutomationsOutcome,
+    notifications: Vec<NotificationRequest>,
+}
+
+fn task(id: &str, title: &str, due: Option<&str>, labels: &[&str]) -> Task {
+    Task {
+        id: id.into(),
+        title: title.into(),
+        due: due.map(str::to_string),
+        notes: String::new(),
+        labels: labels.iter().map(|l| l.to_string()).collect(),
+    }
+}
+
+fn sample_automation(id: &str, name: &str, trigger: &str, enabled: bool) -> Automation {
+    Automation {
+        id: id.into(),
+        name: name.into(),
+        enabled,
+        trigger: trigger.into(),
+        next_run: enabled.then(|| "2026-12-13T09:00:00Z".to_string()),
+        last_run: Some(AutomationRun {
+            outcome: "ok".into(),
+        }),
+        approval: None,
+    }
+}
+
+fn sample_lists() -> Lists {
+    let mut waiting = sample_automation("a3", "Watch the release PR", "every 10 minutes", true);
+    waiting.approval = Some("pending".into());
+    waiting.last_run = None;
+    let bubble = Bubble {
+        id: "b1".into(),
+        title: "Build finished".into(),
+        subtitle: Some("ironpet".into()),
+        body: Some("All 412 tests passed on main.".into()),
+        lines: vec![],
+    };
+    Lists {
+        tasks: ironpet_shell_core::tasks::TasksOutcome {
+            tasks: Ok(vec![
+                task(
+                    "t1",
+                    "Call Sam about the Windows build",
+                    Some("Friday"),
+                    &["work"],
+                ),
+                task("t2", "Review the notification copy", None, &[]),
+                task(
+                    "t3",
+                    "Renew the domain",
+                    Some("2026-12-20"),
+                    &["admin", "money"],
+                ),
+            ]),
+            change_error: None,
+        },
+        automations: ironpet_shell_core::automations::AutomationsOutcome {
+            automations: Ok(vec![
+                sample_automation("a1", "Morning summary", "daily at 09:00", true),
+                sample_automation("a2", "Check the server logs", "every 2 hours", false),
+                waiting.clone(),
+            ]),
+            change_error: None,
+        },
+        notifications: vec![request_for_bubble(&bubble), request_for_approval(&waiting)],
+    }
+}
+
+/// Reads the lists through the same client calls and models the app uses, so the preview shows what a host serves.
+fn lists_from_host(base_url: &str, token: &str) -> Lists {
+    let client = Client::new(base_url, Some(token.to_string()));
+    let mut notifications: Vec<NotificationRequest> = client
+        .bubbles()
+        .unwrap_or_default()
+        .iter()
+        .map(request_for_bubble)
+        .collect();
+    let tasks = run_task_command(&client, TaskCommand::Refresh);
+    let automations = run_automation_command(&client, AutomationCommand::Refresh);
+    if let Ok(list) = &automations.automations {
+        notifications.extend(
+            list.iter()
+                .filter(|a| a.approval.as_deref() == Some("pending"))
+                .map(request_for_approval),
+        );
+    }
+    Lists {
+        tasks,
+        automations,
+        notifications,
+    }
+}
+
 /// Reads the pet and its sprite sheet from a host through the same client calls the app uses, so the preview shows what a host serves.
 fn sheet_from_host(base_url: &str, token: &str) -> Result<(Pet, Arc<Sheet>), String> {
     let client = Client::new(base_url, Some(token.to_string()));
@@ -81,7 +186,11 @@ fn sheet_from_host(base_url: &str, token: &str) -> Result<(Pet, Arc<Sheet>), Str
     Ok((pet, Arc::new(Sheet::decode(&bytes)?)))
 }
 
-fn sample_state(cx: &mut App, host: Option<(Pet, Arc<Sheet>)>) -> gpui::Entity<AppState> {
+fn sample_state(
+    cx: &mut App,
+    host: Option<(Pet, Arc<Sheet>)>,
+    lists: Lists,
+) -> gpui::Entity<AppState> {
     let (commands, _unused) = channel();
     cx.new(|cx| {
         let mut state = AppState::new(commands);
@@ -92,6 +201,8 @@ fn sample_state(cx: &mut App, host: Option<(Pet, Arc<Sheet>)>) -> gpui::Entity<A
             )
         });
         state.apply(Update::Pet { pet, sheet: Some(sheet) }, cx);
+        state.apply(Update::Tasks(lists.tasks), cx);
+        state.apply(Update::Automations(lists.automations), cx);
         state.apply(
             Update::Chat(ChatSnapshot {
                 title: "Chat".into(),
@@ -141,6 +252,51 @@ impl Render for MenuPreview {
     }
 }
 
+/// A notification as the shell asks the OS to show it, drawn as a card. The OS draws the real toast, so this shows its text and the
+/// window a click opens.
+struct NotificationPreview {
+    requests: Vec<NotificationRequest>,
+}
+
+impl Render for NotificationPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .bg(rgb(0x3b4a5f));
+        for request in &self.requests {
+            list = list.child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .rounded_md()
+                    .bg(rgb(0x2b2b2b))
+                    .text_color(rgb(0xffffff))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_sm().child(request.title.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0xc8c8c8))
+                            .child(request.body.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x7aa2f7))
+                            .child(format!("A click opens {:?}", request.target)),
+                    ),
+            );
+        }
+        list
+    }
+}
+
 fn options(width: f32, height: f32, popup: bool) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -172,6 +328,10 @@ pub fn run(dir: PathBuf) {
             .position(|a| a == flag)
             .and_then(|i| args.get(i + 1).cloned())
     };
+    let lists = match (value("--host"), value("--token")) {
+        (Some(url), Some(token)) => lists_from_host(&url, &token),
+        _ => sample_lists(),
+    };
     let host = match (value("--host"), value("--token")) {
         (Some(url), Some(token)) => match sheet_from_host(&url, &token) {
             Ok(found) => Some(found),
@@ -183,7 +343,8 @@ pub fn run(dir: PathBuf) {
         _ => None,
     };
     gpui_platform::application().run(move |cx: &mut App| {
-        let state = sample_state(cx, host);
+        let notifications = lists.notifications.clone();
+        let state = sample_state(cx, host, lists);
         let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
             let state = state.clone();
             move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
@@ -192,34 +353,53 @@ pub fn run(dir: PathBuf) {
             let state = state.clone();
             move |window, cx| cx.new(|cx| ChatView::new(state, window, cx))
         });
-        let menu = cx.open_window(options(180.0, 118.0, false), |_, cx| {
+        let menu = cx.open_window(options(180.0, 164.0, false), |_, cx| {
             cx.new(|_| MenuPreview { pet_visible: true })
+        });
+        let tasks = cx.open_window(options(420.0, 520.0, false), {
+            let state = state.clone();
+            move |window, cx| cx.new(|cx| TasksView::new(state, window, cx))
+        });
+        let automations = cx.open_window(options(460.0, 520.0, false), {
+            let state = state.clone();
+            move |window, cx| cx.new(|cx| AutomationsView::new(state, window, cx))
+        });
+        let toast_height = 24.0 + 100.0 * notifications.len().max(1) as f32;
+        let toast = cx.open_window(options(380.0, toast_height, false), move |_, cx| {
+            cx.new(|_| NotificationPreview {
+                requests: notifications,
+            })
         });
         cx.spawn(async move |cx| {
             // Let each window draw its first frame.
             cx.background_executor()
                 .timer(Duration::from_millis(600))
                 .await;
-            let (Ok(pet), Ok(chat), Ok(menu)) = (pet.await, chat.await, menu.await) else {
+            let (Ok(pet), Ok(chat), Ok(menu), Ok(tasks), Ok(automations), Ok(toast)) = (
+                pet.await,
+                chat.await,
+                menu.await,
+                tasks.await,
+                automations.await,
+                toast.await,
+            ) else {
                 eprintln!("ironpet: a preview window did not open");
                 std::process::exit(1);
             };
-            let shots: [(&str, gpui::Result<RgbaImage>); 3] = [
-                (
-                    "pet",
-                    cx.update(|cx| pet.update(cx, |_, w, _| w.render_to_image()))
-                        .and_then(|r| r),
-                ),
-                (
-                    "chat",
-                    cx.update(|cx| chat.update(cx, |_, w, _| w.render_to_image()))
-                        .and_then(|r| r),
-                ),
-                (
-                    "tray-menu",
-                    cx.update(|cx| menu.update(cx, |_, w, _| w.render_to_image()))
-                        .and_then(|r| r),
-                ),
+            fn shoot<V: 'static>(
+                cx: &mut gpui::AsyncApp,
+                handle: gpui::WindowHandle<V>,
+            ) -> gpui::Result<RgbaImage> {
+                cx.update(|cx| handle.update(cx, |_, w, _| w.render_to_image()))
+                    .and_then(|r| r)
+            }
+            let shots: [(&str, gpui::Result<RgbaImage>); 6] = [
+                ("pet", shoot(cx, pet)),
+                ("chat", shoot(cx, chat)),
+                ("tray-menu", shoot(cx, menu)),
+                ("tasks", shoot(cx, tasks)),
+                ("automations", shoot(cx, automations)),
+                ("notifications", shoot(cx, toast)),
             ];
             for (name, shot) in shots {
                 match shot {

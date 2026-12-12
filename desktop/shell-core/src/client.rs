@@ -168,6 +168,62 @@ impl Client {
             .map(|_| ())
     }
 
+    // Tasks. The host calls them inbox items and keeps the route name `suggestions`.
+
+    pub fn tasks(&self) -> Result<Vec<Task>, ClientError> {
+        Ok(self.get::<TaskList>("/v1/suggestions")?.suggestions)
+    }
+
+    /// `POST /v1/suggestions/manual`: an item the user typed. It is the user's own, so it needs no approval.
+    pub fn add_task(&self, title: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/suggestions/manual", json!({ "title": title }))
+            .map(|_| ())
+    }
+
+    /// Marks the item done. The host calls the route `accept`.
+    pub fn complete_task(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &format!("/v1/suggestions/{}/accept", path_segment(id)),
+            json!({}),
+        )
+        .map(|_| ())
+    }
+
+    /// Removes the item. The host calls the route `reject`.
+    pub fn delete_task(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &format!("/v1/suggestions/{}/reject", path_segment(id)),
+            json!({}),
+        )
+        .map(|_| ())
+    }
+
+    // Automations
+
+    pub fn automations(&self) -> Result<Vec<Automation>, ClientError> {
+        Ok(self.get::<AutomationList>("/v1/automations")?.automations)
+    }
+
+    pub fn automation(&self, id: &str) -> Result<Automation, ClientError> {
+        self.get(&format!("/v1/automations/{}", path_segment(id)))
+    }
+
+    /// `POST /v1/automations/:id/pause` or `/resume`. An automation that waits for approval answers 409.
+    pub fn set_automation_enabled(&self, id: &str, enabled: bool) -> Result<(), ClientError> {
+        let action = if enabled { "resume" } else { "pause" };
+        self.post::<serde_json::Value>(
+            &format!("/v1/automations/{}/{action}", path_segment(id)),
+            json!({}),
+        )
+        .map(|_| ())
+    }
+
+    // Bubbles
+
+    pub fn bubbles(&self) -> Result<Vec<Bubble>, ClientError> {
+        Ok(self.get::<BubbleList>("/v1/bubbles")?.bubbles)
+    }
+
     // Chat
 
     /// The chat the host has open. With a cursor from an earlier read, only the messages that changed since.
@@ -191,6 +247,20 @@ impl Client {
         self.post::<serde_json::Value>("/v1/chat/current/stop", json!({}))
             .map(|_| ())
     }
+}
+
+/// An id as one path segment. Host ids are plain, so this only guards a segment from `/`, `?` and `#`.
+fn path_segment(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -370,5 +440,79 @@ mod tests {
             fake.seen.lock().unwrap()[0].line,
             "GET /v1/chat/current?after=7&epoch=e1 HTTP/1.1"
         );
+    }
+
+    #[test]
+    fn tasks_are_read_from_the_inbox_route() {
+        let fake = serve(vec![(
+            200,
+            r#"{"suggestions":[{"id":"s1","title":"Call Sam","created":"2026-12-12T09:00:00Z","origin":"meeting","due":"Friday","notes":"","labels":["work"],"sources":[]}]}"#,
+        )]);
+        let tasks = Client::new(&fake.url, Some("t".into())).tasks().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "Call Sam");
+        assert_eq!(tasks[0].due.as_deref(), Some("Friday"));
+        assert_eq!(
+            fake.seen.lock().unwrap()[0].line,
+            "GET /v1/suggestions HTTP/1.1"
+        );
+    }
+
+    #[test]
+    fn task_changes_use_the_manual_accept_and_reject_routes() {
+        let fake = serve(vec![
+            (200, r#"{"id":"s2","title":"Buy milk"}"#),
+            (200, r#"{"done":"s2"}"#),
+            (200, r#"{"rejected":"s3"}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.add_task("Buy milk").unwrap();
+        client.complete_task("s2").unwrap();
+        client.delete_task("s3").unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/suggestions/manual HTTP/1.1");
+        let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+        assert_eq!(body, json!({"title":"Buy milk"}));
+        assert_eq!(seen[1].line, "POST /v1/suggestions/s2/accept HTTP/1.1");
+        assert_eq!(seen[2].line, "POST /v1/suggestions/s3/reject HTTP/1.1");
+    }
+
+    #[test]
+    fn automations_are_listed_and_paused_and_resumed() {
+        let fake = serve(vec![
+            (
+                200,
+                r#"{"automations":[{"id":"a1","name":"Morning","enabled":true,"trigger":"daily at 09:00","trigger_type":"daily","action":"bubble","created_by":"user","next_run":"2026-12-13T09:00:00Z","last_run":{"date":"2026-12-12T09:00:00Z","outcome":"ok","output":""}}]}"#,
+            ),
+            (200, r#"{"id":"a1","name":"Morning","enabled":false}"#),
+            (200, r#"{"id":"a1","name":"Morning","enabled":true}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let list = client.automations().unwrap();
+        assert_eq!(list[0].trigger, "daily at 09:00");
+        assert_eq!(list[0].last_run.as_ref().unwrap().outcome, "ok");
+        client.set_automation_enabled("a1", false).unwrap();
+        client.set_automation_enabled("a1", true).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/automations HTTP/1.1");
+        assert_eq!(seen[1].line, "POST /v1/automations/a1/pause HTTP/1.1");
+        assert_eq!(seen[2].line, "POST /v1/automations/a1/resume HTTP/1.1");
+    }
+
+    #[test]
+    fn an_id_cannot_leave_its_path_segment() {
+        assert_eq!(path_segment("a_1-b.c"), "a_1-b.c");
+        assert_eq!(path_segment("../x?y#z"), "..%2Fx%3Fy%23z");
+    }
+
+    #[test]
+    fn bubbles_are_read_from_the_bubbles_route() {
+        let fake = serve(vec![(
+            200,
+            r#"{"bubbles":[{"id":"b1","symbol":"x","title":"Done","body":"All green","lines":[],"actions":[],"mac_only":false}]}"#,
+        )]);
+        let bubbles = Client::new(&fake.url, Some("t".into())).bubbles().unwrap();
+        assert_eq!(bubbles[0].title, "Done");
+        assert_eq!(bubbles[0].body.as_deref(), Some("All green"));
     }
 }

@@ -1,0 +1,219 @@
+//! Turns what the host announces into OS notifications. This file decides what a notification says and which window a click opens.
+//! Showing it is the app's job, because that needs the toast API of the operating system.
+
+use std::collections::VecDeque;
+
+use crate::models::{Automation, Bubble};
+
+/// A window the shell can open, from the tray, the hotkey or a notification click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Target {
+    Chat,
+    Tasks,
+    Automations,
+}
+
+/// What to show, and what a click on it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationRequest {
+    pub title: String,
+    pub body: String,
+    pub target: Target,
+}
+
+/// The longest body the shell sends. A toast shows a few lines and cuts the rest.
+const MAX_BODY: usize = 240;
+
+/// What an event of the bus asks the shell to look up before it can notify.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Announcement {
+    /// `bubble.shown`: the pet shows a bubble. The id names the bubble, and the text comes from `GET /v1/bubbles`.
+    Bubble(String),
+    /// `automation.needsApproval`: the id names an automation that waits for Approve on the host.
+    NeedsApproval(String),
+}
+
+pub fn announcement_for_event(kind: &str, id: Option<&str>) -> Option<Announcement> {
+    let id = id.filter(|id| !id.is_empty())?.to_string();
+    match kind {
+        "bubble.shown" => Some(Announcement::Bubble(id)),
+        "automation.needsApproval" => Some(Announcement::NeedsApproval(id)),
+        _ => None,
+    }
+}
+
+/// A bubble becomes a notification that opens the chat, where the person answers it.
+pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
+    let mut parts: Vec<&str> = Vec::new();
+    for text in [bubble.subtitle.as_deref(), bubble.body.as_deref()]
+        .into_iter()
+        .flatten()
+        .chain(bubble.lines.iter().map(String::as_str))
+    {
+        let text = text.trim();
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    NotificationRequest {
+        title: non_empty_or(bubble.title.trim(), "ironpet"),
+        body: shorten(&parts.join("\n")),
+        target: Target::Chat,
+    }
+}
+
+/// An automation that needs approval becomes a notification that opens the automations screen.
+pub fn request_for_approval(automation: &Automation) -> NotificationRequest {
+    let name = non_empty_or(automation.name.trim(), "An automation");
+    NotificationRequest {
+        title: "Automation needs approval".into(),
+        body: shorten(&format!("{name} waits for you to approve it on the host.")),
+        target: Target::Automations,
+    }
+}
+
+fn non_empty_or(text: &str, fallback: &str) -> String {
+    if text.is_empty() { fallback } else { text }.to_string()
+}
+
+fn shorten(text: &str) -> String {
+    if text.chars().count() <= MAX_BODY {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(MAX_BODY - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// The ids already announced, so a bubble that the host lists again or an event that arrives twice shows one notification.
+#[derive(Debug, Default)]
+pub struct Announced {
+    ids: VecDeque<String>,
+}
+
+const REMEMBERED: usize = 200;
+
+impl Announced {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// True the first time an id is seen. The oldest ids are forgotten after 200.
+    pub fn first_time(&mut self, kind: &str, id: &str) -> bool {
+        let key = format!("{kind}:{id}");
+        if self.ids.contains(&key) {
+            return false;
+        }
+        if self.ids.len() == REMEMBERED {
+            self.ids.pop_front();
+        }
+        self.ids.push_back(key);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bubble() -> Bubble {
+        Bubble {
+            id: "b1".into(),
+            title: "Build finished".into(),
+            subtitle: Some("ironpet".into()),
+            body: Some("All 412 tests passed.".into()),
+            lines: vec!["main".into(), "  ".into(), "2 min ago".into()],
+        }
+    }
+
+    #[test]
+    fn only_two_events_announce_something() {
+        assert_eq!(
+            announcement_for_event("bubble.shown", Some("b1")),
+            Some(Announcement::Bubble("b1".into()))
+        );
+        assert_eq!(
+            announcement_for_event("automation.needsApproval", Some("a1")),
+            Some(Announcement::NeedsApproval("a1".into()))
+        );
+        for kind in [
+            "bubble.dismissed",
+            "chat.item",
+            "notifications.changed",
+            "automations.changed",
+        ] {
+            assert_eq!(announcement_for_event(kind, Some("x")), None, "{kind}");
+        }
+        assert_eq!(announcement_for_event("bubble.shown", None), None);
+        assert_eq!(announcement_for_event("bubble.shown", Some("")), None);
+    }
+
+    #[test]
+    fn a_bubble_becomes_a_notification_that_opens_the_chat() {
+        let request = request_for_bubble(&bubble());
+        assert_eq!(request.title, "Build finished");
+        assert_eq!(
+            request.body,
+            "ironpet\nAll 412 tests passed.\nmain\n2 min ago"
+        );
+        assert_eq!(request.target, Target::Chat);
+    }
+
+    #[test]
+    fn a_bubble_without_a_title_or_text_still_notifies() {
+        let request = request_for_bubble(&Bubble {
+            id: "b".into(),
+            title: " ".into(),
+            subtitle: None,
+            body: None,
+            lines: vec![],
+        });
+        assert_eq!(request.title, "ironpet");
+        assert_eq!(request.body, "");
+    }
+
+    #[test]
+    fn a_long_body_is_cut_to_a_toast() {
+        let mut long = bubble();
+        long.body = Some("x".repeat(1000));
+        let body = request_for_bubble(&long).body;
+        assert_eq!(body.chars().count(), 240);
+        assert!(body.ends_with('…'));
+    }
+
+    #[test]
+    fn an_approval_opens_the_automations_screen() {
+        let request = request_for_approval(&Automation {
+            id: "a1".into(),
+            name: "Watch PRs".into(),
+            enabled: true,
+            trigger: String::new(),
+            next_run: None,
+            last_run: None,
+            approval: Some("pending".into()),
+        });
+        assert_eq!(request.title, "Automation needs approval");
+        assert_eq!(
+            request.body,
+            "Watch PRs waits for you to approve it on the host."
+        );
+        assert_eq!(request.target, Target::Automations);
+    }
+
+    #[test]
+    fn an_id_notifies_once() {
+        let mut announced = Announced::new();
+        assert!(announced.first_time("bubble", "b1"));
+        assert!(!announced.first_time("bubble", "b1"));
+        assert!(
+            announced.first_time("approval", "b1"),
+            "the kind is part of the key"
+        );
+        for n in 0..REMEMBERED {
+            announced.first_time("bubble", &format!("n{n}"));
+        }
+        assert!(
+            announced.first_time("bubble", "b1"),
+            "the oldest id is forgotten after 200 others"
+        );
+    }
+}
