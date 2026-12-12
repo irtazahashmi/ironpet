@@ -10,7 +10,11 @@ use crate::models::*;
 #[derive(Debug)]
 pub enum ClientError {
     /// The host answered with a status of 400 or more.
-    Api { status: u16, code: String, message: String },
+    Api {
+        status: u16,
+        code: String,
+        message: String,
+    },
     /// No answer: the host is not running, the address is wrong or the connection dropped.
     Transport(String),
     /// The answer was not the JSON the shell expects.
@@ -27,7 +31,9 @@ impl ClientError {
 impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Api { status, message, .. } => write!(f, "the host answered {status}: {message}"),
+            Self::Api {
+                status, message, ..
+            } => write!(f, "the host answered {status}: {message}"),
             Self::Transport(m) => write!(f, "cannot reach the host: {m}"),
             Self::Decode(m) => write!(f, "the host sent an unexpected answer: {m}"),
         }
@@ -48,7 +54,11 @@ impl Client {
             .timeout_connect(Duration::from_secs(5))
             .timeout(Duration::from_secs(30))
             .build();
-        Self { base: base_url.trim_end_matches('/').to_string(), token, agent }
+        Self {
+            base: base_url.trim_end_matches('/').to_string(),
+            token,
+            agent,
+        }
     }
 
     pub fn base_url(&self) -> &str {
@@ -60,7 +70,9 @@ impl Client {
     }
 
     fn request(&self, method: &str, path: &str) -> ureq::Request {
-        let request = self.agent.request(method, &format!("{}{}", self.base, path));
+        let request = self
+            .agent
+            .request(method, &format!("{}{}", self.base, path));
         match &self.token {
             Some(token) => request.set("Authorization", &format!("Bearer {token}")),
             None => request,
@@ -75,7 +87,12 @@ impl Client {
                 // `{"error":{"code","message"}}`
                 let parsed: Option<serde_json::Value> = serde_json::from_str(&text).ok();
                 let detail = parsed.as_ref().and_then(|v| v.get("error"));
-                let field = |name: &str| detail.and_then(|d| d.get(name)).and_then(|v| v.as_str()).map(str::to_string);
+                let field = |name: &str| {
+                    detail
+                        .and_then(|d| d.get(name))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                };
                 Err(ClientError::Api {
                     status,
                     code: field("code").unwrap_or_default(),
@@ -87,7 +104,9 @@ impl Client {
     }
 
     fn decode<T: DeserializeOwned>(response: ureq::Response) -> Result<T, ClientError> {
-        let text = response.into_string().map_err(|e| ClientError::Decode(e.to_string()))?;
+        let text = response
+            .into_string()
+            .map_err(|e| ClientError::Decode(e.to_string()))?;
         serde_json::from_str(&text).map_err(|e| ClientError::Decode(e.to_string()))
     }
 
@@ -95,7 +114,11 @@ impl Client {
         Self::decode(Self::finish(self.request("GET", path).call())?)
     }
 
-    fn post<T: DeserializeOwned>(&self, path: &str, body: serde_json::Value) -> Result<T, ClientError> {
+    fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<T, ClientError> {
         Self::decode(Self::finish(self.request("POST", path).send_json(body))?)
     }
 
@@ -107,7 +130,9 @@ impl Client {
     }
 
     pub fn poll_pairing(&self, id: &str, secret: &str) -> Result<PairPoll, ClientError> {
-        let request = self.request("GET", &format!("/v1/pair/{id}")).set("X-Pairing-Secret", secret);
+        let request = self
+            .request("GET", &format!("/v1/pair/{id}"))
+            .set("X-Pairing-Secret", secret);
         Self::decode(Self::finish(request.call())?)
     }
 
@@ -139,7 +164,8 @@ impl Client {
     }
 
     pub fn perform_trick(&self, name: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/pet/tricks/{name}"), json!({})).map(|_| ())
+        self.post::<serde_json::Value>(&format!("/v1/pet/tricks/{name}"), json!({}))
+            .map(|_| ())
     }
 
     // Chat
@@ -155,11 +181,15 @@ impl Client {
 
     /// `client_id` is a UUID made for this message, so a resend after a lost answer creates one message.
     pub fn send_message(&self, text: &str, client_id: &str) -> Result<SendResult, ClientError> {
-        self.post("/v1/chat/current/messages", json!({ "text": text, "client_id": client_id }))
+        self.post(
+            "/v1/chat/current/messages",
+            json!({ "text": text, "client_id": client_id }),
+        )
     }
 
     pub fn stop_chat(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/chat/current/stop", json!({})).map(|_| ())
+        self.post::<serde_json::Value>("/v1/chat/current/stop", json!({}))
+            .map(|_| ())
     }
 }
 
@@ -181,7 +211,10 @@ pub(crate) mod fake {
 
     impl Seen {
         pub fn header(&self, name: &str) -> Option<&str> {
-            self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+            self.headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.as_str())
         }
     }
 
@@ -198,7 +231,9 @@ pub(crate) mod fake {
         let log = Arc::clone(&seen);
         thread::spawn(move || {
             for (status, body) in answers {
-                let Ok((stream, _)) = listener.accept() else { return };
+                let Ok((stream, _)) = listener.accept() else {
+                    return;
+                };
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
@@ -244,7 +279,10 @@ mod tests {
 
     #[test]
     fn pair_sends_the_windows_kind_and_reads_the_answer() {
-        let fake = serve(vec![(202, r#"{"pairing_id":"p1","secret":"s1","expires_in":120}"#)]);
+        let fake = serve(vec![(
+            202,
+            r#"{"pairing_id":"p1","secret":"s1","expires_in":120}"#,
+        )]);
         let client = Client::new(&fake.url, None);
         let accepted = client
             .pair(&PairRequest {
@@ -254,11 +292,21 @@ mod tests {
                 device_kind: crate::CLIENT_KIND.into(),
             })
             .unwrap();
-        assert_eq!(accepted, PairAccepted { pairing_id: "p1".into(), secret: "s1".into(), expires_in: 120 });
+        assert_eq!(
+            accepted,
+            PairAccepted {
+                pairing_id: "p1".into(),
+                secret: "s1".into(),
+                expires_in: 120
+            }
+        );
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "POST /v1/pair HTTP/1.1");
         let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
-        assert_eq!(body, json!({"code":"123456","device_name":"PC","device_kind":"windows"}));
+        assert_eq!(
+            body,
+            json!({"code":"123456","device_name":"PC","device_kind":"windows"})
+        );
         assert!(seen[0].header("authorization").is_none());
     }
 
@@ -268,7 +316,9 @@ mod tests {
             200,
             r#"{"status":"allowed","token":"tok","device_id":"dev_1","node_id":"node_ab","name":"Mac"}"#,
         )]);
-        let poll = Client::new(&fake.url, None).poll_pairing("p1", "s1").unwrap();
+        let poll = Client::new(&fake.url, None)
+            .poll_pairing("p1", "s1")
+            .unwrap();
         assert_eq!(poll.status, PairStatus::Allowed);
         assert_eq!(poll.token.as_deref(), Some("tok"));
         let seen = fake.seen.lock().unwrap();
@@ -291,10 +341,17 @@ mod tests {
 
     #[test]
     fn an_error_body_becomes_an_api_error() {
-        let fake = serve(vec![(401, r#"{"error":{"code":"unauthorized","message":"unknown token"}}"#)]);
-        let err = Client::new(&fake.url, Some("old".into())).check_token().unwrap_err();
+        let fake = serve(vec![(
+            401,
+            r#"{"error":{"code":"unauthorized","message":"unknown token"}}"#,
+        )]);
+        let err = Client::new(&fake.url, Some("old".into()))
+            .check_token()
+            .unwrap_err();
         assert!(err.is_unauthorized());
-        assert!(matches!(err, ClientError::Api { ref code, ref message, .. } if code == "unauthorized" && message == "unknown token"));
+        assert!(
+            matches!(err, ClientError::Api { ref code, ref message, .. } if code == "unauthorized" && message == "unknown token")
+        );
     }
 
     #[test]
@@ -306,7 +363,12 @@ mod tests {
     #[test]
     fn chat_cursor_goes_in_the_query() {
         let fake = serve(vec![(200, r#"{"items":[],"running":false}"#)]);
-        Client::new(&fake.url, Some("t".into())).chat(Some((7, "e1"))).unwrap();
-        assert_eq!(fake.seen.lock().unwrap()[0].line, "GET /v1/chat/current?after=7&epoch=e1 HTTP/1.1");
+        Client::new(&fake.url, Some("t".into()))
+            .chat(Some((7, "e1")))
+            .unwrap();
+        assert_eq!(
+            fake.seen.lock().unwrap()[0].line,
+            "GET /v1/chat/current?after=7&epoch=e1 HTTP/1.1"
+        );
     }
 }

@@ -21,7 +21,15 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(commands: Sender<Command>) -> Self {
-        Self { chat: ChatModel::new(), pet: None, sheet: None, online: true, offline_detail: None, unpaired: false, commands }
+        Self {
+            chat: ChatModel::new(),
+            pet: None,
+            sheet: None,
+            online: true,
+            offline_detail: None,
+            unpaired: false,
+            commands,
+        }
     }
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
@@ -46,8 +54,13 @@ impl AppState {
     }
 
     pub fn send(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(outgoing) = self.chat.begin_send(text, new_client_id()) else { return false };
-        let _ = self.commands.send(Command::Send { text: outgoing.text, client_id: outgoing.client_id });
+        let Some(outgoing) = self.chat.begin_send(text, new_client_id()) else {
+            return false;
+        };
+        let _ = self.commands.send(Command::Send {
+            text: outgoing.text,
+            client_id: outgoing.client_id,
+        });
         cx.notify();
         true
     }
@@ -55,7 +68,10 @@ impl AppState {
     #[allow(dead_code)]
     pub fn retry(&mut self, client_id: &str, cx: &mut Context<Self>) {
         if let Some(outgoing) = self.chat.retry(client_id) {
-            let _ = self.commands.send(Command::Send { text: outgoing.text, client_id: outgoing.client_id });
+            let _ = self.commands.send(Command::Send {
+                text: outgoing.text,
+                client_id: outgoing.client_id,
+            });
             cx.notify();
         }
     }

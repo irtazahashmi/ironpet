@@ -3,9 +3,9 @@
 
 mod backend;
 mod chat_view;
+mod pet_view;
 #[cfg(feature = "previews")]
 mod previews;
-mod pet_view;
 mod state;
 mod windows;
 
@@ -22,44 +22,59 @@ use crate::windows::{open_chat, open_pet, Windows};
 
 fn main() {
     #[cfg(feature = "previews")]
-    if let Some(dir) = std::env::args().skip_while(|a| a != "--render-previews").nth(1) {
+    if let Some(dir) = std::env::args()
+        .skip_while(|a| a != "--render-previews")
+        .nth(1)
+    {
         return previews::run(std::path::PathBuf::from(dir));
     }
-    let Some(pairing) = connect_or_pair() else { std::process::exit(2) };
+    let Some(pairing) = connect_or_pair() else {
+        std::process::exit(2)
+    };
     let backend = backend::start(pairing);
     let commands_for_state = backend.commands.clone();
     let updates = backend.updates;
 
-    gpui_platform::application().with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
-        let state = cx.new(|_| AppState::new(commands_for_state));
-        let windows = Rc::new(RefCell::new(Windows::default()));
-        open_pet(cx, &state, &windows);
+    gpui_platform::application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            let state = cx.new(|_| AppState::new(commands_for_state));
+            let windows = Rc::new(RefCell::new(Windows::default()));
+            open_pet(cx, &state, &windows);
 
-        #[cfg(any(windows, target_os = "macos"))]
-        let mut tray = tray::Tray::new(true);
+            #[cfg(any(windows, target_os = "macos"))]
+            let mut tray = tray::Tray::new(true);
 
-        let poll_state = state.clone();
-        let poll_windows = windows.clone();
-        cx.spawn(async move |cx| loop {
-            cx.background_executor().timer(Duration::from_millis(40)).await;
-            cx.update(|cx| {
-                while let Ok(update) = updates.try_recv() {
-                    poll_state.update(cx, |state, cx| state.apply(update, cx));
-                }
-                #[cfg(any(windows, target_os = "macos"))]
-                while let Some(action) = tray.poll() {
-                    run_action(action, cx, &poll_state, &poll_windows, &mut tray);
-                }
-                #[cfg(not(any(windows, target_os = "macos")))]
-                let _ = &poll_windows;
-            });
-        })
-        .detach();
-    });
+            let poll_state = state.clone();
+            let poll_windows = windows.clone();
+            cx.spawn(async move |cx| loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
+                cx.update(|cx| {
+                    while let Ok(update) = updates.try_recv() {
+                        poll_state.update(cx, |state, cx| state.apply(update, cx));
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    while let Some(action) = tray.poll() {
+                        run_action(action, cx, &poll_state, &poll_windows, &mut tray);
+                    }
+                    #[cfg(not(any(windows, target_os = "macos")))]
+                    let _ = &poll_windows;
+                });
+            })
+            .detach();
+        });
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn run_action(action: MenuAction, cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>, tray: &mut tray::Tray) {
+fn run_action(
+    action: MenuAction,
+    cx: &mut App,
+    state: &gpui::Entity<AppState>,
+    windows: &Rc<RefCell<Windows>>,
+    tray: &mut tray::Tray,
+) {
     match action {
         MenuAction::Chat => open_chat(cx, state, windows),
         MenuAction::TogglePet => {
@@ -112,7 +127,9 @@ fn connect_or_pair() -> Option<Pairing> {
             return None;
         }
     };
-    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "Desktop".to_string());
+    let name = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "Desktop".to_string());
     match pairing::pair(&link, &name, &store, Duration::from_secs(1), || {
         eprintln!("ironpet: waiting for you to allow this device on the host");
     }) {
@@ -162,17 +179,27 @@ mod tray {
                 .with_icon(icon())
                 .build()
                 .expect("cannot create the tray icon");
-            Self { _icon: icon, items, toggle: toggle.expect("the menu has a pet toggle") }
+            Self {
+                _icon: icon,
+                items,
+                toggle: toggle.expect("the menu has a pet toggle"),
+            }
         }
 
         pub fn poll(&mut self) -> Option<MenuAction> {
             let event = MenuEvent::receiver().try_recv().ok()?;
-            self.items.iter().find(|(id, _)| *id == event.id).map(|(_, action)| *action)
+            self.items
+                .iter()
+                .find(|(id, _)| *id == event.id)
+                .map(|(_, action)| *action)
         }
 
         pub fn set_pet_visible(&mut self, visible: bool) {
             let label = tray_menu(visible).into_iter().find_map(|e| match e {
-                MenuEntry::Item { action: MenuAction::TogglePet, label } => Some(label),
+                MenuEntry::Item {
+                    action: MenuAction::TogglePet,
+                    label,
+                } => Some(label),
                 _ => None,
             });
             if let Some(label) = label {
@@ -189,7 +216,11 @@ mod tray {
             for x in 0..size {
                 let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
                 let inside = dx.hypot(dy) <= 14.0;
-                rgba.extend(if inside { [0x7a, 0xa2, 0xf7, 0xff] } else { [0, 0, 0, 0] });
+                rgba.extend(if inside {
+                    [0x7a, 0xa2, 0xf7, 0xff]
+                } else {
+                    [0, 0, 0, 0]
+                });
             }
         }
         Icon::from_rgba(rgba, size, size).expect("valid icon")

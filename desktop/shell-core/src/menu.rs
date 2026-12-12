@@ -9,20 +9,29 @@ pub enum MenuAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEntry {
-    Item { action: MenuAction, label: &'static str },
+    Item {
+        action: MenuAction,
+        label: &'static str,
+    },
     Separator,
 }
 
 /// What the tray menu shows. "Show pet" and "Hide pet" are one entry whose label follows the pet window.
 pub fn tray_menu(pet_visible: bool) -> Vec<MenuEntry> {
     vec![
-        MenuEntry::Item { action: MenuAction::Chat, label: "Chat" },
+        MenuEntry::Item {
+            action: MenuAction::Chat,
+            label: "Chat",
+        },
         MenuEntry::Item {
             action: MenuAction::TogglePet,
             label: if pet_visible { "Hide pet" } else { "Show pet" },
         },
         MenuEntry::Separator,
-        MenuEntry::Item { action: MenuAction::Quit, label: "Quit" },
+        MenuEntry::Item {
+            action: MenuAction::Quit,
+            label: "Quit",
+        },
     ]
 }
 
@@ -63,7 +72,10 @@ mod tests {
         assert_eq!(menu[menu.len() - 2], MenuEntry::Separator);
         assert_eq!(
             menu.last(),
-            Some(&MenuEntry::Item { action: MenuAction::Quit, label: "Quit" })
+            Some(&MenuEntry::Item {
+                action: MenuAction::Quit,
+                label: "Quit"
+            })
         );
     }
 

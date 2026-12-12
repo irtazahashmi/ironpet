@@ -18,20 +18,44 @@ impl AtlasRow {
     fn uniform(index: u32, frames: usize, each: f64, last: f64, loops: bool) -> Self {
         let mut durations = vec![each; frames - 1];
         durations.push(last);
-        Self { index, durations, loops }
+        Self {
+            index,
+            durations,
+            loops,
+        }
     }
 
     pub fn idle() -> Self {
-        Self { index: 0, durations: vec![0.28, 0.11, 0.11, 0.14, 0.14, 0.32], loops: true }
+        Self {
+            index: 0,
+            durations: vec![0.28, 0.11, 0.11, 0.14, 0.14, 0.32],
+            loops: true,
+        }
     }
-    pub fn run_right() -> Self { Self::uniform(1, 8, 0.12, 0.22, true) }
-    pub fn run_left() -> Self { Self::uniform(2, 8, 0.12, 0.22, true) }
-    pub fn waving() -> Self { Self::uniform(3, 4, 0.14, 0.28, false) }
-    pub fn jumping() -> Self { Self::uniform(4, 5, 0.14, 0.28, false) }
-    pub fn failed() -> Self { Self::uniform(5, 8, 0.14, 0.24, true) }
-    pub fn waiting() -> Self { Self::uniform(6, 6, 0.15, 0.26, true) }
-    pub fn running() -> Self { Self::uniform(7, 6, 0.12, 0.22, true) }
-    pub fn review() -> Self { Self::uniform(8, 6, 0.15, 0.28, true) }
+    pub fn run_right() -> Self {
+        Self::uniform(1, 8, 0.12, 0.22, true)
+    }
+    pub fn run_left() -> Self {
+        Self::uniform(2, 8, 0.12, 0.22, true)
+    }
+    pub fn waving() -> Self {
+        Self::uniform(3, 4, 0.14, 0.28, false)
+    }
+    pub fn jumping() -> Self {
+        Self::uniform(4, 5, 0.14, 0.28, false)
+    }
+    pub fn failed() -> Self {
+        Self::uniform(5, 8, 0.14, 0.24, true)
+    }
+    pub fn waiting() -> Self {
+        Self::uniform(6, 6, 0.15, 0.26, true)
+    }
+    pub fn running() -> Self {
+        Self::uniform(7, 6, 0.12, 0.22, true)
+    }
+    pub fn review() -> Self {
+        Self::uniform(8, 6, 0.15, 0.28, true)
+    }
 
     pub fn frame_count(&self) -> usize {
         self.durations.len()
@@ -43,7 +67,11 @@ impl AtlasRow {
         if total <= 0.0 || self.durations.is_empty() {
             return 0;
         }
-        let mut t = if self.loops { elapsed.rem_euclid(total) } else { elapsed.max(0.0) };
+        let mut t = if self.loops {
+            elapsed.rem_euclid(total)
+        } else {
+            elapsed.max(0.0)
+        };
         for (i, d) in self.durations.iter().enumerate() {
             if t < *d {
                 return i;
@@ -124,7 +152,12 @@ impl Atlas {
             return None;
         }
         let col = frame.min(row.frame_count() - 1) as u32;
-        Some(Cell { x: col * CELL_WIDTH, y: row.index * CELL_HEIGHT, width: CELL_WIDTH, height: CELL_HEIGHT })
+        Some(Cell {
+            x: col * CELL_WIDTH,
+            y: row.index * CELL_HEIGHT,
+            width: CELL_WIDTH,
+            height: CELL_HEIGHT,
+        })
     }
 }
 
@@ -134,7 +167,9 @@ mod tests {
 
     /// A PNG header with the given size. The header is all `parse` reads.
     fn png_header(width: u32, height: u32) -> Vec<u8> {
-        let mut b = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+        let mut b = vec![
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+        ];
         b.extend(width.to_be_bytes());
         b.extend(height.to_be_bytes());
         b.extend([8, 6, 0, 0, 0]);
@@ -143,15 +178,24 @@ mod tests {
 
     #[test]
     fn accepts_both_atlas_heights() {
-        assert_eq!(Atlas::parse(&png_header(1536, 2288)).unwrap().row_count(), 11);
-        assert_eq!(Atlas::parse(&png_header(1536, 2704)).unwrap().row_count(), 13);
+        assert_eq!(
+            Atlas::parse(&png_header(1536, 2288)).unwrap().row_count(),
+            11
+        );
+        assert_eq!(
+            Atlas::parse(&png_header(1536, 2704)).unwrap().row_count(),
+            13
+        );
     }
 
     #[test]
     fn rejects_other_sizes_and_other_data() {
         assert_eq!(
             Atlas::parse(&png_header(1536, 1000)),
-            Err(AtlasError::WrongSize { width: 1536, height: 1000 })
+            Err(AtlasError::WrongSize {
+                width: 1536,
+                height: 1000
+            })
         );
         assert_eq!(Atlas::parse(b"not an image"), Err(AtlasError::NotAnImage));
     }
@@ -161,18 +205,42 @@ mod tests {
         let atlas = Atlas::new(1536, 2288).unwrap();
         let idle = AtlasRow::idle();
         assert_eq!(idle.frame_count(), 6);
-        assert_eq!(atlas.cell(&idle, 0), Some(Cell { x: 0, y: 0, width: 192, height: 208 }));
-        assert_eq!(atlas.cell(&idle, 5), Some(Cell { x: 960, y: 0, width: 192, height: 208 }));
+        assert_eq!(
+            atlas.cell(&idle, 0),
+            Some(Cell {
+                x: 0,
+                y: 0,
+                width: 192,
+                height: 208
+            })
+        );
+        assert_eq!(
+            atlas.cell(&idle, 5),
+            Some(Cell {
+                x: 960,
+                y: 0,
+                width: 192,
+                height: 208
+            })
+        );
         assert_eq!(atlas.cell(&idle, 99).unwrap().x, 960);
     }
 
     #[test]
     fn rows_beyond_the_sheet_and_look_rows_have_no_animation() {
         let short = Atlas::new(1536, 2288).unwrap();
-        let drinking = AtlasRow { index: 11, durations: vec![0.3; 6], loops: false };
+        let drinking = AtlasRow {
+            index: 11,
+            durations: vec![0.3; 6],
+            loops: false,
+        };
         assert!(!short.has(&drinking));
         assert!(Atlas::new(1536, 2704).unwrap().has(&drinking));
-        assert!(!short.has(&AtlasRow { index: 9, durations: vec![1.0], loops: true }));
+        assert!(!short.has(&AtlasRow {
+            index: 9,
+            durations: vec![1.0],
+            loops: true
+        }));
     }
 
     #[test]

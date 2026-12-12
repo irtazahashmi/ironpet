@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    px, size, App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions,
+    px, size, App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 
 use crate::chat_view::ChatView;
@@ -30,7 +30,10 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
     let click_windows = windows.clone();
     let handle = cx.open_window(
         WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size(width, height)))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                origin,
+                size(width, height),
+            ))),
             titlebar: None,
             focus: false,
             show: true,
@@ -63,7 +66,10 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
 
 pub fn open_chat(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>) {
     if let Some(chat) = windows.borrow().chat {
-        if chat.update(cx, |_, window, _| window.activate_window()).is_ok() {
+        if chat
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+        {
             return;
         }
     }
@@ -72,7 +78,10 @@ pub fn open_chat(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefC
     let task = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("ironpet".into()), ..Default::default() }),
+            titlebar: Some(TitlebarOptions {
+                title: Some("ironpet".into()),
+                ..Default::default()
+            }),
             app_id: Some("ai.ironpet.desktop".into()),
             ..Default::default()
         },
@@ -110,7 +119,10 @@ mod tests {
         pet_cx.run_until_parked();
         pet_cx.simulate_click(point(px(40.0), px(40.0)), Modifiers::none());
         pet_cx.run_until_parked();
-        assert!(windows.borrow().chat.is_some(), "a click on the pet opens the chat window");
+        assert!(
+            windows.borrow().chat.is_some(),
+            "a click on the pet opens the chat window"
+        );
         assert_eq!(cx.update(|cx| cx.windows().len()), 2);
 
         // A second click raises the open chat and does not open another.

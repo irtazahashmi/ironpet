@@ -3,7 +3,8 @@
 use std::time::Instant;
 
 use gpui::{
-    div, img, prelude::*, px, Context, Entity, MouseButton, MouseMoveEvent, MouseDownEvent, Pixels, Point, Window,
+    div, img, prelude::*, px, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, Window, WindowControlArea,
 };
 use ironpet_shell_core::atlas::AtlasRow;
 
@@ -22,9 +23,18 @@ pub struct PetView {
 }
 
 impl PetView {
-    pub fn new(state: Entity<AppState>, on_click: impl Fn(&mut Window, &mut gpui::App) + 'static, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: Entity<AppState>,
+        on_click: impl Fn(&mut Window, &mut gpui::App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { state, started: Instant::now(), pressed_at: None, on_click: Box::new(on_click) }
+        Self {
+            state,
+            started: Instant::now(),
+            pressed_at: None,
+            on_click: Box::new(on_click),
+        }
     }
 
     fn row_for(mood: &str) -> AtlasRow {
@@ -41,11 +51,23 @@ impl PetView {
 impl Render for PetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
-        let row = state.pet.as_ref().map(|p| Self::row_for(&p.mood)).unwrap_or_else(AtlasRow::idle);
+        let row = state
+            .pet
+            .as_ref()
+            .map(|p| Self::row_for(&p.mood))
+            .unwrap_or_else(AtlasRow::idle);
         let frame = state.sheet.as_ref().and_then(|sheet| {
-            let frames = sheet.frames(&row).or_else(|| sheet.frames(&AtlasRow::idle()))?;
-            let row = if sheet.frames(&row).is_some() { row.clone() } else { AtlasRow::idle() };
-            frames.get(row.frame_at(self.started.elapsed().as_secs_f64())).cloned()
+            let frames = sheet
+                .frames(&row)
+                .or_else(|| sheet.frames(&AtlasRow::idle()))?;
+            let row = if sheet.frames(&row).is_some() {
+                row.clone()
+            } else {
+                AtlasRow::idle()
+            };
+            frames
+                .get(row.frame_at(self.started.elapsed().as_secs_f64()))
+                .cloned()
         });
         // The sheet animates, so ask for the next frame as soon as this one is drawn.
         window.request_animation_frame();
@@ -53,9 +75,15 @@ impl Render for PetView {
         let body = div()
             .id("pet")
             .size_full()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
-                this.pressed_at = Some(event.position);
-            }))
+            // Windows has no `start_window_move`. It drags a window by the caption hit test, which this area answers. A click
+            // without movement still reaches `on_click` as a non-client click.
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, _| {
+                    this.pressed_at = Some(event.position);
+                }),
+            )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     return;

@@ -31,7 +31,9 @@ pub enum LinkError {
 
 /// Whether `address` is an `http` URL of this machine: `127.0.0.1`, `[::1]` or `localhost`.
 pub fn is_loopback_url(address: &str) -> bool {
-    let Ok(url) = Url::parse(address) else { return false };
+    let Ok(url) = Url::parse(address) else {
+        return false;
+    };
     url.scheme() == "http"
         && match url.host() {
             Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
@@ -44,14 +46,26 @@ pub fn is_loopback_url(address: &str) -> bool {
 impl PairingLink {
     pub fn parse(text: &str) -> Result<Self, LinkError> {
         let url = Url::parse(text.trim()).map_err(|_| LinkError::NotALink)?;
-        if url.scheme() != "ironpet" || url.host_str().map(str::to_lowercase).as_deref() != Some("pair") {
+        if url.scheme() != "ironpet"
+            || url.host_str().map(str::to_lowercase).as_deref() != Some("pair")
+        {
             return Err(LinkError::NotALink);
         }
-        let value = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
-        let address = value("u").filter(|v| !v.is_empty()).ok_or(LinkError::MissingAddress)?;
-        let code = value("c").filter(|v| !v.is_empty()).ok_or(LinkError::MissingCode)?;
+        let value = |name: &str| {
+            url.query_pairs()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.into_owned())
+        };
+        let address = value("u")
+            .filter(|v| !v.is_empty())
+            .ok_or(LinkError::MissingAddress)?;
+        let code = value("c")
+            .filter(|v| !v.is_empty())
+            .ok_or(LinkError::MissingCode)?;
         let parsed = Url::parse(&address).map_err(|_| LinkError::BadAddress)?;
-        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().map_or(true, str::is_empty) {
+        if !matches!(parsed.scheme(), "http" | "https")
+            || parsed.host_str().is_none_or(str::is_empty)
+        {
             return Err(LinkError::BadAddress);
         }
         if !is_loopback_url(&address) {
@@ -61,13 +75,21 @@ impl PairingLink {
             Some(raw) => Some(normalize_fingerprint(&raw).ok_or(LinkError::BadFingerprint)?),
             None => None,
         };
-        Ok(Self { base_url: address.trim_end_matches('/').to_string(), code, fingerprint })
+        Ok(Self {
+            base_url: address.trim_end_matches('/').to_string(),
+            code,
+            fingerprint,
+        })
     }
 }
 
 /// Lowercase hex without colons or spaces. `None` unless the text is a SHA-256 (64 hex digits).
 pub fn normalize_fingerprint(text: &str) -> Option<String> {
-    let clean: String = text.to_lowercase().chars().filter(|c| *c != ':' && *c != ' ').collect();
+    let clean: String = text
+        .to_lowercase()
+        .chars()
+        .filter(|c| *c != ':' && *c != ' ')
+        .collect();
     (clean.len() == 64 && clean.chars().all(|c| c.is_ascii_hexdigit())).then_some(clean)
 }
 
@@ -224,7 +246,9 @@ pub enum Reconnect {
 
 /// What a start does first: read the stored pairing and check the token, so a second start does not pair again.
 pub fn reconnect(store: &PairingStore) -> Reconnect {
-    let Some(pairing) = store.load() else { return Reconnect::NeedsPairing };
+    let Some(pairing) = store.load() else {
+        return Reconnect::NeedsPairing;
+    };
     if !is_loopback_url(&pairing.base_url) {
         store.clear();
         return Reconnect::NeedsPairing;
@@ -248,7 +272,10 @@ mod tests {
 
     #[test]
     fn parses_a_pairing_link() {
-        let link = PairingLink::parse(&format!("ironpet://pair?u=http://127.0.0.1:7777&c=482913&f={FP}")).unwrap();
+        let link = PairingLink::parse(&format!(
+            "ironpet://pair?u=http://127.0.0.1:7777&c=482913&f={FP}"
+        ))
+        .unwrap();
         assert_eq!(link.base_url, "http://127.0.0.1:7777");
         assert_eq!(link.code, "482913");
         assert_eq!(link.fingerprint.as_deref(), Some(FP));
@@ -257,12 +284,30 @@ mod tests {
     #[test]
     fn rejects_bad_links() {
         assert_eq!(PairingLink::parse("https://pair"), Err(LinkError::NotALink));
-        assert_eq!(PairingLink::parse("ironpet://pair?c=1"), Err(LinkError::MissingAddress));
-        assert_eq!(PairingLink::parse("ironpet://pair?u=http://localhost"), Err(LinkError::MissingCode));
-        assert_eq!(PairingLink::parse("ironpet://pair?u=ftp://h&c=1"), Err(LinkError::BadAddress));
-        assert_eq!(PairingLink::parse("ironpet://pair?u=http://192.168.1.5:7777&c=1"), Err(LinkError::NotLoopback));
-        assert_eq!(PairingLink::parse("ironpet://pair?u=https://127.0.0.1:7777&c=1"), Err(LinkError::NotLoopback));
-        assert_eq!(PairingLink::parse("ironpet://pair?u=http://localhost&c=1&f=xyz"), Err(LinkError::BadFingerprint));
+        assert_eq!(
+            PairingLink::parse("ironpet://pair?c=1"),
+            Err(LinkError::MissingAddress)
+        );
+        assert_eq!(
+            PairingLink::parse("ironpet://pair?u=http://localhost"),
+            Err(LinkError::MissingCode)
+        );
+        assert_eq!(
+            PairingLink::parse("ironpet://pair?u=ftp://h&c=1"),
+            Err(LinkError::BadAddress)
+        );
+        assert_eq!(
+            PairingLink::parse("ironpet://pair?u=http://192.168.1.5:7777&c=1"),
+            Err(LinkError::NotLoopback)
+        );
+        assert_eq!(
+            PairingLink::parse("ironpet://pair?u=https://127.0.0.1:7777&c=1"),
+            Err(LinkError::NotLoopback)
+        );
+        assert_eq!(
+            PairingLink::parse("ironpet://pair?u=http://localhost&c=1&f=xyz"),
+            Err(LinkError::BadFingerprint)
+        );
     }
 
     #[test]
@@ -298,13 +343,23 @@ mod tests {
         let fake = serve(vec![
             (202, r#"{"pairing_id":"p1","secret":"s1","expires_in":30}"#),
             (200, r#"{"status":"pending"}"#),
-            (200, r#"{"status":"allowed","token":"tok","device_id":"dev_9","node_id":"node_ab","name":"Host"}"#),
+            (
+                200,
+                r#"{"status":"allowed","token":"tok","device_id":"dev_9","node_id":"node_ab","name":"Host"}"#,
+            ),
         ]);
         let dir = tempfile::tempdir().unwrap();
         let store = PairingStore::new(dir.path().join("p.json"));
-        let link = PairingLink { base_url: fake.url.clone(), code: "111111".into(), fingerprint: None };
+        let link = PairingLink {
+            base_url: fake.url.clone(),
+            code: "111111".into(),
+            fingerprint: None,
+        };
         let mut waited = false;
-        let pairing = pair(&link, "My PC", &store, Duration::from_millis(1), || waited = true).unwrap();
+        let pairing = pair(&link, "My PC", &store, Duration::from_millis(1), || {
+            waited = true
+        })
+        .unwrap();
         assert!(waited);
         assert_eq!(pairing.token, "tok");
         assert_eq!(store.load(), Some(pairing));
@@ -320,7 +375,11 @@ mod tests {
         ]);
         let dir = tempfile::tempdir().unwrap();
         let store = PairingStore::new(dir.path().join("p.json"));
-        let link = PairingLink { base_url: fake.url.clone(), code: "1".into(), fingerprint: None };
+        let link = PairingLink {
+            base_url: fake.url.clone(),
+            code: "1".into(),
+            fingerprint: None,
+        };
         let err = pair(&link, "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
         assert!(matches!(err, PairError::Denied));
         assert_eq!(store.load(), None);
@@ -349,11 +408,21 @@ mod tests {
 
     #[test]
     fn refused_token_clears_the_pairing() {
-        let fake = serve(vec![(401, r#"{"error":{"code":"unauthorized","message":"no"}}"#)]);
+        let fake = serve(vec![(
+            401,
+            r#"{"error":{"code":"unauthorized","message":"no"}}"#,
+        )]);
         let dir = tempfile::tempdir().unwrap();
         let store = PairingStore::new(dir.path().join("p.json"));
         store
-            .save(&Pairing { base_url: fake.url.clone(), token: "t".into(), device_id: "d".into(), node_id: None, host_name: None, fingerprint: None })
+            .save(&Pairing {
+                base_url: fake.url.clone(),
+                token: "t".into(),
+                device_id: "d".into(),
+                node_id: None,
+                host_name: None,
+                fingerprint: None,
+            })
             .unwrap();
         assert!(matches!(reconnect(&store), Reconnect::NeedsPairing));
         assert_eq!(store.load(), None);
@@ -363,7 +432,14 @@ mod tests {
     fn unreachable_host_keeps_the_pairing() {
         let dir = tempfile::tempdir().unwrap();
         let store = PairingStore::new(dir.path().join("p.json"));
-        let p = Pairing { base_url: "http://127.0.0.1:1".into(), token: "t".into(), device_id: "d".into(), node_id: None, host_name: None, fingerprint: None };
+        let p = Pairing {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "t".into(),
+            device_id: "d".into(),
+            node_id: None,
+            host_name: None,
+            fingerprint: None,
+        };
         store.save(&p).unwrap();
         assert!(matches!(reconnect(&store), Reconnect::Unreachable(_)));
         assert_eq!(store.load(), Some(p));

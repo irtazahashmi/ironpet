@@ -13,7 +13,10 @@ use ironpet_shell_core::models::{ChatSnapshot, Pet, SendResult};
 use ironpet_shell_core::pairing::Pairing;
 
 pub enum Command {
-    Send { text: String, client_id: String },
+    Send {
+        text: String,
+        client_id: String,
+    },
     Stop,
     /// A `chat.item` or `chat.state` event arrived, or the person asked for a refresh.
     RefreshChat,
@@ -23,11 +26,20 @@ pub enum Command {
 }
 
 pub enum Update {
-    Pet { pet: Pet, sheet: Option<Arc<Sheet>> },
+    Pet {
+        pet: Pet,
+        sheet: Option<Arc<Sheet>>,
+    },
     Chat(ChatSnapshot),
-    SendDone { client_id: String, result: Result<SendResult, String> },
+    SendDone {
+        client_id: String,
+        result: Result<SendResult, String>,
+    },
     /// The host is reachable or not.
-    Connection { online: bool, detail: Option<String> },
+    Connection {
+        online: bool,
+        detail: Option<String>,
+    },
     /// The host no longer knows the token. The app must be paired again.
     Unpaired,
 }
@@ -39,13 +51,18 @@ pub struct Sheet {
 
 impl Sheet {
     pub fn frames(&self, row: &AtlasRow) -> Option<&[Arc<RenderImage>]> {
-        self.rows.get(row.index as usize).filter(|f| !f.is_empty()).map(Vec::as_slice)
+        self.rows
+            .get(row.index as usize)
+            .filter(|f| !f.is_empty())
+            .map(Vec::as_slice)
     }
 
     /// Decodes a PNG or WebP atlas and cuts one image per frame. GPUI draws BGRA, so the channels are swapped here.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         Atlas::parse(bytes).map_err(|e| e.to_string())?;
-        let rgba = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
+        let rgba = image::load_from_memory(bytes)
+            .map_err(|e| e.to_string())?
+            .to_rgba8();
         Self::from_rgba(&rgba)
     }
 
@@ -67,8 +84,12 @@ impl Sheet {
         for row in animations {
             let mut frames = Vec::new();
             for frame in 0..row.frame_count() {
-                let Some(cell) = atlas.cell(&row, frame) else { break };
-                let mut part = image::imageops::crop_imm(rgba, cell.x, cell.y, CELL_WIDTH, CELL_HEIGHT).to_image();
+                let Some(cell) = atlas.cell(&row, frame) else {
+                    break;
+                };
+                let mut part =
+                    image::imageops::crop_imm(rgba, cell.x, cell.y, CELL_WIDTH, CELL_HEIGHT)
+                        .to_image();
                 for pixel in part.chunks_exact_mut(4) {
                     pixel.swap(0, 2);
                 }
@@ -97,7 +118,10 @@ pub fn start(pairing: Pairing) -> Backend {
 
     let _ = command_tx.send(Command::RefreshPet);
     let _ = command_tx.send(Command::RefreshChat);
-    Backend { commands: command_tx, updates: update_rx }
+    Backend {
+        commands: command_tx,
+        updates: update_rx,
+    }
 }
 
 fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Update>) {
@@ -157,7 +181,10 @@ fn run_worker(pairing: Pairing, commands: Receiver<Command>, updates: Sender<Upd
         let now = result.is_ok();
         if online != Some(now) {
             online = Some(now);
-            let _ = updates.send(Update::Connection { online: now, detail: result.clone().err() });
+            let _ = updates.send(Update::Connection {
+                online: now,
+                detail: result.clone().err(),
+            });
         }
     };
 
@@ -170,7 +197,9 @@ fn run_worker(pairing: Pairing, commands: Receiver<Command>, updates: Sender<Upd
         };
         match command {
             Command::Send { text, client_id } => {
-                let result = client.send_message(&text, &client_id).map_err(|e| e.to_string());
+                let result = client
+                    .send_message(&text, &client_id)
+                    .map_err(|e| e.to_string());
                 let _ = updates.send(Update::SendDone { client_id, result });
                 refresh_chat(&client, &mut cursor, &updates, &mut report);
             }
@@ -224,7 +253,11 @@ fn refresh_chat(
 /// Downloads the sheet the host names, once per content hash. `None` means keep the sheet the window already has.
 fn load_sheet(client: &Client, pet: &Pet, current: &mut Option<String>) -> Option<Arc<Sheet>> {
     let id = pet.sprite.as_deref()?;
-    let asset = client.asset_manifest().ok()?.into_iter().find(|a| a.id == id)?;
+    let asset = client
+        .asset_manifest()
+        .ok()?
+        .into_iter()
+        .find(|a| a.id == id)?;
     if current.as_deref() == Some(asset.sha256.as_str()) {
         return None;
     }

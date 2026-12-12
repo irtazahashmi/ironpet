@@ -1,7 +1,8 @@
 //! The chat window: the transcript, a status line and a one-line composer.
 
 use gpui::{
-    div, prelude::*, px, rgb, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyDownEvent, ScrollHandle, SharedString, Window,
+    div, prelude::*, px, rgb, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
+    ScrollHandle, SharedString, Window,
 };
 
 use crate::state::AppState;
@@ -19,7 +20,13 @@ impl ChatView {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self { state, focus, scroll: ScrollHandle::new(), draft: String::new(), last_len: 0 }
+        Self {
+            state,
+            focus,
+            scroll: ScrollHandle::new(),
+            draft: String::new(),
+            last_len: 0,
+        }
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -27,7 +34,10 @@ impl ChatView {
         let modifiers = key.modifiers;
         let paste = (modifiers.control || modifiers.platform) && key.key == "v";
         if paste {
-            if let Some(text) = cx.read_from_clipboard().and_then(|item: ClipboardItem| item.text()) {
+            if let Some(text) = cx
+                .read_from_clipboard()
+                .and_then(|item: ClipboardItem| item.text())
+            {
                 self.draft.push_str(&text.replace(['\r', '\n'], " "));
                 cx.notify();
             }
@@ -78,7 +88,9 @@ impl Render for ChatView {
 
         let mut rows: Vec<(String, SharedString, u32)> = Vec::new();
         for item in chat.items() {
-            let Some(text) = item.text.as_deref().filter(|t| !t.is_empty()) else { continue };
+            let Some(text) = item.text.as_deref().filter(|t| !t.is_empty()) else {
+                continue;
+            };
             let (who, colour) = match item.kind.as_str() {
                 "user" => ("You", 0x7aa2f7),
                 "assistant" => ("ironpet", 0xe0e0e0),
@@ -100,7 +112,11 @@ impl Render for ChatView {
         let status: SharedString = if state.unpaired {
             "Not paired. Start ironpet with a pairing link.".into()
         } else if !state.online {
-            format!("Cannot reach the host. {}", state.offline_detail.clone().unwrap_or_default()).into()
+            format!(
+                "Cannot reach the host. {}",
+                state.offline_detail.clone().unwrap_or_default()
+            )
+            .into()
         } else if let Some(error) = chat.error() {
             error.to_string().into()
         } else if let Some(notice) = chat.notice() {
@@ -111,8 +127,16 @@ impl Render for ChatView {
             "".into()
         };
 
-        let draft: SharedString = if self.draft.is_empty() { "Message ironpet".into() } else { self.draft.clone().into() };
-        let draft_colour = if self.draft.is_empty() { 0x6b7280 } else { 0xffffff };
+        let draft: SharedString = if self.draft.is_empty() {
+            "Message ironpet".into()
+        } else {
+            self.draft.clone().into()
+        };
+        let draft_colour = if self.draft.is_empty() {
+            0x6b7280
+        } else {
+            0xffffff
+        };
 
         div()
             .id("chat")
@@ -141,7 +165,14 @@ impl Render for ChatView {
                             .child(div().text_sm().whitespace_normal().child(text))
                     })),
             )
-            .child(div().px_3().h(px(20.0)).text_xs().text_color(rgb(0x9aa5b1)).child(status))
+            .child(
+                div()
+                    .px_3()
+                    .h(px(20.0))
+                    .text_xs()
+                    .text_color(rgb(0x9aa5b1))
+                    .child(status),
+            )
             .child(
                 div()
                     .m_3()

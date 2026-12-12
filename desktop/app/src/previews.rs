@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, rgb, size, App, Bounds, Context, Render, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowKind, WindowOptions,
+    div, prelude::*, px, rgb, size, App, Bounds, Context, Render, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use image::{Rgba, RgbaImage};
 use ironpet_shell_core::menu::{tray_menu, MenuEntry};
@@ -30,8 +30,12 @@ fn sample_sheet() -> Sheet {
             for y in 0..208i32 {
                 for x in 0..192i32 {
                     let (dx, dy) = (x - cx, y - cy);
-                    let body = dx * dx + dy * dy <= 64 * 64 && !(dy > 40 && (dx / 16) % 2 == 0 && dy > 52);
-                    let eye = |ex: i32| (x - ex).pow(2) + (y - (cy - 10)).pow(2) <= if col % 4 == 3 { 3 } else { 49 };
+                    let body =
+                        dx * dx + dy * dy <= 64 * 64 && !(dy > 40 && (dx / 16) % 2 == 0 && dy > 52);
+                    let eye = |ex: i32| {
+                        (x - ex).pow(2) + (y - (cy - 10)).pow(2)
+                            <= if col % 4 == 3 { 3 } else { 49 }
+                    };
                     let pixel = if eye(cx - 24) || eye(cx + 24) {
                         Rgba([0x20, 0x1c, 0x3a, 0xff])
                     } else if body {
@@ -48,7 +52,12 @@ fn sample_sheet() -> Sheet {
 }
 
 fn item(id: &str, kind: &str, order: i64, text: &str) -> ChatItem {
-    ChatItem { id: id.into(), kind: kind.into(), order: Some(order), text: Some(text.into()) }
+    ChatItem {
+        id: id.into(),
+        kind: kind.into(),
+        order: Some(order),
+        text: Some(text.into()),
+    }
 }
 
 fn sample_state(cx: &mut App) -> gpui::Entity<AppState> {
@@ -93,7 +102,14 @@ struct MenuPreview {
 
 impl Render for MenuPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div().size_full().flex().flex_col().bg(rgb(0xf3f3f3)).text_color(rgb(0x1b1b1b)).text_sm().py_1();
+        let mut list = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(0xf3f3f3))
+            .text_color(rgb(0x1b1b1b))
+            .text_sm()
+            .py_1();
         for entry in tray_menu(self.pet_visible) {
             list = match entry {
                 MenuEntry::Item { label, .. } => list.child(div().px_4().py_1p5().child(label)),
@@ -106,11 +122,22 @@ impl Render for MenuPreview {
 
 fn options(width: f32, height: f32, popup: bool) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(gpui::point(px(100.0), px(100.0)), size(px(width), px(height))))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            gpui::point(px(100.0), px(100.0)),
+            size(px(width), px(height)),
+        ))),
         titlebar: None,
         focus: false,
-        kind: if popup { WindowKind::PopUp } else { WindowKind::Normal },
-        window_background: if popup { WindowBackgroundAppearance::Transparent } else { WindowBackgroundAppearance::Opaque },
+        kind: if popup {
+            WindowKind::PopUp
+        } else {
+            WindowKind::Normal
+        },
+        window_background: if popup {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
         ..Default::default()
     }
 }
@@ -127,28 +154,51 @@ pub fn run(dir: PathBuf) {
             let state = state.clone();
             move |window, cx| cx.new(|cx| ChatView::new(state, window, cx))
         });
-        let menu = cx.open_window(options(180.0, 118.0, false), |_, cx| cx.new(|_| MenuPreview { pet_visible: true }));
+        let menu = cx.open_window(options(180.0, 118.0, false), |_, cx| {
+            cx.new(|_| MenuPreview { pet_visible: true })
+        });
         cx.spawn(async move |cx| {
             // Let each window draw its first frame.
-            cx.background_executor().timer(Duration::from_millis(600)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(600))
+                .await;
             let (Ok(pet), Ok(chat), Ok(menu)) = (pet.await, chat.await, menu.await) else {
                 eprintln!("ironpet: a preview window did not open");
                 std::process::exit(1);
             };
             let shots: [(&str, gpui::Result<RgbaImage>); 3] = [
-                ("pet", cx.update(|cx| pet.update(cx, |_, w, _| w.render_to_image())).and_then(|r| r)),
-                ("chat", cx.update(|cx| chat.update(cx, |_, w, _| w.render_to_image())).and_then(|r| r)),
-                ("tray-menu", cx.update(|cx| menu.update(cx, |_, w, _| w.render_to_image())).and_then(|r| r)),
+                (
+                    "pet",
+                    cx.update(|cx| pet.update(cx, |_, w, _| w.render_to_image()))
+                        .and_then(|r| r),
+                ),
+                (
+                    "chat",
+                    cx.update(|cx| chat.update(cx, |_, w, _| w.render_to_image()))
+                        .and_then(|r| r),
+                ),
+                (
+                    "tray-menu",
+                    cx.update(|cx| menu.update(cx, |_, w, _| w.render_to_image()))
+                        .and_then(|r| r),
+                ),
             ];
             for (name, shot) in shots {
                 match shot {
                     Ok(image) => {
-                        image.save(dir.join(format!("{name}.png"))).expect("cannot write the preview");
+                        image
+                            .save(dir.join(format!("{name}.png")))
+                            .expect("cannot write the preview");
                         if name == "pet" {
                             // The pet window is transparent, so also save it over a flat desktop colour to be visible in a PR.
-                            let mut flat = RgbaImage::from_pixel(image.width(), image.height(), Rgba([0x3b, 0x4a, 0x5f, 0xff]));
+                            let mut flat = RgbaImage::from_pixel(
+                                image.width(),
+                                image.height(),
+                                Rgba([0x3b, 0x4a, 0x5f, 0xff]),
+                            );
                             image::imageops::overlay(&mut flat, &image, 0, 0);
-                            flat.save(dir.join("pet-on-desktop.png")).expect("cannot write the preview");
+                            flat.save(dir.join("pet-on-desktop.png"))
+                                .expect("cannot write the preview");
                         }
                         println!("wrote {name}.png ({}x{})", image.width(), image.height());
                     }
