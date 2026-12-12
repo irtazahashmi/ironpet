@@ -579,7 +579,17 @@ private struct MessageMenu<Items: View>: ViewModifier {
     }
 }
 
-private struct Attachment: View {
+/// The size an image attachment takes before its picture loads. The Mac's message has no image dimensions, so the box has the
+/// height of the thumbnail and the row does not change height when the picture arrives.
+enum AttachmentLayout {
+    static let thumbnailHeight: CGFloat = 110
+    static let chipMinHeight: CGFloat = 48
+
+    /// The height of the placeholder chip. An image that may still load reserves the thumbnail height.
+    static func chipHeight(isImage: Bool, mayLoad: Bool) -> CGFloat { isImage && mayLoad ? thumbnailHeight : chipMinHeight }
+}
+
+struct Attachment: View {
     let name: String
     let isImage: Bool
     let photo: Data?
@@ -591,12 +601,16 @@ private struct Attachment: View {
     @State private var failure: String?
     @State private var viewing = false
 
+    init(name: String, isImage: Bool, photo: Data?, mine: Bool, messageID: String, images: ChatImages?) {
+        self.name = name; self.isImage = isImage; self.photo = photo; self.mine = mine; self.messageID = messageID; self.images = images
+    }
+
     var body: some View {
         Group {
             if let image = shown {
                 // The Mac's thumbnail: 110 pt high, rounded, with a hairline edge. A tap opens the picture full size.
                 Button { viewing = true } label: {
-                    Image(uiImage: image).resizable().aspectRatio(contentMode: .fit).frame(height: 110)
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: .fit).frame(height: AttachmentLayout.thumbnailHeight)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15)))
                 }
@@ -627,10 +641,18 @@ private struct Attachment: View {
         }
     }
 
+    /// Nil when the chip is a plain file or a refused image, which keeps its own height.
+    private var reservedChipHeight: CGFloat? {
+        isImage && mayLoad ? AttachmentLayout.chipHeight(isImage: true, mayLoad: true) : nil
+    }
+
+    /// True while the Mac may still send the picture: it can be fetched, has not failed and is not a photo this phone sent.
+    private var mayLoad: Bool { images != nil && failure == nil && photo == nil }
+
     private var chip: some View {
         // A file the phone does not show, an image still loading, or one the Mac no longer has.
         HStack(spacing: 6) {
-            if isImage, images != nil, failure == nil, photo == nil { ProgressView().controlSize(.small) } else {
+            if isImage, mayLoad { ProgressView().controlSize(.small) } else {
                 Image(systemName: isImage ? SharedSymbols.photo : SharedSymbols.file).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 1) {
@@ -638,7 +660,7 @@ private struct Attachment: View {
                 if let failure { Text(failure).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2) }
             }
         }
-        .padding(.horizontal, 8).frame(minHeight: 48)
+        .padding(.horizontal, 8).frame(minHeight: 48).frame(height: reservedChipHeight)
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15)))
         .accessibilityIdentifier("chip-\(name)")
