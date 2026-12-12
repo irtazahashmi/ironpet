@@ -40,6 +40,8 @@ final class HostSmokeTests: XCTestCase {
     override func tearDown() async throws {
         await host?.stop()
         host = nil
+        // The host's API registers its agent registry as the process-wide one, which a later test in this process must not inherit.
+        AgentRegistry.live = nil
     }
 
     private func startHost(bind: String) async throws -> HostApp {
