@@ -97,7 +97,7 @@ jobs:
         shell: bash
         run: |
           export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
-          swift test -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
+          swift test -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib" -Xlinker -STACK:16777216
 
       # The test process ends without a message when it crashes. Run the QuickJS tests one at a time to see the exit code.
       - name: Diagnose a crash in the script tests
