@@ -43,6 +43,7 @@ final class HostSmokeTests: XCTestCase {
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: bind, name: "Smoke host", autoAllowPairing: true))
         try await app.start()
         _ = try app.registry.update(AgentRegistry.chatAgentID, AgentRecordPatch(agentCli: "cursor"))
+        app.api.chat.chatSession.attach(registry: app.registry)
         host = app
         return app
     }
