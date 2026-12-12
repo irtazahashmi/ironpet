@@ -2,6 +2,8 @@ import XCTest
 @testable import IronPetCore
 
 final class AutomationScriptTests: XCTestCase {
+    override func setUp() { _ = ironpetCrashHandlerInstalled } // TEMPORARY, see WindowsCrashHandler.swift
+
     private func stub(_ answers: [String: CommandResult] = [:], calls: CallLog = CallLog()) -> AutomationScript.HostIO {
         .init(sh: { command, timeout in
             calls.shell.append((command, timeout))
