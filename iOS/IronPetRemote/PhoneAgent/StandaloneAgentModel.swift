@@ -398,6 +398,7 @@ final class StandaloneAgentModel {
             synthesizer: speech.speechReady ? speech.synthesizer : nil,
             language: { settings.voice.dictationLanguage },
             spokenReplies: { settings.voice.spokenReplies },
+            removeFillerWords: { settings.voice.removeFillerWords },
             respond: { [weak self] text in await self?.run(text) ?? "" })
     }
 
@@ -417,7 +418,8 @@ final class StandaloneAgentModel {
             directory: directory.appendingPathComponent("standalone-meeting-work", isDirectory: true), meetings: meetings,
             transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
             makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
-            voices: voices, language: { settings.voice.dictationLanguage }, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
+            voices: voices, language: { settings.voice.dictationLanguage },
+            removeFillerWords: { settings.voice.removeFillerWords }, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
             // Read when each chunk arrives and when the recording ends: the setting at the end decides.
             place: { [weak self] in await MainActor.run { self?.processingSetting(hostName: nil).effective ?? .thisPhone } })
     }
