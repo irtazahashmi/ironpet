@@ -63,8 +63,99 @@ public struct PhoneVoiceSettings: Codable, Equatable, Sendable {
     /// Replies are read aloud in voice mode. Off keeps voice mode silent, and the speaker button of a message still reads it.
     public var spokenReplies = true
     public var dictationLanguage: DictationLanguage = .automatic
+    /// How long the phone keeps the speech model loaded in the background after a voice message.
+    public var keepVoiceReady: KeepVoiceReady = .tenMinutes
 
     public init() {}
+
+    // Written by earlier versions without `keepVoiceReady`, so a missing key keeps the default and the other choices.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        transcriptionModel = try values.decodeIfPresent(SpeechModelID.self, forKey: .transcriptionModel) ?? transcriptionModel
+        spokenReplies = try values.decodeIfPresent(Bool.self, forKey: .spokenReplies) ?? spokenReplies
+        dictationLanguage = try values.decodeIfPresent(DictationLanguage.self, forKey: .dictationLanguage) ?? dictationLanguage
+        keepVoiceReady = try values.decodeIfPresent(KeepVoiceReady.self, forKey: .keepVoiceReady) ?? keepVoiceReady
+    }
+}
+
+/// "Keep voice ready": how long the phone keeps its audio engine and speech model alive in the background after a voice message, so the
+/// next one does not wait for the model. Minutes are the raw value, and 0 is off.
+public enum KeepVoiceReady: Int, Codable, CaseIterable, Sendable {
+    case off = 0, oneMinute = 1, fiveMinutes = 5, tenMinutes = 10, thirtyMinutes = 30, oneHour = 60
+
+    public var duration: Duration? { self == .off ? nil : .seconds(rawValue * 60) }
+
+    public var label: String {
+        switch self {
+        case .off: "Off"
+        case .oneMinute: "1 minute"
+        case .oneHour: "1 hour"
+        default: "\(rawValue) minutes"
+        }
+    }
+}
+
+/// The audio engine that keeps the app alive in the background: it runs with the microphone muted and drops every sample, and plays
+/// nothing. `stop(endSession: false)` stops the engine for a recording that takes the session over. `endSession: true` also ends the
+/// audio session, so the system's microphone indicator goes out.
+public protocol WarmAudioEngine: Sendable {
+    func start() async throws
+    func stop(endSession: Bool) async
+}
+
+/// Keeps the voice ready for a limited time after a voice message. While the timer runs, a muted engine keeps the app, and the loaded
+/// model with it, alive in the background. When it fires, the engine stops, the audio session ends and the model is released.
+public actor VoiceKeepAlive {
+    private let engine: any WarmAudioEngine
+    private let release: @Sendable () async -> Void
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private var timer: Task<Void, Never>?
+    private var generation = 0
+    /// False while a recording owns the audio session. An engine that finishes starting then must not stay up.
+    private var mayRun = true
+
+    public init(engine: any WarmAudioEngine, release: @escaping @Sendable () async -> Void,
+                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        self.engine = engine
+        self.release = release
+        self.sleep = sleep
+    }
+
+    /// A voice message or voice mode ended. With `.off` nothing keeps running. Otherwise the engine runs and the timer starts over.
+    public func voiceActivityEnded(keep: KeepVoiceReady) async {
+        timer?.cancel()
+        generation += 1
+        let mine = generation
+        mayRun = true
+        guard let duration = keep.duration else { return await engine.stop(endSession: true) }
+        do { try await engine.start() } catch { return await engine.stop(endSession: true) }
+        // A newer call came in while the engine started. A newer end owns the timer. A recording that began meanwhile needs the engine
+        // stopped again, because it stopped the engine before this start finished.
+        guard mine == generation else {
+            if !mayRun { await engine.stop(endSession: false) }
+            return
+        }
+        timer = Task { [sleep] in
+            do { try await sleep(duration) } catch { return }
+            await self.expired(mine)
+        }
+    }
+
+    /// A recording starts and uses the audio session itself. The model stays loaded.
+    public func voiceActivityStarted() async {
+        timer?.cancel()
+        timer = nil
+        generation += 1
+        mayRun = false
+        await engine.stop(endSession: false)
+    }
+
+    private func expired(_ mine: Int) async {
+        guard mine == generation else { return }
+        timer = nil
+        await engine.stop(endSession: true)
+        await release()
+    }
 }
 
 /// Keeps `PhoneVoiceSettings` in `UserDefaults`, as the phone's other choices are. None of it is secret.
@@ -93,11 +184,88 @@ public protocol SpeechModelProviding: Sendable {
 public protocol SpeechTranscribing: Sendable {
     /// 16 kHz mono samples in the range -1 to 1. Segment times are seconds from the first sample.
     func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment]
+    /// Loads the model, so the first `transcribe` does not wait for it. A call while a load runs joins it. The default does nothing.
+    func warmUp() async throws
+}
+
+extension SpeechTranscribing {
+    public func warmUp() async throws {}
 }
 
 public protocol SpeechSynthesizing: Sendable {
     /// A 16-bit PCM WAV of `text`.
     func synthesize(_ text: String) async throws -> Data
+    /// Loads the model, so the first `synthesize` does not wait for it. A call while a load runs joins it. The default does nothing.
+    func warmUp() async throws
+}
+
+extension SpeechSynthesizing {
+    public func warmUp() async throws {}
+}
+
+/// Loads the speech models once per process, ahead of the first voice message. A call while a load runs waits for that load, and a call
+/// after it returns at once, so the app becoming active again, the mic and voice mode can all ask. A load that failed is tried again by
+/// the next call. The synthesizer loads only when the caller says spoken replies are on, because it holds memory the phone may not need.
+public actor SpeechWarmup {
+    private enum Part: String { case transcriber, synthesizer }
+
+    private let transcriber: any SpeechTranscribing
+    private let synthesizer: any SpeechSynthesizing
+    private let log: @Sendable (String) -> Void
+    private let launchedAt: ContinuousClock.Instant
+    private var loads: [Part: Task<Bool, Never>] = [:]
+
+    /// `log` gets the lines of the loads this object runs: the time of each load, the time from `launchedAt` to a transcriber that is
+    /// ready, and the time of the warm-up inference.
+    public init(transcriber: any SpeechTranscribing, synthesizer: any SpeechSynthesizing, launchedAt: ContinuousClock.Instant = .now,
+                log: @escaping @Sendable (String) -> Void = { _ in }) {
+        self.transcriber = transcriber
+        self.synthesizer = synthesizer
+        self.launchedAt = launchedAt
+        self.log = log
+    }
+
+    /// One second of silence, the shortest input the transcriber takes.
+    static let silence = [Float](repeating: 0, count: 16_000)
+
+    /// Loads what is downloaded and wanted. Returns when both loads are done, or failed.
+    public func run(transcription: Bool, speech: Bool) async {
+        if transcription { await load(.transcriber) }
+        if speech { await load(.synthesizer) }
+    }
+
+    /// Forgets that a model loaded, after its files were removed and the loaded copy dropped.
+    public func reset() { loads = [:] }
+
+    private static func milliseconds(_ duration: Duration) -> Int { Int(duration / .milliseconds(1)) }
+
+    private func load(_ part: Part) async {
+        if let running = loads[part] { _ = await running.value; return }
+        let (transcriber, synthesizer, log, launchedAt) = (transcriber, synthesizer, log, launchedAt)
+        let task = Task(priority: .utility) { () -> Bool in
+            let start = ContinuousClock.now
+            do {
+                switch part {
+                case .transcriber: try await transcriber.warmUp()
+                case .synthesizer: try await synthesizer.warmUp()
+                }
+            } catch {
+                log("voice warm-up of the \(part.rawValue) failed")
+                return false
+            }
+            log("voice warm-up of the \(part.rawValue) took \(Self.milliseconds(start.duration(to: .now))) ms")
+            if part == .transcriber {
+                log("voice model ready \(Self.milliseconds(launchedAt.duration(to: .now))) ms after launch")
+                // Core ML specialises the model on its first run. A throwaway run on silence makes that the warm-up's cost, not the user's.
+                let inference = ContinuousClock.now
+                _ = try? await transcriber.transcribe(samples: Self.silence, language: .automatic)
+                log("voice warm-up inference took \(Self.milliseconds(inference.duration(to: .now))) ms")
+            }
+            return true
+        }
+        loads[part] = task
+        if await task.value == false, loads[part] == task { loads[part] = nil }
+    }
 }
 
 /// 16-bit little-endian PCM from the microphone, as the voice socket carries it, to the floats the models read.

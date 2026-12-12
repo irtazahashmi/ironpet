@@ -300,6 +300,136 @@ final class PhaseSixTests: XCTestCase {
         XCTAssertEqual(model.errorMessage, "The Mac did not send the text back. Try again.")
     }
 
+    // MARK: Speech model warm-up
+
+    /// A transcriber whose model takes `loadTime` to load. `transcribe` waits for the same load, as the real one does.
+    private actor SlowLoadTranscriber: SpeechTranscribing {
+        private var loading: Task<Void, Never>?
+        let loadTime: Duration
+        init(loadTime: Duration) { self.loadTime = loadTime }
+
+        func warmUp() async throws {
+            if loading == nil { loading = Task { [loadTime] in try? await Task.sleep(for: loadTime) } }
+            await loading?.value
+        }
+
+        func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+            try await warmUp()
+            return [TimedSegment(start: 0, end: 1, text: "hello")]
+        }
+    }
+
+    private func localModel(transcriber: any SpeechTranscribing, log: Log) -> VoiceModel {
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(),
+                               openChannel: { LocalVoiceChannel(transcriber: transcriber, synthesizer: nil, respond: { _ in "" }) },
+                               makeMic: { SilentMic() })
+        model.warmUp = { try? await transcriber.warmUp() }
+        return model
+    }
+
+    func testAModelLoadSlowerThanTheTimeoutStillDeliversTheText() async {
+        VoiceModel.transcribeTimeout = .milliseconds(100)
+        defer { VoiceModel.transcribeTimeout = .seconds(30) }
+        let model = localModel(transcriber: SlowLoadTranscriber(loadTime: .milliseconds(400)), log: Log())
+        var texts: [String] = []
+        model.onTranscript = { text, _ in texts.append(text) }
+        await model.micTapped()
+        await model.micTapped()
+        XCTAssertEqual(model.state, .transcribing)
+        await settle { model.state == .idle }
+        XCTAssertEqual(texts, ["hello"])
+        XCTAssertNil(model.errorMessage, "the 30 s timer starts when the load is done, not when the audio is sent")
+    }
+
+    func testTheTimeoutStillFiresWhenTheModelIsLoadedAndNothingAnswers() async {
+        VoiceModel.transcribeTimeout = .milliseconds(50)
+        defer { VoiceModel.transcribeTimeout = .seconds(30) }
+        let log = Log()
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
+        model.warmUp = {}
+        await model.micTapped()
+        await settle { !model.modelLoading }
+        await model.micTapped()
+        await settle { model.state == .idle }
+        XCTAssertEqual(model.errorMessage, "The Mac did not send the text back. Try again.")
+    }
+
+    func testTheLoadingLabelShowsWhileTheModelLoadsAndOnlyOnceTheUserRecords() async {
+        let gate = AsyncStream<Void>.makeStream()
+        let log = Log()
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
+        model.warmUp = { for await _ in gate.stream { break } }
+        model.warmModels()
+        XCTAssertTrue(model.modelLoading)
+        XCTAssertNil(model.loadingLabel, "a load in the background shows nothing")
+        await model.micTapped()
+        XCTAssertEqual(model.loadingLabel, "Loading the voice model…")
+        gate.continuation.yield()
+        await settle { !model.modelLoading }
+        XCTAssertNil(model.loadingLabel)
+    }
+
+    func testTheMicAndVoiceModeStartTheWarmUpOnceWhileItRuns() async {
+        let gate = AsyncStream<Void>.makeStream()
+        var calls = 0
+        let log = Log()
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
+        model.warmUp = { calls += 1; for await _ in gate.stream { break } }
+        await model.micTapped()
+        model.warmModels()
+        await model.cancelRecording()
+        await model.voiceModeTapped()
+        XCTAssertEqual(calls, 1, "the tap on the mic, the app becoming active and voice mode share the load that runs")
+        gate.continuation.yield()
+        await settle { !model.modelLoading }
+        model.warmModels()
+        await settle { calls == 2 }
+        XCTAssertEqual(calls, 2, "after it finished, a new call asks the models again, which answer at once when they are loaded")
+    }
+
+    func testAComputerThatDoesTheSpeechNeedsNoWarmUp() async {
+        let log = Log()
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
+        await model.micTapped()
+        XCTAssertFalse(model.modelLoading)
+        XCTAssertNil(model.loadingLabel)
+    }
+
+    // MARK: Keep voice ready
+
+    private final class RecordingEngine: WarmAudioEngine, @unchecked Sendable {
+        private let lock = NSLock()
+        private var log: [String] = []
+        var calls: [String] { lock.withLock { log } }
+        func start() async throws { lock.withLock { log.append("start") } }
+        func stop(endSession: Bool) async { lock.withLock { log.append(endSession ? "stop+end" : "stop") } }
+    }
+
+    func testARecordingStopsTheMutedEngineAndTheEndOfTheMessageStartsItAgain() async {
+        let engine = RecordingEngine()
+        let log = Log()
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
+        model.keepReady = VoiceKeepAlive(engine: engine, release: {}, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        model.keepReadySetting = { .tenMinutes }
+        await model.micTapped()
+        await settle { engine.calls == ["stop"] }
+        await model.cancelRecording()
+        await settle { engine.calls == ["stop", "start"] }
+        XCTAssertEqual(engine.calls, ["stop", "start"])
+    }
+
+    func testWithKeepVoiceReadyOffNothingRunsAfterTheMessage() async {
+        let engine = RecordingEngine()
+        let log = Log()
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { FakeChannel(log: log) }, makeMic: { SilentMic() })
+        model.keepReady = VoiceKeepAlive(engine: engine, release: {}, sleep: { _ in })
+        model.keepReadySetting = { .off }
+        await model.micTapped()
+        await model.cancelRecording()
+        await settle { engine.calls == ["stop", "stop+end"] }
+        XCTAssertEqual(engine.calls, ["stop", "stop+end"], "the engine is stopped and the audio session ended, and nothing starts")
+    }
+
     // MARK: Lead-in before the first clip
 
     private func play(_ player: ReplyPlayer, reply: String, clips: Int) {

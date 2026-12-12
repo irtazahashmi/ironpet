@@ -82,13 +82,17 @@ struct VoiceSettingsRows: View {
                 ForEach(SpeechModelCatalog.models(of: .transcription)) { Text($0.name).tag($0.id) }
             }.accessibilityIdentifier("voice-model-picker")
             Toggle("Spoken replies", isOn: $agent.voiceSettings.spokenReplies).accessibilityIdentifier("voice-spoken-replies")
+            Picker("Keep voice ready", selection: $agent.voiceSettings.keepVoiceReady) {
+                ForEach(KeepVoiceReady.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .accessibilityIdentifier("voice-keep-ready")
             Picker("Dictation language", selection: $agent.voiceSettings.dictationLanguage) {
                 ForEach(DictationLanguage.allCases) { Text($0.title).tag($0) }
             }.accessibilityIdentifier("voice-language")
         } header: {
             Text("Voice")
         } footer: {
-            Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only.")
+            Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only. Keep voice ready runs a muted audio engine in the background after a voice message, so the speech model stays loaded. It stops, and the model is released, when the time is up.")
         }
         VoiceModelRows(models: agent.speech, allowsRemove: true)
     }

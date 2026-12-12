@@ -116,6 +116,9 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertFalse(second.voiceSettings.spokenReplies, "a new model reads what the old one saved")
         XCTAssertEqual(second.voiceSettings.dictationLanguage, .serbian)
         XCTAssertEqual(second.settings.voice.dictationLanguage, .serbian, "the voice channel reads the same stored value")
+        XCTAssertEqual(first.voiceSettings.keepVoiceReady, .tenMinutes, "Keep voice ready defaults to 10 minutes")
+        first.voiceSettings.keepVoiceReady = .oneHour
+        XCTAssertEqual(agent().voiceSettings.keepVoiceReady, .oneHour)
     }
 
     func testChangingAppConnectionsTakesEffect() {

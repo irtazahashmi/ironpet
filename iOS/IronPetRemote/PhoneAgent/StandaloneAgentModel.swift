@@ -387,6 +387,9 @@ final class StandaloneAgentModel {
 
     // MARK: Voice and meetings
 
+    /// Loads the downloaded speech models, so the first voice message does not wait for them.
+    func warmUpVoice() async { await speech.warmUp(spokenReplies: settings.voice.spokenReplies) }
+
     /// The voice socket of this phone: the speech models on the phone, and the agent on the other side of it.
     func makeVoiceChannel() -> any VoiceChannel {
         let settings = settings
