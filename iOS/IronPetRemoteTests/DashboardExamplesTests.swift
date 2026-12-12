@@ -35,8 +35,7 @@ final class DashboardExamplesTests: XCTestCase {
 
     func testTheEditSheetAddsNoContentToThePage() throws {
         XCTAssertTrue(types(try tree("inbox-edit")).isSuperset(of: ["sheet", "textfield"]))
-        // A sheet draws nothing in the page. The column still puts its 12 pt of spacing before it, which is not what a flex container
-        // does for an out-of-flow child (#874), so allow that gap and nothing more.
-        XCTAssertLessThanOrEqual(height(of: try tree("inbox-edit")), height(of: try tree("inbox-detail")) + 12 + 1)
+        // A sheet draws nothing in the page, so it takes no space and no gap (#874).
+        XCTAssertEqual(height(of: try tree("inbox-edit")), height(of: try tree("inbox-detail")), accuracy: 0.5)
     }
 }

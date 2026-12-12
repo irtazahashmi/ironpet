@@ -79,6 +79,12 @@ public struct DashboardNodeView: View {
     }
 
     public var body: some View {
+        content.background(DashboardSheets(nodes: sheetParent ? kids : [], scale: scale, onAction: onAction))
+    }
+
+    private var sheetParent: Bool { node.type == "column" || node.type == "row" || node.type == "card" }
+
+    @ViewBuilder private var content: some View {
         switch node.type {
         case "column":
             DashboardFlex(node: node, direction: .column, scale: scale, onAction: onAction)
@@ -127,8 +133,11 @@ public struct DashboardNodeView: View {
 
     private var kids: [DashboardNode] { node.children ?? [] }
 
+    /// The children that draw in the page. A `sheet` child draws nothing there, so it takes no spacing; see `DashboardSheets`.
     private var children: some View {
-        ForEach(Array(kids.enumerated()), id: \.offset) { _, child in DashboardNodeView(node: child, scale: scale, onAction: onAction) }
+        ForEach(Array(kids.enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
+            DashboardNodeView(node: child, scale: scale, onAction: onAction)
+        }
     }
 
     private func tap<V: View>(_ action: String?, _ content: V) -> some View {
@@ -484,7 +493,8 @@ struct DashboardFlex: View {
     }
 
     private var items: some View {
-        ForEach(Array((node.children ?? []).enumerated()), id: \.offset) { _, child in
+        // A `sheet` is out of flow, like a CSS `position: fixed` box: no item, so no gap. `DashboardSheets` attaches it.
+        ForEach(Array((node.children ?? []).enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
             if child.type == "spacer" {
                 Spacer(minLength: 0)
             } else if grows(child) {
@@ -506,6 +516,19 @@ struct DashboardFlex: View {
 
     private func view(_ child: DashboardNode) -> DashboardNodeView {
         DashboardNodeView(node: child, scale: scale, onAction: onAction)
+    }
+}
+
+/// The `sheet` children of a `column`, `row` or `card`, attached behind it so they add no layout item and no spacing.
+struct DashboardSheets: View {
+    let nodes: [DashboardNode]
+    let scale: CGFloat
+    let onAction: (String) -> Void
+
+    var body: some View {
+        ForEach(Array(nodes.enumerated()).filter { $0.element.type == "sheet" }, id: \.offset) { _, child in
+            DashboardSheet(node: child, scale: scale, onAction: onAction)
+        }
     }
 }
 
