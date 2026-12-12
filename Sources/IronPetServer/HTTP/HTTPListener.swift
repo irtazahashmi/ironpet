@@ -12,7 +12,6 @@ typealias Binder = @Sendable (_ host: String, _ port: Int, _ initializer: @escap
 
 /// One listening socket that speaks HTTP/1.1 and upgrades the socket routes to WebSocket.
 final class HTTPListener: @unchecked Sendable {
-    /// Header bytes over this are answered with 431 by the gate. The connection also refuses a request line or headers it cannot hold.
     private let router: Router
     private let lock = NSLock()
     private var children: [ObjectIdentifier: Channel] = [:]
@@ -74,7 +73,8 @@ final class HTTPListener: @unchecked Sendable {
         for (name, value) in head.headers {
             if let field = HTTPField.Name(name) { fields.append(HTTPField(name: field, value: value)) }
         }
-        let method = HTTPTypes.HTTPRequest.Method(head.method.rawValue) ?? .get
+        // A method the router does not know (PROPFIND, say) must not be served as a GET, so it becomes one no route has.
+        let method = HTTPTypes.HTTPRequest.Method(head.method.rawValue) ?? HTTPTypes.HTTPRequest.Method("X-UNSUPPORTED")!
         return Request(method: method, target: head.uri, headers: fields, body: body)
     }
 }
@@ -108,7 +108,7 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
             dropped = 0
             requestEnded = false
             responseWritten = false
-            let method = HTTPTypes.HTTPRequest.Method(head.method.rawValue) ?? .get
+            let method = HTTPTypes.HTTPRequest.Method(head.method.rawValue) ?? HTTPTypes.HTTPRequest.Method("X-UNSUPPORTED")!
             let template = router.template(method: method, path: URI(head.uri).path) ?? ""
             limit = RemoteServer.largeBodyRoutes.contains(template) ? RemoteUploads.maxBytes : RemoteServer.maxBody
             if let declared = head.headers.first(name: "content-length").flatMap(Int.init), declared > limit {

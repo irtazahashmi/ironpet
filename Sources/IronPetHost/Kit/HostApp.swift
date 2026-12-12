@@ -119,10 +119,12 @@ package final class HostApp {
         try FileManager.default.createDirectory(at: Self.tlsFolder, withIntermediateDirectories: true)
         try material.der.write(to: Self.tlsFolder.appendingPathComponent("cert.der"), options: .atomic)
         let key = Self.tlsFolder.appendingPathComponent("key.pem")
-        try Data(material.key.pemRepresentation.utf8).write(to: key, options: .atomic)
-        #if !os(Windows)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: key.path)
-        #endif
+        // The file exists with mode 0600 before the key goes in, so the key is never readable by another user, not even briefly.
+        try? FileManager.default.removeItem(at: key)
+        guard FileManager.default.createFile(atPath: key.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try Data(material.key.pemRepresentation.utf8).write(to: key)
     }
 
     package func stop() async { await server.stop() }

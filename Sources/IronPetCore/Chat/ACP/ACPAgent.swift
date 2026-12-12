@@ -172,7 +172,8 @@ package enum LoginShell {
         let extensions: [String]
         #if os(Windows)
         let listed = (ProcessInfo.processInfo.environment["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD").split(separator: ";").map(String.init)
-        extensions = [""] + listed
+        // An npm install puts an extensionless `claude` shell script next to `claude.cmd`. Windows cannot run it, so the bare name comes last.
+        extensions = listed + [""]
         #else
         extensions = [""]
         #endif

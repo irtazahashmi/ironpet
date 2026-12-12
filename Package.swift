@@ -1,8 +1,6 @@
 // swift-tools-version:5.10
 import PackageDescription
 
-// The Mac app, its tests and the Mac-only packages are left out on Linux and Windows, where CI builds and tests only IronPetCore.
-// That keeps package resolution from cloning FluidAudio and the Mac-only packages, and `swift test` from compiling the app.
 // The Mac app, its tests and the Mac-only packages are left out on Linux and Windows. There CI builds IronPetCore, IronPetServer and
 // IronPetHost, which need SwiftNIO but not FluidAudio, Sparkle or SwiftTerm.
 #if os(Linux) || os(Windows)

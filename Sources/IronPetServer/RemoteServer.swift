@@ -80,12 +80,12 @@ extension HTTPField.Name {
     static let audioTotal = HTTPField.Name(IronPetClient.audioTotalHeader)!
 }
 
-/// The remote API: Hummingbird with one port for REST and the event socket. It trusts nothing about the connection. Every route but
+/// The remote API: one SwiftNIO listener per socket, serving REST and the event socket on one port. It trusts nothing about the connection. Every route but
 /// pairing needs a device token, and every route calls `IronPetAPI` like any other client.
 ///
 /// Two listeners share the port number. One is plain HTTP on 127.0.0.1, for tests and for a front such as `tailscale serve`. The other is
 /// HTTPS on the one network address the user chose, with the self-signed certificate of `RemoteIdentity`. Both run on Network.framework
-/// (Hummingbird on `NIOTSEventLoopGroup`), whose TLS the HTTPS one uses, so the app bundles no TLS library. Nothing binds 0.0.0.0.
+/// (SwiftNIO on `NIOTSEventLoopGroup`), whose TLS the HTTPS one uses, so the app bundles no TLS library. Nothing binds 0.0.0.0.
 @MainActor
 package final class RemoteServer {
     package nonisolated static let maxBody = 1 << 20
@@ -213,20 +213,33 @@ package final class RemoteServer {
 
     /// Binds one listener and returns once it listens.
     private func listen(host: String, port requested: Int, router: Router, bind: @escaping Binder) async throws -> HTTPListener {
-        let binding = Task.detached { try await HTTPListener.start(host: host, port: requested, router: router, bind: bind) }
-        return try await withThrowingTaskGroup(of: HTTPListener?.self) { group in
-            group.addTask { try await binding.value }
-            group.addTask {
-                try await Task.sleep(for: Self.bindTimeout)
-                return nil
+        // Not a task group: a group waits for its children when it returns, and a bind that waits for its address ignores cancellation,
+        // so the timeout would never end the wait.
+        let (outcome, report) = AsyncStream<Result<HTTPListener, Error>?>.makeStream()
+        let abandoned = OneShotFlag()
+        Task.detached {
+            do {
+                let listener = try await HTTPListener.start(host: host, port: requested, router: router, bind: bind)
+                // A listener that waits for its address may still bind after `listen` gave up. Close it then.
+                if abandoned.isSet { await listener.stop() } else { report.yield(.success(listener)) }
+            } catch {
+                report.yield(.failure(error))
             }
-            guard let first = try await group.next() else { throw RemoteServerError.stopped }
-            group.cancelAll()
-            if let first { return first }
-            // A listener that waits for its address may still bind later. Close it when it does.
-            Task { await (try? await binding.value)?.stop() }
-            throw RemoteServerError.unavailable
+            report.finish()
         }
+        let timeout = Task.detached {
+            try? await Task.sleep(for: Self.bindTimeout)
+            if !Task.isCancelled { report.yield(nil) }
+        }
+        defer { timeout.cancel() }
+        for await result in outcome {
+            guard let result else {
+                abandoned.set()
+                throw RemoteServerError.unavailable
+            }
+            return try result.get()
+        }
+        throw RemoteServerError.stopped
     }
 
     // MARK: Router
@@ -1454,4 +1467,12 @@ package final class RemoteServer {
         for (key, value) in request.uri.queryParameters { result[String(key), default: []].append(String(value)) }
         return result
     }
+}
+
+/// A flag one task sets and another reads.
+private final class OneShotFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }

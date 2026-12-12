@@ -9,7 +9,12 @@ struct IronPetHostMain {
         var arguments = CommandLine.arguments.dropFirst()
         while let argument = arguments.popFirst() {
             switch argument {
-            case "--port": settings.port = arguments.popFirst().flatMap(Int.init)
+            case "--port":
+                guard let port = arguments.popFirst().flatMap(Int.init), (1...65535).contains(port) else {
+                    FileHandle.standardError.write(Data("ironpet host: --port needs a number from 1 to 65535\n".utf8))
+                    exit(2)
+                }
+                settings.port = port
             case "--bind": settings.bindAddress = arguments.popFirst()
             case "--name": settings.name = arguments.popFirst()
             case "--auto-allow": settings.autoAllowPairing = true

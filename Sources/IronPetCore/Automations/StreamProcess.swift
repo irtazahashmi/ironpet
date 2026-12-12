@@ -226,7 +226,6 @@ package final class StreamProcess: @unchecked Sendable {
                 if isOut { feed(Data(chunk[0..<n]), into: &outBuffer, line: true) } else { feed(Data(chunk[0..<n]), into: &errBuffer, line: false) }
             }
         }
-        #else
         #endif
         if !outBuffer.isEmpty, !outSkipping { emit(&outBuffer, stdout: true) }
         if !errBuffer.isEmpty { emit(&errBuffer, stdout: false) }
