@@ -176,8 +176,11 @@ final class HTTPBehaviourTests: XCTestCase {
         let pipe = Pipe(), errors = Pipe()
         process.standardOutput = pipe
         process.standardError = errors
-        try process.run()
-        process.waitUntilExit()
+        // The test runs on the main actor, which the server's upload route needs, so it must not block the thread while curl runs.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            process.terminationHandler = { _ in done.resume() }
+            do { try process.run() } catch { done.resume() }
+        }
         let code = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         let complaint = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         XCTAssertEqual(code, "201", "curl.exe got \(code), exit \(process.terminationStatus), stderr: \(complaint)")
