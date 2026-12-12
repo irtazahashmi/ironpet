@@ -46,11 +46,8 @@ final class SkillInstallerTests: XCTestCase {
     }
 
     func testInstallWritesTheRealCopyAndLinksEachAgentFoundOnTheMac() throws {
-
         #if os(Windows)
-
         throw XCTSkip("links skill folders with symbolic links, which Windows allows only with a privilege the runner lacks")
-
         #endif
         try mkdir(".claude")
         try mkdir(".cursor")
@@ -66,11 +63,8 @@ final class SkillInstallerTests: XCTestCase {
     }
 
     func testRelativeLinksAreRightForDeeperFolders() throws {
-
         #if os(Windows)
-
         throw XCTSkip("links skill folders with symbolic links, which Windows allows only with a privilege the runner lacks")
-
         #endif
         try mkdir(".config/opencode")
         try installer.install()
@@ -193,11 +187,8 @@ final class SkillInstallerTests: XCTestCase {
     }
 
     func testSeveralSkillsInstallAndLinkSideBySide() throws {
-
         #if os(Windows)
-
         throw XCTSkip("links skill folders with symbolic links, which Windows allows only with a privilege the runner lacks")
-
         #endif
         try mkdir(".claude")
         let manager = twoSkills()

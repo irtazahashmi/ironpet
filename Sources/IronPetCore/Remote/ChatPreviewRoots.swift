@@ -48,6 +48,10 @@ package enum ChatPreviewRoots {
     /// `/`, and on Windows a drive root such as `C:/` or `C:\`.
     static func isFilesystemRoot(_ path: String) -> Bool {
         let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/\\"))
+        #if os(Windows)
         return trimmed.isEmpty || (trimmed.hasSuffix(":") && trimmed.count == 2)
+        #else
+        return trimmed.isEmpty
+        #endif
     }
 }

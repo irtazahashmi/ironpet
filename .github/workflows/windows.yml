@@ -111,9 +111,11 @@ jobs:
           key: cargo-windows-${{ hashFiles('desktop/Cargo.lock') }}
 
       - name: Build the desktop shell
-        run: cargo build --manifest-path desktop/Cargo.toml --locked
+        working-directory: desktop
+        run: cargo build -p ironpet-desktop --locked
 
       - name: Test the desktop shell
-        run: cargo test --manifest-path desktop/Cargo.toml --locked
+        working-directory: desktop
+        run: cargo test --workspace --locked
 
       # The host executable's smoke step goes here (task feat/271-win-host).

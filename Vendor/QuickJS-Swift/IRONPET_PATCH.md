@@ -13,7 +13,6 @@ Remove this directory and go back to the upstream package once upstream QuickJS 
 
 One change in `Sources/QuickJSC/quickjs.c`: `JSClosureVar.closure_type` is a `uint8_t` bit field, not a `JSClosureTypeEnum` one. On Windows clang an enum is a signed `int`, so a 3 bit field read back 4 to 7 as negative values, and `js_closure2` took its `default: abort()` for every module that imports one (`import ... from "host"`).
 
-
 The package builds on Windows with the Swift toolchain (clang, UCRT), which has none of the POSIX headers QuickJS includes. The C sources are unchanged for this. `Sources/QuickJSC/win_compat/` holds replacement headers, found only when building for Windows (`headerSearchPath` in `Package.swift` with a `.windows` condition):
 
 - `pthread.h`: mutexes on `SRWLOCK`, condition variables on `CONDITION_VARIABLE`, detached threads on `_beginthreadex`.

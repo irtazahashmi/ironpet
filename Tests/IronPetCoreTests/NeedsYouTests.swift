@@ -70,11 +70,8 @@ final class NeedsYouTests: XCTestCase {
     }
 
     func testFocusRunsHerdrAppOnlyForAPlainAddress() async throws {
-
         #if os(Windows)
-
         throw XCTSkip("starts /bin/sh and /bin/cat through POSIXProcessSpawner, which is a stub on Windows")
-
         #endif
         let spawner = StubSpawner()
         spawner.set("herdr-app", .output(""))
@@ -167,11 +164,8 @@ final class NeedsYouTests: XCTestCase {
     }
 
     func testMergedPullRequestAndGivenReviewDropOutOnTheNextRead() async throws {
-
         #if os(Windows)
-
         throw XCTSkip("starts /bin/sh and /bin/cat through POSIXProcessSpawner, which is a stub on Windows")
-
         #endif
         let spawner = StubSpawner()
         spawner.set("hc", .output(#"{"terminals":[]}"#))

@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <process.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <time.h>
 
