@@ -11,6 +11,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use image::{Rgba, RgbaImage};
+use ironpet_shell_core::client::Client;
 use ironpet_shell_core::menu::{tray_menu, MenuEntry};
 use ironpet_shell_core::models::{ChatItem, ChatSnapshot, Pet};
 
@@ -60,17 +61,37 @@ fn item(id: &str, kind: &str, order: i64, text: &str) -> ChatItem {
     }
 }
 
-fn sample_state(cx: &mut App) -> gpui::Entity<AppState> {
+/// Reads the pet and its sprite sheet from a host through the same client calls the app uses, so the preview shows what a host serves.
+fn sheet_from_host(base_url: &str, token: &str) -> Result<(Pet, Arc<Sheet>), String> {
+    let client = Client::new(base_url, Some(token.to_string()));
+    let pet = client.pet().map_err(|e| e.to_string())?;
+    let id = pet
+        .sprite
+        .clone()
+        .ok_or("the host's pet has no sprite sheet")?;
+    let asset = client
+        .asset_manifest()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or("the manifest has no sprite sheet")?;
+    let bytes = client
+        .download_asset(&asset.sha256)
+        .map_err(|e| e.to_string())?;
+    Ok((pet, Arc::new(Sheet::decode(&bytes)?)))
+}
+
+fn sample_state(cx: &mut App, host: Option<(Pet, Arc<Sheet>)>) -> gpui::Entity<AppState> {
     let (commands, _unused) = channel();
     cx.new(|cx| {
         let mut state = AppState::new(commands);
-        state.apply(
-            Update::Pet {
-                pet: Pet { name: "Ghost".into(), mood: "idle".into(), badge: 0, tricks: vec![], sprite: Some("pet.sprite".into()) },
-                sheet: Some(Arc::new(sample_sheet())),
-            },
-            cx,
-        );
+        let (pet, sheet) = host.unwrap_or_else(|| {
+            (
+                Pet { name: "Ghost".into(), mood: "idle".into(), badge: 0, tricks: vec![], sprite: Some("pet.sprite".into()) },
+                Arc::new(sample_sheet()),
+            )
+        });
+        state.apply(Update::Pet { pet, sheet: Some(sheet) }, cx);
         state.apply(
             Update::Chat(ChatSnapshot {
                 title: "Chat".into(),
@@ -142,10 +163,27 @@ fn options(width: f32, height: f32, popup: bool) -> WindowOptions {
     }
 }
 
+/// `--host <url> --token <token>` takes the pet and its sheet from a host. Without them the preview uses a made-up sheet.
 pub fn run(dir: PathBuf) {
     std::fs::create_dir_all(&dir).expect("cannot create the preview folder");
+    let args: Vec<String> = std::env::args().collect();
+    let value = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1).cloned())
+    };
+    let host = match (value("--host"), value("--token")) {
+        (Some(url), Some(token)) => match sheet_from_host(&url, &token) {
+            Ok(found) => Some(found),
+            Err(e) => {
+                eprintln!("ironpet: cannot read the pet from {url}: {e}");
+                std::process::exit(1);
+            }
+        },
+        _ => None,
+    };
     gpui_platform::application().run(move |cx: &mut App| {
-        let state = sample_state(cx);
+        let state = sample_state(cx, host);
         let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
             let state = state.clone();
             move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))

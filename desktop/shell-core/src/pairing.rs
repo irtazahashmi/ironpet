@@ -8,6 +8,7 @@ use url::Url;
 
 use crate::client::{Client, ClientError};
 use crate::models::{PairRequest, PairStatus};
+use crate::secret::{from_hex, platform_protector, to_hex, Protector};
 use crate::CLIENT_KIND;
 
 /// `ironpet://pair?u=<base URL>&c=<code>&f=<fingerprint>`, as the QR code and the copyable link on the host carry it.
@@ -94,7 +95,7 @@ pub fn normalize_fingerprint(text: &str) -> Option<String> {
 }
 
 /// What a finished pairing leaves on disk.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pairing {
     pub base_url: String,
     pub token: String,
@@ -104,15 +105,37 @@ pub struct Pairing {
     pub fingerprint: Option<String>,
 }
 
-/// One JSON file. The file holds the token, so it is readable by its owner only where the platform has such a mode, and sits in the
-/// user's own app-data folder on Windows.
+/// The file's shape. The token is in `token` as text, or in `token_protected` as hex of what the platform protector made of it.
+#[derive(Serialize, Deserialize)]
+struct StoredPairing {
+    base_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token_protected: Option<String>,
+    device_id: String,
+    node_id: Option<String>,
+    host_name: Option<String>,
+    fingerprint: Option<String>,
+}
+
+/// One JSON file in the user's own app-data folder. On Windows the token in it is encrypted with DPAPI. On other platforms the file
+/// has mode 0600.
 pub struct PairingStore {
     path: PathBuf,
+    protector: Box<dyn Protector>,
 }
 
 impl PairingStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self::with_protector(path, platform_protector())
+    }
+
+    pub fn with_protector(path: impl Into<PathBuf>, protector: Box<dyn Protector>) -> Self {
+        Self {
+            path: path.into(),
+            protector,
+        }
     }
 
     /// `%APPDATA%\IronPet\desktop-pairing.json` on Windows, `$XDG_CONFIG_HOME` or `~/.config` elsewhere, `~/Library/Application Support`
@@ -135,23 +158,66 @@ impl PairingStore {
         &self.path
     }
 
-    /// `None` when there is no file or it is not a pairing.
+    /// `None` when there is no file, it is not a pairing, or its token cannot be unprotected (another user or PC wrote it).
     pub fn load(&self) -> Option<Pairing> {
-        serde_json::from_slice(&std::fs::read(&self.path).ok()?).ok()
+        let stored: StoredPairing =
+            serde_json::from_slice(&std::fs::read(&self.path).ok()?).ok()?;
+        let token = match (stored.token_protected, stored.token) {
+            (Some(hex), _) => {
+                let sealed = from_hex(&hex)?;
+                String::from_utf8(self.protector.unprotect(&sealed).ok()?).ok()?
+            }
+            (None, Some(plain)) => plain,
+            (None, None) => return None,
+        };
+        Some(Pairing {
+            base_url: stored.base_url,
+            token,
+            device_id: stored.device_id,
+            node_id: stored.node_id,
+            host_name: stored.host_name,
+            fingerprint: stored.fingerprint,
+        })
     }
 
     pub fn save(&self, pairing: &Pairing) -> std::io::Result<()> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let data = serde_json::to_vec_pretty(pairing).map_err(std::io::Error::other)?;
+        let (token, token_protected) = if self.protector.encrypts() {
+            (
+                None,
+                Some(to_hex(&self.protector.protect(pairing.token.as_bytes())?)),
+            )
+        } else {
+            (Some(pairing.token.clone()), None)
+        };
+        let stored = StoredPairing {
+            base_url: pairing.base_url.clone(),
+            token,
+            token_protected,
+            device_id: pairing.device_id.clone(),
+            node_id: pairing.node_id.clone(),
+            host_name: pairing.host_name.clone(),
+            fingerprint: pairing.fingerprint.clone(),
+        };
+        let data = serde_json::to_vec_pretty(&stored).map_err(std::io::Error::other)?;
         let temp = self.path.with_extension("tmp");
-        std::fs::write(&temp, data)?;
+        // The file is created with its final mode, so the token is never readable by others, not even for a moment.
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = std::fs::remove_file(&temp);
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp)?;
+            file.write_all(&data)?;
         }
+        #[cfg(not(unix))]
+        std::fs::write(&temp, data)?;
         std::fs::rename(&temp, &self.path)
     }
 
@@ -336,6 +402,89 @@ mod tests {
         assert_eq!(store.load(), Some(p));
         store.clear();
         assert_eq!(store.load(), None);
+    }
+
+    /// Reverses the bytes. Stands in for DPAPI so the encrypted file format is tested on every platform.
+    struct Reverse;
+    impl Protector for Reverse {
+        fn encrypts(&self) -> bool {
+            true
+        }
+        fn protect(&self, plain: &[u8]) -> std::io::Result<Vec<u8>> {
+            Ok(plain.iter().rev().copied().collect())
+        }
+        fn unprotect(&self, data: &[u8]) -> std::io::Result<Vec<u8>> {
+            Ok(data.iter().rev().copied().collect())
+        }
+    }
+
+    fn sample() -> Pairing {
+        Pairing {
+            base_url: "http://127.0.0.1:1".into(),
+            token: "super-secret-token".into(),
+            device_id: "d".into(),
+            node_id: None,
+            host_name: None,
+            fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn a_protecting_store_never_writes_the_token_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.json");
+        let store = PairingStore::with_protector(&path, Box::new(Reverse));
+        store.save(&sample()).unwrap();
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("super-secret-token"));
+        assert!(on_disk.contains("token_protected"));
+        assert_eq!(store.load(), Some(sample()));
+    }
+
+    #[test]
+    fn a_token_the_protector_cannot_open_loads_as_no_pairing() {
+        struct Refuse;
+        impl Protector for Refuse {
+            fn encrypts(&self) -> bool {
+                true
+            }
+            fn protect(&self, plain: &[u8]) -> std::io::Result<Vec<u8>> {
+                Ok(plain.to_vec())
+            }
+            fn unprotect(&self, _: &[u8]) -> std::io::Result<Vec<u8>> {
+                Err(std::io::Error::other("another user"))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.json");
+        PairingStore::with_protector(&path, Box::new(Reverse))
+            .save(&sample())
+            .unwrap();
+        assert_eq!(
+            PairingStore::with_protector(&path, Box::new(Refuse)).load(),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_plain_store_writes_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.json");
+        let store = PairingStore::new(&path);
+        store.save(&sample()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // A second save replaces the file and keeps the mode.
+        store.save(&sample()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(store.load(), Some(sample()));
     }
 
     #[test]

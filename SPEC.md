@@ -239,13 +239,13 @@ IronPet Remote is the iPhone client of the [Remote API](#remote-api), shipped as
 - `desktop/shell-core` has no GUI code and holds what the unit tests cover: the blocking REST client, the pairing flow and store, the sprite atlas layout, the chat model, the tray menu model and the `GET /v1/events` reader.
 - `desktop/app` is the `ironpet` binary, built with GPUI (pinned to an exact version in `Cargo.toml`, with `Cargo.lock` committed). A worker thread owns the REST client and an event thread owns the WebSocket. Both send `Update` values to the main thread, which applies them to one `AppState` entity that the pet window and the chat window draw from.
 
-Pairing sends `device_kind: "windows"` to `POST /v1/pair`, polls `GET /v1/pair/:id`, and stores `{base_url, token, device_id}` in `%APPDATA%\IronPet\desktop-pairing.json` (`~/Library/Application Support/IronPet` on macOS). A start checks the stored token with `GET /v1/devices/me`. A 401 deletes the pairing, any other failure keeps it. The shell refuses a base URL that is not plain HTTP to loopback.
+Pairing sends `device_kind: "windows"` to `POST /v1/pair`, polls `GET /v1/pair/:id`, and stores `{base_url, token, device_id}` in `%APPDATA%\IronPet\desktop-pairing.json` (`~/Library/Application Support/IronPet` on macOS). On Windows the token is encrypted with DPAPI (`CryptProtectData`, current user) and the file holds it as `token_protected` in hex. Elsewhere the file has mode 0600 and holds the token as text. A start checks the stored token with `GET /v1/devices/me`. A 401 deletes the pairing, any other failure keeps it. The shell refuses a base URL that is not plain HTTP to loopback.
 
 The pet's sprite sheet is not bundled. The shell reads `GET /v1/pet`, finds the `sprite` asset in `GET /v1/assets/manifest`, downloads it from `GET /v1/assets/:sha256` and cuts frames with the layout of `Sources/IronPetKit/Atlas.swift`. A `pet.*` or `assets.changed` event reloads it.
 
 The chat window reads `GET /v1/chat/current` with the `after` and `epoch` cursor of the last read, so the host returns only changed items, and sends with `POST /v1/chat/current/messages` and a `client_id`, so a retry creates one message. A `chat.item` or `chat.state` event triggers a read. The pet window is `WindowKind::PopUp` with a transparent background, which GPUI makes topmost on Windows.
 
-`cargo run -p ironpet-desktop --features previews -- --render-previews <dir>` draws the pet, chat and tray menu model from sample data and writes PNGs through GPUI's offscreen renderer. The renderer needs the Metal toolchain on macOS, and no window is shown.
+`cargo run -p ironpet-desktop --features previews -- --render-previews <dir> [--host <url> --token <token>]` draws the pet, chat and tray menu model from sample data and writes PNGs through GPUI's offscreen renderer. With `--host` and `--token` the pet and its sheet come from that host, as in the app. The renderer needs the Metal toolchain on macOS, and no window is shown.
 
 ## Phone agent
 

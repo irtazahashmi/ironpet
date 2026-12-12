@@ -23,7 +23,7 @@ The first start needs the pairing link the host shows. Start the app with it:
 ironpet.exe --pair "ironpet://pair?u=http://127.0.0.1:PORT&c=CODE"
 ```
 
-You can set `IRONPET_PAIR_LINK` instead of the flag. The host asks you to allow the device. After you allow it, the app stores the pairing in `%APPDATA%\IronPet\desktop-pairing.json`, and later starts reconnect without a link. If the host forgets the device, the next start asks for a link again.
+You can set `IRONPET_PAIR_LINK` instead of the flag. The host asks you to allow the device. After you allow it, the app stores the pairing in `%APPDATA%\IronPet\desktop-pairing.json`, and later starts reconnect without a link. Windows encrypts the token in that file for your account, so the file does not work on another account or another PC. If the host forgets the device, the next start asks for a link again.
 
 The app only connects to a host on the same PC (`127.0.0.1`, `[::1]` or `localhost`, over plain HTTP). It refuses any other address.
 

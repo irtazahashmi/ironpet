@@ -8,6 +8,7 @@ pub mod events;
 pub mod menu;
 pub mod models;
 pub mod pairing;
+pub mod secret;
 
 /// The client kind this app sends when it pairs.
 pub const CLIENT_KIND: &str = "windows";
