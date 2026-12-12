@@ -70,7 +70,10 @@ jobs:
           echo "swift=$(swift --version 2>&1 | head -1 | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
       - name: Install SQLite
-        run: vcpkg install sqlite3:x64-windows
+        shell: bash
+        run: |
+          vcpkg install sqlite3:x64-windows
+          find /c/vcpkg/installed -name 'sqlite3*' | head
 
       # The key leaves out the sources for the same reason as the macOS jobs. The resolved checkouts live inside .build.
       - name: Cache the build and the resolved checkouts
@@ -83,17 +86,14 @@ jobs:
         shell: bash
         run: |
           echo "$VCPKG_SQLITE\\bin" >> "$GITHUB_PATH"
-          # lld-link reads the LIB variable. A -Xlinker -LIBPATH flag did not reach it.
-          export LIB="$VCPKG_SQLITE\\lib;${LIB:-}"
-          swift build --target IronPetCore -Xcc "-I$VCPKG_SQLITE\\include"
+          swift build --target IronPetCore -Xcc "-I$VCPKG_SQLITE\\include" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
 
       # Windows limits a command line to 32,000 characters, so there is no --filter list as on Linux. The whole suite runs.
       - name: Core tests
         shell: bash
         run: |
           export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
-          export LIB="$VCPKG_SQLITE\\lib;${LIB:-}"
-          swift test -Xcc "-I$VCPKG_SQLITE\\include"
+          swift test -Xcc "-I$VCPKG_SQLITE\\include" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
 
       # The desktop shell (GPUI). The Rust toolchain and cargo are on the runner image. The cache below holds the
       # downloaded crates and the build output.

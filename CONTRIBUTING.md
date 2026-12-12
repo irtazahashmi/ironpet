@@ -107,7 +107,7 @@ The Windows app (the `IronPetHost` executable and the `desktop/` shell) has its 
 
 `ci.yml` takes its rules from `scripts/ci_changes.sh`, and `./scripts/test_ci_changes.sh` checks them on sample file lists (the `changes` job runs it). When you add a Windows-only path, add it to `is_windows_only` there and to both `paths` lists in `windows.yml`.
 
-CSQLite gets SQLite from vcpkg, which the Windows runner image already has (`vcpkg install sqlite3:x64-windows`). The build passes the include folder with `-Xcc -I...` and the library folder in the `LIB` variable (which `lld-link` reads), and the test run puts vcpkg's `bin` on `PATH` for `sqlite3.dll`. vcpkg was chosen over a vendored amalgamation because it adds no 9 MB source file to the repository and no C target to `Package.swift`. To build on your own Windows machine, install SQLite the same way and set the same flag and variable.
+CSQLite gets SQLite from vcpkg, which the Windows runner image already has (`vcpkg install sqlite3:x64-windows`). The build passes the include folder with `-Xcc -I...` and the library folder with `-Xlinker -LIBPATH:...`, and the test run puts vcpkg's `bin` on `PATH` for `sqlite3.dll`. vcpkg was chosen over a vendored amalgamation because it adds no 9 MB source file to the repository and no C target to `Package.swift`. To build on your own Windows machine, install SQLite the same way and pass the same flags.
 
 ### End-to-end tests
 
