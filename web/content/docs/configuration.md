@@ -34,7 +34,7 @@ List only the keys you want to change. Anything missing uses the default.
   "welcomeBack": { "enabled": true },
   "window": { "autoHide": false, "keepOnTop": true, "appearance": "system", "textSize": "medium" },
   "integrations": { "trackAgents": true, "shareMCPSignIns": false },
-  "voice": { "enabled": false, "baseUrl": "http://localhost:8000/v1", "model": "mlx-community/parakeet-tdt-0.6b-v3", "holdToTalk": true, "provider": "server" },
+  "voice": { "enabled": false, "baseUrl": "http://localhost:8000/v1", "model": "mlx-community/parakeet-tdt-0.6b-v3", "holdToTalk": true, "provider": "server", "removeFillerWords": true },
   "speech": { "model": "mlx-community/Kokoro-82M-bf16", "voice": "am_puck", "speed": 1.0 },
   "voiceMode": { "silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false },
   "meetings": { "enabled": false, "lastApp": "", "summaryAgent": "claude", "summaryModel": null, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false, "ignoredMicApps": [], "recogniseSpeakers": false, "transcriptCharacters": 300000 },

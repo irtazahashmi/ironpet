@@ -255,6 +255,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     private let voices: VoiceStore?
     private let voiceSync: SyncVoices?
     private let language: @Sendable () -> DictationLanguage
+    private let removeFillerWords: @Sendable () -> Bool
     private let audio: PhoneMeetingAudio?
     private let audioEncoder: (any MeetingAudioEncoding)?
     private let place: @Sendable () async -> MeetingProcessingSetting.Choice
@@ -272,6 +273,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
                 makeSummarizer: @escaping @Sendable () -> MeetingSummarizer?, voicesURL: URL? = nil,
                 voiceKey: (@Sendable () -> Data?)? = nil, voices sharedVoices: StandaloneVoices? = nil,
                 language: @escaping @Sendable () -> DictationLanguage = { .automatic },
+                removeFillerWords: @escaping @Sendable () -> Bool = { true },
                 audio: PhoneMeetingAudio? = nil, audioEncoder: (any MeetingAudioEncoding)? = nil,
                 place: @escaping @Sendable () async -> MeetingProcessingSetting.Choice = { .thisPhone }) {
         work = directory
@@ -283,6 +285,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         self.diarizer = diarizer
         self.makeSummarizer = makeSummarizer
         self.language = language
+        self.removeFillerWords = removeFillerWords
         if let sharedVoices {
             voices = sharedVoices.store
             voiceSync = sharedVoices.sync
@@ -311,7 +314,9 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     }
 
     private func transcribeChunk(wav: URL, data: Data, result: URL) async throws {
-        let segments = try await transcriber.transcribe(samples: PCMSamples.floats(fromWAV: data), language: language())
+        let language = language()
+        let spoken = try await transcriber.transcribe(samples: PCMSamples.floats(fromWAV: data), language: language)
+        let segments = TranscriptCleanup.clean(spoken, language: language, enabled: removeFillerWords())
         // A chunk the diarizer cannot read keeps its text and loses only the labels.
         let chunk = try? await diarizer?.diarize(wav: wav)
         let stored = ChunkResult(

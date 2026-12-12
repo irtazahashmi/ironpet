@@ -82,6 +82,28 @@ final class StandaloneMeetingTests: XCTestCase {
         return (processor, store)
     }
 
+    /// #886: the text of a meeting chunk loses fillers, and a segment that was only a filler is dropped.
+    func testMeetingTextLosesFillersUnlessTheSettingIsOff() async throws {
+        struct Filler: SpeechTranscribing {
+            func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+                [TimedSegment(start: 1, end: 2, text: "Hmm."), TimedSegment(start: 2, end: 9, text: "Um, we ship on Friday.")]
+            }
+        }
+        for (removing, expected) in [(true, ["We ship on Friday."]), (false, ["Hmm.", "Um, we ship on Friday."])] {
+            let folder = directory.appendingPathComponent("filler-\(removing)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let store = LocalMeetingStore(database: StandaloneDatabase(directory: folder))
+            let processor = LocalMeetingProcessor(directory: folder.appendingPathComponent("work"), meetings: store, transcriber: Filler(), diarizer: nil,
+                                                  makeSummarizer: { nil }, language: { .english }, removeFillerWords: { removing })
+            let queue = MeetingRecordingQueue(folder: folder.appendingPathComponent("queue"))
+            let recording = try queue.begin()
+            _ = try queue.append(recording.id, wav: AudioFixture.wav(seconds: 30))
+            queue.stop(recording.id)
+            _ = await queue.drain(using: processor)
+            XCTAssertEqual(try XCTUnwrap(store.meetings().first).lines.map(\.text), expected)
+        }
+    }
+
     func testAStoppedRecordingBecomesATranscriptWithSpeakerLabelsAndASummary() async throws {
         let transport = ScriptedTransport([summaryReply])
         let routing = ModelRouting(chat: AgentConfig(provider: .anthropic, model: "chat-model"),

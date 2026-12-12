@@ -116,6 +116,11 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertFalse(second.voiceSettings.spokenReplies, "a new model reads what the old one saved")
         XCTAssertEqual(second.voiceSettings.dictationLanguage, .serbian)
         XCTAssertEqual(second.settings.voice.dictationLanguage, .serbian, "the voice channel reads the same stored value")
+        XCTAssertTrue(first.voiceSettings.removeFillerWords, "Remove filler words defaults to on")
+        first.voiceSettings.removeFillerWords = false
+        XCTAssertFalse(agent().voiceSettings.removeFillerWords)
+        XCTAssertFalse(agent().settings.voice.removeFillerWords, "the voice channel reads the same stored value")
+        first.voiceSettings.removeFillerWords = true
         XCTAssertEqual(first.voiceSettings.keepVoiceReady, .tenMinutes, "Keep voice ready defaults to 10 minutes")
         first.voiceSettings.keepVoiceReady = .oneHour
         XCTAssertEqual(agent().voiceSettings.keepVoiceReady, .oneHour)

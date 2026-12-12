@@ -135,8 +135,10 @@ package struct Config: Codable, Equatable {
             baseUrl: String = "http://localhost:8000/v1",
             model: String = "mlx-community/parakeet-tdt-0.6b-v3",
             holdToTalk: Bool = true,
-            provider: VoiceProvider = .server
+            provider: VoiceProvider = .server,
+            removeFillerWords: Bool = true
         ) {
+            self.removeFillerWords = removeFillerWords
             self.provider = provider
             self.enabled = enabled
             self.baseUrl = baseUrl
@@ -154,6 +156,9 @@ package struct Config: Codable, Equatable {
         /// `server` uses the base URL, model and key above. `onDevice` runs downloaded models on this Mac and ignores them.
         /// Stays `server` for every existing config file, so a configured server keeps working unchanged.
         package var provider = VoiceProvider.server
+        /// Takes "um", "uh" and stutters out of every final transcript (`TranscriptCleanup`). The Mac has no language setting, so only
+        /// the tokens that are not a word in any language go.
+        package var removeFillerWords = true
     }
 
     /// Spoken replies: Ghost reads chat replies aloud with a voice from an OpenAI-compatible speech server. Uses the

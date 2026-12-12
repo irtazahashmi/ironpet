@@ -291,6 +291,40 @@ final class OnDeviceRoutingTests: XCTestCase {
         XCTAssertTrue(StubProtocol.requests.isEmpty)
     }
 
+    /// #886: the final text of the on-device engine and of a server goes through the cleanup, and `removeFillerWords` turns it off.
+    func testFinalTextLosesFillersUnlessTheSettingIsOff() async throws {
+        let registry = OnDeviceSpeech()
+        registry.engine = FakeEngine(segments: [TimedSegment(start: 0, end: 1, text: "Hmm, so I I I want hmm this")])
+        var transcriber = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession(), onDevice: registry)
+        let cleaned = try await transcriber.transcribe(wav: wav)
+        let cleanedSegments = try await transcriber.transcribeSegments(wav: wav)
+        XCTAssertEqual(cleaned, "So I want this")
+        XCTAssertEqual(cleanedSegments.map(\.text), ["So I want this"])
+        transcriber.removeFillerWords = false
+        let raw = try await transcriber.transcribe(wav: wav)
+        XCTAssertEqual(raw, "Hmm, so I I I want hmm this")
+
+        StubProtocol.respond = { _ in (200, Data(#"{"text":"Hmm okay"}"#.utf8), nil) }
+        var server = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession())
+        let fromWav = try await server.transcribe(wav: wav)
+        let fromOgg = try await server.transcribe(audio: Data("OggS".utf8), filename: "a.ogg", mime: "audio/ogg")
+        XCTAssertEqual(fromWav, "Okay")
+        XCTAssertEqual(fromOgg, "Okay")
+        server.removeFillerWords = false
+        let untouched = try await server.transcribe(wav: wav)
+        XCTAssertEqual(untouched, "Hmm okay")
+    }
+
+    func testTheFillerSettingIsOnByDefaultAndReachesTheTranscriber() throws {
+        var voice = Config.Voice()
+        XCTAssertTrue(voice.removeFillerWords)
+        XCTAssertTrue(Transcriber.configured(voice, apiKey: nil).removeFillerWords)
+        voice.removeFillerWords = false
+        XCTAssertFalse(Transcriber.configured(voice, apiKey: nil).removeFillerWords)
+        let decoded = try JSONDecoder().decode(Config.Voice.self, from: JSONEncoder().encode(voice))
+        XCTAssertFalse(decoded.removeFillerWords, "the setting persists")
+    }
+
     func testOnDeviceWithoutModelsFailsInsteadOfFallingBackToTheServer() async {
         let transcriber = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession(), onDevice: OnDeviceSpeech())
         do {
