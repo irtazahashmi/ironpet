@@ -95,8 +95,10 @@ pub fn row(automation: &Automation) -> AutomationRow {
         automation.enabled && automation.approval.is_none(),
         automation.next_run.as_deref(),
     ) {
+        // The host writes UTC with a trailing Z. Say so, because the time would otherwise read as local.
+        let utc = if next.ends_with('Z') { " UTC" } else { "" };
         runs.push(format!(
-            "Next: {}",
+            "Next: {}{utc}",
             next.replace('T', " ").trim_end_matches('Z')
         ));
     }
@@ -214,7 +216,7 @@ mod tests {
         assert_eq!(rows[0].name, "Job a1");
         assert_eq!(rows[0].schedule, "daily at 09:00");
         assert_eq!(rows[0].state, "Active");
-        assert_eq!(rows[0].runs, "Last run: ok · Next: 2026-12-13 09:00:00");
+        assert_eq!(rows[0].runs, "Last run: ok · Next: 2026-12-13 09:00:00 UTC");
         assert_eq!(rows[1].state, "Paused");
         assert_eq!(rows[1].runs, "Last run: ok", "a paused job has no next run");
     }
