@@ -131,3 +131,66 @@ pub struct SendResult {
     pub outcome: String,
     pub item_id: Option<String>,
 }
+
+/// One inbox item, the host's task. `GET /v1/suggestions` answers `{"suggestions": [...]}` with these.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    /// Free text from a meeting ("Friday") or `yyyy-MM-dd`.
+    pub due: Option<String>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct TaskList {
+    pub suggestions: Vec<Task>,
+}
+
+/// The last run of an automation.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct AutomationRun {
+    /// `fired`, `ok`, `failed`, `baseline`, `skipped` or `waiting`.
+    pub outcome: String,
+}
+
+/// One automation, as `GET /v1/automations` lists it.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Automation {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+    /// One line about the trigger, such as "daily at 09:00".
+    #[serde(default)]
+    pub trigger: String,
+    /// The next run as an ISO 8601 time. The shell shows it as the host wrote it.
+    pub next_run: Option<String>,
+    pub last_run: Option<AutomationRun>,
+    /// `pending` or `rejected` while the host waits for the user to approve it.
+    pub approval: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AutomationList {
+    pub automations: Vec<Automation>,
+}
+
+/// One bubble the pet shows on the host. A new bubble is what the shell turns into an OS notification.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Bubble {
+    pub id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub body: Option<String>,
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct BubbleList {
+    pub bubbles: Vec<Bubble>,
+}

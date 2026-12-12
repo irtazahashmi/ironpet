@@ -4,13 +4,17 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use gpui::Context;
+use ironpet_shell_core::automations::{AutomationCommand, AutomationsModel};
 use ironpet_shell_core::chat::{new_client_id, ChatModel};
 use ironpet_shell_core::models::Pet;
+use ironpet_shell_core::tasks::{TaskCommand, TasksModel};
 
 use crate::backend::{Command, Sheet, Update};
 
 pub struct AppState {
     pub chat: ChatModel,
+    pub tasks: TasksModel,
+    pub automations: AutomationsModel,
     pub pet: Option<Pet>,
     pub sheet: Option<Arc<Sheet>>,
     pub online: bool,
@@ -23,6 +27,8 @@ impl AppState {
     pub fn new(commands: Sender<Command>) -> Self {
         Self {
             chat: ChatModel::new(),
+            tasks: TasksModel::new(),
+            automations: AutomationsModel::new(),
             pet: None,
             sheet: None,
             online: true,
@@ -49,6 +55,8 @@ impl AppState {
                 self.offline_detail = detail;
             }
             Update::Unpaired => self.unpaired = true,
+            Update::Tasks(outcome) => self.tasks.apply(outcome),
+            Update::Automations(outcome) => self.automations.apply(outcome),
         }
         cx.notify();
     }
@@ -76,7 +84,59 @@ impl AppState {
         }
     }
 
+    /// The line that says the host is out of reach or the app is not paired, for the windows that list the host's data.
+    pub fn connection_notice(&self) -> Option<String> {
+        if self.unpaired {
+            Some("Not paired. Start ironpet with a pairing link.".into())
+        } else if !self.online {
+            Some(format!(
+                "Cannot reach the host. {}",
+                self.offline_detail.clone().unwrap_or_default()
+            ))
+        } else {
+            None
+        }
+    }
+
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop);
+    }
+
+    /// Adds a task from the typed draft. False when the draft is blank, so the window keeps it.
+    pub fn add_task(&self, draft: &str) -> bool {
+        let Some(title) = TasksModel::title_to_add(draft) else {
+            return false;
+        };
+        let _ = self.commands.send(Command::Tasks(TaskCommand::Add(title)));
+        true
+    }
+
+    pub fn complete_task(&self, id: &str) {
+        let _ = self
+            .commands
+            .send(Command::Tasks(TaskCommand::Complete(id.to_string())));
+    }
+
+    pub fn delete_task(&self, id: &str) {
+        let _ = self
+            .commands
+            .send(Command::Tasks(TaskCommand::Delete(id.to_string())));
+    }
+
+    pub fn set_automation_enabled(&self, id: &str, enabled: bool) {
+        let _ = self
+            .commands
+            .send(Command::Automations(AutomationCommand::SetEnabled {
+                id: id.to_string(),
+                enabled,
+            }));
+    }
+
+    /// The windows ask for a fresh list when they open, in case an event was missed.
+    pub fn refresh_lists(&self) {
+        let _ = self.commands.send(Command::Tasks(TaskCommand::Refresh));
+        let _ = self
+            .commands
+            .send(Command::Automations(AutomationCommand::Refresh));
     }
 }

@@ -3,7 +3,7 @@ name = "ironpet-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The ironpet desktop shell: tray icon, pet window and chat window, built with GPUI."
+description = "The ironpet desktop shell: tray icon, pet window, chat, tasks and automations windows, notifications and a global hotkey, built with GPUI."
 
 [features]
 # Renders the pet, chat and menu views from sample data to PNG with `ironpet --render-previews <dir>`. Dev only.
@@ -21,6 +21,13 @@ image = { version = "0.25", default-features = false, features = ["png", "webp"]
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = "=0.28.0"
+global-hotkey = "=0.11.0"
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "=0.8.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+notify-rust = { version = "=4.19.0", default-features = false }
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }

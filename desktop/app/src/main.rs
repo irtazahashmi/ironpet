@@ -1,16 +1,22 @@
 //! ironpet desktop shell. It shows a tray icon, the pet window and the chat window, and talks to the host only through the API in
 //! `docs/protocol.md`. Run it once with `--pair <link>` (or `IRONPET_PAIR_LINK`); later starts use the stored pairing.
 
+mod automations_view;
 mod backend;
 mod chat_view;
+#[cfg(any(windows, target_os = "macos"))]
+mod hotkey;
+mod notifier;
 mod pet_view;
 #[cfg(feature = "previews")]
 mod previews;
 mod state;
+mod tasks_view;
 mod windows;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, QuitMode};
@@ -18,7 +24,7 @@ use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
 use ironpet_shell_core::pairing::{self, Pairing, PairingLink, PairingStore, Reconnect};
 
 use crate::state::AppState;
-use crate::windows::{open_chat, open_pet, Windows};
+use crate::windows::{open_pet, open_target, Windows};
 
 fn main() {
     #[cfg(feature = "previews")]
@@ -31,7 +37,9 @@ fn main() {
     let Some(pairing) = connect_or_pair() else {
         std::process::exit(2)
     };
-    let backend = backend::start(pairing);
+    // A click on a notification arrives on another thread. The loop below opens the window it names.
+    let (clicks_tx, clicks_rx) = channel();
+    let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
     let updates = backend.updates;
 
@@ -44,6 +52,8 @@ fn main() {
 
             #[cfg(any(windows, target_os = "macos"))]
             let mut tray = tray::Tray::new(true);
+            #[cfg(any(windows, target_os = "macos"))]
+            let hotkey = hotkey::GlobalHotkey::register(hotkey::setting().as_deref());
 
             let poll_state = state.clone();
             let poll_windows = windows.clone();
@@ -55,12 +65,22 @@ fn main() {
                     while let Ok(update) = updates.try_recv() {
                         poll_state.update(cx, |state, cx| state.apply(update, cx));
                     }
+                    while let Ok(target) = clicks_rx.try_recv() {
+                        open_target(cx, &poll_state, &poll_windows, target);
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    if hotkey.as_ref().is_some_and(|h| h.pressed()) {
+                        open_target(
+                            cx,
+                            &poll_state,
+                            &poll_windows,
+                            ironpet_shell_core::notify::Target::Chat,
+                        );
+                    }
                     #[cfg(any(windows, target_os = "macos"))]
                     while let Some(action) = tray.poll() {
                         run_action(action, cx, &poll_state, &poll_windows, &mut tray);
                     }
-                    #[cfg(not(any(windows, target_os = "macos")))]
-                    let _ = &poll_windows;
                 });
             })
             .detach();
@@ -76,7 +96,6 @@ fn run_action(
     tray: &mut tray::Tray,
 ) {
     match action {
-        MenuAction::Chat => open_chat(cx, state, windows),
         MenuAction::TogglePet => {
             let pet = windows.borrow_mut().pet.take();
             match pet {
@@ -91,6 +110,11 @@ fn run_action(
             }
         }
         MenuAction::Quit => cx.quit(),
+        window => {
+            if let Some(target) = window.target() {
+                open_target(cx, state, windows, target);
+            }
+        }
     }
 }
 

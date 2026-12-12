@@ -7,10 +7,19 @@ use std::time::Duration;
 
 use gpui::RenderImage;
 use ironpet_shell_core::atlas::{Atlas, AtlasRow, CELL_HEIGHT, CELL_WIDTH};
+use ironpet_shell_core::automations::{
+    run_automation_command, AutomationCommand, AutomationsOutcome,
+};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::events::{Event, EventError, EventStream};
 use ironpet_shell_core::models::{ChatSnapshot, Pet, SendResult};
+use ironpet_shell_core::notify::{
+    announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement,
+};
 use ironpet_shell_core::pairing::Pairing;
+use ironpet_shell_core::tasks::{run_task_command, TaskCommand, TasksOutcome};
+
+use crate::notifier::Notifier;
 
 pub enum Command {
     Send {
@@ -23,6 +32,10 @@ pub enum Command {
     /// The host cannot replay events. Read the chat in full.
     ResyncChat,
     RefreshPet,
+    Tasks(TaskCommand),
+    Automations(AutomationCommand),
+    /// The host announced a bubble or an automation that needs approval. Look it up and show a notification.
+    Announce(Announcement),
 }
 
 pub enum Update {
@@ -42,6 +55,8 @@ pub enum Update {
     },
     /// The host no longer knows the token. The app must be paired again.
     Unpaired,
+    Tasks(TasksOutcome),
+    Automations(AutomationsOutcome),
 }
 
 /// The frames of every animation row of the sheet, ready to draw.
@@ -107,7 +122,7 @@ pub struct Backend {
     pub updates: Receiver<Update>,
 }
 
-pub fn start(pairing: Pairing) -> Backend {
+pub fn start(pairing: Pairing, notifier: Notifier) -> Backend {
     let (command_tx, command_rx) = channel::<Command>();
     let (update_tx, update_rx) = channel::<Update>();
 
@@ -115,10 +130,12 @@ pub fn start(pairing: Pairing) -> Backend {
     let events_updates = update_tx.clone();
     let events_pairing = pairing.clone();
     thread::spawn(move || run_events(events_pairing, events_commands, events_updates));
-    thread::spawn(move || run_worker(pairing, command_rx, update_tx));
+    thread::spawn(move || run_worker(pairing, command_rx, update_tx, notifier));
 
     let _ = command_tx.send(Command::RefreshPet);
     let _ = command_tx.send(Command::RefreshChat);
+    let _ = command_tx.send(Command::Tasks(TaskCommand::Refresh));
+    let _ = command_tx.send(Command::Automations(AutomationCommand::Refresh));
     Backend {
         commands: command_tx,
         updates: update_rx,
@@ -142,6 +159,8 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                 // Events may have passed before the socket opened.
                 let _ = commands.send(Command::RefreshChat);
                 let _ = commands.send(Command::RefreshPet);
+                let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
+                let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
                 loop {
                     match stream.next(Duration::from_secs(30)) {
                         Ok(None) => continue,
@@ -150,8 +169,10 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                         Ok(Some(Event::Resync { .. })) => {
                             let _ = commands.send(Command::ResyncChat);
                             let _ = commands.send(Command::RefreshPet);
+                            let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
+                            let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
                         }
-                        Ok(Some(Event::Changed { seq, kind, .. })) => {
+                        Ok(Some(Event::Changed { seq, kind, id })) => {
                             if let Some(epoch) = &epoch {
                                 last = Some((seq, epoch.clone()));
                             }
@@ -159,6 +180,15 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                                 let _ = commands.send(Command::RefreshChat);
                             } else if kind.starts_with("pet.") || kind == "assets.changed" {
                                 let _ = commands.send(Command::RefreshPet);
+                            } else if kind == "suggestions.changed" {
+                                let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
+                            } else if kind == "automations.changed" {
+                                let _ =
+                                    commands.send(Command::Automations(AutomationCommand::Refresh));
+                            }
+                            if let Some(announcement) = announcement_for_event(&kind, id.as_deref())
+                            {
+                                let _ = commands.send(Command::Announce(announcement));
                             }
                         }
                         Ok(Some(Event::Other)) => {}
@@ -172,11 +202,17 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
     }
 }
 
-fn run_worker(pairing: Pairing, commands: Receiver<Command>, updates: Sender<Update>) {
+fn run_worker(
+    pairing: Pairing,
+    commands: Receiver<Command>,
+    updates: Sender<Update>,
+    notifier: Notifier,
+) {
     let client = Client::new(&pairing.base_url, Some(pairing.token.clone()));
     let mut cursor: Option<(i64, String)> = None;
     let mut sheet_sha: Option<String> = None;
     let mut online: Option<bool> = None;
+    let mut announced = Announced::new();
 
     let mut report = |result: &Result<(), String>, updates: &Sender<Update>| {
         let now = result.is_ok();
@@ -208,6 +244,17 @@ fn run_worker(pairing: Pairing, commands: Receiver<Command>, updates: Sender<Upd
                 let _ = client.stop_chat();
                 refresh_chat(&client, &mut cursor, &updates, &mut report);
             }
+            Command::Tasks(command) => {
+                let outcome = run_task_command(&client, command);
+                let _ = updates.send(Update::Tasks(outcome));
+            }
+            Command::Automations(command) => {
+                let outcome = run_automation_command(&client, command);
+                let _ = updates.send(Update::Automations(outcome));
+            }
+            Command::Announce(announcement) => {
+                announce(&client, &announcement, &mut announced, &notifier)
+            }
             Command::RefreshChat => refresh_chat(&client, &mut cursor, &updates, &mut report),
             Command::ResyncChat => {
                 cursor = None;
@@ -226,6 +273,42 @@ fn run_worker(pairing: Pairing, commands: Receiver<Command>, updates: Sender<Upd
                 Err(e) => report(&Err(e.to_string()), &updates),
             },
         }
+    }
+}
+
+/// Looks up what the host announced and shows one notification for it, once.
+fn announce(
+    client: &Client,
+    announcement: &Announcement,
+    announced: &mut Announced,
+    notifier: &Notifier,
+) {
+    let request = match announcement {
+        Announcement::Bubble(id) => {
+            let Ok(bubbles) = client.bubbles() else {
+                return;
+            };
+            // A bubble that already went away has nothing to show.
+            let Some(bubble) = bubbles.iter().find(|b| &b.id == id) else {
+                return;
+            };
+            announced
+                .first_time("bubble", id)
+                .then(|| request_for_bubble(bubble))
+        }
+        Announcement::NeedsApproval(id) => {
+            let Ok(automation) = client.automation(id) else {
+                return;
+            };
+            announced
+                .first_time("approval", id)
+                .then(|| request_for_approval(&automation))
+        }
+    };
+    if let Some(request) = request {
+        // The system call can block, such as macOS looking up the app's bundle. The worker must keep serving the windows meanwhile.
+        let notifier = Arc::clone(notifier);
+        thread::spawn(move || notifier(request));
     }
 }
 

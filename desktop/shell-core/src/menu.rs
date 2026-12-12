@@ -1,8 +1,12 @@
 //! The tray menu as data, so a test can check it without a tray.
 
+use crate::notify::Target;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuAction {
     Chat,
+    Tasks,
+    Automations,
     TogglePet,
     Quit,
 }
@@ -24,6 +28,14 @@ pub fn tray_menu(pet_visible: bool) -> Vec<MenuEntry> {
             label: "Chat",
         },
         MenuEntry::Item {
+            action: MenuAction::Tasks,
+            label: "Tasks",
+        },
+        MenuEntry::Item {
+            action: MenuAction::Automations,
+            label: "Automations",
+        },
+        MenuEntry::Item {
             action: MenuAction::TogglePet,
             label: if pet_visible { "Hide pet" } else { "Show pet" },
         },
@@ -33,6 +45,18 @@ pub fn tray_menu(pet_visible: bool) -> Vec<MenuEntry> {
             label: "Quit",
         },
     ]
+}
+
+impl MenuAction {
+    /// The window this action opens, for the actions that open one.
+    pub fn target(self) -> Option<Target> {
+        match self {
+            Self::Chat => Some(Target::Chat),
+            Self::Tasks => Some(Target::Tasks),
+            Self::Automations => Some(Target::Automations),
+            Self::TogglePet | Self::Quit => None,
+        }
+    }
 }
 
 /// The action behind a menu label, for a toolkit that reports the label it was clicked on.
@@ -61,9 +85,15 @@ mod tests {
     }
 
     #[test]
-    fn offers_chat_toggle_and_quit() {
-        assert_eq!(labels(true), ["Chat", "Hide pet", "Quit"]);
-        assert_eq!(labels(false), ["Chat", "Show pet", "Quit"]);
+    fn offers_the_windows_the_pet_toggle_and_quit() {
+        assert_eq!(
+            labels(true),
+            ["Chat", "Tasks", "Automations", "Hide pet", "Quit"]
+        );
+        assert_eq!(
+            labels(false),
+            ["Chat", "Tasks", "Automations", "Show pet", "Quit"]
+        );
     }
 
     #[test]
@@ -82,9 +112,23 @@ mod tests {
     #[test]
     fn labels_map_to_actions() {
         assert_eq!(action_for_label("Chat"), Some(MenuAction::Chat));
+        assert_eq!(action_for_label("Tasks"), Some(MenuAction::Tasks));
+        assert_eq!(
+            action_for_label("Automations"),
+            Some(MenuAction::Automations)
+        );
         assert_eq!(action_for_label("Show pet"), Some(MenuAction::TogglePet));
         assert_eq!(action_for_label("Hide pet"), Some(MenuAction::TogglePet));
         assert_eq!(action_for_label("Quit"), Some(MenuAction::Quit));
         assert_eq!(action_for_label("Nope"), None);
+    }
+
+    #[test]
+    fn window_actions_name_their_window() {
+        assert_eq!(MenuAction::Chat.target(), Some(Target::Chat));
+        assert_eq!(MenuAction::Tasks.target(), Some(Target::Tasks));
+        assert_eq!(MenuAction::Automations.target(), Some(Target::Automations));
+        assert_eq!(MenuAction::TogglePet.target(), None);
+        assert_eq!(MenuAction::Quit.target(), None);
     }
 }

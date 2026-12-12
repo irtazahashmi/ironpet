@@ -1,6 +1,6 @@
 ---
 title: Windows app
-description: The ironpet desktop shell for Windows, with a tray icon, the pet on your desktop and a chat window.
+description: The ironpet desktop shell for Windows, with a tray icon, the pet on your desktop, chat, tasks, automations, notifications and a global hotkey.
 section: Features
 order: 14.5
 ---
@@ -10,8 +10,12 @@ The Windows app shows your pet on the desktop and opens a chat window with the a
 ## What you see
 
 - **The pet.** A transparent window without a border that stays above other windows. It plays the idle animation of your pet's sprite sheet. Drag it to move it. Click it to open the chat.
-- **The tray icon.** Right-click it for Chat, Show pet or Hide pet, and Quit. Quit closes the pet, the chat and the tray icon.
+- **The tray icon.** Right-click it for Chat, Tasks, Automations, Show pet or Hide pet, and Quit. Quit closes the pet, every window and the tray icon.
 - **The chat window.** Type a message and press Enter. The reply appears as the agent writes it. Escape stops the running turn.
+- **The tasks window.** It lists the tasks in the host's inbox, each with its due date and labels. Type a title in the field and press Enter to add a task. Done marks a task done and Delete removes it. Both leave the list, and the host and every other device see the change.
+- **The automations window.** It lists each automation with its schedule, whether it is active or paused, its last run and its next run. Pause stops an automation and Resume starts it again. An automation that waits for your approval shows no button, because you approve it on the host.
+- **Notifications.** When the pet shows a bubble on the host, the app shows a Windows notification with the same title and text, and clicking it opens the chat. When an automation needs your approval, the notification says so and clicking it opens the automations window. On Windows the notification names PowerShell as its source until the installer ships. On a Mac the notification appears but a click does not open a window.
+- **The global hotkey.** Press `Ctrl+Alt+Space` in any app to open the chat and focus it. If the chat is open, the hotkey brings it to the front.
 
 The pet's sprite sheet comes from the host, so the pet you chose on your Mac or in the host's settings is the one you see.
 
@@ -27,6 +31,18 @@ You can set `IRONPET_PAIR_LINK` instead of the flag. The host asks you to allow 
 
 The app only connects to a host on the same PC (`127.0.0.1`, `[::1]` or `localhost`, over plain HTTP). It refuses any other address.
 
+## Change the hotkey
+
+Pass the combination with `--hotkey`, or set `IRONPET_HOTKEY`:
+
+```
+ironpet.exe --hotkey "Ctrl+Shift+J"
+```
+
+Write modifiers and one key joined by `+`. The modifiers are `Ctrl`, `Alt`, `Shift` and `Win`. The key is a letter, a digit, `F1` to `F24`, or `Space`, `Enter`, `Tab`, `Esc`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown` or an arrow (`Up`, `Down`, `Left`, `Right`). Case does not matter. A combination needs at least one modifier, so the hotkey never takes a plain key away from other apps.
+
+If the text does not parse, the app says why on its error output and uses `Ctrl+Alt+Space`. If another app already holds the combination, the app starts without a hotkey and says so. Pick a different one.
+
 ## What is not in this version
 
-Tasks, automations, notifications and a global hotkey come in a later version. So does signing the installer.
+Signing the installer, and notifications that open the right window on a Mac, come later.
