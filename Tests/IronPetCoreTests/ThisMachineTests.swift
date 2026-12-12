@@ -40,8 +40,8 @@ final class ThisMachineTests: XCTestCase {
         waiting.runtimeOffer = "Claude Code"
         let offer = RemoteChat.runtimeOffer(waiting)
         XCTAssertEqual(offer?["agent"] as? String, "Claude Code")
-        XCTAssertEqual(offer?["name"] as? String, "Bun")
-        XCTAssertEqual(offer?["size"] as? String, "about 40 MB")
+        XCTAssertEqual(offer?["name"] as? String, DownloadedRuntime.name)
+        XCTAssertEqual(offer?["size"] as? String, DownloadedRuntime.sizeDescription)
         XCTAssertEqual(offer?["installing"] as? Bool, false)
         XCTAssertTrue((offer?["reason"] as? String)?.hasPrefix("No Node ") == true)
         waiting.installingRuntime = true
@@ -55,13 +55,19 @@ final class ThisMachineTests: XCTestCase {
         XCTAssertFalse(RemoteChat.mayApproveRuntime(kind: nil))
     }
 
-    func testTheReasonSaysWhetherNodeIsMissingOrUnusable() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-node-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+    func testTheReasonSaysThereIsNoNodeOnThePath() {
         XCTAssertEqual(ACPRuntime.nodeReport(adapter: "claude", path: "/nowhere", machine: "this PC"),
                        "No Node 22 or newer was found: there is no node on this PC's PATH.")
         XCTAssertTrue(ACPRuntime.nodeReport(adapter: "pi", path: "/nowhere", machine: "this PC").hasPrefix("No Node 20 or newer"))
+    }
+
+    func testTheReasonNamesTheNodeThatWasTooOld() throws {
+        #if os(Windows)
+        throw XCTSkip("writes a shell script as a fake node, which Windows cannot run")
+        #endif
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-node-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
         let node = dir.appendingPathComponent("node")
         try "#!/bin/sh\necho v20.1.0\n".write(to: node, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: node.path)

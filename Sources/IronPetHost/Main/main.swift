@@ -1,4 +1,5 @@
 import Foundation
+import IronPetCore
 import IronPetHostKit
 
 @main
@@ -23,6 +24,11 @@ struct IronPetHostMain {
                 exit(2)
             }
         }
+        #if !os(Windows)
+        // Agents and node are looked up on the login shell's PATH, which a host started from a script or a service does not inherit.
+        // Only the executable does this: `prepare` caches the PATH for the whole process, which would freeze it across host tests.
+        LoginShell.prepare(spawner: HostApp.defaultSpawner)
+        #endif
         do {
             let host = try HostApp(settings: settings)
             let listening = try await host.start()

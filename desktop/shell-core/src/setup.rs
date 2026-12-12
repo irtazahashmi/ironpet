@@ -199,12 +199,12 @@ impl OnboardingModel {
     pub fn chosen(&self) -> Option<&AgentChoice> {
         self.chosen.as_ref()
     }
-    /// The Bun download the chosen agent waits for.
+    /// The runtime download the chosen agent waits for.
     pub fn runtime(&self) -> Option<&RuntimeOffer> {
         self.options.runtime.as_ref()
     }
 
-    /// Starts the Bun download on the host, then reads the host again so the button shows "Installing".
+    /// Starts the runtime download on the host, then reads the host again so the button shows "Installing".
     pub fn install_runtime(&mut self, host: &dyn HostSetup) {
         match host.install_runtime() {
             Ok(()) => {
@@ -524,25 +524,25 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_that_needs_bun_gets_an_install_that_the_host_runs() {
+    fn an_agent_that_needs_a_runtime_gets_an_install_that_the_host_runs() {
         let host = FakeHost::new();
         host.options.borrow_mut().runtime = Some(RuntimeOffer {
             agent: "Claude Code".into(),
-            name: "Bun".into(),
-            size: "about 40 MB".into(),
+            name: "Node.js".into(),
+            size: "38 MB, 94 MB once unpacked".into(),
             installing: false,
             reason: String::new(),
         });
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
         model.choose_agent(&host, "claude");
-        assert_eq!(model.runtime().unwrap().button(), "Install Bun");
+        assert_eq!(model.runtime().unwrap().button(), "Install Node.js");
         model.install_runtime(&host);
         assert_eq!(
             *host.calls.borrow(),
             ["set_agent claude", "install_runtime"]
         );
-        assert_eq!(model.runtime().unwrap().button(), "Installing Bun...");
+        assert_eq!(model.runtime().unwrap().button(), "Installing Node.js...");
         assert!(model.error().is_none());
     }
 

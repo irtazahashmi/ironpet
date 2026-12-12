@@ -16,12 +16,13 @@ final class ACPRuntimeTests: XCTestCase {
     // MARK: Bun download
 
     /// A zip like Bun's release: `bun-darwin-aarch64/bun`.
-    private func makeArchive(asset: String, script: String = "#!/bin/sh\necho 1.4.4\n") throws -> Data {
+    private func makeArchive(asset: String, script: String = "#!/bin/sh\necho 1.4.4\n", executable: String = "bun") throws -> Data {
         let folder = asset.replacingOccurrences(of: ".zip", with: "")
         let source = dir.appendingPathComponent("src/\(folder)")
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        try script.write(to: source.appendingPathComponent("bun"), atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.appendingPathComponent("bun").path)
+        try script.write(to: source.appendingPathComponent(executable), atomically: true, encoding: .utf8)
+        try "other file".write(to: source.appendingPathComponent("npm.cmd"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.appendingPathComponent(executable).path)
         let zip = dir.appendingPathComponent(asset)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
@@ -120,7 +121,7 @@ final class ACPRuntimeTests: XCTestCase {
         throw XCTSkip("writes shell scripts as fake node and bun programs, which Windows cannot run")
         #endif
         let path = try fakeNode(version: "v22.21.1", in: "n22")
-        let runtime = ACPRuntime.resolve(adapter: "claude", path: path, bun: dir.appendingPathComponent("no-bun"), spawner: POSIXProcessSpawner())
+        let runtime = ACPRuntime.resolve(adapter: "claude", path: path, downloaded: dir.appendingPathComponent("no-bun"), spawner: POSIXProcessSpawner())
         XCTAssertEqual(runtime?.kind, .node)
     }
 
@@ -130,11 +131,11 @@ final class ACPRuntimeTests: XCTestCase {
         #endif
         let path = try fakeNode(version: "v20.11.0", in: "n20")
         let bun = dir.appendingPathComponent("bun")
-        XCTAssertNil(ACPRuntime.resolve(adapter: "claude", path: path, bun: bun, spawner: POSIXProcessSpawner()), "Node 20 is too old for the Claude adapter")
-        XCTAssertEqual(ACPRuntime.resolve(adapter: "pi", path: path, bun: bun, spawner: POSIXProcessSpawner())?.kind, .node, "pi-acp accepts Node 20")
+        XCTAssertNil(ACPRuntime.resolve(adapter: "claude", path: path, downloaded: bun, downloadedKind: .bun, spawner: POSIXProcessSpawner()), "Node 20 is too old for the Claude adapter")
+        XCTAssertEqual(ACPRuntime.resolve(adapter: "pi", path: path, downloaded: bun, downloadedKind: .bun, spawner: POSIXProcessSpawner())?.kind, .node, "pi-acp accepts Node 20")
         try "#!/bin/sh\n".write(to: bun, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bun.path)
-        XCTAssertEqual(ACPRuntime.resolve(adapter: "claude", path: path, bun: bun, spawner: POSIXProcessSpawner())?.kind, .bun)
+        XCTAssertEqual(ACPRuntime.resolve(adapter: "claude", path: path, downloaded: bun, downloadedKind: .bun, spawner: POSIXProcessSpawner())?.kind, .bun)
     }
 
     func testNodeThatNeverAnswersIsGivenUpOn() throws {
@@ -144,7 +145,7 @@ final class ACPRuntimeTests: XCTestCase {
         try "#!/bin/sh\nsleep 30\necho v22.0.0\n".write(to: node, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: node.path)
         let started = Date()
-        let runtime = ACPRuntime.resolve(adapter: "claude", path: bin.path, bun: dir.appendingPathComponent("no-bun"),
+        let runtime = ACPRuntime.resolve(adapter: "claude", path: bin.path, downloaded: dir.appendingPathComponent("no-bun"),
                                          spawner: POSIXProcessSpawner(), versionTimeout: 1)
         XCTAssertNil(runtime)
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
@@ -170,6 +171,86 @@ final class ACPRuntimeTests: XCTestCase {
         let bin = try fakeNode(version: "v1", in: "nvm/bin")
         XCTAssertEqual(LoginShell.find("node", path: "/nowhere:\(bin)")?.path, "\(bin)/node")
         XCTAssertNil(LoginShell.find("codex", path: "/nowhere:\(bin)"))
+    }
+
+    // MARK: Node.js download (Windows)
+
+    func testNodeInstallsFromTheZipWhenTheChecksumMatchesAndKeepsOnlyNodeExe() async throws {
+        #if !canImport(Darwin)
+        throw XCTSkip("builds its test archive with /usr/bin/ditto, which only macOS has")
+        #endif
+        let asset = NodeRuntime.assetName
+        XCTAssertEqual(asset, "node-v24.22.1-win-x64.zip")
+        let archive = try makeArchive(asset: asset, script: "#!/bin/sh\necho v24.22.1\n", executable: "node.exe")
+        let target = dir.appendingPathComponent("runtime")
+        let shasums = "\(String(repeating: "0", count: 64))  other.zip\n\(BunRuntime.sha256(archive))  \(asset)\n"
+        try await NodeRuntime.install(spawner: POSIXProcessSpawner(), directory: target, asset: asset, fetch: fetcher(archive: archive, shasums: shasums))
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: target.appendingPathComponent(NodeRuntime.executableName).path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.path), [NodeRuntime.executableName])
+    }
+
+    func testATamperedNodeDownloadIsRejectedByName() async throws {
+        #if !canImport(Darwin)
+        throw XCTSkip("builds its test archive with /usr/bin/ditto, which only macOS has")
+        #endif
+        let asset = NodeRuntime.assetName
+        let archive = try makeArchive(asset: asset, executable: "node.exe")
+        let shasums = "\(String(repeating: "1", count: 64))  \(asset)\n"
+        let target = dir.appendingPathComponent("runtime")
+        do {
+            try await NodeRuntime.install(spawner: POSIXProcessSpawner(), directory: target, asset: asset, fetch: fetcher(archive: archive, shasums: shasums))
+            XCTFail("a download with the wrong checksum must not install")
+        } catch NodeRuntime.Failure.checksumMismatch {
+            XCTAssertTrue(NodeRuntime.Failure.checksumMismatch.localizedDescription.contains("Node.js"))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        }
+    }
+
+    func testNodeComesFromNodejsOrgAndIsNamedInTheOffer() {
+        XCTAssertEqual(NodeRuntime.releaseURL("SHASUMS256.txt").absoluteString, "https://nodejs.org/dist/v24.22.1/SHASUMS256.txt")
+        XCTAssertEqual(NodeRuntime.sizeDescription, "38 MB, 94 MB once unpacked")
+        #if os(Windows)
+        XCTAssertEqual(DownloadedRuntime.name, "Node.js")
+        #else
+        XCTAssertEqual(DownloadedRuntime.name, "Bun")
+        #endif
+    }
+
+    func testADownloadedNodeIsUsedAfterThePathHasNoUsableNode() throws {
+        #if os(Windows)
+        throw XCTSkip("writes shell scripts as fake node programs, which Windows cannot run")
+        #endif
+        let old = try fakeNode(version: "v18.0.0", in: "n18")
+        let downloaded = dir.appendingPathComponent("node.exe")
+        try "#!/bin/sh\necho v24.22.1\n".write(to: downloaded, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: downloaded.path)
+        let runtime = ACPRuntime.resolve(adapter: "claude", path: old, downloaded: downloaded, downloadedKind: .node, spawner: POSIXProcessSpawner())
+        XCTAssertEqual(runtime?.executable, downloaded)
+        XCTAssertEqual(runtime?.kind, .node)
+    }
+
+    /// A host offered the download although a Node 22 was on the PATH: an older node earlier on the PATH hid it.
+    func testAnOldNodeEarlierOnThePathDoesNotHideANewerOneLater() throws {
+        #if os(Windows)
+        throw XCTSkip("writes shell scripts as fake node programs, which Windows cannot run")
+        #endif
+        let old = try fakeNode(version: "v20.11.0", in: "n20")
+        let new = try fakeNode(version: "v22.23.1", in: "n22")
+        let runtime = ACPRuntime.resolve(adapter: "claude", path: "\(old):\(new)", downloaded: dir.appendingPathComponent("none"), spawner: POSIXProcessSpawner())
+        XCTAssertEqual(runtime?.kind, .node)
+        XCTAssertEqual(runtime?.executable.deletingLastPathComponent().lastPathComponent, "n22")
+        XCTAssertEqual(LoginShell.findAll("node", path: "\(old):\(new):\(old)").count, 2, "the same folder twice counts once")
+        let report = ACPRuntime.nodeReport(adapter: "claude", path: "\(old):\(new)", machine: "this Mac")
+        XCTAssertTrue(report.contains("the 2 nodes"), report)
+    }
+
+    /// This Mac's own Homebrew node (22.23.1), found through the fallback list when it is not on the PATH of the process.
+    func testTheHomebrewNodeInTheFallbackListIsUsable() throws {
+        let brew = "/opt/homebrew/bin/node"
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: brew), "no Homebrew node on this machine")
+        let runtime = ACPRuntime.resolve(adapter: "claude", path: "/opt/homebrew/bin", downloaded: dir.appendingPathComponent("none"), spawner: POSIXProcessSpawner())
+        try XCTSkipUnless(runtime != nil, "the Homebrew node here is older than 22")
+        XCTAssertEqual(runtime?.kind, .node)
     }
 
     // MARK: Adapter lookup

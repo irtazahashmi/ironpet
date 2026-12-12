@@ -32,7 +32,7 @@ pub struct AppState {
     pub offline_detail: Option<String>,
     /// Seconds the host asked for quiet after a 429. Cleared by the next answer.
     pub throttled_for: Option<u64>,
-    /// Why the Bun download could not start. Cleared when the person tries again.
+    /// Why the runtime download could not start. Cleared when the person tries again.
     pub runtime_error: Option<String>,
     pub unpaired: bool,
     pub setup: Option<Setup>,
@@ -133,7 +133,7 @@ impl AppState {
         self.tasks.tasks().len()
     }
 
-    /// The person pressed Install on the Bun card. The host downloads it and sends the waiting message again.
+    /// The person pressed Install on the runtime card. The host downloads it and sends the waiting message again.
     pub fn install_runtime(&mut self, cx: &mut Context<Self>) {
         self.runtime_error = None;
         let _ = self.commands.send(Command::Runtime { install: true });

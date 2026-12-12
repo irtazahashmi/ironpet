@@ -163,6 +163,11 @@ package enum LoginShell {
     }
 
     package static func find(_ name: String, path: String = LoginShell.path) -> URL? {
+        findAll(name, path: path).first
+    }
+
+    /// Every program `name` on `path`, in PATH order, without repeats. An old node early on the PATH must not hide a newer one later.
+    package static func findAll(_ name: String, path: String = LoginShell.path) -> [URL] {
         func isProgram(_ path: String) -> Bool {
             var isDirectory: ObjCBool = false
             return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
@@ -178,16 +183,18 @@ package enum LoginShell {
         extensions = [""]
         #endif
         if isAbsolute(name) {
-            for ext in extensions where isProgram(name + ext) { return URL(fileURLWithPath: name + ext) }
-            return nil
+            for ext in extensions where isProgram(name + ext) { return [URL(fileURLWithPath: name + ext)] }
+            return []
         }
+        var found: [URL] = []
+        var seen = Set<String>()
         for dir in path.split(separator: pathSeparator) {
             for ext in extensions {
                 let candidate = URL(fileURLWithPath: String(dir)).appendingPathComponent(name + ext)
-                if isProgram(candidate.path) { return candidate }
+                if isProgram(candidate.path), seen.insert(candidate.standardizedFileURL.path).inserted { found.append(candidate) }
             }
         }
-        return nil
+        return found
     }
 
     /// The environment for agent processes: the user's own, with the login-shell PATH.

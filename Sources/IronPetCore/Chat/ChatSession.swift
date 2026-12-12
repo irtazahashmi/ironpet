@@ -1777,7 +1777,7 @@ package final class ChatSession {
                 return
             }
             do {
-                try await BunRuntime.install(spawner: spawner)
+                try await DownloadedRuntime.install(spawner: spawner)
                 runtimeOffer = nil
                 retryAfterFix()
             } catch {

@@ -123,19 +123,20 @@ pub struct ChatSnapshot {
     /// True when the host could not honour the cursor and `items` is a fresh page.
     #[serde(default)]
     pub reset: bool,
-    /// Set while the chat waits for the Bun runtime that runs the agent's adapter.
+    /// Set while the chat waits for the runtime that runs the agent's adapter.
     #[serde(default)]
     pub runtime: Option<RuntimeOffer>,
 }
 
-/// The one-time download of the Bun runtime. The host runs the agent's adapter on it when the machine has no Node 22.
+/// The one-time download of the runtime that runs the agent's adapter when the machine has no Node new enough: Node.js on a
+/// Windows host, Bun on a Mac. The host names it and gives the real download size.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct RuntimeOffer {
     /// The agent that waits for it, such as "Claude Code".
     pub agent: String,
-    /// The runtime, "Bun".
+    /// The runtime, "Node.js" or "Bun".
     pub name: String,
-    /// What the Mac app's prompt says, "about 40 MB".
+    /// The download, such as "38 MB, 94 MB once unpacked".
     pub size: String,
     #[serde(default)]
     pub installing: bool,
@@ -153,7 +154,7 @@ impl RuntimeOffer {
             self.reason.clone()
         };
         format!(
-            "{reason} {} can run on the {} runtime instead. The download is {}.",
+            "{reason} {} can run on {} instead. The download is {}.",
             self.agent, self.name, self.size
         )
     }
@@ -253,7 +254,7 @@ pub struct AgentOptions {
     pub notice: Option<String>,
     /// The agent has answered a message in this chat, so it is signed in.
     pub has_answered: bool,
-    /// The Bun download the chat waits for, if it does.
+    /// The runtime download the chat waits for, if it does.
     pub runtime: Option<RuntimeOffer>,
 }
 

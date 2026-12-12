@@ -27,7 +27,7 @@ pub enum Command {
         client_id: String,
     },
     Stop,
-    /// The person allowed the one-time Bun download (`install`) or turned it down.
+    /// The person allowed the one-time runtime download (`install`) or turned it down.
     Runtime {
         install: bool,
     },
@@ -87,7 +87,7 @@ pub enum Update {
         online: bool,
         detail: Option<String>,
     },
-    /// The Bun download could not be started.
+    /// The runtime download could not be started.
     RuntimeFailed(String),
     /// The host answered 429 and asked for `seconds` of quiet. It is up, so the chat stays online.
     Throttled {

@@ -282,11 +282,11 @@ package struct RemoteChat {
     }
 
     /// The download the chat waits for, for a desktop app on this machine that can offer it. Nil when the chat waits for nothing.
-    /// `name` is the runtime (Bun), `agent` the agent that needs it, `size` what the Mac app's prompt says, `reason` why Node was not used.
+    /// `name` is the runtime (Node.js on Windows, Bun on a Mac), `agent` the agent that needs it, `size` the download, `reason` why Node was not used.
     package nonisolated static func runtimeOffer(_ options: ChatOptions, platform: String = PlatformName.current) -> [String: Any]? {
         guard let agent = options.runtimeOffer else { return nil }
         let reason = ACPRuntime.nodeReport(adapter: options.agent.id, machine: ThisMachine.phrase(platform: platform))
-        return ["agent": agent, "name": "Bun", "size": BunRuntime.sizeDescription, "installing": options.installingRuntime, "reason": reason]
+        return ["agent": agent, "name": DownloadedRuntime.name, "size": DownloadedRuntime.sizeDescription, "installing": options.installingRuntime, "reason": reason]
     }
 
     /// Only a desktop app on this machine's own host may approve the download: it is the same person at the same machine as the Mac

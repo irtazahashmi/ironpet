@@ -300,7 +300,7 @@ impl Client {
         Ok(AgentOptions::from_chat(&value))
     }
 
-    /// `POST /v1/chat/runtime` with `install`: the host downloads Bun once, then sends the waiting message again. Only a desktop app
+    /// `POST /v1/chat/runtime` with `install`: the host downloads the runtime once, then sends the waiting message again. Only a desktop app
     /// paired with the host may ask for it.
     pub fn install_runtime(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/chat/runtime", json!({ "action": "install" }))
@@ -547,16 +547,20 @@ mod tests {
         let fake = serve(vec![
             (
                 200,
-                r#"{"items":[],"runtime":{"agent":"Claude Code","name":"Bun","size":"about 40 MB","installing":false,"reason":"No Node 22 or newer was found: there is no node on this PC's PATH."}}"#,
+                r#"{"items":[],"runtime":{"agent":"Claude Code","name":"Node.js","size":"38 MB, 94 MB once unpacked","installing":false,"reason":"No Node 22 or newer was found: there is no node on this PC's PATH."}}"#,
             ),
             (200, r#"{"accepted":true}"#),
         ]);
         let client = Client::new(&fake.url, Some("t".into()));
         let snapshot = client.chat(None).unwrap();
         let offer = snapshot.runtime.unwrap();
-        assert_eq!(offer.button(), "Install Bun");
+        assert_eq!(offer.button(), "Install Node.js");
         assert!(offer.prompt().starts_with("No Node 22 or newer was found"));
-        assert!(offer.prompt().contains("Bun runtime") && offer.prompt().contains("about 40 MB"));
+        assert!(
+            offer.prompt().contains("run on Node.js")
+                && offer.prompt().contains("38 MB, 94 MB once unpacked")
+        );
+        assert!(!offer.prompt().contains("40 MB"));
         assert!(!offer.prompt().contains("Install it on the Mac"));
         client.install_runtime().unwrap();
         let seen = fake.seen.lock().unwrap();

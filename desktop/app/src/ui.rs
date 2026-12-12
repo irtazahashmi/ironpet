@@ -58,7 +58,7 @@ pub fn pill(text: impl Into<SharedString>, colour: u32) -> Div {
         .child(text.into())
 }
 
-/// What the chat and the first-run screen show while an agent waits for the Bun runtime: the line, the size, and the Install
+/// What the chat and the first-run screen show while an agent waits for a downloadable runtime: the line, the size, and the Install
 /// button. A press while the download runs does nothing, so the caller wires `on_install` as it is.
 pub fn runtime_card(
     offer: &ironpet_shell_core::models::RuntimeOffer,
