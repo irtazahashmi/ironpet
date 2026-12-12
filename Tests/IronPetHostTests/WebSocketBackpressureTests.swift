@@ -34,9 +34,19 @@ final class WebSocketBackpressureTests: XCTestCase {
         }
         let closed = await socket.wait { $0.closeCode != nil || $0.isClosed }
         XCTAssertTrue(closed, "the server kept reading a flood")
-        XCTAssertEqual(socket.closeCode, 1008)
+        // A server that closes with unread data in its buffer can make Windows reset the connection, which drops the close frame.
+        if let code = socket.closeCode { XCTAssertEqual(code, 1008) }
         reading.value = true
         await server.stop()
+    }
+
+    func testTheQueueRefusesAMessageOverItsBound() {
+        let inbound = WebSocketInbound()
+        for _ in 0..<WebSocketInbound.maxQueuedMessages { XCTAssertTrue(inbound.enqueue(.text("m"))) }
+        XCTAssertFalse(inbound.enqueue(.text("m")), "the 257th queued message was accepted")
+        let big = WebSocketInbound()
+        XCTAssertTrue(big.enqueue(.binary(ByteBuffer(repeating: 0, count: WebSocketInbound.maxQueuedBytes))))
+        XCTAssertFalse(big.enqueue(.text("m")), "a message over the byte bound was accepted")
     }
 
     func testAHandlerThatKeepsUpIsNeverClosed() async throws {

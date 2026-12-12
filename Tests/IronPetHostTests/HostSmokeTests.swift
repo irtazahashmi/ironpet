@@ -43,8 +43,6 @@ final class HostSmokeTests: XCTestCase {
     }
 
     private func startHost(bind: String) async throws -> HostApp {
-        // The chat starts the agent this preference names. `cursor` runs `cursor-agent acp`, which the stub stands in for.
-        UserDefaults.standard.set("cursor", forKey: "chatAgent")
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: bind, name: "Smoke host", autoAllowPairing: true))
         try await app.start()
         _ = try app.registry.update(AgentRegistry.chatAgentID, AgentRecordPatch(agentCli: "cursor"))

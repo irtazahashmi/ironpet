@@ -27,7 +27,7 @@ final class WebSocketInbound: @unchecked Sendable {
     static let maxQueuedBytes = 4 << 20
 
     /// Queues a message. False when the queue is over its bound, and the message is dropped.
-    fileprivate func enqueue(_ message: WebSocketMessage) -> Bool {
+    func enqueue(_ message: WebSocketMessage) -> Bool {
         let size = Self.size(of: message)
         let accepted: Bool = lock.withLock {
             guard queuedMessages < Self.maxQueuedMessages, queuedBytes + size <= Self.maxQueuedBytes else { return false }
@@ -54,7 +54,7 @@ final class WebSocketInbound: @unchecked Sendable {
         }
     }
 
-    fileprivate init() {
+    init() {
         (stream, continuation) = AsyncThrowingStream<WebSocketMessage, Error>.makeStream()
     }
 

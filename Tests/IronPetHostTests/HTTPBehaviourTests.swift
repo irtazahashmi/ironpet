@@ -151,6 +151,18 @@ final class HTTPBehaviourTests: XCTestCase {
         try await upload(size: 200_000, piece: 200_000, pauseEvery: 1)
     }
 
+    func testAOneMegabyteUploadInOneWriteIsStored() async throws {
+        try await upload(size: 1 << 20, piece: 1 << 20, pauseEvery: 1)
+    }
+
+    func testAThreeMegabyteUploadInOneWriteIsStored() async throws {
+        try await upload(size: 3 << 20, piece: 3 << 20, pauseEvery: 1)
+    }
+
+    func testAOneMegabyteUploadInSixteenPiecesWithoutPausesIsStored() async throws {
+        try await upload(size: 1 << 20, piece: 64 << 10, pauseEvery: 1_000)
+    }
+
     func testAStreamedUploadOfSeveralMegabytesIsStored() async throws {
         try await upload(size: 3 << 20, piece: 64 << 10, pauseEvery: 8)
     }
