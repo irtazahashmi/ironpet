@@ -159,6 +159,7 @@ The app is two SwiftPM targets. `IronPetCore` (`Sources/IronPetCore`) holds ever
 - **Access.** Members the Mac target uses are `package`, not `public`. Nothing outside this package sees `IronPetCore`.
 - **Imports.** `Tests/IronPetCoreTests/ImportAllowListTests.swift` fails, and names the file and line, when a core file imports a module outside its allow list (Foundation, Dispatch, IronPetKit, JMESPath, QuickJS, and Combine, CryptoKit, Crypto, SQLite3, CSQLite, Darwin, Glibc, FoundationNetworking or NaturalLanguage only inside the matching `#if canImport`).
 - **Tests.** A test that touches only core types lives in `Tests/IronPetCoreTests`. Fixtures read with `Bundle.module` live beside the test that reads them. `CISkip`, `TestMemory`, `CaptureTestSupport` and `StubProtocol` exist in both test targets, because a test target cannot see the other's files.
+- **Windows.** `IronPetCore` and `IronPetKit` also build for Windows (Swift 6.1, SQLite through `CSQLite`). Shared code that needs a POSIX call guards it with `#if os(Windows)`: `POSIXProcessSpawner` is a stub whose spawns throw, `SingleInstance` holds no lock, `StreamProcess` refuses to start, `PhoneDeviceName` returns "Windows", and `SyncFiles.real` resolves links through Foundation. `windows.yml` builds and tests that on a path filter, and `scripts/ci_changes.sh` keeps the Windows-only paths (`Sources/IronPetHost`, `Tests/IronPetHostTests`, `desktop`, `windows.yml`) from starting the Mac and iOS jobs.
 
 ## One app process
 

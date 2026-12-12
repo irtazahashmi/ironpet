@@ -29,6 +29,7 @@ final class LaunchArgumentsTests: XCTestCase {
     }
 }
 
+#if !os(Windows) // SingleInstance holds no lock on Windows.
 final class SingleInstanceTests: XCTestCase {
     private func lockURL() -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-lock-\(UUID().uuidString)")
@@ -60,3 +61,4 @@ final class SingleInstanceTests: XCTestCase {
         guard case .acquired = SingleInstance.acquire(at: url) else { return XCTFail("a stale file must not block") }
     }
 }
+#endif

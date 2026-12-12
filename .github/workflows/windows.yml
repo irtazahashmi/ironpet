@@ -1,0 +1,95 @@
+name: Windows
+
+# Builds IronPetCore with the Swift toolchain for Windows and runs IronPetCoreTests. It runs only when a file the Windows app
+# builds changes: the Windows-only paths, and the shared code the Windows app compiles. Keep the list below in sync with
+# is_windows_only in scripts/ci_changes.sh, which keeps these paths from starting the Mac and iOS jobs in ci.yml.
+# Pushes to feat/271-* run it too, so the shared branch of the Windows app is tested before its pull request exists.
+on:
+  push:
+    branches: [main, 'feat/271-*']
+    paths:
+      # The Windows app.
+      - 'Sources/IronPetHost/**'
+      - 'Tests/IronPetHostTests/**'
+      - 'desktop/**'
+      - '.github/workflows/windows.yml'
+      # Shared code the Windows app compiles.
+      - 'Sources/IronPetCore/**'
+      - 'Sources/IronPetKit/**'
+      - 'Sources/CSQLite/**'
+      - 'Tests/IronPetCoreTests/**'
+      - 'Package.swift'
+      - 'Package.resolved'
+      - 'Vendor/**'
+  pull_request:
+    paths:
+      # The Windows app.
+      - 'Sources/IronPetHost/**'
+      - 'Tests/IronPetHostTests/**'
+      - 'desktop/**'
+      - '.github/workflows/windows.yml'
+      # Shared code the Windows app compiles.
+      - 'Sources/IronPetCore/**'
+      - 'Sources/IronPetKit/**'
+      - 'Sources/CSQLite/**'
+      - 'Tests/IronPetCoreTests/**'
+      - 'Package.swift'
+      - 'Package.resolved'
+      - 'Vendor/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      # SQLite for CSQLite comes from vcpkg, which the runner image has at C:\vcpkg. See CONTRIBUTING.md, Windows.
+      VCPKG_SQLITE: C:\vcpkg\installed\x64-windows
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned to the Swift 6.1 that the Linux job uses.
+      - name: Install the Swift toolchain
+        uses: compnerd/gha-setup-swift@v0.3.0
+        with:
+          swift-version: swift-6.1-release
+          swift-build: 6.1-RELEASE
+
+      - name: Toolchain
+        id: toolchain
+        shell: bash
+        run: |
+          swift --version
+          echo "swift=$(swift --version 2>&1 | head -1 | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: Install SQLite
+        run: vcpkg install sqlite3:x64-windows
+
+      # The key leaves out the sources for the same reason as the macOS jobs. The resolved checkouts live inside .build.
+      - name: Cache the build and the resolved checkouts
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-windows-${{ steps.toolchain.outputs.swift }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
+
+      - name: Build the core
+        shell: bash
+        run: |
+          echo "$VCPKG_SQLITE\\bin" >> "$GITHUB_PATH"
+          swift build --target IronPetCore -Xcc "-I$VCPKG_SQLITE\\include" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
+
+      # Windows limits a command line to 32,000 characters, so there is no --filter list as on Linux. The whole suite runs.
+      - name: Core tests
+        shell: bash
+        run: |
+          export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
+          swift test -Xcc "-I$VCPKG_SQLITE\\include" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
+
+      # The host executable's smoke step goes here (task feat/271-win-host).

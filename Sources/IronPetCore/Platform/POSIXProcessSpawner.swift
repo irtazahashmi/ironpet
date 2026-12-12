@@ -5,6 +5,30 @@ import Darwin
 import Glibc
 #endif
 
+#if os(Windows)
+/// Windows has no `posix_spawn`. This stub keeps the type nameable so shared code and tests compile. Every spawn throws, until the
+/// Windows host brings its own `ProcessSpawner` on CreateProcess.
+package struct POSIXProcessSpawner: ProcessSpawner {
+    package struct SpawnError: Error, LocalizedError {
+        package init(message: String) {
+            self.message = message
+        }
+
+        package let message: String
+        package var errorDescription: String? { message }
+    }
+
+    package init() {}
+
+    package func shell(command: String, environment: [String: String]?) throws -> RunningProcess {
+        throw SpawnError(message: "Starting a process is not supported on Windows yet.")
+    }
+
+    package func spawn(_ spec: ProcessSpec) throws -> RunningProcess {
+        throw SpawnError(message: "Starting a process is not supported on Windows yet.")
+    }
+}
+#else
 /// A `ProcessSpawner` on `posix_spawn`. It starts every process with default signal handlers and an empty signal mask, and on
 /// Darwin with nothing inherited but descriptors 0, 1 and 2.
 package struct POSIXProcessSpawner: ProcessSpawner {
@@ -188,3 +212,4 @@ package final class POSIXProcess: RunningProcess, @unchecked Sendable { // `resu
         lock.unlock()
     }
 }
+#endif

@@ -1,5 +1,46 @@
 import Foundation
 
+#if os(Windows)
+/// Windows has no process groups, `killpg` or `fcntl`. This stub keeps `StreamEngine` compiling there, and starting a stream
+/// automation fails with a clear message, until the Windows host brings its own implementation.
+package final class StreamProcess: @unchecked Sendable {
+    package enum Exit: Equatable {
+        case code(Int32)
+        case signal(Int32)
+
+        package var summary: String {
+            switch self {
+            case .code(let c): return "exit code \(c)"
+            case .signal(let s): return "signal \(s)"
+            }
+        }
+        package var clean: Bool { self == .code(0) }
+    }
+
+    package let pid: Int32 = 0
+
+    package struct SpawnError: Error, LocalizedError {
+        package init(message: String) {
+            self.message = message
+        }
+
+        package let message: String
+        package var errorDescription: String? { message }
+    }
+
+    package init(command: String, spawner: ProcessSpawner, environment: [String: String], maxLine: Int, grace: TimeInterval,
+         onLine: @escaping (String) -> Void, onStderr: @escaping (String) -> Void,
+         onLong: @escaping () -> Void, onExit: @escaping (Exit) -> Void) throws {
+        throw SpawnError(message: "Stream automations are not supported on Windows yet.")
+    }
+
+    package var groupAlive: Bool { false }
+    package func terminate() {}
+    package func waitForGroup(until deadline: Date) {}
+    package func terminateAndWait(timeout: TimeInterval) {}
+}
+#else
+
 /// A long-running `/bin/sh -c command` in its own process group. Each stdout line goes to `onLine`, stderr to `onStderr`.
 /// Stopping signals the whole group, so children of the command do not outlive it.
 ///
@@ -181,3 +222,4 @@ package final class StreamProcess: @unchecked Sendable {
         DispatchQueue.main.async { [onExit] in onExit(exit) }
     }
 }
+#endif
