@@ -9,10 +9,13 @@ import XCTest
 final class WebSocketBackpressureTests: XCTestCase {
     private func listener(router: Router) async throws -> HTTPListener {
         try await HTTPListener.start(host: "127.0.0.1", port: 0, router: router) { host, port, initializer in
-            ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            var bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
                 .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
                 .childChannelInitializer(initializer)
-                .bind(host: host, port: port)
+            #if os(Windows)
+            bootstrap = bootstrap.childChannelOption(ChannelOptions.maxMessagesPerRead, value: 1) // see HostTransport
+            #endif
+            return bootstrap.bind(host: host, port: port)
         }
     }
 

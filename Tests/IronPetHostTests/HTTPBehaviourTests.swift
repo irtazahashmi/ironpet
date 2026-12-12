@@ -324,9 +324,11 @@ final class RawClient: @unchecked Sendable {
 
     static func connect(port: Int) async throws -> RawClient {
         let state = State()
-        let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-            .channelInitializer { $0.pipeline.addHandler(state) }
-            .connect(host: "127.0.0.1", port: port).get()
+        var bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).channelInitializer { $0.pipeline.addHandler(state) }
+        #if os(Windows)
+        bootstrap = bootstrap.channelOption(ChannelOptions.maxMessagesPerRead, value: 1) // see HostTransport
+        #endif
+        let channel = try await bootstrap.connect(host: "127.0.0.1", port: port).get()
         return RawClient(channel: channel, state: state)
     }
 

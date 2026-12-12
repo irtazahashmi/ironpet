@@ -59,7 +59,11 @@ final class TestSocket: @unchecked Sendable {
         var head = HTTPRequestHead(version: .http1_1, method: .GET, uri: path)
         head.headers.add(name: "Host", value: "127.0.0.1")
         if let token { head.headers.add(name: "Authorization", value: "Bearer \(token)") }
-        let channel = try await ClientBootstrap(group: group).channelInitializer { channel in
+        var bootstrap = ClientBootstrap(group: group)
+        #if os(Windows)
+        bootstrap = bootstrap.channelOption(ChannelOptions.maxMessagesPerRead, value: 1) // see HostTransport
+        #endif
+        let channel = try await bootstrap.channelInitializer { channel in
             let sender = RequestSender(head, refused: upgraded)
             let configuration: NIOHTTPClientUpgradeConfiguration = (upgraders: [upgrader], completionHandler: { context in
                 context.pipeline.removeHandler(sender, promise: nil)
