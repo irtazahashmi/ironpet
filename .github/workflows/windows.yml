@@ -105,10 +105,11 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
+          set +e
           export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
           for t in testStateGoesInAndOutAndActionsComeBack testARunawayLoopIsStopped testAMemoryBombFailsWithoutTakingTheAppDown testRunningOutOfMemoryOnSmallObjectsFailsWithoutCrashing; do
             swift test --skip-build --filter "AutomationScriptTests/$t" > "diag-$t.log" 2>&1; code=$?
-            echo "DIAG $t exit $code"; tail -5 "diag-$t.log"
+            echo "DIAG $t exit $code"; tail -8 "diag-$t.log"; echo "DIAG end"
           done
 
       # The desktop shell (GPUI). The Rust toolchain and cargo are on the runner image. The cache below holds the
