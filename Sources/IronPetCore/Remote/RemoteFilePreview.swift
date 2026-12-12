@@ -60,6 +60,18 @@ package enum RemoteFilePreview {
         return paths
     }
 
+    /// A path that starts at the root: `/` on the Mac and Linux, and a drive letter or `\\` on Windows.
+    private static func isAbsolute(_ path: String) -> Bool {
+        #if os(Windows)
+        let letters = Array(path.utf8.prefix(3))
+        if letters.count == 3, letters[1] == UInt8(ascii: ":"), letters[2] == UInt8(ascii: "/") || letters[2] == UInt8(ascii: "\\"),
+           (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(letters[0] & 0xDF) { return true }
+        return path.hasPrefix("\\\\") || path.hasPrefix("/")
+        #else
+        return path.hasPrefix("/")
+        #endif
+    }
+
     private static func canonical(_ path: String) -> URL {
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
     }
@@ -69,11 +81,11 @@ package enum RemoteFilePreview {
     package static func resolve(_ raw: String, roots: [String], mentioned: [String] = [], home: String = NSHomeDirectory()) throws -> URL {
         var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if path.hasPrefix("~/") { path = home + path.dropFirst() }
-        guard path.hasPrefix("/"), !path.contains("\0") else { throw RemoteFailure.invalid("a file path must be absolute") }
+        guard isAbsolute(path), !path.contains("\0") else { throw RemoteFailure.invalid("a file path must be absolute") }
         let file = canonical(path)
         let inside = roots.contains { root in
             let base = canonical(root).path
-            return base != "/" && (file.path == base || file.path.hasPrefix(base + "/"))
+            return base != "/" && !base.hasSuffix(":/") && (file.path == base || file.path.hasPrefix(base + "/"))
         }
         guard inside || mentioned.contains(where: { canonical($0).path == file.path }) else {
             throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac only previews files inside the folders its chat works in, or files the chat mentioned")

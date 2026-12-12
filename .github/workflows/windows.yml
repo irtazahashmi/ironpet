@@ -72,7 +72,7 @@ jobs:
       - name: Install SQLite
         shell: bash
         run: |
-          vcpkg install sqlite3:x64-windows
+          vcpkg install "sqlite3[fts5,json1]:x64-windows"
           ls /c/vcpkg/installed/x64-windows/lib
 
       # The key leaves out the sources for the same reason as the macOS jobs. The resolved checkouts live inside .build.
