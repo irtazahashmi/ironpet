@@ -53,9 +53,20 @@ package struct ProcessSpec: Equatable, Sendable {
     /// `Process.terminate` always did.
     package var ownProcessGroup = true
 
-    /// `/bin/sh -c command`.
+    /// The program and arguments that run `command` in the platform's shell: `/bin/sh -c command`, and on Windows
+    /// `cmd.exe /d /s /c command`, since a Windows machine has no `sh`. A shell source on Windows is therefore written in cmd syntax.
+    package static func shellInvocation(_ command: String) -> (executable: String, arguments: [String]) {
+        #if os(Windows)
+        return ("cmd.exe", ["/d", "/s", "/c", command])
+        #else
+        return ("/bin/sh", ["-c", command])
+        #endif
+    }
+
+    /// Runs `command` in the platform's shell. See `shellInvocation`.
     package static func shell(_ command: String, environment: [String: String]? = nil) -> ProcessSpec {
-        ProcessSpec(executable: "/bin/sh", arguments: ["-c", command], environment: environment)
+        let shell = shellInvocation(command)
+        return ProcessSpec(executable: shell.executable, arguments: shell.arguments, environment: environment)
     }
 }
 
@@ -89,7 +100,7 @@ package protocol ProcessSpawner: Sendable {
     var isSupported: Bool { get }
     /// Starts the process. Throws when it cannot start, for example when the executable is missing.
     func spawn(_ spec: ProcessSpec) throws -> RunningProcess
-    /// Starts `command` in the platform's shell: `/bin/sh -c` on POSIX.
+    /// Starts `command` in the platform's shell: `/bin/sh -c` on POSIX and `cmd.exe /d /s /c` on Windows.
     func shell(command: String, environment: [String: String]?) throws -> RunningProcess
 }
 

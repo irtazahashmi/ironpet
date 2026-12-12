@@ -104,6 +104,10 @@ package enum LoginShell {
     /// The PATH of the user's login shell when `spawner` can run it, else the app's PATH and the usual folders.
     package static func resolve(spawner: ProcessSpawner?) -> String {
         if let forced = ProcessInfo.processInfo.environment["IRONPET_LOGIN_PATH"] { return forced }
+        #if os(Windows)
+        // Windows has no login shell whose PATH differs from the process's own.
+        return processPath()
+        #else
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let fallback = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.claude/local", "/usr/bin", "/bin"]
         var parts: [String] = []
@@ -114,6 +118,7 @@ package enum LoginShell {
         parts += fallback
         var seen = Set<String>()
         return parts.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: ":")
+        #endif
     }
 
     /// The shell prints rc-file noise before and after; the markers pick out the PATH.
@@ -135,16 +140,51 @@ package enum LoginShell {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Separates the folders of a PATH: `;` on Windows, `:` elsewhere.
+    package static var pathSeparator: Character {
+        #if os(Windows)
+        return ";"
+        #else
+        return ":"
+        #endif
+    }
+
+    /// The PATH of this process. Windows names the variable `Path`.
+    package static func processPath(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        environment["PATH"] ?? environment.first { $0.key.caseInsensitiveCompare("PATH") == .orderedSame }?.value ?? ""
+    }
+
+    /// Whether `name` is a full path rather than a program name: `/usr/bin/x`, or on Windows `C:\bin\x` and `C:/bin/x`.
+    package static func isAbsolute(_ name: String) -> Bool {
+        if name.hasPrefix("/") { return true }
+        let scalars = Array(name.unicodeScalars)
+        return scalars.count >= 3 && scalars[1] == ":" && (scalars[2] == "\\" || scalars[2] == "/")
+            && (("a"..."z").contains(scalars[0]) || ("A"..."Z").contains(scalars[0]))
+    }
+
     package static func find(_ name: String, path: String = LoginShell.path) -> URL? {
         func isProgram(_ path: String) -> Bool {
             var isDirectory: ObjCBool = false
             return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
                 && FileManager.default.isExecutableFile(atPath: path)
         }
-        if name.hasPrefix("/") { return isProgram(name) ? URL(fileURLWithPath: name) : nil }
-        for dir in path.split(separator: ":") {
-            let candidate = URL(fileURLWithPath: String(dir)).appendingPathComponent(name)
-            if isProgram(candidate.path) { return candidate }
+        // Windows runs a program by its extension, so `claude` is `claude.exe` or `claude.cmd` on disk.
+        let extensions: [String]
+        #if os(Windows)
+        let listed = (ProcessInfo.processInfo.environment["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD").split(separator: ";").map(String.init)
+        extensions = [""] + listed
+        #else
+        extensions = [""]
+        #endif
+        if isAbsolute(name) {
+            for ext in extensions where isProgram(name + ext) { return URL(fileURLWithPath: name + ext) }
+            return nil
+        }
+        for dir in path.split(separator: pathSeparator) {
+            for ext in extensions {
+                let candidate = URL(fileURLWithPath: String(dir)).appendingPathComponent(name + ext)
+                if isProgram(candidate.path) { return candidate }
+            }
         }
         return nil
     }
@@ -152,6 +192,8 @@ package enum LoginShell {
     /// The environment for agent processes: the user's own, with the login-shell PATH.
     package static func environment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
+        // Windows names it `Path`, and a second spelling would leave two entries in the child's environment.
+        for key in env.keys where key != "PATH" && key.caseInsensitiveCompare("PATH") == .orderedSame { env[key] = nil }
         env["PATH"] = path
         return env
     }

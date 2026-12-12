@@ -2,10 +2,9 @@ import Foundation
 
 package enum Paths {
     package static let home = FileManager.default.homeDirectoryForCurrentUser
-    /// `~/.ironpet`. `IRONPET_ROOT` moves it so a second copy of the app, such as an end-to-end test run, keeps its own port,
+    /// `~/.ironpet` (`%LOCALAPPDATA%\IronPet` on Windows). `IRONPET_ROOT` moves it so a second copy of the app, such as an end-to-end test run, keeps its own port,
     /// token, settings and threads.
-    package static let root = ProcessInfo.processInfo.environment["IRONPET_ROOT"].map { URL(fileURLWithPath: $0) }
-        ?? home.appendingPathComponent(".ironpet")
+    package static let root = DataFolder.resolve(environment: ProcessInfo.processInfo.environment, home: home, platform: .current)
     package static let isIsolated = ProcessInfo.processInfo.environment["IRONPET_ROOT"] != nil
     package static let bin = root.appendingPathComponent("bin")
     package static let hookScript = bin.appendingPathComponent("ironpet-hook")

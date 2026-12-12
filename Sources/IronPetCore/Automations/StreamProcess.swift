@@ -1,6 +1,6 @@
 import Foundation
 
-/// A long-running `/bin/sh -c command` in its own process group. Each stdout line goes to `onLine`, stderr to `onStderr`.
+/// A long-running shell command (`/bin/sh -c`, or `cmd.exe /d /s /c` on Windows) in its own process group, where the platform has one. Each stdout line goes to `onLine`, stderr to `onStderr`.
 /// Stopping signals the whole group, so children of the command do not outlive it.
 ///
 /// Callbacks run on the main queue, in the order the output arrived.
@@ -18,15 +18,20 @@ package final class StreamProcess: @unchecked Sendable {
         package var clean: Bool { self == .code(0) }
     }
 
-    package let pid: pid_t
+    package let pid: Int32
     private let process: RunningProcess
     private let queue = DispatchQueue(label: "ironpet.stream-process")
     private let maxLine: Int
     private let grace: TimeInterval
+    #if !os(Windows)
     private var outSource: DispatchSourceRead?
     private var errSource: DispatchSourceRead?
     private var outFD: Int32
     private var errFD: Int32
+    #else
+    /// Windows has no `DispatchSourceRead` on a pipe, so a thread per pipe reads it until end of file.
+    private let readers = DispatchGroup()
+    #endif
     private var outBuffer = Data()
     private var errBuffer = Data()
     private var outSkipping = false
@@ -61,22 +66,74 @@ package final class StreamProcess: @unchecked Sendable {
         guard let out = process.output, let err = process.error else { throw SpawnError(message: "the process has no output pipes") }
         self.process = process
         pid = process.pid
+        #if !os(Windows)
         outFD = out.fileDescriptor
         errFD = err.fileDescriptor
         queue.async { [self] in
             outSource = makeSource(outFD) { [self] data in feed(data, into: &outBuffer, line: true) }
             errSource = makeSource(errFD) { [self] data in feed(data, into: &errBuffer, line: false) }
         }
+        #else
+        startReader(out, stdout: true)
+        startReader(err, stdout: false)
+        #endif
         process.whenExited { [self] result in
             let exit: Exit
             switch result {
             case .code(let code): exit = .code(code)
             case .signal(let signal): exit = .signal(signal)
             }
+            #if !os(Windows)
             queue.async { [self] in finish(exit) }
+            #else
+            // The readers reach end of file when the shell exits, unless a child still holds the pipe, so `finish` waits for them for
+            // two seconds at most. Their reads are queued before the notification, so no output is lost.
+            readers.notify(queue: queue) { [self] in finish(exit) }
+            queue.asyncAfter(deadline: .now() + 2) { [self] in finish(exit) }
+            #endif
         }
     }
 
+    #if os(Windows)
+    // Windows has no process groups here: stopping ends the shell itself, and a child it started can outlive it.
+    package var groupAlive: Bool { process.isRunning }
+
+    package func terminate() {
+        process.terminate()
+        scheduleKill()
+    }
+
+    package func waitForGroup(until deadline: Date) {
+        while groupAlive, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        if groupAlive { process.terminate() }
+    }
+
+    package func terminateAndWait(timeout: TimeInterval) {
+        process.terminate()
+        waitForGroup(until: Date().addingTimeInterval(timeout))
+    }
+
+    private func scheduleKill() {
+        queue.asyncAfter(deadline: .now() + grace) { [process] in
+            if process.isRunning { process.terminate() }
+        }
+    }
+
+    private func startReader(_ handle: FileHandle, stdout isStdout: Bool) {
+        readers.enter()
+        let thread = Thread { [self] in
+            while let data = try? handle.read(upToCount: 65_536), !data.isEmpty {
+                queue.async { [self] in
+                    guard !finished else { return }
+                    if isStdout { feed(data, into: &outBuffer, line: true) } else { feed(data, into: &errBuffer, line: false) }
+                }
+            }
+            readers.leave()
+        }
+        thread.name = "ironpet.stream-reader"
+        thread.start()
+    }
+    #else
     /// Whether any process of the command's group is still alive (a zombie leader counts until it is reaped).
     package var groupAlive: Bool { killpg(pid, 0) == 0 }
 
@@ -116,6 +173,8 @@ package final class StreamProcess: @unchecked Sendable {
         source.resume()
         return source
     }
+
+    #endif
 
     private func feed(_ data: Data, into buffer: inout Data, line isStdout: Bool) {
         var start = data.startIndex
@@ -157,6 +216,7 @@ package final class StreamProcess: @unchecked Sendable {
     /// closes the pipes and reports the exit.
     private func finish(_ exit: Exit) {
         guard !finished else { return }
+        #if !os(Windows)
         for fd in [outFD, errFD] { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
         for (fd, isOut) in [(outFD, true), (errFD, false)] {
             var chunk = [UInt8](repeating: 0, count: 65_536)
@@ -166,18 +226,24 @@ package final class StreamProcess: @unchecked Sendable {
                 if isOut { feed(Data(chunk[0..<n]), into: &outBuffer, line: true) } else { feed(Data(chunk[0..<n]), into: &errBuffer, line: false) }
             }
         }
+        #else
+        #endif
         if !outBuffer.isEmpty, !outSkipping { emit(&outBuffer, stdout: true) }
         if !errBuffer.isEmpty { emit(&errBuffer, stdout: false) }
         finished = true
+        #if !os(Windows)
         outSource?.cancel()
         errSource?.cancel()
+        #endif
         try? process.output?.close()
         try? process.error?.close()
         // Children that outlived the shell are stopped too.
+        #if !os(Windows)
         if killpg(pid, 0) == 0 {
             killpg(pid, SIGTERM)
             scheduleKill()
         }
+        #endif
         DispatchQueue.main.async { [onExit] in onExit(exit) }
     }
 }

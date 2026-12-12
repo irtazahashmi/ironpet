@@ -157,7 +157,7 @@ package struct Automation: Codable, Equatable, Identifiable {
         /// `prompt`: an ACP agent id. Default is the agent the chat uses.
         package var agent: String?
         package var model: String?
-        /// `shell`: runs with `/bin/sh -c`.
+        /// `shell`: runs with `/bin/sh -c`, and on Windows with `cmd.exe /d /s /c`.
         package var command: String?
         package var timeoutSeconds: Double?
         /// `digest`: `brief` (what needs you today) or `recap` (what happened today), built from data on this Mac.

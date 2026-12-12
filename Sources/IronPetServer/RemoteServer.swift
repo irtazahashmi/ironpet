@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import HTTPTypes
 import Hummingbird
@@ -12,7 +16,6 @@ import enum IronPetKit.TerminalWire
 import enum IronPetKit.VoiceWire
 import Logging
 import NIOCore
-import NIOTransportServices
 
 /// What each request carries through the router: the device the token named, once the gate has checked it.
 struct RemoteContext: RequestContext, WebSocketRequestContext {
@@ -106,8 +109,8 @@ extension HTTPField.Name {
 /// HTTPS on the one network address the user chose, with the self-signed certificate of `RemoteIdentity`. Both run on Network.framework
 /// (Hummingbird on `NIOTSEventLoopGroup`), whose TLS the HTTPS one uses, so the app bundles no TLS library. Nothing binds 0.0.0.0.
 @MainActor
-final class RemoteServer {
-    nonisolated static let maxBody = 1 << 20
+package final class RemoteServer {
+    package nonisolated static let maxBody = 1 << 20
     nonisolated static let maxHeaders = 64 << 10
     nonisolated static let uploadRoute = "/v1/uploads"
     nonisolated static let backgroundRoute = "/v1/settings/background"
@@ -118,28 +121,35 @@ final class RemoteServer {
     /// The longest message the event socket reads from a device.
     nonisolated static let maxSocketMessage = 16 << 10
 
-    let service: RemoteService
+    package let service: RemoteService
     private let api: IronPetAPI
     /// Answers `session.hello` on the event socket. Nothing else of the method table is reachable through a socket.
     private let rpc: RPCDispatcher
     private let uploads: RemoteUploads
     /// The tool channels phones hold open. The Mac's agent will list and call a phone's tools through it.
-    let phoneTools: PhoneToolChannels
+    package let phoneTools: PhoneToolChannels
     /// The messages phones sent over the event socket, so a resend creates nothing.
     private let sends = RemoteSendLedger()
     /// How often one message's `chat.item` event may reach a socket.
-    var itemInterval: Duration = .milliseconds(100)
+    package var itemInterval: Duration = .milliseconds(100)
     private var tasks: [Task<Void, Never>] = []
     /// The port the listeners are bound to, while they run.
-    private(set) var port: Int?
+    package private(set) var port: Int?
     /// The address the HTTPS listener is bound to, while it runs.
-    private(set) var secureAddress: String?
+    package private(set) var secureAddress: String?
     /// Hash of the certificate the HTTPS listener presents. It differs from the identity's after a rotation, until the server restarts.
-    private(set) var servedFingerprint: String?
-    /// The keychain that holds the HTTPS listener's identity, deleted when the listener stops.
-    private(set) var keychain: RemoteTLSKeychain?
+    package private(set) var servedFingerprint: String?
+    /// Releases what holds the HTTPS listener's identity, once the listener stops.
+    private var closeTLS: (() -> Void)?
+    /// What the transport keeps alive for the HTTPS listener, while it runs.
+    package private(set) var tlsHandle: AnyObject?
+    private let transport: RemoteTransport
+    /// Starts a terminal process for a phone's terminal socket. The host has none and answers with nil.
+    private let terminalSpawner: TerminalSpawner
 
-    init(api: IronPetAPI, service: RemoteService, uploads: RemoteUploads? = nil) {
+    package init(api: IronPetAPI, service: RemoteService, transport: RemoteTransport, terminal: @escaping TerminalSpawner = { _, _, _, _ in nil }, uploads: RemoteUploads? = nil) {
+        self.transport = transport
+        self.terminalSpawner = terminal
         self.api = api
         self.rpc = RPCDispatcher(api: api)
         self.service = service
@@ -147,34 +157,31 @@ final class RemoteServer {
         self.phoneTools = PhoneToolChannels(macNode: { [service] in service.store.nodeID })
     }
 
-    var isRunning: Bool { !tasks.isEmpty }
+    package var isRunning: Bool { !tasks.isEmpty }
 
     /// Starts listening on `port` (0 picks a free one, for tests), on 127.0.0.1 and, when `secureAddress` is set, on that address with TLS.
     /// With 127.0.0.1 itself as the secure address, only the HTTPS listener runs there, since two listeners cannot share the address.
     /// Throws when the port or the address is not available. Nothing keeps running after a throw.
     ///
     /// The HTTPS listener binds first, so a port of 0 is picked by it and the loopback listener takes the same number.
-    func start(port requested: Int, secureAddress address: String? = nil) async throws {
+    package func start(port requested: Int, secureAddress address: String? = nil) async throws {
         guard tasks.isEmpty else { return }
         precondition(address != "0.0.0.0", "the remote API never listens on every interface")
         var started: [Task<Void, Never>] = []
         var bound = requested
         var fingerprint: String?
-        var tlsKeychain: RemoteTLSKeychain?
+        var tls: RemoteTLS?
         do {
             if let address {
                 // Network.framework would wait for a missing address instead of failing, so it is checked against the interfaces first.
-                guard address == "127.0.0.1" || RemoteNetwork.interfaces().contains(where: { $0.ip == address }) else {
+                guard address == "127.0.0.1" || transport.hasAddress(address) else {
                     throw RemoteServerError.unavailable
                 }
                 let material = service.identity.material
-                RemoteTLSKeychain.removeStale()
-                let made = try RemoteTLSKeychain(material)
-                made.keepUnlocked()
-                tlsKeychain = made
-                guard let options = TSTLSOptions.options(serverIdentity: .secIdentity(made.identity)) else { throw RemoteTLSKeychain.Failure.identity(0) }
+                let made = try transport.makeTLS(material)
+                tls = made
                 fingerprint = RemoteHash.hex(material.der)
-                let secure = try await listen(host: address, port: requested, tls: options)
+                let secure = try await listen(host: address, port: requested, tls: made)
                 started.append(secure.task)
                 bound = secure.port
             }
@@ -186,18 +193,19 @@ final class RemoteServer {
         } catch {
             for task in started { task.cancel() }
             for task in started { await task.value }
-            tlsKeychain?.close()
+            tls?.close()
             throw error
         }
         port = bound
         secureAddress = address
         servedFingerprint = fingerprint
-        keychain = tlsKeychain
+        closeTLS = tls?.close
+        tlsHandle = tls?.handle
         tasks = started
     }
 
     /// Closes the listeners and every event socket. Tokens stay valid.
-    func stop() async {
+    package func stop() async {
         guard !tasks.isEmpty else { return }
         let running = tasks
         tasks = []
@@ -207,26 +215,27 @@ final class RemoteServer {
         service.closeAllSockets()
         for task in running { task.cancel() }
         for task in running { await task.value }
-        keychain?.close()
-        keychain = nil
+        closeTLS?()
+        closeTLS = nil
+        tlsHandle = nil
     }
 
-    enum RemoteServerError: Error, LocalizedError {
+    package enum RemoteServerError: Error, LocalizedError {
         case stopped
         case unavailable
-        var errorDescription: String? {
+        package var errorDescription: String? {
             switch self {
             case .stopped: return "the remote API stopped before it was listening"
-            case .unavailable: return "the address is not available on this Mac"
+            case .unavailable: return "the address is not available on this machine"
             }
         }
     }
 
     /// How long a listener may take to bind. Network.framework does not fail on an address the Mac does not have: it waits for it to appear.
-    nonisolated static let bindTimeout: Duration = .seconds(5)
+    package nonisolated static let bindTimeout: Duration = .seconds(5)
 
     /// Runs one listener and returns once it is bound.
-    private func listen(host: String, port requested: Int, tls: TSTLSOptions?) async throws -> (port: Int, task: Task<Void, Never>) {
+    private func listen(host: String, port requested: Int, tls: RemoteTLS?) async throws -> (port: Int, task: Task<Void, Never>) {
         let (started, report) = AsyncStream<Result<Int, Error>>.makeStream()
         let app = try makeApplication(host: host, port: requested, tls: tls) { report.yield(.success($0)) }
         let running = Task.detached {
@@ -258,7 +267,7 @@ final class RemoteServer {
 
     // MARK: Application
 
-    private func makeApplication(host: String, port: Int, tls: TSTLSOptions?, onRunning: @escaping @Sendable (Int) -> Void) throws -> some ApplicationProtocol {
+    private func makeApplication(host: String, port: Int, tls: RemoteTLS?, onRunning: @escaping @Sendable (Int) -> Void) throws -> some ApplicationProtocol {
         let router = Router(context: RemoteContext.self)
         router.add(middleware: RemoteGate(service: service))
         addRoutes(to: router)
@@ -267,17 +276,17 @@ final class RemoteServer {
         addVoiceSocket(to: upgrades)
         addPhoneToolSocket(to: upgrades)
         addTerminalSocket(to: upgrades)
-        // TLS options apply only on a Network.framework event loop group.
-        var configuration = tls.map { ApplicationConfiguration(address: .hostname(host, port: port), tlsOptions: $0) }
-            ?? ApplicationConfiguration(address: .hostname(host, port: port))
+        var configuration = ApplicationConfiguration(address: .hostname(host, port: port))
+        tls?.configure(&configuration)
         configuration.serverName = nil
         // The server's own logger stays silent: its messages carry request paths and error text, which the access log keeps out on purpose.
         let silent = Logger(label: "ironpet.remote", factory: { _ in SwiftLogNoOpLogHandler() })
-        let server = HTTPServerBuilder.http1WebSocketUpgrade(webSocketRouter: upgrades,
+        var server = HTTPServerBuilder.http1WebSocketUpgrade(webSocketRouter: upgrades,
                                                              configuration: .init(maxFrameSize: 1 << 14, autoPing: .enabled(timePeriod: .seconds(20))))
-        // Both listeners run on Network.framework. With a plain socket on 127.0.0.1, Network.framework refused to bind the network address
-        // while a connection to the old loopback listener was still closing, which a restart after a rotation or an address change hits.
-        let group: EventLoopGroupProvider = .shared(NIOTSEventLoopGroup.singleton)
+        if let tls { server = try tls.wrap(server) }
+        // The Mac app runs both listeners on Network.framework. With a plain socket on 127.0.0.1, Network.framework refused to bind the
+        // network address while a connection to the old loopback listener was still closing, which a restart after a rotation hits.
+        let group = transport.eventLoopGroup
         return Application(router: router, server: server, configuration: configuration, onServerRunning: { channel in onRunning(channel.localAddress?.port ?? port) },
                            eventLoopGroupProvider: group, logger: silent)
     }
@@ -1326,6 +1335,7 @@ final class RemoteServer {
     private func addTerminalSocket(to router: Router<RemoteContext>) {
         let service = service
         let api = api
+        let terminalSpawner = terminalSpawner
         router.ws("/v1/terminal", shouldUpgrade: { request, _ in
             let header = request.headers[.authorization]
             guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false),
@@ -1339,7 +1349,7 @@ final class RemoteServer {
             guard let socket = service.openSocket(device: device.id, kind: RemoteService.terminalSocket, close: { send.finish() }) else { return }
             let terminal = await MainActor.run {
                 RemoteTerminal(approved: { id, command in api.dashboards.terminalAllowed(id, command: command) },
-                               spawn: MacTerminalProcess.spawn, send: { send.yield($0) })
+                               spawn: terminalSpawner, send: { send.yield($0) })
             }
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {

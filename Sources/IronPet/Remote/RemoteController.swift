@@ -1,7 +1,11 @@
 import Foundation
 import IronPetCore
+import IronPetServer
 import struct IronPetKit.PairingLink
 import struct IronPetKit.ServerEndpoint
+import HummingbirdCore
+import Hummingbird
+import NIOTransportServices
 import SwiftUI
 
 /// Runs the remote API for the Mac app: starts and stops the server when the settings change, shows the pairing bubble, and holds what the
@@ -90,7 +94,7 @@ final class RemoteController: ObservableObject {
         self.bubbles = bubbles
         self.chime = chime
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: storage), now: now)
-        server = RemoteServer(api: api, service: service, uploads: uploads)
+        server = RemoteServer(api: api, service: service, transport: Self.transport, terminal: MacTerminalProcess.spawn, uploads: uploads)
         watchSyncClients()
         refreshDevices()
         addresses = RemoteNetwork.addresses(from: interfaces())
@@ -122,6 +126,18 @@ final class RemoteController: ObservableObject {
     }
 
     // MARK: Server
+
+    /// Network.framework for both listeners, and a temporary keychain that holds the certificate it needs as a `SecIdentity`.
+    static let transport = RemoteTransport(
+        eventLoopGroup: .shared(NIOTSEventLoopGroup.singleton),
+        hasAddress: { address in RemoteNetwork.interfaces().contains { $0.ip == address } },
+        makeTLS: { material in
+            RemoteTLSKeychain.removeStale()
+            let keychain = try RemoteTLSKeychain(material)
+            keychain.keepUnlocked()
+            guard let options = TSTLSOptions.options(serverIdentity: .secIdentity(keychain.identity)) else { throw RemoteTLSKeychain.Failure.identity(0) }
+            return RemoteTLS(configure: { $0.tlsOptions = options }, close: { keychain.close() }, handle: keychain)
+        })
 
     /// Makes the server match the settings: listening on the port when the API is on, closed when it is off. Safe to call often.
     func reconcile() {

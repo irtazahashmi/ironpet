@@ -44,10 +44,11 @@ package struct CommandResult: Equatable {
 package enum CommandRunner {
     package static let maxOutput = 256 * 1024
 
-    /// Runs `/bin/sh -c command`, killing it when it runs past `timeout` or prints more than `maxOutput` bytes.
+    /// Runs `command` in the platform's shell (`/bin/sh -c`, or `cmd.exe /d /s /c` on Windows), killing it when it runs past `timeout` or prints more than `maxOutput` bytes.
     package static func run(shell command: String, spawner: ProcessSpawner, timeout: TimeInterval, environment: [String: String]? = nil,
                     stdin: Data? = nil, maxBytes: Int = maxOutput) async -> CommandResult {
-        await run(executable: "/bin/sh", arguments: ["-c", command], spawner: spawner, timeout: timeout, environment: environment,
+        let shell = ProcessSpec.shellInvocation(command)
+        return await run(executable: shell.executable, arguments: shell.arguments, spawner: spawner, timeout: timeout, environment: environment,
                   stdin: stdin, maxBytes: maxBytes)
     }
 
