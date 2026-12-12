@@ -10,6 +10,12 @@ final class POSIXProcessReaperTests: XCTestCase {
     }
 
     func testChildIsReapedWhileTheGlobalPoolIsSaturated() throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("tests posix_spawn and process groups, which Windows does not have")
+
+        #endif
         let release = DispatchSemaphore(value: 0)
         saturateGlobalPool(release)
         defer { for _ in 0..<1024 { release.signal() } }
@@ -26,6 +32,12 @@ final class POSIXProcessReaperTests: XCTestCase {
     }
 
     func testLiveChildrenDoNotHoldGlobalWorkers() throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("tests posix_spawn and process groups, which Windows does not have")
+
+        #endif
         var children: [RunningProcess] = []
         defer {
             children.forEach { $0.terminate() }
@@ -41,6 +53,12 @@ final class POSIXProcessReaperTests: XCTestCase {
     }
 
     func testTerminateStillEndsTheProcessGroup() throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("tests posix_spawn and process groups, which Windows does not have")
+
+        #endif
         let process = try POSIXProcessSpawner().spawn(ProcessSpec(executable: "/bin/sleep", arguments: ["30"]))
         process.terminate()
         process.waitUntilExit()

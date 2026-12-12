@@ -182,6 +182,9 @@ final class AutomationScriptTests: XCTestCase {
     }
 
     func testRealShellThroughTheSandbox() async throws {
+        #if os(Windows)
+        throw XCTSkip("runs a real shell through POSIXProcessSpawner, which is a stub on Windows until the host brings its own spawner")
+        #endif
         let out = try await run("function poll() { const r = sh('echo real'); return { state: r.stdout.trim() }; }", host: .system(spawner: POSIXProcessSpawner()))
         XCTAssertEqual(out.state, "\"real\"")
     }

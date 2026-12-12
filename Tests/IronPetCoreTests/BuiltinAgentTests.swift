@@ -110,6 +110,12 @@ final class BuiltinAgentTests: XCTestCase {
     // MARK: S1 and S2: download, checksum
 
     func testInstallUnpacksAndRecordsTheVersion() async throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("unpacks archives with /usr/bin/ditto and starts shell scripts, which Windows does not have")
+
+        #endif
         let data = try archive()
         let progress = ProgressLog()
         try await BuiltinAgent.install(release: release(), spawner: spawner, fetcher: fetcher(archive: data)) { done, total in progress.add(done, total) }
@@ -119,6 +125,12 @@ final class BuiltinAgentTests: XCTestCase {
     }
 
     func testTamperedDownloadIsRefusedAndNothingIsInstalled() async throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("unpacks archives with /usr/bin/ditto and starts shell scripts, which Windows does not have")
+
+        #endif
         let good = try archive()
         var bad = good
         bad.append(Data("tampered".utf8))
@@ -135,6 +147,12 @@ final class BuiltinAgentTests: XCTestCase {
     }
 
     func testTamperedUpdateKeepsTheWorkingBuild() async throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("unpacks archives with /usr/bin/ditto and starts shell scripts, which Windows does not have")
+
+        #endif
         let v1 = try archive(marker: "v1")
         try await BuiltinAgent.install(release: release(tag: "v1"), spawner: spawner, fetcher: fetcher(archive: v1))
         let v2 = try archive(marker: "v2")
@@ -145,6 +163,12 @@ final class BuiltinAgentTests: XCTestCase {
     }
 
     func testMissingChecksumLineIsRefused() async throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("unpacks archives with /usr/bin/ditto and starts shell scripts, which Windows does not have")
+
+        #endif
         let data = try archive()
         do {
             try await BuiltinAgent.install(release: release(), spawner: spawner, fetcher: fetcher(archive: data, sums: "abc  other-file.tar.gz\n"))
@@ -156,6 +180,12 @@ final class BuiltinAgentTests: XCTestCase {
     }
 
     func testUpdateReplacesTheBuild() async throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("unpacks archives with /usr/bin/ditto and starts shell scripts, which Windows does not have")
+
+        #endif
         try await BuiltinAgent.install(release: release(tag: "v1"), spawner: spawner, fetcher: fetcher(archive: try archive(marker: "v1")))
         try await BuiltinAgent.install(release: release(tag: "v2"), spawner: spawner, fetcher: fetcher(archive: try archive(marker: "v2")))
         XCTAssertEqual(BuiltinAgent.installedVersion, "v2")
@@ -396,6 +426,12 @@ final class BuiltinAgentTests: XCTestCase {
     }
 
     func testLaunchWithoutAKeyAsksForOne() async throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("unpacks archives with /usr/bin/ditto and starts shell scripts, which Windows does not have")
+
+        #endif
         try await BuiltinAgent.install(release: release(), spawner: spawner, fetcher: fetcher(archive: try archive()))
         XCTAssertThrowsError(try ACPBackend.launch(for: BuiltinAgent.agent, spawner: spawner, programs: [:], keys: BuiltinAgentKeys(store: InMemorySecretStore()))) { error in
             XCTAssertEqual(error as? BuiltinAgentError, .keyMissing(.anthropic))
@@ -403,6 +439,12 @@ final class BuiltinAgentTests: XCTestCase {
     }
 
     func testAgentProgramsSettingDoesNotRedirectTheBuiltInAgent() async throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("unpacks archives with /usr/bin/ditto and starts shell scripts, which Windows does not have")
+
+        #endif
         try await BuiltinAgent.install(release: release(), spawner: spawner, fetcher: fetcher(archive: try archive()))
         XCTAssertEqual(BuiltinAgent.agent.executable(programs: ["builtin": "/usr/bin/true"])?.path, BuiltinAgent.executable.path)
     }

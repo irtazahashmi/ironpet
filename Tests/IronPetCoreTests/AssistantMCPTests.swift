@@ -213,6 +213,12 @@ final class ProjectResolverTests: XCTestCase {
     }
 
     func testCursorURLsAndPathsOfTheSameFolderAreOneCandidate() async throws {
+
+        #if os(Windows)
+
+        throw XCTSkip("compares POSIX paths, and Windows paths are written differently")
+
+        #endif
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("resolver-\(UUID().uuidString)/ironpet")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
