@@ -28,6 +28,7 @@ impl OnboardingView {
     }
 
     /// A view with a model that was filled before, for previews.
+    #[cfg(feature = "previews")]
     pub fn with_model(state: Entity<AppState>, model: OnboardingModel) -> Self {
         Self { state, model }
     }
