@@ -30,6 +30,8 @@ pub struct AppState {
     pub sheet: Option<Arc<Sheet>>,
     pub online: bool,
     pub offline_detail: Option<String>,
+    /// Seconds the host asked for quiet after a 429. Cleared by the next answer.
+    pub throttled_for: Option<u64>,
     pub unpaired: bool,
     pub setup: Option<Setup>,
     /// A hotkey the person saved in Settings. The loop that owns the OS registration takes it and registers it.
@@ -47,6 +49,7 @@ impl AppState {
             sheet: None,
             online: true,
             offline_detail: None,
+            throttled_for: None,
             unpaired: false,
             setup: None,
             pending_hotkey: None,
@@ -56,13 +59,18 @@ impl AppState {
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
+            Update::Throttled { seconds } => self.throttled_for = Some(seconds),
             Update::Pet { pet, sheet } => {
+                self.throttled_for = None;
                 self.pet = Some(pet);
                 if sheet.is_some() {
                     self.sheet = sheet;
                 }
             }
-            Update::Chat(snapshot) => self.chat.apply_snapshot(snapshot),
+            Update::Chat(snapshot) => {
+                self.throttled_for = None;
+                self.chat.apply_snapshot(snapshot)
+            }
             Update::SendDone { client_id, result } => {
                 self.chat.send_finished(&client_id, result);
             }
@@ -104,6 +112,8 @@ impl AppState {
     pub fn connection_notice(&self) -> Option<String> {
         if self.unpaired {
             Some("Not paired. Start ironpet with a pairing link.".into())
+        } else if let Some(seconds) = self.throttled_for {
+            Some(throttle_notice(seconds))
         } else if !self.online {
             Some(format!(
                 "Cannot reach the host. {}",
@@ -159,5 +169,60 @@ impl AppState {
         let _ = self
             .commands
             .send(Command::Automations(AutomationCommand::Refresh));
+    }
+}
+
+/// The host is up but asked for fewer requests (HTTP 429), which is not the same as being out of reach.
+pub fn throttle_notice(seconds: u64) -> String {
+    format!("The host is limiting requests. Retrying in {seconds} s.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{coalesce, Command};
+    use std::sync::mpsc::channel;
+
+    #[test]
+    fn a_429_is_worded_as_a_limit_not_as_unreachable() {
+        let (tx, _rx) = channel();
+        let mut state = AppState::new(tx);
+        state.throttled_for = Some(7);
+        let notice = state.connection_notice().unwrap();
+        assert!(
+            notice.contains("limiting requests") && notice.contains("7 s"),
+            "{notice}"
+        );
+        assert!(!notice.contains("Cannot reach"));
+    }
+
+    #[test]
+    fn a_burst_of_refreshes_becomes_one_request_each() {
+        let batch = vec![
+            Command::RefreshChat,
+            Command::RefreshChat,
+            Command::RefreshPet,
+            Command::Send {
+                text: "a".into(),
+                client_id: "1".into(),
+            },
+            Command::RefreshChat,
+            Command::Send {
+                text: "b".into(),
+                client_id: "2".into(),
+            },
+            Command::RefreshPet,
+        ];
+        let kept = coalesce(batch);
+        let names: Vec<_> = kept
+            .iter()
+            .map(|c| match c {
+                Command::RefreshChat => "chat",
+                Command::RefreshPet => "pet",
+                Command::Send { .. } => "send",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(names, ["chat", "pet", "send", "send"]);
     }
 }

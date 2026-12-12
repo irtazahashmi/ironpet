@@ -10,6 +10,7 @@ mod hotkey;
 mod main_window;
 mod notifier;
 mod onboarding_view;
+mod pet_frame;
 mod pet_view;
 mod phone;
 #[cfg(feature = "previews")]

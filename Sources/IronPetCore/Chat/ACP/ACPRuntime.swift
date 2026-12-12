@@ -55,12 +55,16 @@ package struct ACPRuntime {
         return nodeMajor(fromVersionOutput: String(decoding: data, as: UTF8.self))
     }
 
-    /// Where the bundled adapters live: `IronPet.app/Contents/Resources/acp`, or `sidecar/out` when run from a checkout.
-    package static func adapterFile(_ adapter: String) -> URL? {
+    /// Where the bundled adapters live: `IronPet.app/Contents/Resources/acp`, an `acp` folder next to the executable (the Windows zip and
+    /// any other build without an app bundle), or `sidecar/out` when run from a checkout. `IRONPET_ACP_DIR` comes first.
+    package static func adapterFile(_ adapter: String, environment: [String: String] = ProcessInfo.processInfo.environment,
+                                    resources: URL? = Bundle.main.resourceURL, executableFolder: URL? = Bundle.main.executableURL?.deletingLastPathComponent(),
+                                    currentDirectory: String = FileManager.default.currentDirectoryPath) -> URL? {
         var candidates: [URL] = []
-        if let override = ProcessInfo.processInfo.environment["IRONPET_ACP_DIR"] { candidates.append(URL(fileURLWithPath: override)) }
-        if let resources = Bundle.main.resourceURL { candidates.append(resources.appendingPathComponent("acp")) }
-        candidates.append(URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("sidecar/out"))
+        if let override = environment["IRONPET_ACP_DIR"] { candidates.append(URL(fileURLWithPath: override)) }
+        if let resources { candidates.append(resources.appendingPathComponent("acp")) }
+        if let executableFolder { candidates.append(executableFolder.appendingPathComponent("acp")) }
+        candidates.append(URL(fileURLWithPath: currentDirectory).appendingPathComponent("sidecar/out"))
         return candidates.map { $0.appendingPathComponent("\(adapter).mjs") }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 }
@@ -89,10 +93,21 @@ package enum BunRuntime {
         return Paths.root.appendingPathComponent("runtime")
     }
 
-    package static var executable: URL { directory.appendingPathComponent("bun") }
+    package static var executable: URL { directory.appendingPathComponent(executableName) }
+
+    /// The file name of the Bun executable inside the archive and in `directory`.
+    package static var executableName: String {
+        #if os(Windows)
+        return "bun.exe"
+        #else
+        return "bun"
+        #endif
+    }
 
     package static var assetName: String {
-        #if arch(arm64)
+        #if os(Windows)
+        return "bun-windows-x64.zip"
+        #elseif arch(arm64)
         return "bun-darwin-aarch64.zip"
         #else
         return "bun-darwin-x64.zip"
@@ -137,18 +152,22 @@ package enum BunRuntime {
         let unpacked = work.appendingPathComponent("out")
         #if canImport(Darwin)
         try run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path], spawner: spawner)
+        #elseif os(Windows)
+        // Windows 10 and later ship bsdtar as tar.exe, which also unpacks zip files.
+        try fm.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        try run("tar.exe", ["-xf", zip.path, "-C", unpacked.path], spawner: spawner)
         #else
         try run("/usr/bin/unzip", ["-q", zip.path, "-d", unpacked.path], spawner: spawner)
         #endif
         let folder = asset.replacingOccurrences(of: ".zip", with: "")
-        let bun = unpacked.appendingPathComponent(folder).appendingPathComponent("bun")
+        let bun = unpacked.appendingPathComponent(folder).appendingPathComponent(executableName)
         guard fm.isExecutableFile(atPath: bun.path) else { throw Failure.unpackFailed("the archive has no bun executable") }
         // The checksum has passed, so the download is the release Oven published. Clear the quarantine flag.
         #if canImport(Darwin)
         _ = try? run("/usr/bin/xattr", ["-d", "com.apple.quarantine", bun.path], spawner: spawner)
         #endif
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let target = directory.appendingPathComponent("bun")
+        let target = directory.appendingPathComponent(executableName)
         try? fm.removeItem(at: target)
         try fm.moveItem(at: bun, to: target)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)

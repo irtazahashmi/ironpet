@@ -172,6 +172,41 @@ final class ACPRuntimeTests: XCTestCase {
         XCTAssertNil(LoginShell.find("codex", path: "/nowhere:\(bin)"))
     }
 
+    // MARK: Adapter lookup
+
+    private func makeAdapter(in folder: URL, name: String = "claude") throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "export {}".write(to: folder.appendingPathComponent("\(name).mjs"), atomically: true, encoding: .utf8)
+    }
+
+    /// The Windows zip and any build without an app bundle keep the adapters in an `acp` folder next to the executable.
+    func testAdapterFileFindsTheFolderNextToTheExecutable() throws {
+        let exeFolder = dir.appendingPathComponent("app")
+        try makeAdapter(in: exeFolder.appendingPathComponent("acp"))
+        let found = ACPRuntime.adapterFile("claude", environment: [:], resources: nil, executableFolder: exeFolder, currentDirectory: dir.path)
+        XCTAssertEqual(found?.standardizedFileURL.path, exeFolder.appendingPathComponent("acp/claude.mjs").standardizedFileURL.path)
+        XCTAssertNil(ACPRuntime.adapterFile("codex", environment: [:], resources: nil, executableFolder: exeFolder, currentDirectory: dir.path),
+                     "only the adapters that exist are found")
+    }
+
+    func testAdapterFileOrderIsOverrideThenBundleThenExecutableThenCheckout() throws {
+        let override = dir.appendingPathComponent("override"), bundle = dir.appendingPathComponent("bundle")
+        let exeFolder = dir.appendingPathComponent("exe"), checkout = dir.appendingPathComponent("checkout")
+        try makeAdapter(in: bundle.appendingPathComponent("acp"))
+        try makeAdapter(in: exeFolder.appendingPathComponent("acp"))
+        try makeAdapter(in: checkout.appendingPathComponent("sidecar/out"))
+        func find(_ env: [String: String] = [:], resources: URL? = bundle) -> String? {
+            ACPRuntime.adapterFile("claude", environment: env, resources: resources, executableFolder: exeFolder, currentDirectory: checkout.path)?
+                .standardizedFileURL.path
+        }
+        XCTAssertEqual(find(), bundle.appendingPathComponent("acp/claude.mjs").standardizedFileURL.path)
+        XCTAssertEqual(find(resources: nil), exeFolder.appendingPathComponent("acp/claude.mjs").standardizedFileURL.path)
+        try makeAdapter(in: override)
+        XCTAssertEqual(find(["IRONPET_ACP_DIR": override.path]), override.appendingPathComponent("claude.mjs").standardizedFileURL.path)
+        try FileManager.default.removeItem(at: exeFolder.appendingPathComponent("acp"))
+        XCTAssertEqual(find(resources: nil), checkout.appendingPathComponent("sidecar/out/claude.mjs").standardizedFileURL.path)
+    }
+
     func testCatalogHasTheAgentsTheBriefNames() {
         let byID = Dictionary(uniqueKeysWithValues: AgentCatalog.all.map { ($0.id, $0) })
         XCTAssertEqual(byID["cursor"]?.command, "cursor-agent")

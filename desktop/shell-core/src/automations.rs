@@ -188,6 +188,7 @@ mod tests {
                     status: 409,
                     code: "conflict".into(),
                     message: "waiting for approval".into(),
+                    retry_after: None,
                 });
             }
             for a in self.list.borrow_mut().iter_mut().filter(|a| a.id == id) {

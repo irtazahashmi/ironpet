@@ -25,15 +25,36 @@ permissions:
   contents: read
 
 jobs:
-  # The pet sprite sheets are drawn by tools/make_pet.swift, which needs AppKit, so a Mac runner makes them. This job has no
-  # secrets and no environment.
-  pets:
+  # The pet sprite sheets are drawn by tools/make_pet.swift, which needs AppKit, so a Mac runner makes them. The chat adapters
+  # (sidecar/out/claude.mjs, codex.mjs, pi.mjs) are plain JavaScript that Bun bundles, the same files the Mac app ships. This job
+  # has no secrets and no environment.
+  assets:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+
+      # The same steps as scripts/bundle.sh: no optional dependencies, so the agents' own platform binaries stay out.
+      - name: Build the chat adapters
+        run: |
+          set -euo pipefail
+          cd sidecar
+          npm ci --omit=optional --ignore-scripts --no-audit --no-fund >/dev/null
+          rm -rf out
+          for adapter in claude codex pi; do
+            bun build --minify --target=node --format=esm "$adapter.mjs" --outfile "out/$adapter.mjs" >/dev/null
+          done
+          ls -l out
 
       - name: Draw the pets
         run: |
@@ -46,13 +67,15 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: windows-pets
-          path: pets
+          name: windows-assets
+          path: |
+            pets
+            sidecar/out
           if-no-files-found: error
           retention-days: 1
 
   windows:
-    needs: pets
+    needs: assets
     runs-on: windows-2022 # windows-latest fails with STL1000 on Swift 6.1
     timeout-minutes: 90
     env:
@@ -105,8 +128,8 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: windows-pets
-          path: pets
+          name: windows-assets
+          path: assets
 
       - name: Stage the folder
         shell: bash
@@ -128,7 +151,7 @@ jobs:
           dirs="$dirs:$(cygpath -u "$VCPKG_SQLITE")/bin"
           export DLL_DIRS="${dirs#:}"
           export SYSTEM_DIR="$(cygpath -u "$SYSTEMROOT")/System32"
-          export DESKTOP_EXE=desktop/target/release/ironpet.exe PETS_DIR=pets
+          export DESKTOP_EXE=desktop/target/release/ironpet.exe PETS_DIR=assets/pets ACP_DIR=assets/sidecar/out
           export OBJDUMP=llvm-objdump
           echo "searching: $DLL_DIRS" | tr ':' '\n'
           ./desktop/release/package.sh stage/IronPet
@@ -157,8 +180,13 @@ jobs:
           $folder = Join-Path $fresh 'IronPet'
           Get-ChildItem $folder | Format-Table Name, Length
 
-          foreach ($file in 'IronPetHost.exe', 'ironpet.exe', 'IronPet.cmd', 'IronPet.ps1', 'pets/ghost.png') {
+          foreach ($file in 'IronPetHost.exe', 'ironpet.exe', 'IronPet.cmd', 'IronPet.ps1', 'pets/ghost.png', 'acp/claude.mjs', 'acp/codex.mjs', 'acp/pi.mjs') {
             if (-not (Test-Path (Join-Path $folder $file))) { throw "the zip has no $file" }
+          }
+          # The adapters are ES modules that Node runs. Node can check that each one parses, without starting an agent.
+          foreach ($adapter in 'claude', 'codex', 'pi') {
+            node --check (Join-Path $folder "acp/$adapter.mjs")
+            if ($LASTEXITCODE -ne 0) { throw "acp/$adapter.mjs does not parse as an ES module" }
           }
           # The launcher has to parse. It is not run here, because it opens the app's window.
           $errors = $null
@@ -206,6 +234,20 @@ jobs:
             $head = [System.IO.File]::ReadAllBytes($sheet) | Select-Object -First 4
             "sprite sheet: $((Get-Item $sheet).Length) bytes, starts with $($head -join ' ')"
             if ((Get-Item $sheet).Length -lt 1000 -or $head[1] -ne 80 -or $head[2] -ne 78 -or $head[3] -ne 71) { throw 'the sprite sheet is not a PNG' }
+
+            # Chat with an agent starts the agent's adapter, which ships in acp\. This runner has no agent CLI on the restricted PATH, so
+            # the turn ends with an error, but it must not be the error of a build without the adapter.
+            $sent = Invoke-RestMethod -Uri "$base/v1/chat/current/messages" -Method Post -Headers $auth -ContentType 'application/json' `
+              -Body (@{ text = 'test'; client_id = [guid]::NewGuid().ToString() } | ConvertTo-Json)
+            $reply = ''
+            for ($i = 0; $i -lt 60; $i++) {
+              $chat = Invoke-RestMethod -Uri "$base/v1/chat/current" -Headers $auth
+              $reply = ($chat.items | Where-Object { $_.kind -in 'error', 'assistant' } | ForEach-Object { $_.text }) -join "`n"
+              if ($reply) { break }
+              Start-Sleep -Milliseconds 500
+            }
+            "chat reply: $reply"
+            if ($reply -match 'adapter is missing') { throw "the zip has no chat adapter: $reply" }
           } finally {
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
           }

@@ -82,7 +82,7 @@ impl Focusable for ChatView {
 }
 
 impl Render for ChatView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let chat = &state.chat;
 
@@ -111,12 +111,8 @@ impl Render for ChatView {
 
         let status: SharedString = if state.unpaired {
             "Not paired. Start ironpet with a pairing link.".into()
-        } else if !state.online {
-            format!(
-                "Cannot reach the host. {}",
-                state.offline_detail.clone().unwrap_or_default()
-            )
-            .into()
+        } else if let Some(notice) = state.connection_notice() {
+            notice.into()
         } else if let Some(error) = chat.error() {
             error.to_string().into()
         } else if let Some(notice) = chat.notice() {
@@ -137,6 +133,9 @@ impl Render for ChatView {
         } else {
             0xffffff
         };
+
+        // The caret shows while the composer has the keyboard, so the person can tell where typing goes.
+        let caret = self.focus.is_focused(window);
 
         div()
             .id("chat")
@@ -175,6 +174,7 @@ impl Render for ChatView {
             )
             .child(
                 div()
+                    .id("composer")
                     .m_3()
                     .mt_0()
                     .px_3()
@@ -182,8 +182,52 @@ impl Render for ChatView {
                     .rounded_md()
                     .bg(rgb(0x2a2d36))
                     .text_sm()
-                    .text_color(rgb(draft_colour))
-                    .child(draft),
+                    .cursor_text()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    // A click on the field gives it the keyboard, as in any text field.
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    }))
+                    .child(div().text_color(rgb(draft_colour)).child(draft))
+                    .child(
+                        div()
+                            .id("caret")
+                            .w(px(1.5))
+                            .h(px(16.0))
+                            .ml(px(1.0))
+                            .bg(rgb(if caret { 0xe0e0e0 } else { 0x2a2d36 })),
+                    ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, Modifiers, TestAppContext, VisualTestContext};
+    use std::sync::mpsc::channel;
+
+    #[gpui::test]
+    fn clicking_the_composer_gives_it_the_keyboard(cx: &mut TestAppContext) {
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        // Something else holds the keyboard, as after a click on the transcript or another window.
+        window
+            .update(&mut vcx, |_, window, cx| window.blur(cx))
+            .unwrap();
+        let focused = |vcx: &mut VisualTestContext| {
+            window
+                .update(vcx, |v, window, _| v.focus.is_focused(window))
+                .unwrap()
+        };
+        assert!(!focused(&mut vcx), "the test starts without focus");
+        let height = vcx.update(|window, _| window.viewport_size().height);
+        vcx.simulate_click(point(px(60.0), height - px(30.0)), Modifiers::none());
+        assert!(focused(&mut vcx), "a click on the composer focuses it");
     }
 }

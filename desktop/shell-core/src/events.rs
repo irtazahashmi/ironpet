@@ -88,6 +88,8 @@ pub enum EventError {
     Connect(String),
     /// The upgrade answered 401: the token is gone.
     Unauthorized,
+    /// The upgrade answered 429: too many sockets for this device, or too many requests. Carries `Retry-After` in seconds.
+    RateLimited(Option<u64>),
     /// The socket closed or broke. The shell reconnects with back-off.
     Closed,
 }
@@ -109,6 +111,12 @@ impl EventStream {
         );
         let (socket, _) = tungstenite::connect(request).map_err(|e| match e {
             tungstenite::Error::Http(r) if r.status().as_u16() == 401 => EventError::Unauthorized,
+            tungstenite::Error::Http(r) if r.status().as_u16() == 429 => EventError::RateLimited(
+                r.headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse().ok()),
+            ),
             other => EventError::Connect(other.to_string()),
         })?;
         Ok(Self { socket })

@@ -3,14 +3,14 @@
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
 use ironpet_shell_core::atlas::{Atlas, AtlasRow, CELL_HEIGHT, CELL_WIDTH};
 use ironpet_shell_core::automations::{
     run_automation_command, AutomationCommand, AutomationsOutcome,
 };
-use ironpet_shell_core::client::Client;
+use ironpet_shell_core::client::{clamp_retry_after, Client, ClientError};
 use ironpet_shell_core::events::{Event, EventError, EventStream};
 use ironpet_shell_core::models::{ChatSnapshot, Pet, SendResult};
 use ironpet_shell_core::notify::{
@@ -38,6 +38,36 @@ pub enum Command {
     Announce(Announcement),
 }
 
+impl Command {
+    /// Refreshes of one area are the same request. `None` for a command that carries data and must run as sent.
+    fn refresh_key(&self) -> Option<usize> {
+        match self {
+            Command::RefreshChat => Some(0),
+            Command::RefreshPet => Some(1),
+            Command::Tasks(TaskCommand::Refresh) => Some(2),
+            Command::Automations(AutomationCommand::Refresh) => Some(3),
+            _ => None,
+        }
+    }
+}
+
+/// Drops a refresh when the same refresh is already in the batch. Every chat event asks for a refresh, so a streaming reply queued
+/// dozens of identical requests, enough to pass the host's limit of 5 requests a second per device.
+pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
+    let mut seen = [false; 4];
+    commands
+        .into_iter()
+        .filter(|c| match c.refresh_key() {
+            Some(k) if seen[k] => false,
+            Some(k) => {
+                seen[k] = true;
+                true
+            }
+            None => true,
+        })
+        .collect()
+}
+
 pub enum Update {
     Pet {
         pet: Pet,
@@ -52,6 +82,10 @@ pub enum Update {
     Connection {
         online: bool,
         detail: Option<String>,
+    },
+    /// The host answered 429 and asked for `seconds` of quiet. It is up, so the chat stays online.
+    Throttled {
+        seconds: u64,
     },
     /// The host no longer knows the token. The app must be paired again.
     Unpaired,
@@ -152,6 +186,10 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                 let _ = updates.send(Update::Unpaired);
                 return;
             }
+            Err(EventError::RateLimited(seconds)) => {
+                // Wait what the host asked for, not the short back-off, so the retries do not feed the limit.
+                backoff = backoff.max(clamp_retry_after(seconds));
+            }
             Err(_) => {}
             Ok(mut stream) => {
                 backoff = Duration::from_secs(1);
@@ -213,6 +251,7 @@ fn run_worker(
     let mut sheet_sha: Option<String> = None;
     let mut online: Option<bool> = None;
     let mut announced = Announced::new();
+    let mut blocked_until: Option<Instant> = None;
 
     let mut report = |result: &Result<(), String>, updates: &Sender<Update>| {
         let now = result.is_ok();
@@ -227,53 +266,106 @@ fn run_worker(
 
     loop {
         // The host is polled every 20 s as well, in case an event was lost.
-        let command = match commands.recv_timeout(Duration::from_secs(20)) {
+        // After a 429 the next poll waits for the quiet the host asked for, not for the full 20 s.
+        let poll = blocked_until
+            .map(|u| {
+                u.saturating_duration_since(Instant::now())
+                    .max(Duration::from_millis(1))
+            })
+            .unwrap_or(Duration::from_secs(20));
+        let first = match commands.recv_timeout(poll) {
             Ok(c) => c,
             Err(RecvTimeoutError::Timeout) => Command::RefreshChat,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        match command {
-            Command::Send { text, client_id } => {
-                let result = client
-                    .send_message(&text, &client_id)
-                    .map_err(|e| e.to_string());
-                let _ = updates.send(Update::SendDone { client_id, result });
-                refresh_chat(&client, &mut cursor, &updates, &mut report);
-            }
-            Command::Stop => {
-                let _ = client.stop_chat();
-                refresh_chat(&client, &mut cursor, &updates, &mut report);
-            }
-            Command::Tasks(command) => {
-                let outcome = run_task_command(&client, command);
-                let _ = updates.send(Update::Tasks(outcome));
-            }
-            Command::Automations(command) => {
-                let outcome = run_automation_command(&client, command);
-                let _ = updates.send(Update::Automations(outcome));
-            }
-            Command::Announce(announcement) => {
-                announce(&client, &announcement, &mut announced, &notifier)
-            }
-            Command::RefreshChat => refresh_chat(&client, &mut cursor, &updates, &mut report),
-            Command::ResyncChat => {
-                cursor = None;
-                refresh_chat(&client, &mut cursor, &updates, &mut report);
-            }
-            Command::RefreshPet => match client.pet() {
-                Ok(pet) => {
-                    let sheet = load_sheet(&client, &pet, &mut sheet_sha);
-                    let _ = updates.send(Update::Pet { pet, sheet });
-                    report(&Ok(()), &updates);
+        // After a 429 the host gets the quiet it asked for before the next request.
+        if let Some(until) = blocked_until.take() {
+            thread::sleep(until.saturating_duration_since(Instant::now()));
+        }
+        let mut batch = vec![first];
+        while let Ok(next) = commands.try_recv() {
+            batch.push(next);
+        }
+        for command in coalesce(batch) {
+            match command {
+                Command::Send { text, client_id } => {
+                    let result = client
+                        .send_message(&text, &client_id)
+                        .map_err(|e| e.to_string());
+                    let _ = updates.send(Update::SendDone { client_id, result });
+                    refresh_chat(
+                        &client,
+                        &mut cursor,
+                        &updates,
+                        &mut report,
+                        &mut blocked_until,
+                    );
                 }
-                Err(e) if e.is_unauthorized() => {
-                    let _ = updates.send(Update::Unpaired);
-                    return;
+                Command::Stop => {
+                    let _ = client.stop_chat();
+                    refresh_chat(
+                        &client,
+                        &mut cursor,
+                        &updates,
+                        &mut report,
+                        &mut blocked_until,
+                    );
                 }
-                Err(e) => report(&Err(e.to_string()), &updates),
-            },
+                Command::Tasks(command) => {
+                    let outcome = run_task_command(&client, command);
+                    let _ = updates.send(Update::Tasks(outcome));
+                }
+                Command::Automations(command) => {
+                    let outcome = run_automation_command(&client, command);
+                    let _ = updates.send(Update::Automations(outcome));
+                }
+                Command::Announce(announcement) => {
+                    announce(&client, &announcement, &mut announced, &notifier)
+                }
+                Command::RefreshChat => refresh_chat(
+                    &client,
+                    &mut cursor,
+                    &updates,
+                    &mut report,
+                    &mut blocked_until,
+                ),
+                Command::ResyncChat => {
+                    cursor = None;
+                    refresh_chat(
+                        &client,
+                        &mut cursor,
+                        &updates,
+                        &mut report,
+                        &mut blocked_until,
+                    );
+                }
+                Command::RefreshPet => match client.pet() {
+                    Ok(pet) => {
+                        let sheet = load_sheet(&client, &pet, &mut sheet_sha);
+                        let _ = updates.send(Update::Pet { pet, sheet });
+                        report(&Ok(()), &updates);
+                    }
+                    Err(e) if e.is_unauthorized() => {
+                        let _ = updates.send(Update::Unpaired);
+                        return;
+                    }
+                    Err(e) if e.is_rate_limited() => {
+                        limit(&e, &updates, &mut blocked_until);
+                    }
+                    Err(e) => report(&Err(e.to_string()), &updates),
+                },
+            }
         }
     }
+}
+
+/// Tells the windows the host asked for quiet, and holds back the next request for that long.
+fn limit(e: &ClientError, updates: &Sender<Update>, blocked_until: &mut Option<Instant>) {
+    let wait = e.retry_after().unwrap_or(Duration::from_secs(5));
+    let _ = updates.send(Update::Throttled {
+        seconds: wait.as_secs(),
+    });
+    *blocked_until = Some(Instant::now() + wait);
 }
 
 /// Looks up what the host announced and shows one notification for it, once.
@@ -317,6 +409,7 @@ fn refresh_chat(
     cursor: &mut Option<(i64, String)>,
     updates: &Sender<Update>,
     report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+    blocked_until: &mut Option<Instant>,
 ) {
     let after = cursor.as_ref().map(|(seq, epoch)| (*seq, epoch.as_str()));
     match client.chat(after) {
@@ -330,6 +423,7 @@ fn refresh_chat(
         Err(e) if e.is_unauthorized() => {
             let _ = updates.send(Update::Unpaired);
         }
+        Err(e) if e.is_rate_limited() => limit(&e, updates, blocked_until),
         Err(e) => report(&Err(e.to_string()), updates),
     }
 }

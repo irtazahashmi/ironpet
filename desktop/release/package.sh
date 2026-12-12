@@ -6,6 +6,9 @@
 #   HOST_EXE     IronPetHost.exe
 #   DESKTOP_EXE  ironpet.exe
 #   PETS_DIR     folder of pet sprite sheets (ghost.png, ...), copied to <stage>/pets, which the host reads beside its executable
+#   ACP_DIR      folder with the built chat adapters claude.mjs, codex.mjs and pi.mjs (sidecar/out), copied to <stage>/acp, which the
+#                host reads beside its executable (ACPRuntime.adapterFile). A missing or empty adapter stops the script, because chat
+#                with a real agent cannot start without it.
 #   DLL_DIRS     folders to search for DLLs, separated by ":", first match wins (Swift runtime, SDK, vcpkg)
 #   SYSTEM_DIR   Windows' System32 folder. A DLL found there and not in DLL_DIRS is Windows' own and stays out, except the
 #                Visual C++ runtime (vcruntime*, msvcp*, concrt*), which a clean machine may lack and which is copied.
@@ -14,15 +17,23 @@
 set -euo pipefail
 
 stage="${1:?usage: package.sh <stage-dir>}"
-: "${HOST_EXE:?}" "${DESKTOP_EXE:?}" "${PETS_DIR:?}" "${DLL_DIRS:?}" "${SYSTEM_DIR:?}"
+: "${HOST_EXE:?}" "${DESKTOP_EXE:?}" "${PETS_DIR:?}" "${ACP_DIR:?}" "${DLL_DIRS:?}" "${SYSTEM_DIR:?}"
 OBJDUMP="${OBJDUMP:-llvm-objdump}"
 here="$(cd "$(dirname "$0")" && pwd)"
 
+for adapter in claude codex pi; do
+  if [ ! -s "$ACP_DIR/$adapter.mjs" ]; then
+    echo "error: $ACP_DIR/$adapter.mjs is missing or empty; build the adapters first (cd sidecar && npm ci && bun build)" >&2
+    exit 1
+  fi
+done
+
 rm -rf "$stage"
-mkdir -p "$stage/pets"
+mkdir -p "$stage/pets" "$stage/acp"
 cp "$HOST_EXE" "$stage/IronPetHost.exe"
 cp "$DESKTOP_EXE" "$stage/ironpet.exe"
 cp "$PETS_DIR"/*.png "$stage/pets/"
+cp "$ACP_DIR/claude.mjs" "$ACP_DIR/codex.mjs" "$ACP_DIR/pi.mjs" "$stage/acp/"
 cp "$here/IronPet.cmd" "$here/IronPet.ps1" "$here/README.txt" "$stage/"
 
 # Case-insensitive lookup of one file name in a ":"-separated list of folders. Prints the path, or nothing.

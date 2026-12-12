@@ -99,6 +99,8 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
             focus: false,
             show: true,
             kind: WindowKind::PopUp,
+            // The pet's own mouse handlers move the window. Without this, AppKit's titlebar region takes the clicks.
+            app_owns_titlebar_drag: true,
             is_movable: true,
             is_resizable: false,
             is_minimizable: false,
@@ -106,7 +108,8 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
             app_id: Some("ai.ironpet.desktop".into()),
             ..Default::default()
         },
-        move |_, cx| {
+        move |window, cx| {
+            crate::pet_frame::strip_frame(window);
             cx.new(|cx| {
                 PetView::new(
                     state,

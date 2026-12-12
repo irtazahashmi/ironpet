@@ -6,10 +6,11 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-mkdir swift vcpkg sys pets
+mkdir swift vcpkg sys pets acp
 echo host > IronPetHost.exe; echo app > ironpet.exe
 for f in swift/swiftCore.dll swift/Foundation.dll swift/BlocksRuntime.dll vcpkg/sqlite3.dll sys/KERNEL32.dll sys/VCRUNTIME140.dll sys/msvcp140.dll sys/ucrtbase.dll; do echo x > "$f"; done
 echo png > pets/ghost.png
+for a in claude codex pi; do echo "export {}" > "acp/$a.mjs"; done
 
 # What the fake `objdump -p <file>` prints, by file name.
 cat > objdump <<'SH'
@@ -24,9 +25,9 @@ esac
 SH
 chmod +x objdump
 
-run() { HOST_EXE=IronPetHost.exe DESKTOP_EXE=ironpet.exe PETS_DIR=pets DLL_DIRS="$work/swift:$work/vcpkg" SYSTEM_DIR="$work/sys" OBJDUMP="$work/objdump" bash "$here/package.sh" stage; }
+run() { HOST_EXE=IronPetHost.exe DESKTOP_EXE=ironpet.exe PETS_DIR=pets ACP_DIR="${ACP_DIR_FOR_TEST:-acp}" DLL_DIRS="$work/swift:$work/vcpkg" SYSTEM_DIR="$work/sys" OBJDUMP="$work/objdump" bash "$here/package.sh" stage; }
 run 2> log
-want="BlocksRuntime.dll Foundation.dll IronPet.cmd IronPet.ps1 IronPetHost.exe README.txt VCRUNTIME140.dll ironpet.exe msvcp140.dll pets/ghost.png sqlite3.dll swiftCore.dll"
+want="BlocksRuntime.dll Foundation.dll IronPet.cmd IronPet.ps1 IronPetHost.exe README.txt VCRUNTIME140.dll acp/claude.mjs acp/codex.mjs acp/pi.mjs ironpet.exe msvcp140.dll pets/ghost.png sqlite3.dll swiftCore.dll"
 got=$(cd stage && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 if [ "$got" != "$want" ]; then echo "FAIL: staged [$got], want [$want]" >&2; exit 1; fi
 echo "ok   stages the executables, their DLL tree, the C++ runtime, the pets and the launcher"
@@ -39,3 +40,13 @@ rm swift/swiftCore.dll
 if run 2> log; then echo "FAIL: a missing DLL did not fail" >&2; exit 1; fi
 grep -q 'swiftCore.dll' log
 echo "ok   fails on a DLL it cannot find"
+
+# A missing or empty adapter stops the script, so a zip without chat cannot ship.
+echo x > swift/swiftCore.dll
+: > acp/codex.mjs
+if run 2> log; then echo "FAIL: an empty adapter did not fail" >&2; exit 1; fi
+grep -q 'codex.mjs' log
+rm acp/pi.mjs; echo "export {}" > acp/codex.mjs
+if run 2> log; then echo "FAIL: a missing adapter did not fail" >&2; exit 1; fi
+grep -q 'pi.mjs' log
+echo "ok   fails when an adapter is missing or empty"

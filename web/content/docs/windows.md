@@ -9,10 +9,10 @@ The Windows app shows your pet on the desktop and opens a main window with the c
 
 ## What you see
 
-- **The pet.** A transparent window without a border that stays above other windows. It plays the idle animation of your pet's sprite sheet. Drag it to move it. Click it to open the chat.
+- **The pet.** A transparent window without a border that stays above other windows. It plays the idle animation of your pet's sprite sheet. Drag it to move it. Click it to open the chat. The window has no frame or shadow, so only the pet is visible.
 - **The tray icon.** Right-click it for Chat, Tasks, Automations, Show pet or Hide pet, and Quit. Quit closes the pet, every window and the tray icon.
 - **The main window.** One window with a sidebar on the left: Chat, Tasks and Automations, and Settings at the bottom. Click the pet, an entry of the tray menu, a notification or the hotkey and the window opens on the matching item, or switches to it when it is already open. The button at the top of the sidebar collapses it to a rail of icons, where Tasks shows its count as a badge on the icon. The app remembers the choice.
-- **Chat.** Type a message and press Enter. The reply appears as the agent writes it. Escape stops the running turn.
+- **Chat.** Click the message field and type, and a caret shows where the text goes. Press Enter to send. Chat starts the agent CLI you picked (`claude`, `codex` or `pi`) through an adapter that comes in the zip. The adapter runs on Node 22 or later when it is on your PATH, and otherwise on Bun, which ironpet downloads once after you allow it. When the host asks the app to slow down, the status line says so and the app retries after the wait the host named. The reply appears as the agent writes it. Escape stops the running turn.
 - **Tasks.** It lists the tasks in the host's inbox, each with its due date and labels. Type a title in the field and press Enter to add a task. Done marks a task done and Delete removes it. Both leave the list, and the host and every other device see the change.
 - **Automations.** It lists each automation with its schedule, whether it is active or paused, its last run and its next run. Pause stops an automation and Resume starts it again. An automation that waits for your approval shows no button, because you approve it on the host.
 - **Settings.** Pick the agent and the pet, change the global hotkey, and see which host the app is paired with. Unpair makes the host forget this device and deletes the stored pairing. The app then needs a new pairing link.

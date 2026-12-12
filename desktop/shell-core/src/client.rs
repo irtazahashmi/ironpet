@@ -14,6 +14,8 @@ pub enum ClientError {
         status: u16,
         code: String,
         message: String,
+        /// Seconds the host asked the shell to wait (the `Retry-After` header of a 429).
+        retry_after: Option<u64>,
     },
     /// No answer: the host is not running, the address is wrong or the connection dropped.
     Transport(String),
@@ -26,11 +28,45 @@ impl ClientError {
     pub fn is_unauthorized(&self) -> bool {
         matches!(self, Self::Api { status: 401, .. })
     }
+
+    /// 429: the host is up and answering, but it wants fewer requests.
+    pub fn is_rate_limited(&self) -> bool {
+        matches!(self, Self::Api { status: 429, .. })
+    }
+
+    /// How long to wait before the next request after a 429. At least one second, at most `MAX_RETRY_AFTER`.
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::Api {
+                status: 429,
+                retry_after,
+                ..
+            } => Some(clamp_retry_after(*retry_after)),
+            _ => None,
+        }
+    }
+}
+
+/// The longest the shell waits on one `Retry-After`. The host's lockout is 300 s, but the person should see the chat recover.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// Turns a `Retry-After` header value into a wait between one second and `MAX_RETRY_AFTER`. A missing value waits 5 s.
+pub fn clamp_retry_after(seconds: Option<u64>) -> Duration {
+    Duration::from_secs(seconds.unwrap_or(5).max(1)).min(MAX_RETRY_AFTER)
 }
 
 impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Api {
+                status: 429,
+                retry_after,
+                ..
+            } => write!(
+                f,
+                "the host is limiting requests. Try again in {} s",
+                clamp_retry_after(*retry_after).as_secs()
+            ),
             Self::Api {
                 status, message, ..
             } => write!(f, "the host answered {status}: {message}"),
@@ -83,6 +119,9 @@ impl Client {
         match result {
             Ok(response) => Ok(response),
             Err(ureq::Error::Status(status, response)) => {
+                let retry_after = response
+                    .header("Retry-After")
+                    .and_then(|v| v.trim().parse::<u64>().ok());
                 let text = response.into_string().unwrap_or_default();
                 // `{"error":{"code","message"}}`
                 let parsed: Option<serde_json::Value> = serde_json::from_str(&text).ok();
@@ -97,6 +136,7 @@ impl Client {
                     status,
                     code: field("code").unwrap_or_default(),
                     message: field("message").unwrap_or(text),
+                    retry_after,
                 })
             }
             Err(ureq::Error::Transport(t)) => Err(ClientError::Transport(t.to_string())),
@@ -453,6 +493,40 @@ mod tests {
         assert!(
             matches!(err, ClientError::Api { ref code, ref message, .. } if code == "unauthorized" && message == "unknown token")
         );
+    }
+
+    #[test]
+    fn a_429_carries_retry_after_and_is_not_worded_as_unreachable() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"error":{"code":"rate_limited","message":"too many requests"}}"#;
+            let reply = format!(
+                "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+        let err = Client::new(&url, Some("t".into())).pet().unwrap_err();
+        assert!(err.is_rate_limited());
+        assert_eq!(err.retry_after(), Some(Duration::from_secs(7)));
+        let text = err.to_string();
+        assert!(
+            text.contains("limiting requests") && text.contains("7 s"),
+            "{text}"
+        );
+        assert!(!text.to_lowercase().contains("cannot reach"));
+    }
+
+    #[test]
+    fn retry_after_waits_at_least_one_second_and_at_most_a_minute() {
+        assert_eq!(clamp_retry_after(None), Duration::from_secs(5));
+        assert_eq!(clamp_retry_after(Some(0)), Duration::from_secs(1));
+        assert_eq!(clamp_retry_after(Some(300)), MAX_RETRY_AFTER);
     }
 
     #[test]
