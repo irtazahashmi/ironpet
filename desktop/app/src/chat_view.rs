@@ -8,6 +8,61 @@ use gpui::{
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
 
+/// Who a transcript row is from. It decides the row's look, as on the Mac: a blue bubble on the right for the person, plain text for the
+/// agent, a small grey line for a tool, red text for an error.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
+    User,
+    Assistant,
+    Error,
+    Tool,
+}
+
+fn message_row(role: Role, text: SharedString) -> gpui::Div {
+    let row = div().w_full().flex();
+    match role {
+        Role::User => row.justify_end().child(
+            div()
+                .max_w(px(560.0))
+                .px_3()
+                .py_1p5()
+                .rounded(px(16.0))
+                .bg(rgb(crate::ui::ACCENT))
+                .text_sm()
+                .text_color(rgb(0xffffff))
+                .whitespace_normal()
+                .child(text),
+        ),
+        Role::Assistant => row.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(rgb(crate::ui::TEXT))
+                .whitespace_normal()
+                .child(text),
+        ),
+        Role::Tool => row.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(crate::ui::MUTED))
+                .whitespace_normal()
+                .child(text),
+        ),
+        Role::Error => row.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(rgb(crate::ui::BAD))
+                .whitespace_normal()
+                .child(text),
+        ),
+    }
+}
+
 pub struct ChatView {
     state: Entity<AppState>,
     input: Entity<TextInput>,
@@ -59,22 +114,22 @@ impl Render for ChatView {
         let state = self.state.read(cx);
         let chat = &state.chat;
 
-        let mut rows: Vec<(String, SharedString, u32)> = Vec::new();
+        let mut rows: Vec<(Role, SharedString)> = Vec::new();
         for item in chat.items() {
             let Some(text) = item.text.as_deref().filter(|t| !t.is_empty()) else {
                 continue;
             };
-            let (who, colour) = match item.kind.as_str() {
-                "user" => ("You", 0x7aa2f7),
-                "assistant" => ("ironpet", 0xe0e0e0),
-                "error" => ("Error", 0xf7768e),
-                "tool" => ("Tool", 0x9aa5b1),
+            let role = match item.kind.as_str() {
+                "user" => Role::User,
+                "assistant" => Role::Assistant,
+                "error" => Role::Error,
+                "tool" => Role::Tool,
                 _ => continue,
             };
-            rows.push((who.to_string(), text.to_string().into(), colour));
+            rows.push((role, text.to_string().into()));
         }
         for pending in chat.pending() {
-            rows.push(("You".to_string(), pending.text.clone().into(), 0x7aa2f7));
+            rows.push((Role::User, pending.text.clone().into()));
         }
         // Keep the newest message in view when messages are added.
         if rows.len() != self.last_len {
@@ -114,13 +169,7 @@ impl Render for ChatView {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .children(rows.into_iter().map(|(who, text, colour)| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_xs().text_color(rgb(colour)).child(who))
-                            .child(div().text_sm().whitespace_normal().child(text))
-                    })),
+                    .children(rows.into_iter().map(|(role, text)| message_row(role, text))),
             )
             .children(chat.runtime().map(|offer| {
                 div().px_3().pb_2().child(crate::ui::runtime_card(
@@ -146,7 +195,7 @@ impl Render for ChatView {
                     .mt_0()
                     .px_3()
                     .py_2()
-                    .rounded_md()
+                    .rounded(px(20.0))
                     .bg(rgb(0x2a2d36))
                     .text_sm()
                     .text_color(rgb(0xffffff))

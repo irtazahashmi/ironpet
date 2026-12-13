@@ -76,6 +76,7 @@ fn item(id: &str, kind: &str, order: i64, text: &str) -> ChatItem {
 }
 
 /// What the previews draw besides the pet: the host's tasks, automations and notifications, or made-up ones.
+#[derive(Clone)]
 struct Lists {
     tasks: ironpet_shell_core::tasks::TasksOutcome,
     automations: ironpet_shell_core::automations::AutomationsOutcome,
@@ -107,7 +108,7 @@ fn sample_automation(id: &str, name: &str, trigger: &str, enabled: bool) -> Auto
 }
 
 fn sample_lists() -> Lists {
-    let mut waiting = sample_automation("a3", "Watch the release PR", "every 10 minutes", true);
+    let mut waiting = sample_automation("a5", "Watch the release PR", "every 10 minutes", true);
     waiting.approval = Some("pending".into());
     waiting.last_run = None;
     let bubble = Bubble {
@@ -122,25 +123,57 @@ fn sample_lists() -> Lists {
             tasks: Ok(vec![
                 task(
                     "t1",
-                    "Call Sam about the Windows build",
-                    Some("Friday"),
-                    &["work"],
+                    "Register the car",
+                    Some("2026-12-12"),
+                    &["car", "errands"],
                 ),
-                task("t2", "Review the notification copy", None, &[]),
+                task(
+                    "t2",
+                    "Reply to Sam about the Q4 budget",
+                    Some("2026-12-13"),
+                    &[],
+                ),
                 task(
                     "t3",
-                    "Renew the domain",
-                    Some("2026-12-20"),
-                    &["admin", "money"],
+                    "Decide whether to install the new build",
+                    Some("2026-12-14"),
+                    &[],
+                ),
+                task(
+                    "t4",
+                    "Test the V-Bucks flow, then say ship",
+                    Some("2027-01-12"),
+                    &[],
+                ),
+                task("t5", "Ask Priya about the staging access", None, &[]),
+                task("t6", "Read the vendor contract before Monday", None, &[]),
+                task(
+                    "t7",
+                    "Write the RFC for moving prompts out of Langfuse",
+                    Some("2026-12-16"),
+                    &[],
+                ),
+                task("t8", "Share the load test results", None, &["work"]),
+                task(
+                    "t9",
+                    "Send the design review notes to the team",
+                    Some("Friday"),
+                    &[],
                 ),
             ]),
             change_error: None,
         },
         automations: ironpet_shell_core::automations::AutomationsOutcome {
             automations: Ok(vec![
-                sample_automation("a1", "Morning summary", "daily at 09:00", true),
-                sample_automation("a2", "Check the server logs", "every 2 hours", false),
-                waiting.clone(),
+                sample_automation("a1", "Drink water", "every 45 min (keyboard time)", true),
+                sample_automation("a2", "Stretch", "every 45 min (keyboard time)", true),
+                sample_automation("a3", "Eye break", "every 45 min (keyboard time)", true),
+                sample_automation(
+                    "a4",
+                    "GitHub PR and CI alerts",
+                    "runs a script every 2 min",
+                    true,
+                ),
             ]),
             change_error: None,
         },
@@ -193,43 +226,81 @@ fn sheet_from_host(base_url: &str, token: &str) -> Result<(Pet, Arc<Sheet>), Str
     Ok((pet, Arc::new(Sheet::decode(&bytes)?)))
 }
 
+/// The chat states the previews draw. The text follows the Mac app's sample chat (`ChatSession.loadPreview`), so the two line up.
+#[derive(Clone, Copy)]
+enum ChatCase {
+    Empty,
+    Streaming,
+    Done,
+}
+
+fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
+    let first = [
+        item("1", "user", 1, "why is the login test flaky?"),
+        item("2", "tool", 2, "Ran 1 command, read 1 file"),
+        item("3", "assistant", 3, "`refreshToken()` resolves after the test checks the session, so it fails whenever the mock server is slow. Awaiting it in `login()` fixes it. Want me to make the change?"),
+        item("4", "user", 4, "yes please"),
+    ];
+    let (items, running, activity) = match case {
+        ChatCase::Empty => (vec![], false, None),
+        ChatCase::Streaming => (
+            first.to_vec(),
+            true,
+            Some("Reading src/auth/session.ts".to_string()),
+        ),
+        ChatCase::Done => {
+            let mut all = first.to_vec();
+            all.push(item("5", "tool", 5, "Edited 1 file, ran 1 command"));
+            all.push(item("6", "assistant", 6, "Done! `login()` now waits for the token refresh, and the test passed 20 runs in a row."));
+            (all, false, None)
+        }
+    };
+    ChatSnapshot {
+        title: "Chat".into(),
+        state: if running { "running" } else { "done" }.into(),
+        running,
+        activity,
+        notice: None,
+        items,
+        epoch: Some("e1".into()),
+        seq: Some(4),
+        delta: false,
+        reset: false,
+        runtime: None,
+    }
+}
+
 fn sample_state(
     cx: &mut App,
     host: Option<(Pet, Arc<Sheet>)>,
     lists: Lists,
+    case: ChatCase,
 ) -> gpui::Entity<AppState> {
     let (commands, _unused) = channel();
     cx.new(|cx| {
         let mut state = AppState::new(commands);
         let (pet, sheet) = host.unwrap_or_else(|| {
             (
-                Pet { name: "Ghost".into(), mood: "idle".into(), badge: 0, tricks: vec![], sprite: Some("pet.sprite".into()) },
+                Pet {
+                    name: "Ghost".into(),
+                    mood: "idle".into(),
+                    badge: 0,
+                    tricks: vec![],
+                    sprite: Some("pet.sprite".into()),
+                },
                 Arc::new(sample_sheet()),
             )
         });
-        state.apply(Update::Pet { pet, sheet: Some(sheet) }, cx);
-        state.apply(Update::Tasks(lists.tasks), cx);
-        state.apply(Update::Automations(lists.automations), cx);
         state.apply(
-            Update::Chat(ChatSnapshot {
-                title: "Chat".into(),
-                state: "running".into(),
-                running: true,
-                activity: Some("Reading the failing test".into()),
-                notice: None,
-                items: vec![
-                    item("1", "user", 1, "Why does the pairing test fail on Windows?"),
-                    item("2", "assistant", 2, "The test starts the host on port 47322, and the Windows runner already uses that port for another job. I will pick a free port in the test instead."),
-                    item("3", "user", 3, "Do that and rerun it."),
-                    item("4", "assistant", 4, "Changing the test to bind port 0 and read the port back"),
-                ],
-                epoch: Some("e1".into()),
-                seq: Some(4),
-                delta: false,
-                reset: false,
-            }),
+            Update::Pet {
+                pet,
+                sheet: Some(sheet),
+            },
             cx,
         );
+        state.apply(Update::Tasks(lists.tasks), cx);
+        state.apply(Update::Automations(lists.automations), cx);
+        state.apply(Update::Chat(chat_snapshot(case)), cx);
         state
     })
 }
@@ -322,7 +393,11 @@ impl HostSetup for SampleHost {
             ],
             notice: Some("Cursor needs you to sign in. Do it on this PC.".into()),
             has_answered: false,
+            runtime: None,
         })
+    }
+    fn install_runtime(&self) -> Result<(), String> {
+        Ok(())
     }
     fn set_agent(&self, _: &str) -> Result<(), String> {
         Ok(())
@@ -394,56 +469,80 @@ struct Shot {
     collapsed: bool,
     /// None draws the window as it is after the first run. Some(n) draws first-run step n (0 agent, 1 sign-in, 2 pet).
     onboarding_step: Option<usize>,
+    /// The chat this window's own state holds, when it is not the usual finished one.
+    chat: Option<ChatCase>,
 }
 
-const SHOTS: [Shot; 8] = [
+const SHOTS: [Shot; 10] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
         collapsed: false,
         onboarding_step: None,
+        chat: None,
     },
     Shot {
         name: "main-chat-collapsed",
         item: NavItem::Chat,
         collapsed: true,
         onboarding_step: None,
+        chat: None,
     },
     Shot {
         name: "main-tasks",
         item: NavItem::Tasks,
         collapsed: false,
         onboarding_step: None,
+        chat: None,
     },
     Shot {
         name: "main-automations",
         item: NavItem::Automations,
         collapsed: false,
         onboarding_step: None,
+        chat: None,
     },
     Shot {
         name: "main-settings",
         item: NavItem::Settings,
         collapsed: false,
         onboarding_step: None,
+        chat: None,
     },
     Shot {
         name: "onboarding-1-agent",
         item: NavItem::Chat,
         collapsed: false,
         onboarding_step: Some(0),
+        chat: None,
     },
     Shot {
         name: "onboarding-2-sign-in",
         item: NavItem::Chat,
         collapsed: false,
         onboarding_step: Some(1),
+        chat: None,
     },
     Shot {
         name: "onboarding-3-pet",
         item: NavItem::Chat,
         collapsed: false,
         onboarding_step: Some(2),
+        chat: None,
+    },
+    Shot {
+        name: "main-chat-streaming",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Streaming),
+    },
+    Shot {
+        name: "main-chat-empty",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Empty),
     },
 ];
 
@@ -518,7 +617,8 @@ pub fn run(dir: PathBuf) {
         .with_assets(crate::assets::Assets)
         .run(move |cx: &mut App| {
             let notifications = lists.notifications.clone();
-            let state = sample_state(cx, host, lists);
+            let sample_host = host.clone();
+            let state = sample_state(cx, host, lists.clone(), ChatCase::Done);
             let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
                 let state = state.clone();
                 move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
@@ -536,7 +636,11 @@ pub fn run(dir: PathBuf) {
                 .iter()
                 .map(|shot| {
                     let host = host_args.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
-                    (shot.name, open_shot(cx, &state, shot, host))
+                    let own = match shot.chat {
+                        Some(case) => sample_state(cx, sample_host.clone(), lists.clone(), case),
+                        None => state.clone(),
+                    };
+                    (shot.name, open_shot(cx, &own, shot, host))
                 })
                 .collect();
             cx.spawn(async move |cx| {
@@ -562,7 +666,9 @@ pub fn run(dir: PathBuf) {
                 ];
                 for (name, task) in shots {
                     match task.await {
-                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Ok(handle) => {
+                            images.push((name.into(), shoot(cx, handle)))
+                        }
                         Err(e) => {
                             eprintln!("ironpet: the {name} window did not open: {e}");
                             std::process::exit(1);
