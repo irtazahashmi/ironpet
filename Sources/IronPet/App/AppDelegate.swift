@@ -244,6 +244,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         meetings.importer.transcoder = platform.audio
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) { warmOnDeviceVoice() }
+
+    /// Loads the chosen on-device transcription model in the background, so the first dictation does not wait for it. Whisper's first load
+    /// on a Mac includes Core ML's compile, which Settings shows as "Preparing Whisper for this device…". A model that is not downloaded is
+    /// skipped, and the user's choice is read again at each call, so it covers a switch of engine too.
+    func warmOnDeviceVoice() {
+        let voice = ConfigStore.shared.config.voice
+        guard voice.provider == .onDevice else { return }
+        Task(priority: .utility) { @MainActor in await OnDeviceVoiceModels.shared.warmUp(model: voice.transcriptionModel) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
         config.events = events
@@ -266,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Creating the models object registers the on-device engine when both models are on disk. Without this, voice
         // would report "not set up" after a restart until Settings, Voice was opened.
         _ = OnDeviceVoiceModels.shared
+        warmOnDeviceVoice()
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }
         announcer.openChat = { [weak self] in self?.showChat() }

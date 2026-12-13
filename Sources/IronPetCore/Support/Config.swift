@@ -136,10 +136,14 @@ package struct Config: Codable, Equatable {
             model: String = "mlx-community/parakeet-tdt-0.6b-v3",
             holdToTalk: Bool = true,
             provider: VoiceProvider = .server,
+            transcriptionModel: SpeechModelID = .parakeetUltra,
+            dictationLanguage: DictationLanguage = .automatic,
             removeFillerWords: Bool = true
         ) {
             self.removeFillerWords = removeFillerWords
             self.provider = provider
+            self.transcriptionModel = transcriptionModel
+            self.dictationLanguage = dictationLanguage
             self.enabled = enabled
             self.baseUrl = baseUrl
             self.model = model
@@ -156,6 +160,23 @@ package struct Config: Codable, Equatable {
         /// `server` uses the base URL, model and key above. `onDevice` runs downloaded models on this Mac and ignores them.
         /// Stays `server` for every existing config file, so a configured server keeps working unchanged.
         package var provider = VoiceProvider.server
+        /// The on-device engine that turns speech into text: Parakeet, or Whisper Large v3 Turbo once it is downloaded. Parakeet is the default.
+        package var transcriptionModel = SpeechModelID.parakeetUltra
+        /// The language of on-device dictation. Automatic lets the model detect it. Serbian is written in Latin script.
+        package var dictationLanguage = DictationLanguage.automatic
+
+        // Config files from before the engine choice lack these keys, and each missing key keeps its default.
+        package init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+            baseUrl = try c.decodeIfPresent(String.self, forKey: .baseUrl) ?? baseUrl
+            model = try c.decodeIfPresent(String.self, forKey: .model) ?? model
+            holdToTalk = try c.decodeIfPresent(Bool.self, forKey: .holdToTalk) ?? holdToTalk
+            provider = try c.decodeIfPresent(VoiceProvider.self, forKey: .provider) ?? provider
+            transcriptionModel = try c.decodeIfPresent(SpeechModelID.self, forKey: .transcriptionModel) ?? transcriptionModel
+            dictationLanguage = try c.decodeIfPresent(DictationLanguage.self, forKey: .dictationLanguage) ?? dictationLanguage
+            removeFillerWords = try c.decodeIfPresent(Bool.self, forKey: .removeFillerWords) ?? removeFillerWords
+        }
         /// Takes "um", "uh" and stutters out of every final transcript (`TranscriptCleanup`). The Mac has no language setting, so only
         /// the tokens that are not a word in any language go.
         package var removeFillerWords = true

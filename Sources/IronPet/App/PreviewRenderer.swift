@@ -490,6 +490,25 @@ enum PreviewRenderer {
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(VoiceSettings(model: settingsModel).frame(width: 560, height: 1500).panel(), to: dir, "settings-voice" + suffix, scheme: scheme)
         }
+        // Settings → Voice on this Mac with Whisper Turbo: downloaded and chosen with Serbian dictation, then compiling for the first time.
+        var whisperOn = patterned
+        whisperOn.voice.provider = .onDevice
+        whisperOn.voice.transcriptionModel = .whisperTurbo
+        whisperOn.voice.dictationLanguage = .serbian
+        ConfigStore.shared.usePreview(whisperOn)
+        let whisperSuite = UserDefaults(suiteName: "ironpet.preview.whisper")!
+        func whisperModels(_ whisper: OnDeviceVoiceModels.State) -> OnDeviceVoiceModels {
+            let models = OnDeviceVoiceModels(defaults: whisperSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
+                                             deleteFiles: { _ in }, bytesOnDisk: { $0 == .whisper ? 640_000_000 : 500_000_000 })
+            models.setStatesForPreview([.transcription: .ready, .speech: .ready, .whisper: whisper])
+            return models
+        }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(Form { OnDeviceVoiceSection(models: whisperModels(.ready)) }.formStyle(.grouped).frame(width: 560, height: 560).panel(),
+                   to: dir, "settings-voice-whisper" + suffix, scheme: scheme)
+            render(Form { OnDeviceVoiceSection(models: whisperModels(.downloading(fraction: 0.42))) }.formStyle(.grouped).frame(width: 560, height: 560).panel(),
+                   to: dir, "settings-voice-whisper-downloading" + suffix, scheme: scheme)
+        }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
         for tab in ["general", "screen", "writing"] {

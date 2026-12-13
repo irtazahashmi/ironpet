@@ -91,7 +91,12 @@ final class StandaloneAgentModel {
     /// or as a chat with the Mac that runs it while that Mac is reachable. The phone's own open conversation stays as it was underneath.
     private(set) var syncedSession: StoredConversation?
     /// What the phone does with speech. Changing it saves it, and the next recording or reply uses it.
-    var voiceSettings: PhoneVoiceSettings { didSet { settings.voice = voiceSettings } }
+    var voiceSettings: PhoneVoiceSettings {
+        didSet {
+            settings.voice = voiceSettings
+            if voiceSettings.transcriptionModel != oldValue.transcriptionModel { speech.choose(voiceSettings.transcriptionModel) }
+        }
+    }
     /// Where this phone's meetings are processed. `processingSetting` says whether the phone itself is offered.
     var meetingProcessing: MeetingProcessingSetting.Choice { didSet { settings.meetingProcessing = meetingProcessing } }
 
@@ -169,6 +174,7 @@ final class StandaloneAgentModel {
         phoneAgentEnabled = settings.phoneAgentEnabled
         self.directory = directory
         self.speech = speech ?? SpeechModelsModel()
+        self.speech.choose(settings.voice.transcriptionModel)
         database = StandaloneDatabase(directory: directory)
         // Before the first sync, so voices that arrive from a Mac are stored.
         voices = StandaloneVoices(database: database, url: directory.appendingPathComponent("standalone-voices.enc"), key: { VoiceKeychain.key() })

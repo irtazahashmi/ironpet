@@ -40,7 +40,8 @@ final class WakeWordController {
         listener.conversationActive = { [weak spoken] in spoken?.recorder.isActive ?? false }
         listener.transcribe = { wav in
             let engine = try OnDeviceSpeech.shared.requireEngine()
-            let segments = try await engine.transcribe(samples: WAV.floatSamples(of: wav))
+            // Always Parakeet, whatever dictation uses: an always-listening Whisper would hold its memory and compute all day.
+            let segments = try await engine.transcribeForWakeWord(samples: WAV.floatSamples(of: wav))
             return segments.map(\.text).joined(separator: " ")
         }
         listener.onHeard = { text, matched in

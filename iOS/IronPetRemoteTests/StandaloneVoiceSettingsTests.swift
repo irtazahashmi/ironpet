@@ -163,4 +163,58 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         await models.waitForDownloads()
         XCTAssertEqual(models.state(.kokoro), .ready)
     }
+
+    // MARK: Whisper Turbo
+
+    /// S5: Whisper Turbo is a row with Download, progress, a size and Remove, and the picker lists the engines that are on the phone.
+    func testWhisperTurboDownloadsAndIsOfferedInThePickerOnceItIsOnThePhone() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels(present: [.parakeetUltra], steps: 2, delay: .milliseconds(1)))
+        XCTAssertEqual(VoiceSettingsRows.pickable(models, chosen: .parakeetUltra).map(\.id), [.parakeetUltra])
+        XCTAssertEqual(models.state(.whisperTurbo), .notDownloaded)
+        XCTAssertTrue(models.sizeText(.whisperTurbo).contains("632"), "the size is shown before the download")
+        models.download(.whisperTurbo)
+        if case .downloading = models.state(.whisperTurbo) {} else { XCTFail("the download runs") }
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.whisperTurbo), .ready)
+        XCTAssertEqual(VoiceSettingsRows.pickable(models, chosen: .parakeetUltra).map(\.id), [.parakeetUltra, .whisperTurbo])
+        await models.remove(.whisperTurbo)
+        XCTAssertEqual(models.state(.whisperTurbo), .notDownloaded)
+        XCTAssertEqual(models.state(.parakeetUltra), .ready, "Remove on one row leaves the other model")
+    }
+
+    /// The default stays Parakeet, and choosing Whisper counts only while its files are on the phone.
+    func testTheChosenEngineIsWhisperOnlyWhileItIsDownloaded() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels(present: [.parakeetUltra], steps: 1, delay: .milliseconds(1)))
+        XCTAssertEqual(models.engine, .parakeetUltra)
+        models.choose(.whisperTurbo)
+        XCTAssertEqual(models.engine, .parakeetUltra, "Whisper is not downloaded, so Parakeet transcribes")
+        models.download(.whisperTurbo)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.engine, .whisperTurbo)
+        XCTAssertTrue(models.transcriptionReady)
+        await models.remove(.whisperTurbo)
+        XCTAssertEqual(models.engine, .parakeetUltra, "removing the model drops back to Parakeet")
+        XCTAssertTrue(models.transcriptionReady)
+    }
+
+    func testTheAgentPassesTheSettingsChoiceToTheSpeechModels() async throws {
+        let agent = agent(models: [.parakeetUltra, .whisperTurbo])
+        XCTAssertEqual(agent.speech.engine, .parakeetUltra)
+        agent.voiceSettings.transcriptionModel = .whisperTurbo
+        XCTAssertEqual(agent.speech.engine, .whisperTurbo, "the next message uses Whisper")
+        agent.voiceSettings.transcriptionModel = .parakeetUltra
+        XCTAssertEqual(agent.speech.engine, .parakeetUltra, "and switching back uses Parakeet")
+    }
+
+    /// S2: the model shows that it is preparing while the transcriber reports its load.
+    func testThePreparingStateFollowsTheTranscriber() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels())
+        XCTAssertFalse(models.whisperPreparing)
+        models.preparingRelay.report(true)
+        for _ in 0..<50 where !models.whisperPreparing { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(models.whisperPreparing)
+        models.preparingRelay.report(false)
+        for _ in 0..<50 where models.whisperPreparing { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(models.whisperPreparing)
+    }
 }

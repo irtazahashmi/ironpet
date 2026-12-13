@@ -10,7 +10,7 @@ enum VoiceChoice: Equatable {
 extension OnDeviceVoiceModels {
     /// The two downloads as the one status the ready screen words.
     var onboardingStatus: OnDeviceVoiceStatus {
-        if Kind.allCases.contains(where: { if case .failed = state($0) { return true } else { return false } }) { return .failed }
+        if Kind.required.contains(where: { if case .failed = state($0) { return true } else { return false } }) { return .failed }
         if isReady { return .ready }
         return isDownloading ? .downloading(fraction: overallFraction) : .failed
     }
@@ -149,7 +149,7 @@ struct OnboardingVoiceStep: View {
 
     private static func size(_ bytes: Int64) -> String { OnDeviceVoiceSection.sizeText(bytes) }
 
-    private var totalBytes: Int64 { OnDeviceVoiceModels.Kind.allCases.reduce(0) { $0 + OnDeviceVoiceModels.estimatedBytes($1) } }
+    private var totalBytes: Int64 { OnDeviceVoiceModels.Kind.required.reduce(0) { $0 + OnDeviceVoiceModels.estimatedBytes($1) } }
 
     private func icon(_ kind: OnDeviceVoiceModels.Kind) -> String { kind == .transcription ? "mic" : "sparkle" }
 
@@ -168,7 +168,7 @@ struct OnboardingVoiceStep: View {
             }
             Text("Works offline. Nothing you say leaves this Mac.").font(.system(size: 12)).foregroundStyle(.secondary)
             VStack(spacing: 7) {
-                ForEach(OnDeviceVoiceModels.Kind.allCases) { kind in
+                ForEach(OnDeviceVoiceModels.Kind.required) { kind in
                     HStack(spacing: 10) {
                         Image(systemName: icon(kind)).foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 1) {
@@ -264,7 +264,7 @@ struct OnboardingVoiceStep: View {
 
     private var downloads: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(OnDeviceVoiceModels.Kind.allCases) { kind in row(kind) }
+            ForEach(OnDeviceVoiceModels.Kind.required) { kind in row(kind) }
             Divider()
             HStack(spacing: 10) {
                 Button { model.tryVoice(name: settings.config.pet.name) } label: {
