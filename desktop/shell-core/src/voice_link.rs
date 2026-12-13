@@ -244,7 +244,10 @@ mod tests {
             let mut buf = [0u8; 2048];
             let _ = stream.read(&mut buf);
             let body = r#"{"error":{"code":"unavailable","message":"Voice is not available on this host"}}"#;
-            let _ = write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            // One write, so the head and the body reach the client together. `write!` sends each piece of the format string on its own.
+            let reply = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = stream.write_all(reply.as_bytes());
+            let _ = stream.flush();
         });
         let link = VoiceLink::open(&base, Some("t"));
         assert_eq!(recv(&link), Incoming::Failed("Voice is not available on this host".into()));
