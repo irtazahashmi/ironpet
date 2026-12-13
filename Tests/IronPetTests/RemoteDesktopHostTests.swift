@@ -3,6 +3,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 @testable import IronPetServer
+import HTTPTypes
 import NIOCore
 
 /// The routes only the desktop app on this machine writes: prompts, writing rules, the settings of the Mac's pages and the path of
@@ -224,6 +225,18 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(saved.status, 200)
         let direct = try await call("GET", "/v1/settings", as: desktop)
         XCTAssertNotNil(direct.json["memory"])
+    }
+
+    func testAnyForwardingHeaderMakesARequestNonLocal() {
+        for name in ["X-Forwarded-For", "x-forwarded-port", "Forwarded", "X-Real-IP", "Via", "CF-Connecting-IP", "True-Client-IP", "Tailscale-User-Login"] {
+            var fields = HTTPFields()
+            fields.append(HTTPField(name: HTTPField.Name(name)!, value: "100.64.0.9"))
+            XCTAssertTrue(Router.forwarded(fields), name)
+        }
+        var plain = HTTPFields()
+        plain.append(HTTPField(name: .userAgent, value: "ironpet-desktop"))
+        plain.append(HTTPField(name: .authorization, value: "Bearer x"))
+        XCTAssertFalse(Router.forwarded(plain))
     }
 
     func testTheLoopbackTestAcceptsTheAddressesOfThisMachineOnly() {

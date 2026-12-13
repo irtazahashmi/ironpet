@@ -90,7 +90,7 @@ The images here are scaled to 520 px on the long side, as PNG for the desktop ap
 
 ### Host routes added
 
-The routes are in `docs/protocol.md`, section "Routes for the desktop app". Every write is for a device paired as `windows`, and a device of another kind gets `403` with `desktop_only`. The Mac's own behaviour does not change.
+The routes are in `docs/protocol.md`, section "Routes for the desktop app". Every write is for the desktop app on the host's own machine (kind `windows`, paired and calling on loopback with no forwarding header), and any other caller gets `403` with `desktop_only`. The journal reads need the device's `screen` scope. The Mac's own behaviour does not change.
 
 - Journal. `GET /v1/journal/days`, `GET /v1/journal/:day` and `POST /v1/journal/clear`.
 - Prompts and writing rules. Read, save, reset and keep routes for `/v1/prompts`, and list, add, edit, switch and delete routes for `/v1/writing-style`.

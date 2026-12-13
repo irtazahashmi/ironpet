@@ -87,9 +87,12 @@ final class Router: @unchecked Sendable {
     }
 
     /// A request a front passed on says where it came from. Such a request is never from this machine, whoever connected to the front.
+    /// Any `X-Forwarded-*` or `Tailscale-*` header counts, and so do the other headers fronts and CDNs use for the client's address.
     static func forwarded(_ headers: HTTPFields) -> Bool {
-        ["X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Host", "X-Forwarded-Proto"].contains { name in
-            HTTPField.Name(name).map { headers[$0] != nil } ?? false
+        let named: Set<String> = ["forwarded", "x-real-ip", "via", "x-client-ip", "true-client-ip", "cf-connecting-ip", "x-original-forwarded-for"]
+        return headers.contains { field in
+            let name = field.name.canonicalName
+            return named.contains(name) || name.hasPrefix("x-forwarded-") || name.hasPrefix("tailscale-")
         }
     }
 
