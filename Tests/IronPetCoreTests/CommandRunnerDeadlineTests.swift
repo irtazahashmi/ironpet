@@ -37,7 +37,24 @@ final class CommandRunnerDeadlineTests: XCTestCase {
         return (result, Date().timeIntervalSince(start))
     }
 
-    private func isAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
+    /// Running, not just present: a killed orphan stays a zombie in a container whose init does not reap it.
+    private func isAlive(_ pid: Int32) -> Bool {
+        guard kill(pid, 0) == 0 else { return false }
+        if let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8), let close = stat.lastIndex(of: ")") {
+            let state = stat[stat.index(after: close)...].trimmingCharacters(in: .whitespaces).first
+            return state != "Z" && state != "X"
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["ps", "-o", "stat=", "-p", String(pid)]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return true }
+        let state = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        process.waitUntilExit()
+        return !state.isEmpty && !state.hasPrefix("Z")
+    }
 
     private func waitUntilGone(_ pids: [Int32]) -> Bool {
         let deadline = Date().addingTimeInterval(3)
