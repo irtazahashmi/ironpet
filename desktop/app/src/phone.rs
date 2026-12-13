@@ -5,7 +5,7 @@ use ironpet_front::{
     default_tls_folder, lan_address, phone_link, front_upstream_of, Front, FrontConfig, Identity, DEFAULT_FRONT_PORT,
 };
 
-/// The LAN port: `IRONPET_FRONT_PORT`, else 47381.
+/// The LAN port: `IRONPET_FRONT_PORT`, else 47382.
 fn front_port() -> u16 {
     std::env::var("IRONPET_FRONT_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_FRONT_PORT)
 }

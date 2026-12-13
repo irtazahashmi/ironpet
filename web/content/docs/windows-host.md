@@ -40,15 +40,15 @@ A code works once.
 
 ## Pairing an iPhone
 
-An iPhone pairs over HTTPS and pins the host's certificate. The desktop app does the TLS part. While it runs, it listens on port 47381 on every network interface, ends TLS with the host's certificate and forwards the traffic to the host on `127.0.0.1`. The host never listens on the network. Set `IRONPET_FRONT_PORT` to use another port.
+An iPhone pairs over HTTPS and pins the host's certificate. The desktop app does the TLS part. While it runs, it listens on port 47382 on every network interface, ends TLS with the host's certificate and forwards the traffic to the host on `127.0.0.1`. The host never listens on the network. Set `IRONPET_FRONT_PORT` to use another port.
 
-Phone pairing on Windows needs the desktop app running. When you quit the app, nothing listens on port 47381 and a phone cannot pair or reach the host. Start the host once before the app, because the app reads the certificate the host wrote.
+Phone pairing on Windows needs the desktop app running. When you quit the app, nothing listens on port 47382 and a phone cannot pair or reach the host. Start the host once before the app, because the app reads the certificate the host wrote.
 
-To pair a phone, give the app the pairing link the host printed. It prints the link for the phone, with this PC's address, port 47381 and the certificate's fingerprint:
+To pair a phone, give the app the pairing link the host printed. It prints the link for the phone, with this PC's address, port 47382 and the certificate's fingerprint:
 
 ```
 ironpet --phone-link "ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=..."
-ironpet://pair?u=https%3A%2F%2F192.168.1.20%3A47381&c=...&f=...
+ironpet://pair?u=https%3A%2F%2F192.168.1.20%3A47382&c=...&f=...
 ```
 
 Open that link on the iPhone, or turn it into a QR code. `IRONPET_LAN_HOST` replaces the address when the PC has several. Windows Defender Firewall asks once whether to allow the app on private networks. Allow it, or the phone times out.

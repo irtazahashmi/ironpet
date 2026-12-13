@@ -158,13 +158,13 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     assert_eq!(param("f"), fingerprint);
 
     // Pair the way the iPhone does: POST the code, poll with the secret until the host allows it.
-    let token = pair(front_addr, &fingerprint, &param("c"), "E2E phone", "phone");
+    let token = pair(front_addr, &fingerprint, &param("c"), "E2E phone", "windows");
     let (status, me) = call(front_addr, &fingerprint, "GET", "/v1/devices/me", Some(&token), &[], None);
     assert_eq!(status, 200, "devices/me answered {me}");
 
-    // A device that says it is a Windows desktop and pairs through the front is still not the local desktop app, so a desktop-only
+    // The device says it is a Windows desktop, but it paired through the front, so it is not the local desktop app and a desktop-only
     // route refuses it.
-    let windows = pair(front_addr, &fingerprint, &param("c"), "E2E desktop", "windows");
+    let windows = token.clone();
     let (status, refused) = call(front_addr, &fingerprint, "PUT", "/v1/prompts/memory-instructions", Some(&windows), &[], Some(json!({ "text": "x" })));
     assert_eq!(status, 403, "the prompt write answered {refused}");
     assert_eq!(refused["error"]["code"], "desktop_only", "the prompt write answered {refused}");

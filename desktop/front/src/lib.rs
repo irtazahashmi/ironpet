@@ -28,8 +28,8 @@ use tokio_rustls::TlsAcceptor;
 
 /// The port the host listens on in `127.0.0.1`, `remote.port` in its `config.json`.
 pub const DEFAULT_HOST_PORT: u16 = 47380;
-/// The port the front listens on for phones. The host holds `DEFAULT_HOST_PORT` on loopback, so the front takes the next one.
-pub const DEFAULT_FRONT_PORT: u16 = 47381;
+/// The port the front listens on for phones. The host holds `DEFAULT_HOST_PORT` on loopback and `DEFAULT_HOST_PORT + 1` for the front's upstream, so phones connect two ports up.
+pub const DEFAULT_FRONT_PORT: u16 = 47382;
 
 /// Open connections the front serves at once. A connection past it is closed before the handshake.
 const MAX_CONNECTIONS: usize = 256;
@@ -92,7 +92,7 @@ pub fn fingerprint(cert_der: &[u8]) -> String {
 }
 
 pub struct FrontConfig {
-    /// Where phones connect, for example `0.0.0.0:47381`.
+    /// Where phones connect, for example `0.0.0.0:47382`.
     pub listen: SocketAddr,
     /// The host's loopback address, for example `127.0.0.1:47380`.
     pub upstream: SocketAddr,
@@ -326,10 +326,10 @@ mod tests {
 
     #[test]
     fn phone_link_keeps_the_code_and_points_at_the_front() {
-        let link = phone_link("ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=abc123", "192.168.1.20", 47381, "ff00").unwrap();
+        let link = phone_link("ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=abc123", "192.168.1.20", 47382, "ff00").unwrap();
         let parsed = url::Url::parse(&link).unwrap();
         let get = |name: &str| parsed.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
-        assert_eq!(get("u").as_deref(), Some("https://192.168.1.20:47381"));
+        assert_eq!(get("u").as_deref(), Some("https://192.168.1.20:47382"));
         assert_eq!(get("c").as_deref(), Some("abc123"));
         assert_eq!(get("f").as_deref(), Some("ff00"));
         assert!(link.starts_with("ironpet://pair?"));

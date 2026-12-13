@@ -34,7 +34,7 @@ fn main() {
         match arg.as_str() {
             "--tls-folder" => tls_folder = Some(PathBuf::from(value("--tls-folder"))),
             "--host-port" => host_port = value("--host-port").parse().unwrap_or_else(|_| fail("--host-port needs a port number")),
-            "--listen" => listen = value("--listen").parse().unwrap_or_else(|_| fail("--listen needs ADDR:PORT, for example 0.0.0.0:47381")),
+            "--listen" => listen = value("--listen").parse().unwrap_or_else(|_| fail("--listen needs ADDR:PORT, for example 0.0.0.0:47382")),
             "--port" => listen.set_port(value("--port").parse().unwrap_or_else(|_| fail("--port needs a port number"))),
             "--lan-host" => lan_host = Some(value("--lan-host")),
             other if link && loopback_link.is_none() && !other.starts_with("--") => loopback_link = Some(other.to_string()),
