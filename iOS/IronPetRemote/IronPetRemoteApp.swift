@@ -137,6 +137,10 @@ struct MainTabs: View {
     private let client: IronPetClient
     private let events: SharedEventSource
     private let isDemo: Bool
+    private var demoTerminalChannel: (@Sendable () -> any TerminalChannel)? {
+        guard isDemo else { return nil }
+        return { DemoTerminalChannel() }
+    }
     /// The agent on this phone. Nil in the demo, which is a sample Mac and nothing else.
     private let phone: PhoneCore?
 
@@ -266,6 +270,7 @@ struct MainTabs: View {
             tab = .tasks
         })
         .environment(\.exitDemo, isDemo ? { [model] in model.exitDemo() } : nil)
+        .environment(\.terminalChannelFactory, demoTerminalChannel)
         .networkStatusStrip(network)
         .sheet(item: Binding(get: { network.problem }, set: { network.problem = $0 })) { problem in
             ProblemSheet(problem: problem) { network.problem = nil }
