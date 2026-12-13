@@ -37,3 +37,7 @@ A Sentry alert watches new and escalating issues, using the host and org from `~
 ## Alerts are automations
 
 PR, CI and Sentry alerts are ordinary script automations. You can read and change them in `~/.ironpet/automations.json`, pause them, or ask your pet to adjust them. See [Automations](/docs/automations/).
+
+## Automation health
+
+ironpet raises its own alert when an enabled automation has not started for more than twice its interval, for example after a script run got stuck. The alert is labelled "Automation health" and clears when the automation runs again. See [Overdue automations](/docs/automations/#overdue-automations).

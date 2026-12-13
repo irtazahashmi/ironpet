@@ -143,6 +143,8 @@ The return value is `{state, actions}`. `state` is any JSON, up to 256 KiB, and 
 - `sh(command, {timeoutSeconds})` runs a command and returns `{code, stdout, stderr, timedOut}`. For the network, run `curl` through `sh`.
 - `console.log` writes to the automation's [logs](#logs-and-history).
 - Limits per run: at most 8 `sh` calls and 60 seconds in all, 32 MiB of memory and 256 KiB of state.
+- `sh` returns by its `timeoutSeconds` (default 30, never more than the time the run has left). A command that ignores SIGTERM, or leaves a child holding its output open, gets SIGTERM and then SIGKILL on its whole process group, and `sh` returns with `timedOut: true`.
+- A run that is still going 10 seconds after its 60-second limit is abandoned. It shows as failed in the history with a reason that names the 70-second hard deadline, and the automation starts again at its next interval. Other automations never wait for it.
 - It runs in QuickJS inside ironpet, with no `fetch`, files, modules or timers. `poll` must be a plain function, not `async`.
 - A script an agent writes or changes waits for **Approve** like a shell command.
 - Its state and the alerts it has shown are in `ironpet.db`.
@@ -240,6 +242,10 @@ Settings → Automations → **Ask the pet to fix automations that fail** (`auto
 - It asks once per failing stretch, at most every 6 hours per automation, and not for paused automations or ones still waiting for approval.
 - A changed command, script or prompt still waits for your **Approve**.
 - If the chat is busy, a bubble offers to send it instead.
+
+## Overdue automations
+
+Every tick, ironpet checks the enabled `poll` and `script` automations and the `interval` automations on the wall clock. One that has not started for more than twice its interval raises an alert named "<automation> has stopped running" in the Alerts section, once, and logs it as failed. The alert goes away when the automation starts again, is paused or is deleted. Reminders on the active clock are not checked, because their time only counts while you are at the keyboard.
 
 ## Logs and history
 
