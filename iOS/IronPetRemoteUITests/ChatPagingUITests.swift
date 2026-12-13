@@ -107,6 +107,20 @@ class ChatPagingUITests: XCTestCase {
         if surface == .mac { XCTAssertTrue(server.requests.contains { $0.path == "/v1/chat/current" && $0.query.contains("limit=50") }, "the first read asks for the newest page") }
         attach("paging-newest")
 
+        // The newest message ends above the composer, and stays above it when the draft grows to several lines.
+        let newest = any("bubble-\(bubbleID("p-300"))")
+        let composer = app.textViews["chat-input"]
+        XCTAssertTrue(composer.appears(timeout: 10), "the composer is on screen")
+        XCTAssertLessThanOrEqual(newest.frame.maxY, composer.frame.minY + 1, "the newest message \(newest.frame) sits above the composer \(composer.frame)")
+        composer.tap()
+        composer.typeText("one\ntwo\nthree\nfour")
+        XCTAssertTrue(newest.appears(timeout: 10), "the newest message stays on screen while the draft grows")
+        XCTAssertLessThanOrEqual(newest.frame.maxY, composer.frame.minY + 1, "the newest message \(newest.frame) sits above a four-line composer \(composer.frame)")
+        attach("paging-newest-multiline-draft")
+        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 18))
+        // A drag down on the transcript dismisses the keyboard (interactive dismissal), so the drags below start with the keyboard down.
+        app.descendants(matching: .any)["transcript"].firstMatch.swipeDown()
+
         // Scrolling up reaches the top of the loaded page, then the page before it loads. The list keeps the message the reader was
         // looking at where it was, so p-251, the oldest message of the first page, is still on screen and p-250 sits right above it.
         let justAbove = any("bubble-\(bubbleID("p-250"))")

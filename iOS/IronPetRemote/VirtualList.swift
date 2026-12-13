@@ -152,13 +152,29 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
     var onWillShow: (String) -> Void = { _ in }
     var movingRows: Set<String> = []
     var obscuredFromY: CGFloat? {
-        didSet { if obscuredFromY != oldValue { applyInsets() } }
+        didSet { if obscuredFromY != oldValue { applyInsets(); layoutBackdrop() } }
     }
     var onFollowChange: (TranscriptFollowState) -> Void = { _ in }
     var followsEnd = true
     var safeInsets = UIEdgeInsets.zero {
         didSet { if safeInsets != oldValue { applyInsets() } }
     }
+    /// Blurs the rows that scroll under a bar floating over the list (see `obscuredFromY`), so their text never reads through the
+    /// composer or the tab bar. It takes no touches and is hidden from accessibility, so it never changes what a test or a finger reaches.
+    let backdrop: UIVisualEffectView = {
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        view.isHidden = true
+        return view
+    }()
+    private let backdropFade: CAGradientLayer = {
+        let layer = CAGradientLayer()
+        layer.colors = [UIColor.clear.cgColor, UIColor.black.cgColor]
+        layer.locations = [0, 1]
+        return layer
+    }()
     /// The extra space above a chat shorter than the screen, which puts it at the bottom.
     private var shortContentInset: CGFloat = 0
 
@@ -214,6 +230,8 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
+        backdrop.layer.mask = backdropFade
+        view.addSubview(backdrop)
         let registration = UICollectionView.CellRegistration<RowCell, String> { [weak self] cell, _, id in
             guard let self, let row = self.rowsByID[id], let content = self.content else { return }
             self.stats?.configured += 1
@@ -398,6 +416,7 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         }
         alignShortContentToBottom()
         applyInsets()
+        layoutBackdrop()
         let viewport = collectionView.bounds.height
         let content = collectionView.contentSize.height
         if handle.follow.pinned, followsEnd, !order.isEmpty, !collectionView.isDragging, !collectionView.isDecelerating {
@@ -427,6 +446,24 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
             bottom = max(bottom, view.convert(view.bounds, to: nil).maxY - obscuredFromY)
         }
         return bottom
+    }
+
+    /// How far the backdrop's top edge fades in, in points. A fixed length keeps the fade inside the bar's top padding when the
+    /// keyboard is up and the backdrop is tall.
+    private static var backdropFadeLength: CGFloat { 12 }
+
+    /// Covers the list from the top of the floating bar to the bottom of the screen. Its top edge fades in over a few points.
+    private func layoutBackdrop() {
+        guard let obscuredFromY, view.window != nil else { backdrop.isHidden = true; return }
+        let top = min(max(view.convert(CGPoint(x: 0, y: obscuredFromY), from: nil).y, 0), view.bounds.height)
+        backdrop.isHidden = top >= view.bounds.height
+        backdrop.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdropFade.frame = backdrop.bounds
+        let fade = min(1, Self.backdropFadeLength / max(backdrop.bounds.height, 1))
+        backdropFade.locations = [0, NSNumber(value: Double(fade))]
+        CATransaction.commit()
     }
 
     private func applyInsets() {
