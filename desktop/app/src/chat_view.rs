@@ -23,11 +23,11 @@ use crate::ui;
 pub struct OpenSettings;
 
 #[cfg(target_os = "macos")]
-const MONO: &str = "Menlo";
+pub(crate) const MONO: &str = "Menlo";
 #[cfg(windows)]
-const MONO: &str = "Consolas";
+pub(crate) const MONO: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", windows)))]
-const MONO: &str = "monospace";
+pub(crate) const MONO: &str = "monospace";
 
 /// Text in runs: plain, bold, italic and code, laid out and wrapped as one piece.
 fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool) -> StyledText {

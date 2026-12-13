@@ -6,6 +6,7 @@ mod automations_view;
 mod browse_view;
 mod backend;
 mod chat_view;
+mod dashboards_view;
 #[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
 mod main_window;

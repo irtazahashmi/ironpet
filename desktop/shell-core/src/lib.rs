@@ -9,6 +9,7 @@ pub mod chat;
 pub mod chat_options;
 pub mod client;
 pub mod connections;
+pub mod dashboards;
 pub mod data_actions;
 pub mod desktop_settings;
 pub mod events;

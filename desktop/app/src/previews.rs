@@ -39,6 +39,7 @@ use ironpet_shell_core::writing_style::{Rule, WritingModel};
 use crate::automations_view::AutomationsView;
 use crate::backend::{Sheet, Update};
 use crate::chat_view::ChatView;
+use crate::dashboards_view::DashboardsView;
 use crate::main_window::{MainView, Screens};
 use crate::onboarding_view::OnboardingView;
 use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
@@ -492,6 +493,98 @@ fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_cor
     (list, today)
 }
 
+/// The dashboards of the Mac's demo: a release board that shows a count, and one that asks to run a command.
+fn sample_dashboards() -> (
+    Vec<ironpet_shell_core::dashboards::Dashboard>,
+    ironpet_shell_core::dashboards::DashboardView,
+    ironpet_shell_core::dashboards::DashboardView,
+) {
+    use ironpet_shell_core::dashboards::{Capability, Dashboard, DashboardView, ItemAction, Node};
+    let node = |kind: &str| Node { kind: kind.into(), ..Node::default() };
+    let stat = |label: &str, value: &str, tone: &str| Node {
+        label: Some(label.into()),
+        value: Some(value.into()),
+        tone: Some(tone.into()),
+        ..node("stat")
+    };
+    let item = |t: &str, badge: &str, tone: &str, symbol: &str| Node {
+        text: Some(t.into()),
+        badge: Some(badge.into()),
+        tone: Some(tone.into()),
+        symbol: Some(symbol.into()),
+        ..node("item")
+    };
+    let button = |label: &str, action: &str| Node {
+        label: Some(label.into()),
+        action: Some(action.into()),
+        ..node("button")
+    };
+    let release = Dashboard {
+        id: "demo-dash-release".into(),
+        title: "Release 2.4".into(),
+        icon: "shippingbox".into(),
+        color: "indigo".into(),
+        shows_count: true,
+        count: Some(1),
+        approval: "approved".into(),
+        decided: true,
+        ..Dashboard::default()
+    };
+    let focus = Dashboard {
+        id: "demo-dash-focus".into(),
+        title: "Agent focus".into(),
+        icon: "scope".into(),
+        color: "teal".into(),
+        approval: "pending".into(),
+        capabilities: vec![Capability {
+            kind: "run".into(),
+            title: "Run commands".into(),
+            detail: "herdr-app do agent.focus. Runs as you, without a shell.".into(),
+            is_new: false,
+        }],
+        pending_tokens: vec!["run:herdr-app do agent.focus".into()],
+        decided: false,
+        ..Dashboard::default()
+    };
+    let mut flaky = item("Checkout test", "Flaky", "warn", "exclamationmark.triangle");
+    flaky.actions = vec![ItemAction { label: "Rerun".into(), action: Some("rerun".into()), ..ItemAction::default() }];
+    let root = Node {
+        children: vec![
+            Node {
+                children: vec![stat("Open PRs", "3", "info"), stat("CI", "Red", "bad"), stat("Days to ship", "4", "good")],
+                ..node("row")
+            },
+            Node {
+                text: Some("Checklist".into()),
+                children: vec![Node {
+                    children: vec![item("Release notes", "Draft", "info", "doc.text"), flaky, item("Staging certificate", "9 days", "good", "lock")],
+                    ..node("list")
+                }],
+                ..node("card")
+            },
+            Node {
+                children: vec![button("Open the checklist", "detail"), button("Ask Ghost for a status", "ask")],
+                ..node("row")
+            },
+            Node {
+                text: Some("Builds this week".into()),
+                chart: Some("bar".into()),
+                points: vec![4.0, 6.0, 3.0, 7.0, 5.0],
+                labels: ["Mon", "Tue", "Wed", "Thu", "Fri"].map(String::from).to_vec(),
+                ..node("chart")
+            },
+            Node { label: Some("Notify me when CI is green".into()), value: Some("true".into()), action: Some("notify".into()), ..node("toggle") },
+            Node { placeholder: Some("Filter the checklist".into()), action: Some("filter".into()), ..node("search") },
+        ],
+        ..node("column")
+    };
+    (
+        vec![release.clone(), focus.clone()],
+        DashboardView { dashboard: release, root: Some(root), updated: Some(PREVIEW_NOW.into()), ..DashboardView::default() },
+        DashboardView { dashboard: focus, ..DashboardView::default() },
+    )
+}
+
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
@@ -930,6 +1023,10 @@ enum PanelCase {
     TimelineDay,
     /// The Timeline of a host whose journal is off.
     TimelineOff,
+    /// The release dashboard open.
+    DashboardView,
+    /// A dashboard that asks to run a command, open.
+    DashboardApproval,
 }
 
 /// The state of the Settings tabs that read the host's settings.
@@ -946,7 +1043,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 50] = [
+const SHOTS: [Shot; 53] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1429,6 +1526,45 @@ const SHOTS: [Shot; 50] = [
         panel: PanelCase::TimelineOff,
     },
     Shot {
+        name: "main-dashboards",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-dashboard-view",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardView,
+    },
+    Shot {
+        name: "main-dashboard-approval",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardApproval,
+    },
+    Shot {
         name: "main-transcripts",
         item: NavItem::Transcripts,
         collapsed: false,
@@ -1709,6 +1845,15 @@ fn open_shot(
                     list = ironpet_shell_core::timeline::DayList { enabled: false, days: vec![] };
                 }
                 TimelineView::for_preview(state.clone(), list, open, now, cx)
+            }),
+            dashboards: cx.new(|cx| {
+                let (list, release, focus) = sample_dashboards();
+                let open = match panel {
+                    PanelCase::DashboardView => Some(("demo-dash-release", release)),
+                    PanelCase::DashboardApproval => Some(("demo-dash-focus", focus)),
+                    _ => None,
+                };
+                DashboardsView::for_preview(state.clone(), list, open, cx)
             }),
             settings: cx.new(|cx| {
                 let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);

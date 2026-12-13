@@ -13,6 +13,7 @@ use crate::assets::icon_path;
 use crate::automations_view::AutomationsView;
 use crate::browse_view::BrowseView;
 use crate::chat_view::{ChatView, OpenSettings};
+use crate::dashboards_view::DashboardsView;
 use crate::onboarding_view::{OnboardingDone, OnboardingView};
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
@@ -30,6 +31,7 @@ pub struct Screens {
     pub automations: Entity<AutomationsView>,
     pub settings: Entity<SettingsView>,
     pub timeline: Entity<TimelineView>,
+    pub dashboards: Entity<DashboardsView>,
     /// The read-only lists, one view each.
     pub browse: Vec<(Kind, Entity<BrowseView>)>,
     pub onboarding: Entity<OnboardingView>,
@@ -42,6 +44,7 @@ pub struct MainView {
     _done: Subscription,
     _settings: Subscription,
     _summary: Subscription,
+    _dashboard_chat: Subscription,
 }
 
 impl MainView {
@@ -57,6 +60,7 @@ impl MainView {
             automations: cx.new(|cx| AutomationsView::new(state.clone(), window, cx)),
             settings: cx.new(|cx| SettingsView::new(state.clone(), cx)),
             timeline: cx.new(|cx| TimelineView::new(state.clone(), cx)),
+            dashboards: cx.new(|cx| DashboardsView::new(state.clone(), cx)),
             browse: [Kind::Alerts, Kind::Agents, Kind::Today, Kind::Memory, Kind::Transcripts]
                 .into_iter()
                 .map(|kind| (kind, cx.new(|cx| BrowseView::new(state.clone(), kind, window, cx))))
@@ -95,6 +99,10 @@ impl MainView {
         let summary = cx.subscribe_in(&screens.timeline, window, |this, _, _: &OpenChat, window, cx| {
             this.select(NavItem::Chat, window, cx);
         });
+        // So is a "chat" effect of a dashboard's button.
+        let dashboard_chat = cx.subscribe_in(&screens.dashboards, window, |this, _, _: &OpenChat, window, cx| {
+            this.select(NavItem::Chat, window, cx);
+        });
         let view = Self {
             state,
             nav,
@@ -102,6 +110,7 @@ impl MainView {
             _done: done,
             _settings: settings,
             _summary: summary,
+            _dashboard_chat: dashboard_chat,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);
@@ -119,12 +128,19 @@ impl MainView {
     }
 
     fn select(&mut self, item: NavItem, window: &mut Window, cx: &mut Context<Self>) {
+        // An open dashboard runs only while it is on screen. Leaving it tells the host to stop its instance.
+        if item != NavItem::Dashboards && self.nav.selected() == NavItem::Dashboards {
+            self.screens.dashboards.update(cx, |v, cx| v.leave(cx));
+        }
         self.nav.select(item);
         if item == NavItem::Settings {
             self.screens.settings.update(cx, |s, cx| s.refresh(cx));
         }
         if item == NavItem::Timeline {
             self.screens.timeline.update(cx, |v, cx| v.reload(cx));
+        }
+        if item == NavItem::Dashboards {
+            self.screens.dashboards.update(cx, |v, cx| v.reload(cx));
         }
         // A list is read again each time it is opened, so it shows what the host holds now.
         if let Screen::Browse(kind) = item.screen() {
@@ -143,6 +159,7 @@ impl MainView {
             Screen::Automations => self.screens.automations.focus_handle(cx),
             Screen::Settings => self.screens.settings.focus_handle(cx),
             Screen::Timeline => self.screens.timeline.focus_handle(cx),
+            Screen::Dashboards => self.screens.dashboards.focus_handle(cx),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.focus_handle(cx),
                 None => return,
@@ -297,6 +314,7 @@ impl Render for MainView {
             Screen::Automations => self.screens.automations.clone().into_any_element(),
             Screen::Settings => self.screens.settings.clone().into_any_element(),
             Screen::Timeline => self.screens.timeline.clone().into_any_element(),
+            Screen::Dashboards => self.screens.dashboards.clone().into_any_element(),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.clone().into_any_element(),
                 None => div().into_any_element(),

@@ -89,6 +89,11 @@ fn day_number(key: &str) -> Option<i64> {
     (civil_from_days(n) == (y, m, d)).then_some(n)
 }
 
+/// The key `delta` days after `key`, or None when `key` is not a date.
+pub fn shift_day(key: &str, delta: i64) -> Option<String> {
+    day_number(key).map(|n| key_of(n + delta))
+}
+
 fn key_of(days: i64) -> String {
     let (y, m, d) = civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
@@ -529,6 +534,13 @@ mod tests {
         assert_eq!(weekday("2024-02-29"), "Thursday");
         assert_eq!(day_title("yesterday"), "yesterday");
         assert_eq!(day_title("2026-02-30"), "2026-02-30");
+    }
+
+    #[test]
+    fn a_day_moves_across_month_and_year_ends() {
+        assert_eq!(shift_day("2026-12-31", 1).as_deref(), Some("2027-01-01"));
+        assert_eq!(shift_day("2024-03-01", -1).as_deref(), Some("2024-02-29"));
+        assert_eq!(shift_day("soon", 1), None);
     }
 
     #[test]
