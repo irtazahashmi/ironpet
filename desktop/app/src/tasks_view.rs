@@ -337,7 +337,10 @@ fn open_in_browser(url: &str) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(windows)]
-    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    // Not `cmd /C start`: cmd would read `&` and `%VAR%` in a host-supplied address as commands.
+    let _ = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
     #[cfg(not(any(target_os = "macos", windows)))]
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
