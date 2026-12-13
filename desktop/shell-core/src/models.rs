@@ -234,6 +234,30 @@ pub struct Automation {
     pub approval: Option<String>,
 }
 
+/// One line of an automation's log, from `GET /v1/automations/:id/log`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct AutomationLog {
+    #[serde(default)]
+    pub id: i64,
+    /// ISO 8601.
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub duration: f64,
+    /// `fired`, `ok`, `failed`, `baseline`, `skipped` or `waiting`.
+    #[serde(default)]
+    pub outcome: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AutomationLogList {
+    pub log: Vec<AutomationLog>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct AutomationList {
     pub automations: Vec<Automation>,

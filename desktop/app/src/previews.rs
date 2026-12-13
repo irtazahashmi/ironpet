@@ -116,7 +116,10 @@ fn sample_automation(id: &str, name: &str, trigger: &str, enabled: bool) -> Auto
         name: name.into(),
         enabled,
         trigger: trigger.into(),
-        next_run: enabled.then(|| "2026-12-13T09:00:00Z".to_string()),
+        next_run: enabled.then(|| {
+            // The Mac sample: the three reminders are 44 minutes away, the script is due.
+            if id == "a4" { "2026-12-13T12:00:00Z" } else { "2026-12-13T12:44:00Z" }.to_string()
+        }),
         last_run: Some(AutomationRun {
             outcome: "ok".into(),
         }),
@@ -193,6 +196,7 @@ fn sample_lists() -> Lists {
                 ),
             ]),
             change_error: None,
+            log: None,
         },
         notifications: vec![request_for_bubble(&bubble), request_for_approval(&waiting)],
     }
@@ -287,6 +291,30 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
     }
 }
 
+/// What the Mac's log sample shows for the script automation, newest first.
+fn sample_log() -> ironpet_shell_core::automations::AutomationsOutcome {
+    use ironpet_shell_core::models::AutomationLog;
+    let entry = |id, date: &str, outcome: &str, summary: &str| AutomationLog {
+        id,
+        date: date.into(),
+        outcome: outcome.into(),
+        summary: summary.into(),
+        ..Default::default()
+    };
+    ironpet_shell_core::automations::AutomationsOutcome {
+        automations: Ok(vec![]),
+        change_error: None,
+        log: Some((
+            "a4".into(),
+            Ok(vec![
+                entry(3, "2026-12-13T11:58:00Z", "failed", "gh: could not reach api.github.com"),
+                entry(2, "2026-12-13T11:56:00Z", "fired", "2 pull requests changed"),
+                entry(1, "2026-12-13T11:54:00Z", "baseline", "First look at your pull requests"),
+            ]),
+        )),
+    }
+}
+
 fn sample_state(
     cx: &mut App,
     host: Option<(Pet, Arc<Sheet>)>,
@@ -318,6 +346,8 @@ fn sample_state(
             cx,
         );
         state.apply(Update::Tasks(lists.tasks), cx);
+        // The log first: its outcome carries no list, and the list after it replaces the empty one.
+        state.apply(Update::Automations(sample_log()), cx);
         state.apply(Update::Automations(lists.automations), cx);
         state.apply(Update::Chat(chat_snapshot(case)), cx);
         state
@@ -492,9 +522,11 @@ struct Shot {
     chat: Option<ChatCase>,
     /// The Inbox's grouping and the item shown in its edit form.
     inbox: Option<(GroupBy, Option<&'static str>)>,
+    /// The automations whose detail view is open.
+    automations_open: &'static [&'static str],
 }
 
-const SHOTS: [Shot; 12] = [
+const SHOTS: [Shot; 13] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -502,6 +534,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: None,
         inbox: None,
+        automations_open: &[],
     },
     Shot {
         name: "main-chat-collapsed",
@@ -510,6 +543,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: None,
         inbox: None,
+        automations_open: &[],
     },
     Shot {
         name: "main-tasks",
@@ -518,6 +552,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: None,
         inbox: None,
+        automations_open: &[],
     },
     Shot {
         name: "main-tasks-by-date",
@@ -526,6 +561,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: None,
         inbox: Some((GroupBy::Date, None)),
+        automations_open: &[],
     },
     Shot {
         name: "main-tasks-edit",
@@ -534,6 +570,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: None,
         inbox: Some((GroupBy::Source, Some("t1"))),
+        automations_open: &[],
     },
     Shot {
         name: "main-automations",
@@ -542,6 +579,16 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: None,
         inbox: None,
+        automations_open: &[],
+    },
+    Shot {
+        name: "main-automations-detail",
+        item: NavItem::Automations,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &["a4"],
     },
     Shot {
         name: "main-settings",
@@ -550,6 +597,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: None,
         inbox: None,
+        automations_open: &[],
     },
     Shot {
         name: "onboarding-1-agent",
@@ -558,6 +606,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: Some(0),
         chat: None,
         inbox: None,
+        automations_open: &[],
     },
     Shot {
         name: "onboarding-2-sign-in",
@@ -566,6 +615,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: Some(1),
         chat: None,
         inbox: None,
+        automations_open: &[],
     },
     Shot {
         name: "onboarding-3-pet",
@@ -574,6 +624,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: Some(2),
         chat: None,
         inbox: None,
+        automations_open: &[],
     },
     Shot {
         name: "main-chat-streaming",
@@ -582,6 +633,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: Some(ChatCase::Streaming),
         inbox: None,
+        automations_open: &[],
     },
     Shot {
         name: "main-chat-empty",
@@ -590,6 +642,7 @@ const SHOTS: [Shot; 12] = [
         onboarding_step: None,
         chat: Some(ChatCase::Empty),
         inbox: None,
+        automations_open: &[],
     },
 ];
 
@@ -617,6 +670,7 @@ fn open_shot(
     };
     let state = state.clone();
     let inbox = shot.inbox;
+    let automations_open = shot.automations_open;
     // Settings is longer than the window, so its preview is taller to show the host section.
     let height = if shot.item == NavItem::Settings && shot.onboarding_step.is_none() {
         940.0
@@ -633,7 +687,10 @@ fn open_shot(
                 let (group_by, edit) = inbox.unwrap_or((GroupBy::Source, None));
                 TasksView::for_preview(state.clone(), window, now, group_by, edit, cx)
             }),
-            automations: cx.new(|cx| AutomationsView::new(state.clone(), window, cx)),
+            automations: cx.new(|cx| {
+                let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
+                AutomationsView::for_preview(state.clone(), window, now, "MacBook Pro", automations_open, cx)
+            }),
             settings: cx.new(|cx| SettingsView::with_model(state.clone(), settings, cx)),
             onboarding: cx.new(|_| OnboardingView::with_model(state.clone(), onboarding)),
         };

@@ -142,6 +142,18 @@ pub fn ago(created: &str, now: i64) -> Option<String> {
     Some(format!("{n} {unit} ago"))
 }
 
+/// "in 44 min.", "in 2 hr.", "in 3 days", as the Mac words a next run. A time that has come is "in 0 sec.".
+pub fn until(time: &str, now: i64) -> Option<String> {
+    let seconds = (epoch(time)? - now).max(0);
+    let (n, unit) = match seconds {
+        0..=59 => (seconds, "sec."),
+        60..=3599 => (seconds / 60, "min."),
+        3600..=86_399 => (seconds / 3600, "hr."),
+        _ => (seconds / 86_400, if seconds / 86_400 == 1 { "day" } else { "days" }),
+    };
+    Some(format!("in {n} {unit}"))
+}
+
 /// Seconds since 1970 for an ISO 8601 time such as `2026-12-13T09:00:00Z` or `2026-12-13T09:00:00.5+01:00`.
 pub fn epoch(iso: &str) -> Option<i64> {
     let (date, time) = iso.split_once('T')?;
@@ -228,6 +240,17 @@ mod tests {
         assert_eq!(ago("2026-12-10T12:00:00Z", now).as_deref(), Some("3 days ago"));
         assert_eq!(ago("2026-12-06T12:00:00Z", now).as_deref(), Some("1 wk. ago"));
         assert_eq!(ago("garbage", now), None);
+    }
+
+    #[test]
+    fn until_counts_forward_and_stops_at_zero() {
+        let now = epoch(NOW).unwrap();
+        assert_eq!(until("2026-12-13T12:44:00Z", now).as_deref(), Some("in 44 min."));
+        assert_eq!(until("2026-12-13T12:00:00Z", now).as_deref(), Some("in 0 sec."));
+        assert_eq!(until("2026-12-13T11:00:00Z", now).as_deref(), Some("in 0 sec."));
+        assert_eq!(until("2026-12-13T15:00:00Z", now).as_deref(), Some("in 3 hr."));
+        assert_eq!(until("2026-12-15T12:00:00Z", now).as_deref(), Some("in 2 days"));
+        assert_eq!(until("x", now), None);
     }
 
     #[test]

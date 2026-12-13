@@ -184,6 +184,18 @@ impl AppState {
             }));
     }
 
+    pub fn run_automation_now(&self, id: &str) {
+        let _ = self
+            .commands
+            .send(Command::Automations(AutomationCommand::RunNow(id.to_string())));
+    }
+
+    pub fn load_automation_log(&self, id: &str) {
+        let _ = self
+            .commands
+            .send(Command::Automations(AutomationCommand::Logs(id.to_string())));
+    }
+
     /// The windows ask for a fresh list when they open, in case an event was missed.
     pub fn refresh_lists(&self) {
         let _ = self.commands.send(Command::Tasks(TaskCommand::Refresh));

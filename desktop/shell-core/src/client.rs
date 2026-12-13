@@ -276,6 +276,19 @@ impl Client {
         self.get(&format!("/v1/automations/{}", path_segment(id)))
     }
 
+    /// `GET /v1/automations/:id/log`: the newest runs first, as the host keeps them.
+    pub fn automation_log(&self, id: &str) -> Result<Vec<crate::models::AutomationLog>, ClientError> {
+        Ok(self
+            .get::<crate::models::AutomationLogList>(&format!("/v1/automations/{}/log", path_segment(id)))?
+            .log)
+    }
+
+    /// `POST /v1/automations/:id/run-now`.
+    pub fn run_automation_now(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/automations/{}/run-now", path_segment(id)), json!({}))
+            .map(|_| ())
+    }
+
     /// `POST /v1/automations/:id/pause` or `/resume`. An automation that waits for approval answers 409.
     pub fn set_automation_enabled(&self, id: &str, enabled: bool) -> Result<(), ClientError> {
         let action = if enabled { "resume" } else { "pause" };
