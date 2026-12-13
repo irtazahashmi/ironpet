@@ -125,12 +125,16 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
     func testTheDesktopSetsTheKeysOfTheMacsPagesAndSeesThem() async throws {
-        let ok = try await patch(["memory": ["digestMinutes": 60, "reflect": true], "tasks": ["inboxScanMinutes": 30], "voice": ["provider": "onDevice"]], as: desktop)
+        let ok = try await patch(["memory": ["digestMinutes": 60, "reflect": true], "tasks": ["inboxScanMinutes": 30], "voice": ["provider": "onDevice"],
+                                "nudges": ["mode": "quiet", "workHours": ["enabled": true, "start": "08:30", "weekdays": ["mon", "tue"]]]], as: desktop)
         XCTAssertEqual(ok.status, 200)
         XCTAssertEqual((ok.json["memory"] as? [String: Any])?["digestMinutes"] as? Int, 60)
         let read = try await call("GET", "/v1/settings", as: desktop)
         XCTAssertEqual((read.json["tasks"] as? [String: Any])?["inboxScanMinutes"] as? Int, 30)
         XCTAssertEqual((read.json["voice"] as? [String: Any])?["provider"] as? String, "onDevice")
+        let hours = (read.json["nudges"] as? [String: Any])?["workHours"] as? [String: Any]
+        XCTAssertEqual(hours?["start"] as? String, "08:30")
+        XCTAssertEqual(hours?["weekdays"] as? [String], ["mon", "tue"])
         XCTAssertEqual((read.json["voice"] as? [String: Any])?["key_set"] as? Bool, false)
     }
 
@@ -143,6 +147,9 @@ final class RemoteDesktopHostTests: XCTestCase {
             ["voice": ["baseUrl": "file:///etc/passwd"]],
             ["voice": ["provider": "cloud"]],
             ["memory": ["reflect": true, "digestMinutes": 99_999]],
+            ["nudges": ["mode": "loud"]],
+            ["nudges": ["workHours": ["start": "25:00"]]],
+            ["nudges": ["workHours": ["weekdays": ["mon", "mon"]]]],
         ] {
             let reply = try await patch(bad, as: desktop)
             XCTAssertEqual(reply.status, 400, "\(bad)")

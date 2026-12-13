@@ -156,6 +156,10 @@ package struct RemoteDesktopHost {
         case choice([String])
         case url
         case textList(max: Int)
+        /// `HH:mm`, 24 hours.
+        case clock
+        /// Day names from `mon` to `sun`, each once.
+        case days
     }
 
     /// The keys the Mac's Settings pages and onboarding steps edit, with what each value may be. The ranges are the Mac's own.
@@ -175,6 +179,8 @@ package struct RemoteDesktopHost {
         "meetings.transcriptCharacters": .int(Config.Meetings.transcriptCharactersRange),
         "voice.enabled": .bool, "voice.baseUrl": .url, "voice.model": .text(max: 200), "voice.holdToTalk": .bool,
         "voice.provider": .choice(["server", "onDevice"]),
+        "nudges.mode": .choice(["quiet", "proactive"]), "nudges.workHours.enabled": .bool, "nudges.workHours.start": .clock,
+        "nudges.workHours.end": .clock, "nudges.workHours.weekdays": .days,
         "speech.enabled": .bool, "speech.voice": .text(max: 64), "speech.model": .text(max: 200),
     ]
 
@@ -196,6 +202,11 @@ package struct RemoteDesktopHost {
         case .url:
             guard let s = value as? String, let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
                   s.count <= 500 else { throw bad("an http or https address") }
+        case .clock:
+            guard let s = value as? String, Config.Nudges.WorkHours.minutes(s) != nil else { throw bad("a time written HH:mm") }
+        case .days:
+            guard let list = value as? [String], !list.isEmpty, Set(list).count == list.count,
+                  list.allSatisfy({ Config.Nudges.WorkHours.dayNames.contains($0) }) else { throw bad("day names from mon to sun, each once") }
         case .textList(let max):
             guard let list = value as? [Any], list.count <= max, list.allSatisfy({ ($0 as? String).map { !$0.isEmpty && $0.count <= 200 } ?? false }) else {
                 throw bad("a list of up to \(max) texts")
@@ -232,6 +243,9 @@ package struct RemoteDesktopHost {
                          "suggestRoomRecordings": c.meetings.suggestRoomRecordings, "recogniseSpeakers": c.meetings.recogniseSpeakers,
                          "summaryAgent": c.meetings.summaryAgent, "summaryModel": c.meetings.summaryModel ?? NSNull(),
                          "transcriptCharacters": c.meetings.transcriptCharacters],
+            "nudges": ["mode": c.nudges.mode.rawValue,
+                       "workHours": ["enabled": c.nudges.workHours.enabled, "start": c.nudges.workHours.start, "end": c.nudges.workHours.end,
+                                     "weekdays": c.nudges.workHours.weekdays]],
             "voice": ["enabled": c.voice.enabled, "baseUrl": c.voice.baseUrl, "model": c.voice.model, "holdToTalk": c.voice.holdToTalk,
                       "provider": c.voice.provider.rawValue, "key_set": voiceKeySet],
         ]
