@@ -407,6 +407,7 @@ impl SettingsView {
         cx.notify();
         let Some(setup) = self.state.read(cx).setup.clone() else {
             self.pages.devices.finish_screen(&device_id, previous, Err("This app is not paired with a host.".into()));
+            cx.notify();
             return;
         };
         let id = device_id.clone();

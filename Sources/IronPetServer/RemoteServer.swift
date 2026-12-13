@@ -183,7 +183,8 @@ package final class RemoteServer {
                 started.append(local)
                 bound = local.port ?? bound
             }
-            if serveFront {
+            // The next port does not exist after 65535, and NIO would not take it as a port number. The front then has no upstream.
+            if serveFront, requested == 0 || bound < 65535 {
                 do {
                     let front = try await listen(host: "127.0.0.1", port: requested == 0 ? 0 : bound + 1, router: router, bind: transport.bind, forwarded: true)
                     started.append(front)
