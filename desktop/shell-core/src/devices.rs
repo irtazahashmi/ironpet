@@ -1,0 +1,302 @@
+//! Settings, Devices: the devices paired with the host and each one's Screen text switch, like the Mac's Settings > Devices. The host
+//! lists them (`GET /v1/devices`) and changes a switch (`PUT /v1/devices/:id/screen`). Both routes are for the desktop app only. No GUI
+//! code.
+
+use serde::Deserialize;
+
+use crate::inbox::ago;
+use crate::pages::PagesHost;
+
+/// The help under the switch, as the Mac words it.
+pub const SCREEN_TEXT_HELP: &str =
+    "Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.";
+
+/// What the list says when the host has no paired devices.
+pub const NO_DEVICES: &str = "No device is paired with this host.";
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Device {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// `mac`, `phone` or `windows`.
+    #[serde(default)]
+    pub kind: String,
+    /// Whether the device may read screen text.
+    #[serde(default)]
+    pub screen: bool,
+    /// The desktop app that asked is this device.
+    #[serde(default)]
+    pub this_device: bool,
+    /// When the device last called the host, ISO 8601. Absent for a device that never did.
+    #[serde(default)]
+    pub last_seen: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeviceList {
+    #[serde(default)]
+    pub devices: Vec<Device>,
+}
+
+/// A row of the list, ready to draw.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceRow {
+    pub id: String,
+    /// The device's name, or "This PC" for the desktop app's own device.
+    pub title: String,
+    /// "iPhone, last seen 5 min. ago".
+    pub detail: String,
+    pub screen: bool,
+}
+
+/// The device kind as a person says it.
+pub fn kind_label(kind: &str) -> &str {
+    match kind {
+        "mac" => "Mac",
+        "phone" => "iPhone",
+        "windows" => "Windows PC",
+        other => other,
+    }
+}
+
+impl Device {
+    fn row(&self, now: i64) -> DeviceRow {
+        let seen = match self.last_seen.as_deref().and_then(|t| ago(t, now)) {
+            Some(when) => format!("last seen {when}"),
+            None => "never seen".to_string(),
+        };
+        let detail = match kind_label(&self.kind) {
+            "" => seen,
+            kind => format!("{kind}, {seen}"),
+        };
+        DeviceRow {
+            id: self.id.clone(),
+            title: if self.this_device { "This PC".to_string() } else { self.name.clone() },
+            detail,
+            screen: self.screen,
+        }
+    }
+}
+
+/// The devices the host lists and the last refusal.
+#[derive(Debug, Clone, Default)]
+pub struct DevicesModel {
+    devices: Vec<Device>,
+    message: Option<String>,
+    loaded: bool,
+}
+
+impl DevicesModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A model filled with devices, for previews.
+    pub fn with_devices(devices: Vec<Device>) -> Self {
+        let mut model = Self { devices: Vec::new(), message: None, loaded: true };
+        model.devices = devices;
+        model.sort();
+        model
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    /// This device first, then the others by name, so a row does not move when its switch changes or the list is read again.
+    fn sort(&mut self) {
+        self.devices
+            .sort_by_cached_key(|d| (!d.this_device, d.name.to_lowercase(), d.id.clone()));
+    }
+
+    /// The rows in order. `now` is seconds since 1970, for the "last seen" text.
+    pub fn rows(&self, now: i64) -> Vec<DeviceRow> {
+        self.devices.iter().map(|d| d.row(now)).collect()
+    }
+
+    pub fn load(&mut self, host: &dyn PagesHost) {
+        match host.devices() {
+            Ok(devices) => {
+                self.devices = devices;
+                self.sort();
+                self.loaded = true;
+                self.message = None;
+            }
+            Err(e) => self.message = Some(e),
+        }
+    }
+
+    /// Shows the switch in its new position before the host has answered. Returns the position it had, or `None` when the device is
+    /// unknown or the switch already is there, and then nothing needs to be sent.
+    pub fn begin_screen(&mut self, id: &str, on: bool) -> Option<bool> {
+        let device = self.devices.iter_mut().find(|d| d.id == id)?;
+        if device.screen == on {
+            return None;
+        }
+        let previous = device.screen;
+        device.screen = on;
+        self.message = None;
+        Some(previous)
+    }
+
+    /// Takes the host's answer to a switch that `begin_screen` moved. The host's own state wins when it answers, and a refusal puts the
+    /// switch back where it was and keeps the host's message.
+    pub fn finish_screen(&mut self, id: &str, previous: bool, answer: Result<bool, String>) {
+        let Some(device) = self.devices.iter_mut().find(|d| d.id == id) else {
+            return;
+        };
+        match answer {
+            Ok(screen) => {
+                device.screen = screen;
+                self.message = None;
+            }
+            Err(e) => {
+                device.screen = previous;
+                self.message = Some(e);
+            }
+        }
+    }
+
+    /// Moves a switch and sends the change in one go. Returns whether the host accepted it.
+    pub fn set_screen(&mut self, host: &dyn PagesHost, id: &str, on: bool) -> bool {
+        let Some(previous) = self.begin_screen(id, on) else {
+            return true;
+        };
+        let answer = host.set_device_screen(id, on);
+        let accepted = answer.is_ok();
+        self.finish_screen(id, previous, answer);
+        accepted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::fake::FakePages;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn device(id: &str, name: &str, kind: &str, screen: bool, this: bool) -> Device {
+        Device {
+            id: id.into(),
+            name: name.into(),
+            kind: kind.into(),
+            screen,
+            this_device: this,
+            last_seen: None,
+        }
+    }
+
+    fn host() -> FakePages {
+        let host = FakePages::new();
+        *host.devices.borrow_mut() = vec![
+            device("d2", "Work iPhone", "phone", true, false),
+            device("d3", "Ana's iPhone", "phone", false, false),
+            device("d1", "OFFICE-PC", "windows", false, true),
+        ];
+        host
+    }
+
+    #[test]
+    fn this_device_comes_first_and_is_called_this_pc_then_the_others_by_name() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        assert!(!model.loaded());
+        model.load(&host);
+        let rows = model.rows(NOW);
+        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["This PC", "Ana's iPhone", "Work iPhone"]);
+        assert_eq!(rows.iter().map(|r| r.screen).collect::<Vec<_>>(), [false, false, true]);
+        assert!(model.loaded());
+    }
+
+    #[test]
+    fn a_row_says_the_kind_and_when_the_device_was_last_seen() {
+        let mut seen = device("d2", "Work iPhone", "phone", true, false);
+        seen.last_seen = Some("2027-01-15T07:55:00Z".into());
+        let now = crate::inbox::epoch("2027-01-15T08:00:00Z").unwrap();
+        assert_eq!(seen.row(now).detail, "iPhone, last seen 5 min. ago");
+        assert_eq!(device("d1", "PC", "windows", false, true).row(now).detail, "Windows PC, never seen");
+        assert_eq!(device("d4", "Odd", "", false, false).row(now).detail, "never seen");
+        assert_eq!(device("d5", "Mac", "mac", false, false).row(now).detail, "Mac, never seen");
+    }
+
+    #[test]
+    fn the_order_does_not_change_when_a_switch_does() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        let before: Vec<String> = model.rows(NOW).into_iter().map(|r| r.id).collect();
+        assert!(model.set_screen(&host, "d3", true));
+        model.load(&host);
+        let after: Vec<String> = model.rows(NOW).into_iter().map(|r| r.id).collect();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_switch_is_one_put_with_the_new_state_and_shows_the_hosts_answer() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        assert!(model.set_screen(&host, "d3", true));
+        assert_eq!(host.calls.borrow().as_slice(), ["set_device_screen d3 true"]);
+        let rows = model.rows(NOW);
+        assert!(rows.iter().find(|r| r.id == "d3").unwrap().screen);
+        assert_eq!(model.message(), None);
+        assert!(model.set_screen(&host, "d2", false));
+        assert!(!model.rows(NOW).iter().find(|r| r.id == "d2").unwrap().screen);
+    }
+
+    #[test]
+    fn a_switch_that_is_already_there_sends_nothing() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        assert!(model.set_screen(&host, "d3", false));
+        assert!(model.set_screen(&host, "nobody", true));
+        assert!(host.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_switch_moves_before_the_host_answers() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        let previous = model.begin_screen("d3", true);
+        assert_eq!(previous, Some(false));
+        assert!(model.rows(NOW).iter().find(|r| r.id == "d3").unwrap().screen);
+        model.finish_screen("d3", false, Ok(true));
+        assert!(model.rows(NOW).iter().find(|r| r.id == "d3").unwrap().screen);
+    }
+
+    #[test]
+    fn a_refusal_puts_the_switch_back_and_keeps_the_hosts_message() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        *host.fail_call.borrow_mut() = Some(("set_device_screen".into(), "no such device".into()));
+        assert!(!model.set_screen(&host, "d2", false));
+        assert!(model.rows(NOW).iter().find(|r| r.id == "d2").unwrap().screen, "rolled back to on");
+        assert_eq!(model.message(), Some("no such device"));
+        // The next change that works clears the line.
+        *host.fail_call.borrow_mut() = None;
+        assert!(model.set_screen(&host, "d2", false));
+        assert_eq!(model.message(), None);
+    }
+
+    #[test]
+    fn a_failed_load_keeps_the_list_and_says_why() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        *host.fail.borrow_mut() = Some("The host is not reachable.".into());
+        model.load(&host);
+        assert_eq!(model.rows(NOW).len(), 3);
+        assert_eq!(model.message(), Some("The host is not reachable."));
+    }
+}

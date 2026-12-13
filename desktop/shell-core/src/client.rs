@@ -515,6 +515,23 @@ impl Client {
             .unwrap_or(false))
     }
 
+    /// `GET /v1/devices`: the paired devices and the state of each one's Screen text switch. Desktop only.
+    pub fn devices(&self) -> Result<Vec<crate::devices::Device>, ClientError> {
+        Ok(self.get::<crate::devices::DeviceList>("/v1/devices")?.devices)
+    }
+
+    /// `PUT /v1/devices/:id/screen`: turns Screen text on or off for one device. The answer is the state the host now holds.
+    pub fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, ClientError> {
+        let answer: serde_json::Value = self.put(
+            &format!("/v1/devices/{}/screen", path_segment(id)),
+            json!({ "enabled": enabled }),
+        )?;
+        Ok(answer
+            .get("screen")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(enabled))
+    }
+
     pub fn prompts(&self) -> Result<Vec<crate::prompts::Prompt>, ClientError> {
         Ok(self
             .get::<crate::prompts::PromptList>("/v1/prompts")?
@@ -1176,6 +1193,48 @@ mod tests {
         assert_eq!(seen[0].body, r#"{"memory":{"reflect":true}}"#);
         assert_eq!(seen[2].body, r#"{"key":"sk-1"}"#);
         assert_eq!(seen[0].header("Authorization"), Some("Bearer t"));
+    }
+
+    #[test]
+    fn the_device_routes_list_devices_and_put_the_switch() {
+        let fake = serve(vec![
+            (
+                200,
+                r#"{"devices":[{"id":"d1","name":"OFFICE-PC","kind":"windows","screen":false,"this_device":true,"last_seen":"2027-01-15T07:55:00Z"},{"id":"d 2","name":"Work iPhone","kind":"phone","screen":true,"this_device":false}]}"#,
+            ),
+            (200, r#"{"id":"d 2","screen":false}"#),
+            (404, r#"{"error":{"code":"not_found","message":"no such device"}}"#),
+            (403, r#"{"error":{"code":"desktop_only","message":"only the desktop app on the machine that runs ironpet may do this"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let devices = client.devices().unwrap();
+        assert_eq!(devices.len(), 2);
+        assert!(devices[0].this_device);
+        assert_eq!(devices[0].last_seen.as_deref(), Some("2027-01-15T07:55:00Z"));
+        assert!(devices[1].screen);
+        assert_eq!(devices[1].last_seen, None);
+        assert!(!client.set_device_screen("d 2", false).unwrap());
+        let missing = client.set_device_screen("gone", true).unwrap_err();
+        assert_eq!(host_message(&missing), "no such device");
+        let refused = client.devices().unwrap_err();
+        assert_eq!(
+            host_message(&refused),
+            "only the desktop app on the machine that runs ironpet may do this"
+        );
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /v1/devices HTTP/1.1",
+                "PUT /v1/devices/d%202/screen HTTP/1.1",
+                "PUT /v1/devices/gone/screen HTTP/1.1",
+                "GET /v1/devices HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[1].body, r#"{"enabled":false}"#);
+        assert_eq!(seen[2].body, r#"{"enabled":true}"#);
+        assert_eq!(seen[1].header("authorization"), Some("Bearer t"));
     }
 
     #[test]

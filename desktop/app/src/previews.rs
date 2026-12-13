@@ -29,6 +29,7 @@ use ironpet_shell_core::onboarding_steps::VoiceChoice;
 use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel, SettingsTab, Step};
 
 use ironpet_shell_core::data_actions::{Action, DataModel, Note};
+use ironpet_shell_core::devices::{Device, DevicesModel};
 use ironpet_shell_core::connections::{App as ComposioApp, ConnectionsModel, Status};
 use ironpet_shell_core::pages::PagesModel;
 use ironpet_shell_core::prompts::{Prompt, PromptState, PromptUpdate, PromptsModel};
@@ -904,7 +905,20 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         PagesCase::Standard => vec![(Action::TestVoice, Note::Done("Connected. The server accepted the test clip.".into()))],
         _ => Vec::new(),
     });
-    PagesModel { form, prompts, writing, connections, usage, data }
+    let device = |id: &str, name: &str, kind: &str, screen: bool, this_device: bool, last_seen: &str| Device {
+        id: id.into(),
+        name: name.into(),
+        kind: kind.into(),
+        screen,
+        this_device,
+        last_seen: Some(last_seen.into()),
+    };
+    let devices = DevicesModel::with_devices(vec![
+        device("d-work", "Work iPhone", "phone", true, false, "2026-12-13T09:12:00Z"),
+        device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-13T09:59:30Z"),
+        device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-12T18:00:00Z"),
+    ]);
+    PagesModel { form, prompts, writing, connections, usage, data, devices }
 }
 
 /// The setup screens read their data through the same models the app uses. With a host they read it from the host.
@@ -1997,6 +2011,7 @@ fn open_shot(
             settings: cx.new(|cx| {
                 let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);
                 view.show_tab(settings_tab);
+                view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-13T10:00:00Z").unwrap_or(0));
                 match case_pages {
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);

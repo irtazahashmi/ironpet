@@ -4,6 +4,7 @@
 use crate::client::{host_message, Client};
 use crate::connections::{ConnectionsModel, Status};
 use crate::data_actions::{DataModel, ExportFile, VoiceTest};
+use crate::devices::{Device, DevicesModel};
 use crate::prompts::{Prompt, PromptsModel};
 use crate::settings_form::SettingsForm;
 use crate::setup::SettingsTab;
@@ -38,6 +39,9 @@ pub trait PagesHost {
     fn delete_captures(&self) -> Result<(), String>;
     fn review_inbox(&self) -> Result<(), String>;
     fn voice_test(&self) -> Result<VoiceTest, String>;
+    fn devices(&self) -> Result<Vec<Device>, String>;
+    /// Turns Screen text on or off for a device. The answer is the state the host holds.
+    fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String>;
 }
 
 impl PagesHost for Client {
@@ -116,6 +120,12 @@ impl PagesHost for Client {
     fn voice_test(&self) -> Result<VoiceTest, String> {
         Client::voice_test(self).map_err(|e| host_message(&e))
     }
+    fn devices(&self) -> Result<Vec<Device>, String> {
+        Client::devices(self).map_err(|e| host_message(&e))
+    }
+    fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String> {
+        Client::set_device_screen(self, id, enabled).map_err(|e| host_message(&e))
+    }
 }
 
 /// The models of the new tabs. A tab reads what it shows when it opens.
@@ -127,6 +137,7 @@ pub struct PagesModel {
     pub connections: ConnectionsModel,
     pub usage: UsageModel,
     pub data: DataModel,
+    pub devices: DevicesModel,
 }
 
 impl PagesModel {
@@ -147,7 +158,8 @@ impl PagesModel {
             SettingsTab::WritingStyle => self.writing.load(host),
             SettingsTab::Connections => self.connections.load(host, false),
             SettingsTab::Usage => self.usage.load(host),
-            SettingsTab::General | SettingsTab::Agent | SettingsTab::Devices => {}
+            SettingsTab::Devices => self.devices.load(host),
+            SettingsTab::General | SettingsTab::Agent => {}
         }
     }
 }
@@ -204,6 +216,7 @@ pub(crate) mod fake {
         pub facts: RefCell<Vec<(String, String, String)>>,
         /// A call that fails while the others work: its name as it is recorded in `calls`, with the message.
         pub fail_call: RefCell<Option<(String, String)>>,
+        pub devices: RefCell<Vec<Device>>,
     }
 
     impl FakePages {
@@ -222,6 +235,7 @@ pub(crate) mod fake {
                 voice_test: RefCell::new(VoiceTest { ok: true, message: "Connected.".into() }),
                 facts: RefCell::new(Vec::new()),
                 fail_call: RefCell::new(None),
+                devices: RefCell::new(Vec::new()),
             }
         }
 
@@ -387,6 +401,17 @@ pub(crate) mod fake {
         fn voice_test(&self) -> Result<VoiceTest, String> {
             self.check("voice_test".into())?;
             Ok(self.voice_test.borrow().clone())
+        }
+        fn devices(&self) -> Result<Vec<Device>, String> {
+            self.fails()?;
+            Ok(self.devices.borrow().clone())
+        }
+        fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String> {
+            self.check(format!("set_device_screen {id} {enabled}"))?;
+            let mut devices = self.devices.borrow_mut();
+            let device = devices.iter_mut().find(|d| d.id == id).ok_or("no such device")?;
+            device.screen = enabled;
+            Ok(enabled)
         }
     }
 }

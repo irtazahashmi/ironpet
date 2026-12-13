@@ -94,6 +94,8 @@ pub struct SettingsView {
     confirm: Pending,
     /// A problem of the screen itself, such as a website that is not one.
     local_error: Option<String>,
+    /// The time the Devices tab counts "last seen" from. Previews fix it.
+    now: Option<i64>,
 }
 
 /// The text fields of the new tabs.
@@ -135,6 +137,7 @@ impl SettingsView {
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
             local_error: None,
+            now: None,
         };
         view.run(cx, |model, client| model.load(client));
         view.load_tab(cx);
@@ -164,9 +167,16 @@ impl SettingsView {
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
             local_error: None,
+            now: None,
         };
         view.sync_inputs(cx);
         view
+    }
+
+    /// Fixes the clock of the Devices tab, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_now(&mut self, now: i64) {
+        self.now = Some(now);
     }
 
     /// Opens a tab, for previews.
@@ -484,7 +494,11 @@ impl Render for SettingsView {
                 section("Pet", None, pets),
             ],
             SettingsTab::Agent => vec![section("Agent", None, agents)],
-            SettingsTab::Devices => vec![section("Host", None, unpair)],
+            SettingsTab::Devices => {
+                let mut sections = self.devices_page(cx);
+                sections.push(section("Host", None, unpair));
+                sections
+            }
             tab => self.page_sections(tab, cx),
         };
         let page_error: Option<SharedString> = self.page_error().map(Into::into);
@@ -720,6 +734,12 @@ mod tests {
                         voice_enabled = body.contains(r#""enabled":true"#);
                         (200, format!(r#"{{"voice":{{"enabled":{voice_enabled},"holdToTalk":true,"provider":"server","baseUrl":"http://localhost:8000/v1","model":"whisper-1","key_set":false}}}}"#))
                     }
+                } else if line.starts_with("GET /v1/devices ") {
+                    (200, r#"{"devices":[{"id":"d2","name":"Work iPhone","kind":"phone","screen":false,"this_device":false},{"id":"d1","name":"PC","kind":"windows","screen":false,"this_device":true}]}"#.to_string())
+                } else if line.starts_with("PUT /v1/devices/d1/screen") {
+                    (200, r#"{"id":"d1","screen":true}"#.to_string())
+                } else if line.starts_with("PUT /v1/devices/") {
+                    (404, r#"{"error":{"code":"not_found","message":"no such device"}}"#.to_string())
                 } else if line.starts_with("POST /v1/screen/captures/delete") {
                     (503, r#"{"error":{"code":"unavailable","message":"Screen capture is not available on this host"}}"#.to_string())
                 } else if line.starts_with("GET /v1/settings ") {
@@ -794,6 +814,46 @@ mod tests {
             .unwrap();
         assert_eq!(error.as_deref(), Some("\"voice.holdToTalk\" must be true or false"));
         assert!(hold);
+    }
+
+    #[gpui::test]
+    fn a_device_switch_moves_at_once_and_goes_back_when_the_host_refuses(cx: &mut TestAppContext) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Devices, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.devices.loaded()).unwrap());
+        let screen = |cx: &mut TestAppContext, id: &str| {
+            window
+                .read_with(cx, |v, _| v.pages.devices.rows(0).into_iter().find(|r| r.id == id).map(|r| r.screen))
+                .unwrap()
+        };
+        let titles = window
+            .read_with(cx, |v, _| v.pages.devices.rows(0).into_iter().map(|r| r.title).collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(titles, ["This PC", "Work iPhone"]);
+
+        window.update(cx, |v, _, cx| v.toggle_device_screen("d1".into(), true, cx)).unwrap();
+        assert_eq!(screen(cx, "d1"), Some(true), "moves before the host answers");
+        wait_for(cx, |_| seen.lock().unwrap().iter().any(|l| l.starts_with("PUT /v1/devices/d1/screen")));
+        assert!(seen.lock().unwrap().iter().any(|l| l == r#"PUT /v1/devices/d1/screen HTTP/1.1 {"enabled":true}"#));
+        assert_eq!(screen(cx, "d1"), Some(true));
+
+        window.update(cx, |v, _, cx| v.toggle_device_screen("d2".into(), true, cx)).unwrap();
+        assert_eq!(screen(cx, "d2"), Some(true));
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.page_error().is_some()).unwrap());
+        assert_eq!(screen(cx, "d2"), Some(false), "put back after the 404");
+        assert_eq!(window.read_with(cx, |v, _| v.page_error()).unwrap().as_deref(), Some("no such device"));
     }
 
     #[gpui::test]

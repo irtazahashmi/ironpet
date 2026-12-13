@@ -5,6 +5,7 @@
 use gpui::{div, prelude::*, px, rgb, Context, Div, Entity, SharedString, Stateful};
 use ironpet_shell_core::connections::{Account, ABOUT as COMPOSIO_ABOUT};
 use ironpet_shell_core::data_actions::{self, Action, ExportFile, Note};
+use ironpet_shell_core::devices::{NO_DEVICES, SCREEN_TEXT_HELP};
 use ironpet_shell_core::host_parts::Control;
 use ironpet_shell_core::prompts::PromptState;
 use ironpet_shell_core::settings_form::{self, stepper_label};
@@ -232,6 +233,7 @@ impl SettingsView {
             SettingsTab::WritingStyle => p.writing.message().map(str::to_string),
             SettingsTab::Connections => p.connections.problem().map(str::to_string),
             SettingsTab::Usage => p.usage.message().map(str::to_string),
+            SettingsTab::Devices => p.devices.message().map(str::to_string),
             _ => None,
         }
     }
@@ -249,6 +251,52 @@ impl SettingsView {
             SettingsTab::Screen => self.screen_page(cx),
             _ => Vec::new(),
         }
+    }
+
+    /// The paired devices, each with its Screen text switch, like the Mac's Settings > Devices.
+    pub(super) fn devices_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let devices = &self.pages.devices;
+        if !devices.loaded() {
+            return if devices.message().is_some() { Vec::new() } else { vec![muted("Loading\u{2026}")] };
+        }
+        let now = self.now.unwrap_or_else(ironpet_shell_core::inbox::now);
+        let mut rows: Vec<Div> = Vec::new();
+        for row in devices.rows(now) {
+            let device_id = row.id.clone();
+            let on = row.screen;
+            let switch = ui::switch(id("device-screen", &row.id), on, true)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_screen(device_id.clone(), !on, cx)));
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(div().text_sm().child(row.title))
+                            .child(muted(row.detail)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_sm().child("Screen text"))
+                            .child(switch),
+                    ),
+            );
+        }
+        if rows.is_empty() {
+            rows.push(muted(NO_DEVICES).py_2());
+        }
+        vec![group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string()))]
     }
 
     fn pet_name(&self) -> String {
@@ -350,6 +398,30 @@ impl SettingsView {
     }
 
     // Changes
+
+    /// Moves a device's Screen text switch at once and sends the change. The host's answer settles it, and a refusal puts it back.
+    pub(super) fn toggle_device_screen(&mut self, device_id: String, on: bool, cx: &mut Context<Self>) {
+        let Some(previous) = self.pages.devices.begin_screen(&device_id, on) else {
+            return;
+        };
+        cx.notify();
+        let Some(setup) = self.state.read(cx).setup.clone() else {
+            self.pages.devices.finish_screen(&device_id, previous, Err("This app is not paired with a host.".into()));
+            return;
+        };
+        let id = device_id.clone();
+        let task = cx.background_spawn(async move {
+            ironpet_shell_core::pages::PagesHost::set_device_screen(&*setup.client, &id, on)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pages.devices.finish_screen(&device_id, previous, answer);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 
     pub(super) fn toggle(&mut self, key: &'static str, cx: &mut Context<Self>) {
         self.local_error = None;
