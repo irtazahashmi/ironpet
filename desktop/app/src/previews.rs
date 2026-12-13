@@ -19,6 +19,7 @@ use ironpet_shell_core::models::{
 };
 use ironpet_shell_core::notify::{request_for_approval, request_for_bubble, NotificationRequest};
 use ironpet_shell_core::tasks::{run_task_command, TaskCommand};
+use ironpet_shell_core::browse::Kind as BrowseKind;
 use ironpet_shell_core::inbox::GroupBy;
 use ironpet_shell_core::theme::ThemeChoice;
 
@@ -383,6 +384,56 @@ fn sample_state(
     })
 }
 
+/// Made-up lists for the read-only views, in the shape the host's routes answer. The wording follows the Mac's sample where it has one.
+fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::Row> {
+    use ironpet_shell_core::browse::*;
+    match kind {
+        BrowseKind::Alerts => alert_rows(
+            &[
+                Alert { id: "al1".into(), title: "CI failed on main".into(), subtitle: "ironpet".into(), label: "Failed".into(), mood: "failed".into(), date: "2026-12-13T11:55:00Z".into() },
+                Alert { id: "al2".into(), title: "Sam replied to the Q4 budget".into(), subtitle: "Mail".into(), label: "Needs you".into(), mood: "needsInput".into(), date: "2026-12-13T11:30:00Z".into() },
+                Alert { id: "al3".into(), title: "Two pull requests changed".into(), subtitle: "GitHub PR and CI alerts".into(), label: "Watcher".into(), mood: "info".into(), date: "2026-12-13T09:00:00Z".into() },
+            ],
+            now,
+        ),
+        BrowseKind::Agents => agent_rows(
+            &[
+                AgentSession { id: "s1".into(), source_name: "Claude Code".into(), status: "running".into(), status_label: "Running".into(), workspace: "/Users/me/ironpet".into(), prompt: Some("why is the login test flaky?".into()), updated: "2026-12-13T11:59:00Z".into(), ..Default::default() },
+                AgentSession { id: "s2".into(), source_name: "Codex".into(), status: "waiting".into(), status_label: "Needs you".into(), workspace: "/Users/me/api".into(), prompt: Some("run the migration".into()), updated: "2026-12-13T11:40:00Z".into(), ..Default::default() },
+                AgentSession { id: "s3".into(), source_name: "Cursor".into(), status: "done".into(), status_label: "Done".into(), workspace: "/Users/me/web".into(), summary: Some("Fixed the sidebar overflow".into()), updated: "2026-12-13T10:15:00Z".into(), ..Default::default() },
+            ],
+            now,
+        ),
+        BrowseKind::Today => today_rows(&Today {
+            lines: vec!["Two things need you before the standup.".into()],
+            sections: vec![
+                TodaySection { title: "Needs you".into(), items: vec![
+                    TodayItem { id: "t1".into(), title: "Codex waits to run the migration".into(), subtitle: Some("api".into()) },
+                    TodayItem { id: "t2".into(), title: "CI failed on main".into(), subtitle: Some("ironpet".into()) },
+                ] },
+                TodaySection { title: "Meetings".into(), items: vec![
+                    TodayItem { id: "t3".into(), title: "Design review at 14:00".into(), subtitle: None },
+                ] },
+            ],
+        }),
+        BrowseKind::Memory => memory_rows(
+            &[
+                MemoryPage { id: "m1".into(), type_label: "Person".into(), name: "Sam".into(), summary: "Owns the Q4 budget. Prefers short mails.".into(), fact_count: 4, updated: Some("2026-12-13T11:00:00Z".into()) },
+                MemoryPage { id: "m2".into(), type_label: "Project".into(), name: "ironpet".into(), summary: "A desktop pet that watches coding agents.".into(), fact_count: 12, updated: Some("2026-12-12T12:00:00Z".into()) },
+                MemoryPage { id: "m3".into(), type_label: "Person".into(), name: "Priya".into(), summary: "Staging access.".into(), fact_count: 1, updated: None },
+            ],
+            now,
+        ),
+        BrowseKind::Transcripts => meeting_rows(
+            &[
+                Meeting { id: "mt1".into(), date: "2026-12-13T11:00:00Z".into(), preview: "Design review notes".into(), title: Some("Design review".into()), has_transcript: true, active: false },
+                Meeting { id: "mt2".into(), date: "2026-12-12T15:00:00Z".into(), preview: "Planning for the next sprint".into(), title: None, has_transcript: true, active: false },
+            ],
+            now,
+        ),
+    }
+}
+
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
@@ -558,7 +609,7 @@ struct Shot {
     settings_tab: SettingsTab,
 }
 
-const SHOTS: [Shot; 18] = [
+const SHOTS: [Shot; 23] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -692,6 +743,61 @@ const SHOTS: [Shot; 18] = [
         settings_tab: SettingsTab::Devices,
     },
     Shot {
+        name: "main-alerts",
+        item: NavItem::Alerts,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
+        name: "main-agents",
+        item: NavItem::Agents,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
+        name: "main-today",
+        item: NavItem::Today,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
+        name: "main-memory",
+        item: NavItem::Memory,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
+        name: "main-transcripts",
+        item: NavItem::Transcripts,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
         name: "main-settings",
         item: NavItem::Settings,
         collapsed: false,
@@ -812,6 +918,14 @@ fn open_shot(
                 view.show_tab(settings_tab);
                 view
             }),
+            browse: [BrowseKind::Alerts, BrowseKind::Agents, BrowseKind::Today, BrowseKind::Memory, BrowseKind::Transcripts]
+                .into_iter()
+                .map(|kind| {
+                    let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
+                    let rows = sample_browse(kind, now);
+                    (kind, cx.new(|cx| crate::browse_view::BrowseView::for_preview(state.clone(), kind, rows, window, cx)))
+                })
+                .collect(),
             onboarding: cx.new(|_| OnboardingView::with_model(state.clone(), onboarding)),
         };
         cx.new(|cx| MainView::from_screens(state, nav, screens, window, cx))

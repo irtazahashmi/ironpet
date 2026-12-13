@@ -6,7 +6,7 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: [(&str, &str); 6] = [
+const ICONS: [(&str, &str); 11] = [
     ("icons/chat.svg", include_str!("../assets/icons/chat.svg")),
     ("icons/tasks.svg", include_str!("../assets/icons/tasks.svg")),
     (
@@ -22,6 +22,14 @@ const ICONS: [(&str, &str); 6] = [
         include_str!("../assets/icons/sidebar.svg"),
     ),
     ("icons/check.svg", include_str!("../assets/icons/check.svg")),
+    ("icons/agents.svg", include_str!("../assets/icons/agents.svg")),
+    ("icons/alerts.svg", include_str!("../assets/icons/alerts.svg")),
+    (
+        "icons/transcripts.svg",
+        include_str!("../assets/icons/transcripts.svg"),
+    ),
+    ("icons/today.svg", include_str!("../assets/icons/today.svg")),
+    ("icons/memory.svg", include_str!("../assets/icons/memory.svg")),
 ];
 
 impl AssetSource for Assets {
@@ -46,6 +54,11 @@ pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
     use ironpet_shell_core::nav::NavItem;
     match item {
         NavItem::Chat => "icons/chat.svg",
+        NavItem::Agents => "icons/agents.svg",
+        NavItem::Alerts => "icons/alerts.svg",
+        NavItem::Transcripts => "icons/transcripts.svg",
+        NavItem::Today => "icons/today.svg",
+        NavItem::Memory => "icons/memory.svg",
         NavItem::Tasks => "icons/tasks.svg",
         NavItem::Automations => "icons/automations.svg",
         NavItem::Settings => "icons/settings.svg",

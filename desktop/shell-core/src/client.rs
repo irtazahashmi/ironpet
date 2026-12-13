@@ -266,6 +266,41 @@ impl Client {
         .map(|_| ())
     }
 
+    // The read-only views. Each is one GET route, and the host decides what it holds.
+
+    pub fn alerts(&self) -> Result<Vec<crate::browse::Alert>, ClientError> {
+        Ok(self.get::<crate::browse::AlertList>("/v1/alerts")?.alerts)
+    }
+
+    /// `POST /v1/alerts/:id/dismiss`.
+    pub fn dismiss_alert(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/alerts/{}/dismiss", path_segment(id)), json!({}))
+            .map(|_| ())
+    }
+
+    pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
+        Ok(self.get::<crate::browse::AgentList>("/v1/agents")?.agents)
+    }
+
+    pub fn today(&self) -> Result<crate::browse::Today, ClientError> {
+        self.get("/v1/today")
+    }
+
+    pub fn memory(&self) -> Result<Vec<crate::browse::MemoryPage>, ClientError> {
+        Ok(self.get::<crate::browse::MemoryList>("/v1/memory")?.pages)
+    }
+
+    pub fn meetings(&self) -> Result<Vec<crate::browse::Meeting>, ClientError> {
+        Ok(self.get::<crate::browse::MeetingList>("/v1/meetings")?.meetings)
+    }
+
+    /// The Markdown of one meeting's transcript.
+    pub fn meeting_transcript(&self, id: &str) -> Result<String, ClientError> {
+        Ok(self
+            .get::<crate::browse::MeetingText>(&format!("/v1/meetings/{}/transcript", path_segment(id)))?
+            .text)
+    }
+
     // Automations
 
     pub fn automations(&self) -> Result<Vec<Automation>, ClientError> {

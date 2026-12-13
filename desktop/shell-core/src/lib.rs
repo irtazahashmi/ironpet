@@ -2,6 +2,7 @@
 //! atlas, the chat, tasks and automations models, the notification mapping, the hotkey setting and the tray menu model. It speaks only the HTTP and WebSocket API in `docs/protocol.md`.
 
 pub mod atlas;
+pub mod browse;
 pub mod automations;
 pub mod chat;
 pub mod client;

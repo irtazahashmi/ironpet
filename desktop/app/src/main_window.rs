@@ -5,11 +5,13 @@ use gpui::{
     div, prelude::*, px, rgb, svg, Context, Entity, Focusable, Subscription, Window,
     WindowAppearance,
 };
+use ironpet_shell_core::browse::Kind;
 use ironpet_shell_core::nav::{Nav, NavItem, Screen};
 use ironpet_shell_core::notify::Target;
 
 use crate::assets::icon_path;
 use crate::automations_view::AutomationsView;
+use crate::browse_view::BrowseView;
 use crate::chat_view::{ChatView, OpenSettings};
 use crate::onboarding_view::{OnboardingDone, OnboardingView};
 use crate::settings_view::SettingsView;
@@ -26,6 +28,8 @@ pub struct Screens {
     pub tasks: Entity<TasksView>,
     pub automations: Entity<AutomationsView>,
     pub settings: Entity<SettingsView>,
+    /// The read-only lists, one view each.
+    pub browse: Vec<(Kind, Entity<BrowseView>)>,
     pub onboarding: Entity<OnboardingView>,
 }
 
@@ -49,6 +53,10 @@ impl MainView {
             tasks: cx.new(|cx| TasksView::new(state.clone(), window, cx)),
             automations: cx.new(|cx| AutomationsView::new(state.clone(), window, cx)),
             settings: cx.new(|cx| SettingsView::new(state.clone(), cx)),
+            browse: [Kind::Alerts, Kind::Agents, Kind::Today, Kind::Memory, Kind::Transcripts]
+                .into_iter()
+                .map(|kind| (kind, cx.new(|cx| BrowseView::new(state.clone(), kind, window, cx))))
+                .collect(),
             onboarding: cx.new(|cx| OnboardingView::new(state.clone(), cx)),
         };
         Self::from_screens(state, nav, screens, window, cx)
@@ -106,6 +114,12 @@ impl MainView {
         if item == NavItem::Settings {
             self.screens.settings.update(cx, |s, cx| s.refresh(cx));
         }
+        // A list is read again each time it is opened, so it shows what the host holds now.
+        if let Screen::Browse(kind) = item.screen() {
+            if let Some((_, view)) = self.screens.browse.iter().find(|(k, _)| *k == kind) {
+                view.update(cx, |v, cx| v.reload(cx));
+            }
+        }
         self.focus_screen(window, cx);
         cx.notify();
     }
@@ -116,6 +130,10 @@ impl MainView {
             Screen::Tasks => self.screens.tasks.focus_handle(cx),
             Screen::Automations => self.screens.automations.focus_handle(cx),
             Screen::Settings => self.screens.settings.focus_handle(cx),
+            Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
+                Some((_, view)) => view.focus_handle(cx),
+                None => return,
+            },
             // The first-run screens have no text field.
             Screen::Onboarding => return,
         };
@@ -239,7 +257,7 @@ impl MainView {
         }
         column
             .child(div().flex_1())
-            .child(self.item_row(NavItem::Settings, 3, cx))
+            .child(self.item_row(NavItem::Settings, NavItem::MAIN.len(), cx))
     }
 }
 
@@ -265,6 +283,10 @@ impl Render for MainView {
             Screen::Tasks => self.screens.tasks.clone().into_any_element(),
             Screen::Automations => self.screens.automations.clone().into_any_element(),
             Screen::Settings => self.screens.settings.clone().into_any_element(),
+            Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
+                Some((_, view)) => view.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
             Screen::Onboarding => unreachable!("returned above"),
         };
         root.child(self.sidebar(cx))

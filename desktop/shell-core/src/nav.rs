@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::browse::Kind;
 use crate::desktop_settings::SettingsStore;
 use crate::menu::MenuAction;
 use crate::notify::Target;
@@ -10,7 +11,12 @@ use crate::notify::Target;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NavItem {
     Chat,
+    Agents,
+    Alerts,
     Tasks,
+    Transcripts,
+    Today,
+    Memory,
     Automations,
     Settings,
 }
@@ -21,6 +27,8 @@ pub enum Screen {
     Chat,
     Tasks,
     Automations,
+    /// One of the read-only lists: Alerts, Agents, Today, Memory or Transcripts.
+    Browse(Kind),
     Settings,
     /// The first-run screens. They replace the sidebar and every item until they are finished.
     Onboarding,
@@ -28,11 +36,25 @@ pub enum Screen {
 
 impl NavItem {
     /// The entries above the divider, in order. Settings sits alone at the bottom.
-    pub const MAIN: [NavItem; 3] = [NavItem::Chat, NavItem::Tasks, NavItem::Automations];
+    pub const MAIN: [NavItem; 8] = [
+        NavItem::Chat,
+        NavItem::Agents,
+        NavItem::Alerts,
+        NavItem::Tasks,
+        NavItem::Transcripts,
+        NavItem::Today,
+        NavItem::Memory,
+        NavItem::Automations,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Chat => "Chat",
+            Self::Agents => "Agents",
+            Self::Alerts => "Alerts",
+            Self::Transcripts => "Transcripts",
+            Self::Today => "Today",
+            Self::Memory => "Memory",
             Self::Tasks => "Tasks",
             Self::Automations => "Automations",
             Self::Settings => "Settings",
@@ -42,6 +64,11 @@ impl NavItem {
     pub fn screen(self) -> Screen {
         match self {
             Self::Chat => Screen::Chat,
+            Self::Agents => Screen::Browse(Kind::Agents),
+            Self::Alerts => Screen::Browse(Kind::Alerts),
+            Self::Transcripts => Screen::Browse(Kind::Transcripts),
+            Self::Today => Screen::Browse(Kind::Today),
+            Self::Memory => Screen::Browse(Kind::Memory),
             Self::Tasks => Screen::Tasks,
             Self::Automations => Screen::Automations,
             Self::Settings => Screen::Settings,
@@ -185,9 +212,12 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_lists_chat_tasks_and_automations_with_settings_apart() {
+    fn the_sidebar_lists_the_macs_views_with_settings_apart() {
         let labels: Vec<_> = NavItem::MAIN.iter().map(|i| i.label()).collect();
-        assert_eq!(labels, ["Chat", "Tasks", "Automations"]);
+        assert_eq!(
+            labels,
+            ["Chat", "Agents", "Alerts", "Tasks", "Transcripts", "Today", "Memory", "Automations"]
+        );
         assert_eq!(NavItem::Settings.label(), "Settings");
         assert!(!NavItem::MAIN.contains(&NavItem::Settings));
     }
@@ -252,5 +282,19 @@ mod tests {
         assert_eq!(Nav::badge(NavItem::Tasks, 0), None);
         assert_eq!(Nav::badge(NavItem::Chat, 5), None);
         assert_eq!(Nav::badge(NavItem::Automations, 5), None);
+    }
+
+    #[test]
+    fn the_read_only_items_show_their_own_list() {
+        assert_eq!(NavItem::Alerts.screen(), Screen::Browse(Kind::Alerts));
+        assert_eq!(NavItem::Agents.screen(), Screen::Browse(Kind::Agents));
+        assert_eq!(NavItem::Today.screen(), Screen::Browse(Kind::Today));
+        assert_eq!(NavItem::Memory.screen(), Screen::Browse(Kind::Memory));
+        assert_eq!(NavItem::Transcripts.screen(), Screen::Browse(Kind::Transcripts));
+        // Every sidebar item has a screen of its own.
+        let mut screens: Vec<_> = NavItem::MAIN.iter().map(|i| format!("{:?}", i.screen())).collect();
+        screens.sort();
+        screens.dedup();
+        assert_eq!(screens.len(), NavItem::MAIN.len());
     }
 }

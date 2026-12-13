@@ -3,6 +3,7 @@
 
 mod assets;
 mod automations_view;
+mod browse_view;
 mod backend;
 mod chat_view;
 #[cfg(any(windows, target_os = "macos"))]
