@@ -50,6 +50,37 @@ final class PhoneTerminalModelTests: XCTestCase {
         XCTAssertFalse(model.accepts)
     }
 
+    // S2: a process that joined a terminal another client sized is told the phone's size, even when the open already carried it.
+    func testThePhonesSizeIsSentOnceTheProcessRunsEvenWhenTheOpenCarriedIt() async throws {
+        let model = model()
+        model.sizeChanged(cols: 50, rows: 16)
+        await settle()
+        let channel = try XCTUnwrap(channels.first)
+        channel.deliver(.opened)
+        await settle()
+        XCTAssertEqual(channel.sentTexts.compactMap(TerminalClientMessage.parse).last, .resize(cols: 50, rows: 16))
+    }
+
+    // S1, S2: the phone's grid is the size the pseudo-terminal ends up with, however often the view changed while the Mac started it.
+    func testASizeThatChangedWhileTheMacStartedTheProcessIsSentOnceItRuns() async throws {
+        let model = model()
+        model.sizeChanged(cols: 40, rows: 20)
+        await settle()
+        model.sizeChanged(cols: 52, rows: 14)
+        model.sizeChanged(cols: 53, rows: 14)
+        await settle()
+        let channel = try XCTUnwrap(channels.first)
+        XCTAssertEqual(channel.sentTexts.compactMap(TerminalClientMessage.parse).count, 1, "nothing but the open goes out before the process runs")
+        channel.deliver(.opened)
+        await settle()
+        XCTAssertEqual(channel.sentTexts.compactMap(TerminalClientMessage.parse).last, .resize(cols: 53, rows: 14))
+        model.sizeChanged(cols: 53, rows: 14)
+        model.sizeChanged(cols: 60, rows: 14)
+        await settle()
+        let sent = channel.sentTexts.compactMap(TerminalClientMessage.parse)
+        XCTAssertEqual(sent.suffix(2), [.resize(cols: 53, rows: 14), .resize(cols: 60, rows: 14)], "an unchanged size is not sent again, a change is")
+    }
+
     // S1
     func testOutputReachesTheViewAndKeystrokesReachTheMac() async throws {
         let model = model()

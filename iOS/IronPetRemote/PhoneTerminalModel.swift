@@ -56,6 +56,9 @@ final class PhoneTerminalModel {
         }
     }
 
+    /// True once the view has reported a size.
+    var hasSize: Bool { size != nil }
+
     /// True while a keystroke has somewhere to go.
     var accepts: Bool { state == .running }
 
@@ -142,8 +145,10 @@ final class PhoneTerminalModel {
             switch parsed {
             case .opened:
                 state = .running
-                // The view may have changed size while the Mac started the process.
-                if let size, sentSize?.cols != size.cols || sentSize?.rows != size.rows {
+                // The phone's grid is the size the process ends up with. The view may have changed size while the Mac started the
+                // process. A resize to the size the pseudo-terminal already has signals nothing, so the repeat is harmless when the
+                // open carried the size, and it is what makes a server that sizes the process on its own agree with the phone.
+                if let size {
                     sentSize = size
                     transmit(text: TerminalClientMessage.resize(cols: size.cols, rows: size.rows).json)
                 }
