@@ -709,7 +709,7 @@ private struct SpokenReplySettings: View {
             Text("In voice mode, ironpet reads the whole reply to each message you say, sentence by sentence as it is written, and tells the agent to keep it very brief. The agent narrates its progress in short lines, and each message it writes while it works is read as soon as it is complete. Replies to typed or dictated messages are not read until you press a reply's speaker button, which reads the whole reply with the same voice, speed and speech model. Nothing is read during calls and meeting recordings. Esc, the button or your next message stops it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .task(id: "\(store.config.voice.enabled) \(store.config.voice.provider.rawValue) \(store.config.voice.baseUrl) \(store.config.speech.model)") {
+        .task(id: "\(store.config.voice.enabled) \(store.config.voice.provider.rawValue) \(store.config.voice.baseUrl) \(store.config.speech.model) \(store.config.speech.onDeviceModel.rawValue)") {
             // Only with voice on: opening the page must not contact the server. Waits for typing to pause, so
             // every keystroke in the model field doesn't ask the server either.
             guard store.config.voice.enabled else { return }

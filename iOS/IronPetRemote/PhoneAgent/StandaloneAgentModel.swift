@@ -95,6 +95,7 @@ final class StandaloneAgentModel {
         didSet {
             settings.voice = voiceSettings
             if voiceSettings.transcriptionModel != oldValue.transcriptionModel { speech.choose(voiceSettings.transcriptionModel) }
+            if voiceSettings.speechModel != oldValue.speechModel { speech.chooseSpeech(voiceSettings.speechModel) }
         }
     }
     /// Where this phone's meetings are processed. `processingSetting` says whether the phone itself is offered.
@@ -175,6 +176,7 @@ final class StandaloneAgentModel {
         self.directory = directory
         self.speech = speech ?? SpeechModelsModel()
         self.speech.choose(settings.voice.transcriptionModel)
+        self.speech.chooseSpeech(settings.voice.speechModel)
         database = StandaloneDatabase(directory: directory)
         // Before the first sync, so voices that arrive from a Mac are stored.
         voices = StandaloneVoices(database: database, url: directory.appendingPathComponent("standalone-voices.enc"), key: { VoiceKeychain.key() })

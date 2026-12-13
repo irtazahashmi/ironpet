@@ -6,13 +6,15 @@ struct VoiceModelRows: View {
     let models: SpeechModelsModel
     /// Settings offers Remove. The setup does not.
     var allowsRemove = false
+    /// The dictation language, so the speech-to-text rows grade it. Automatic grades English, German and Croatian.
+    var dictation = DictationLanguage.automatic
 
     var body: some View {
         ForEach(SpeechModelKind.allCases, id: \.self) { kind in
             Section {
                 ForEach(SpeechModelCatalog.models(of: kind)) { model in row(model) }
             } header: {
-                Text(Self.title(kind))
+                HStack { Text(Self.title(kind)); if kind != .speakers { Spacer(); RatingsLegendButton() } }
             } footer: {
                 if kind == .speakers { Text(Self.voicesNotice).accessibilityIdentifier("voice-sync-notice") }
             }
@@ -35,10 +37,21 @@ struct VoiceModelRows: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.name).font(.body)
-                    Text("\(model.detail). \(models.sizeText(model.id))").font(.footnote).foregroundStyle(.secondary)
+                    Text(model.detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 trailing(model)
+            }
+            if model.kind != .speakers {
+                // The row sits flat when it fits. Only a screen too narrow for it scrolls the row sideways.
+                let ratings = ModelRatingsView(model: model, focus: RatingFocus.codes(dictation: model.kind == .transcription ? dictation : .automatic),
+                                               sizeText: models.sizeText(model.id))
+                ViewThatFits(in: .horizontal) {
+                    ratings
+                    ScrollView(.horizontal, showsIndicators: false) { ratings }
+                }
+            } else {
+                Text(models.sizeText(model.id)).font(.footnote).foregroundStyle(.secondary)
             }
             if case .downloading(let fraction) = models.state(model.id) {
                 ProgressView(value: fraction).accessibilityIdentifier("voice-progress-\(model.id.rawValue)")
@@ -63,6 +76,7 @@ struct VoiceModelRows: View {
         case .ready:
             if allowsRemove {
                 Button("Remove", role: .destructive) { Task { await models.remove(model.id) } }.buttonStyle(.bordered)
+                    .disabled(models.isInUse(model.id))
                     .accessibilityIdentifier("voice-remove-\(model.id.rawValue)")
             } else {
                 Label("Downloaded", systemImage: "checkmark.circle.fill").font(.footnote).foregroundStyle(.green)
@@ -79,6 +93,13 @@ extension VoiceSettingsRows {
     }
 }
 
+extension VoiceSettingsRows {
+    /// The text-to-speech models the picker offers: the downloaded ones, and the chosen one so the picker always shows it.
+    static func pickableSpeech(_ speech: SpeechModelsModel, chosen: SpeechModelID) -> [SpeechModel] {
+        SpeechModelCatalog.models(of: .speech).filter { speech.state($0.id) == .ready || $0.id == chosen }
+    }
+}
+
 /// The voice choices of Settings: the speech model, spoken replies on or off, and the language of dictation.
 struct VoiceSettingsRows: View {
     @Bindable var agent: StandaloneAgentModel
@@ -92,6 +113,9 @@ struct VoiceSettingsRows: View {
                 Label(VoiceModel.preparingLabel, systemImage: "gearshape.2").font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("voice-whisper-preparing")
             }
+            Picker("Spoken replies model", selection: $agent.voiceSettings.speechModel) {
+                ForEach(Self.pickableSpeech(agent.speech, chosen: agent.voiceSettings.speechModel)) { Text($0.name).tag($0.id) }
+            }.accessibilityIdentifier("voice-speech-model-picker")
             Toggle("Spoken replies", isOn: $agent.voiceSettings.spokenReplies).accessibilityIdentifier("voice-spoken-replies")
             Picker("Keep voice ready", selection: $agent.voiceSettings.keepVoiceReady) {
                 ForEach(KeepVoiceReady.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -106,7 +130,7 @@ struct VoiceSettingsRows: View {
         } footer: {
             Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only. Remove filler words takes \"um\", \"uh\" and stutters out of what you dictate. Pick the dictation language so words that are fillers only in it go too. Keep voice ready runs a muted audio engine in the background after a voice message, so the speech model stays loaded. It stops, and the model is released, when the time is up.")
         }
-        VoiceModelRows(models: agent.speech, allowsRemove: true)
+        VoiceModelRows(models: agent.speech, allowsRemove: true, dictation: agent.voiceSettings.dictationLanguage)
     }
 }
 

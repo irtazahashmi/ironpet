@@ -15,6 +15,8 @@ private actor CountingModel: SpeechTranscribing, SpeechSynthesizing {
         self.failFirst = failFirst
     }
 
+    func unload() async {}
+
     func warmUp() async throws {
         if loaded { return }
         if let loading { return try await loading.value }

@@ -155,11 +155,14 @@ public actor KokoroSynthesizer: SpeechSynthesizing {
 }
 
 /// Downloads, checks and deletes the models in FluidAudio's own folders under Application Support, the folders the Mac uses. Whisper
-/// Turbo is the exception: `WhisperModelStore` keeps it in its own folder.
+/// Turbo is the exception: `WhisperModelStore` keeps it in its own folder. Supertonic-3 has its own folder inside FluidAudio's.
 public struct FluidSpeechModelProvider: SpeechModelProviding {
     /// The Hugging Face commits the models are fetched from, so a change on a repository's `main` branch cannot alter what a release
     /// downloads. Raise them together with FluidAudio. Parakeet Ultra is not pinned: it follows FluidAudio's own revision.
-    static let pinnedRevisions = ["FluidInference/kokoro-82m-coreml": "2a6fab11d9a58509115c37b56a82a1b3357893b9"]
+    static let pinnedRevisions = [
+        "FluidInference/kokoro-82m-coreml": "2a6fab11d9a58509115c37b56a82a1b3357893b9",
+        SupertonicModelStore.repository: SupertonicModelStore.pinnedRevision,
+    ]
 
     public init() { ModelRegistry.revisionOverrides.merge(Self.pinnedRevisions) { _, pinned in pinned } }
 
@@ -175,6 +178,7 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
         case .kokoro: return Self.speechFilesPresent()
         case .speakerLabels: return Self.diarizerFilesPresent()
         case .whisperTurbo: return WhisperModelStore.isDownloaded()
+        case .supertonic3: return SupertonicModelStore.isDownloaded()
         }
     }
 
@@ -201,6 +205,8 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
             _ = try await OfflineDiarizerModels.load(progressHandler: { progress($0.fractionCompleted) })
         case .whisperTurbo:
             try await WhisperModelStore.download(progress: progress)
+        case .supertonic3:
+            try await SupertonicModelStore.download(progress: progress)
         }
     }
 
@@ -219,6 +225,7 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
         case .kokoro: return speechDirectories
         case .speakerLabels: return [diarizerDirectory]
         case .whisperTurbo: return [WhisperModelStore.root]
+        case .supertonic3: return [SupertonicModelStore.folder]
         }
     }
 

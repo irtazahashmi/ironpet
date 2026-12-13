@@ -19,8 +19,11 @@ package protocol OnDeviceSpeechEngine: Sendable {
     /// Transcribes a wake word chunk. Always Parakeet, and it never unloads Whisper. This is a protocol requirement so that a call
     /// through `any OnDeviceSpeechEngine` reaches the engine's own version and not the default below.
     func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment]
-    /// Speaks `text` and returns a 16-bit PCM WAV.
-    func synthesize(_ text: String, voice: String, speed: Double) async throws -> Data
+    /// Speaks `text` with the text-to-speech model `model` names, Kokoro or Supertonic-3, and returns a 16-bit PCM WAV. The model is the
+    /// user's choice. When it is not downloaded the call throws `notSetUp`. It never speaks with the other model instead.
+    func synthesize(_ text: String, voice: String, speed: Double, model: SpeechModelID) async throws -> Data
+    /// Drops the loaded text-to-speech model that is not `model`, so a switch frees the old one's memory at once.
+    func releaseSpeech(except model: SpeechModelID) async
 }
 
 extension OnDeviceSpeechEngine {
@@ -29,6 +32,7 @@ extension OnDeviceSpeechEngine {
     }
 
     package func warmUp(model: SpeechModelID) async throws {}
+    package func releaseSpeech(except model: SpeechModelID) async {}
 }
 
 /// Holds the engine the app registered, so `Transcriber` and `Synthesizer` can route to it without knowing the Mac framework.

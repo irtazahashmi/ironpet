@@ -189,11 +189,13 @@ package struct Config: Codable, Equatable {
         package init(
             model: String = Speech.defaultModel,
             voice: String = Speech.defaultVoice,
-            speed: Double = Speech.defaultSpeed
+            speed: Double = Speech.defaultSpeed,
+            onDeviceModel: SpeechModelID = .kokoro
         ) {
             self.model = model
             self.voice = voice
             self.speed = speed
+            self.onDeviceModel = onDeviceModel
         }
 
         package init(from decoder: Decoder) throws {
@@ -201,6 +203,7 @@ package struct Config: Codable, Equatable {
             model = try c.decodeIfPresent(String.self, forKey: .model) ?? Speech.defaultModel
             voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? Speech.defaultVoice
             speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? Speech.defaultSpeed
+            onDeviceModel = try c.decodeIfPresent(SpeechModelID.self, forKey: .onDeviceModel) ?? .kokoro
         }
 
         package var model = Speech.defaultModel
@@ -208,6 +211,18 @@ package struct Config: Codable, Equatable {
         package var voice = Speech.defaultVoice
         /// Playback speed sent with each request; 1 is the model's normal pace.
         package var speed = Speech.defaultSpeed
+        /// The text-to-speech model that runs on this Mac when voice runs "on this Mac": Kokoro, or Supertonic-3 once it is downloaded.
+        /// Only the user changes it. Kokoro is the default, and a config file from before this key keeps it.
+        package var onDeviceModel = SpeechModelID.kokoro
+
+        /// The user picked a text-to-speech model. The voice stays when the model has it, and otherwise becomes the model's default voice,
+        /// so the voice list never shows a voice from the other model. Nothing but the user's pick calls this.
+        package mutating func choose(onDeviceModel model: SpeechModelID) {
+            onDeviceModel = model
+            if !Synthesizer.onDeviceVoices(for: model).contains(voice) {
+                voice = model == .kokoro ? Speech.defaultVoice : Synthesizer.defaultOnDeviceVoice(for: model)
+            }
+        }
 
         /// Whether a speech model is set. That is all reading a reply aloud needs, from the speaker button or in voice mode.
         package var canSpeak: Bool { !model.trimmingCharacters(in: .whitespaces).isEmpty }

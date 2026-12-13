@@ -65,7 +65,7 @@ struct OnDeviceVoiceSection: View {
                 actions
             }
         } header: {
-            Text("Speech models")
+            HStack { Text("Speech models"); RatingsLegendButton() }
         } footer: {
             if Self.showsModels(provider: provider) {
                 Text("On this Mac, voice notes, dictation, spoken messages, meeting transcripts and spoken replies run on models ironpet downloads once. They need no server and no network after the download. Choosing a speech server keeps recordings and reply text going to it, as before.")
@@ -80,17 +80,15 @@ struct OnDeviceVoiceSection: View {
             switch models.state(kind) {
             case .notDownloaded:
                 HStack {
-                    Text("Not downloaded, \(Self.sizeText(OnDeviceVoiceModels.estimatedBytes(kind)))").lineLimit(1).fixedSize().foregroundStyle(.secondary)
+                    Text("Not downloaded").lineLimit(1).fixedSize().foregroundStyle(.secondary)
                     Button("Download") { models.download(kind) }.disabled(!OnDeviceVoiceModels.isSupported)
                 }
             case .downloading(let fraction):
                 Text("\(Int(fraction * 100))%").monospacedDigit().foregroundStyle(.secondary)
             case .ready:
-                HStack {
-                    Text(Self.sizeText(models.bytesOnDisk(kind))).foregroundStyle(.secondary)
-                    if kind == .whisper {
-                        Button("Remove", role: .destructive) { removeWhisper() }.disabled(removing)
-                    }
+                // The size sits in the row's SIZE column, so it is not repeated here.
+                if kind.isOptional {
+                    Button("Remove", role: .destructive) { removeOptional(kind) }.disabled(removing || isInUse(kind))
                 }
             case .failed(let message):
                 HStack {
@@ -99,11 +97,21 @@ struct OnDeviceVoiceSection: View {
                 }
             }
         } label: {
-            VStack(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(kind.title)
                 Text(kind.modelName).font(.caption).foregroundStyle(.secondary)
+                Text(kind.model.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ModelRatingsView(model: kind.model, focus: RatingFocus.codes(dictation: kind.model.kind == .transcription ? store.config.voice.dictationLanguage : .automatic),
+                                 sizeText: Self.sizeText(models.state(kind) == .ready ? models.bytesOnDisk(kind) : OnDeviceVoiceModels.estimatedBytes(kind)))
+                    .padding(.top, 2)
             }
         }
+        .accessibilityIdentifier("voice-model-\(kind.rawValue)")
+    }
+
+    /// The chosen model cannot be removed, so the user's choice never ends up pointing at nothing. Pick Kokoro first.
+    private func isInUse(_ kind: OnDeviceVoiceModels.Kind) -> Bool {
+        (kind == .supertonic && store.config.speech.onDeviceModel == .supertonic3) || (kind == .whisper && store.config.voice.transcriptionModel == .whisperTurbo)
     }
 
     /// The engines that are downloaded. Parakeet is always offered: it is the default, and voice needs it for the wake word.
@@ -111,16 +119,25 @@ struct OnDeviceVoiceSection: View {
         whisperReady ? [.parakeetUltra, .whisperTurbo] : [.parakeetUltra]
     }
 
+    /// The name the picker shows. The Mac runs Parakeet v3 under the stored id `parakeetUltra`, so it uses the name of its row.
+    static func engineName(_ id: SpeechModelID) -> String {
+        id == .parakeetUltra ? SpeechModelCatalog.macParakeet.name : SpeechModelCatalog.model(id).name
+    }
+
     /// The engine the config names, or Parakeet when that engine is not downloaded.
     static func effectiveEngine(chosen: SpeechModelID, whisperReady: Bool) -> SpeechModelID {
         availableEngines(whisperReady: whisperReady).contains(chosen) ? chosen : .parakeetUltra
     }
 
-    private func removeWhisper() {
+    private func removeOptional(_ kind: OnDeviceVoiceModels.Kind) {
         removing = true
         Task {
-            await models.removeWhisper()
-            if store.config.voice.transcriptionModel == .whisperTurbo { store.update { $0.voice.transcriptionModel = .parakeetUltra } }
+            if kind == .whisper {
+                await models.removeWhisper()
+                if store.config.voice.transcriptionModel == .whisperTurbo { store.update { $0.voice.transcriptionModel = .parakeetUltra } }
+            } else {
+                await models.removeSupertonic()
+            }
             removing = false
         }
     }
@@ -134,7 +151,7 @@ struct OnDeviceVoiceSection: View {
                 store.update { $0.voice.transcriptionModel = value }
                 Task { await models.warmUp(model: value) }
             })) {
-            ForEach(Self.availableEngines(whisperReady: whisperReady)) { Text(SpeechModelCatalog.model($0).name).tag($0) }
+            ForEach(Self.availableEngines(whisperReady: whisperReady)) { Text(Self.engineName($0)).tag($0) }
         }
         .accessibilityIdentifier("voice-engine-picker")
         Picker("Dictation language", selection: Binding(
@@ -143,6 +160,19 @@ struct OnDeviceVoiceSection: View {
             ForEach(DictationLanguage.allCases) { Text($0.title).tag($0) }
         }
         .accessibilityIdentifier("voice-language-picker")
+        Picker("Spoken replies model", selection: Binding(
+            get: { store.config.speech.onDeviceModel },
+            set: { value in
+                store.update { $0.speech.choose(onDeviceModel: value) }
+                Task { await models.speechModelChosen(value) }
+            })) {
+            ForEach(models.speechChoices(chosen: store.config.speech.onDeviceModel), id: \.self) { Text(SpeechModelCatalog.model($0).name).tag($0) }
+        }
+        .accessibilityIdentifier("voice-speech-model-picker")
+        if store.config.speech.onDeviceModel == .supertonic3, models.state(.supertonic) != .ready {
+            Text("Supertonic-3 is chosen but not downloaded, so replies cannot be read aloud. Download it above or pick Kokoro.")
+                .font(.caption).foregroundStyle(.orange)
+        }
     }
 
     @ViewBuilder

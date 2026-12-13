@@ -24,7 +24,9 @@ final class SpeechModelsModel {
     @ObservationIgnored let preparingRelay = PreparingRelay()
     /// True while Whisper loads. The first load on a device includes Core ML's one-time compile, which takes a minute or more.
     private(set) var whisperPreparing = false
-    @ObservationIgnored let synthesizer = KokoroSynthesizer()
+    /// The text-to-speech models. The one the user chose in Settings speaks, and choosing the other unloads this one. Nothing picks a model
+    /// from the text, and a model that is not downloaded fails as not set up. It never hands over to the other one.
+    @ObservationIgnored let synthesizer: SwitchingSynthesizer
     /// Loads the downloaded models once per process, ahead of the first voice message.
     @ObservationIgnored private(set) lazy var warmup = SpeechWarmup(transcriber: transcriber, synthesizer: synthesizer, launchedAt: Self.launchedAt, log: { Self.logger.info("\($0, privacy: .public)") })
     /// Read first thing at launch (`PhoneCore`), so the time to a ready model counts from there.
@@ -32,9 +34,11 @@ final class SpeechModelsModel {
     private static let logger = Logger(subsystem: "com.ironpet.remote", category: "startup")
     @ObservationIgnored private var tasks: [SpeechModelID: Task<Void, Never>] = [:]
 
-    init(provider: any SpeechModelProviding = SpeechModelsModel.makeProvider(), engines: [SpeechModelID: any SpeechTranscribing]? = nil) {
+    init(provider: any SpeechModelProviding = SpeechModelsModel.makeProvider(), engines: [SpeechModelID: any SpeechTranscribing]? = nil,
+         speakers: [SpeechModelID: any SpeechSynthesizing]? = nil) {
         self.provider = provider
         let selection = selection, relay = preparingRelay
+        synthesizer = SwitchingSynthesizer(engines: speakers ?? [.kokoro: KokoroSynthesizer(), .supertonic3: SupertonicSynthesizer()], model: { selection.speech })
         transcriber = SwitchingTranscriber(
             engines: engines ?? [.parakeetUltra: ParakeetTranscriber(), .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) })],
             model: { selection.engine })
@@ -51,6 +55,15 @@ final class SpeechModelsModel {
         Task { await transcriber.release(except: selection.engine) }
     }
 
+    /// The text-to-speech model that reads the next reply, as the user chose it in Settings.
+    var speechModel: SpeechModelID { selection.speech }
+
+    /// Tells the model which text-to-speech model the user chose in Settings, and releases the other one's memory at once.
+    func chooseSpeech(_ id: SpeechModelID) {
+        selection.speech = id
+        Task { await synthesizer.release(except: id) }
+    }
+
     /// UI tests pass `--stub-speech-models`, so the setup can be walked in the simulator without fetching the real models.
     nonisolated static func makeProvider() -> any SpeechModelProviding {
         #if DEBUG
@@ -62,7 +75,8 @@ final class SpeechModelsModel {
     func state(_ id: SpeechModelID) -> State { states[id] ?? .notDownloaded }
 
     var transcriptionReady: Bool { state(engine) == .ready }
-    var speechReady: Bool { state(.kokoro) == .ready }
+    /// Whether the chosen text-to-speech model is downloaded. It is the chosen one that counts, so a missing Supertonic never hands over to Kokoro.
+    var speechReady: Bool { state(speechModel) == .ready }
     var speakerLabelsReady: Bool { state(.speakerLabels) == .ready }
 
     /// Reads the disk again. A model that was ready and whose files are gone becomes not downloaded. A running download is left alone.
@@ -112,10 +126,23 @@ final class SpeechModelsModel {
         await warmup.run(transcription: transcriptionReady, speech: spokenReplies && speechReady)
     }
 
-    /// Deletes the model's files, after the loaded copy is dropped.
+    /// Whether the user is using the model right now. The chosen spoken replies model cannot be removed, so the choice never points at
+    /// nothing. Pick the other model first, as on the Mac.
+    func isInUse(_ id: SpeechModelID) -> Bool {
+        SpeechModelCatalog.model(id).kind == .speech && id == speechModel
+    }
+
+    /// Deletes the model's files, after the loaded copy is dropped. Does nothing for the chosen spoken replies model.
     func remove(_ id: SpeechModelID) async {
+        guard !isInUse(id) else { return }
         tasks[id]?.cancel()
-        if id == .parakeetUltra || id == .whisperTurbo { await transcriber.unload() } else { await synthesizer.unload() }
+        switch id {
+        case .parakeetUltra, .whisperTurbo: await transcriber.unload()
+        // Removing one text-to-speech model leaves the other one loaded and its files alone.
+        case .kokoro: await synthesizer.release(except: .supertonic3)
+        case .supertonic3: await synthesizer.release(except: .kokoro)
+        case .speakerLabels: await synthesizer.unload()
+        }
         await warmup.reset()
         do {
             try provider.remove(id)
@@ -139,6 +166,13 @@ final class EngineSelection: @unchecked Sendable {
     private let lock = NSLock()
     private var chosenModel = SpeechModelID.parakeetUltra
     private var whisperDownloaded = false
+    private var speechModel = SpeechModelID.kokoro
+
+    /// The text-to-speech model the user chose. Only Settings changes it.
+    var speech: SpeechModelID {
+        get { lock.withLock { speechModel } }
+        set { lock.withLock { speechModel = newValue } }
+    }
 
     var chosen: SpeechModelID {
         get { lock.withLock { chosenModel } }

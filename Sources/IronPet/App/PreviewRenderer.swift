@@ -11,6 +11,16 @@ import UniformTypeIdentifiers
 /// Nothing here reads your sessions, alerts or chats.
 @MainActor
 enum PreviewRenderer {
+    /// Sizes on disk for the voice previews, close to the real downloads (Kokoro was measured at 111.7 MB, Supertonic-3 at 174.7 MB).
+    nonisolated static func sampleBytes(_ kind: OnDeviceVoiceModels.Kind) -> Int64 {
+        switch kind {
+        case .transcription: 482_000_000
+        case .speech: 111_669_248
+        case .whisper: 653_000_000
+        case .supertonic: 174_743_552
+        }
+    }
+
     static func run(arguments: [String]) {
         guard let index = arguments.firstIndex(of: "--render-previews"), arguments.count > index + 1 else { return }
         let dir = URL(fileURLWithPath: arguments[index + 1])
@@ -499,7 +509,7 @@ enum PreviewRenderer {
         let whisperSuite = UserDefaults(suiteName: "ironpet.preview.whisper")!
         func whisperModels(_ whisper: OnDeviceVoiceModels.State) -> OnDeviceVoiceModels {
             let models = OnDeviceVoiceModels(defaults: whisperSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
-                                             deleteFiles: { _ in }, bytesOnDisk: { $0 == .whisper ? 640_000_000 : 500_000_000 })
+                                             deleteFiles: { _ in }, bytesOnDisk: Self.sampleBytes)
             models.setStatesForPreview([.transcription: .ready, .speech: .ready, .whisper: whisper])
             return models
         }
@@ -508,6 +518,28 @@ enum PreviewRenderer {
                    to: dir, "settings-voice-whisper" + suffix, scheme: scheme)
             render(Form { OnDeviceVoiceSection(models: whisperModels(.downloading(fraction: 0.42))) }.formStyle(.grouped).frame(width: 560, height: 560).panel(),
                    to: dir, "settings-voice-whisper-downloading" + suffix, scheme: scheme)
+        }
+        // The same pane with Supertonic-3: not downloaded, then downloaded and chosen with German dictation. Every row shows its
+        // description, grades, speed bars and size, and the "?" in the header opens the legend.
+        let supertonicSuite = UserDefaults(suiteName: "ironpet.preview.supertonic")!
+        func supertonicModels(_ supertonic: OnDeviceVoiceModels.State) -> OnDeviceVoiceModels {
+            let models = OnDeviceVoiceModels(defaults: supertonicSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
+                                             deleteFiles: { _ in }, bytesOnDisk: Self.sampleBytes)
+            models.setStatesForPreview([.transcription: .ready, .speech: .ready, .whisper: .notDownloaded, .supertonic: supertonic])
+            return models
+        }
+        var supertonicOn = whisperOn
+        supertonicOn.voice.transcriptionModel = .parakeetUltra
+        supertonicOn.voice.dictationLanguage = .german
+        supertonicOn.speech.choose(onDeviceModel: .supertonic3)
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            ConfigStore.shared.usePreview(whisperOn)
+            render(Form { OnDeviceVoiceSection(models: supertonicModels(.notDownloaded)) }.formStyle(.grouped).frame(width: 600, height: 900).panel(),
+                   to: dir, "settings-voice-supertonic-not-downloaded" + suffix, scheme: scheme)
+            ConfigStore.shared.usePreview(supertonicOn)
+            render(Form { OnDeviceVoiceSection(models: supertonicModels(.ready)) }.formStyle(.grouped).frame(width: 600, height: 900).panel(),
+                   to: dir, "settings-voice-supertonic" + suffix, scheme: scheme)
+            render(RatingsLegendView().padding(16).frame(width: 340).panel(), to: dir, "settings-voice-legend" + suffix, scheme: scheme)
         }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)

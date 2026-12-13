@@ -65,6 +65,7 @@ extension Synthesizer {
         let config = ConfigStore.shared.config
         return Synthesizer(baseURL: config.voice.baseUrl, model: model ?? config.speech.model,
                            voice: voice ?? config.speech.voice, speed: config.speech.speed, apiKey: voiceKey.load(),
-                           onDevice: config.voice.provider == .onDevice ? OnDeviceSpeech.shared : nil)
+                           onDevice: config.voice.provider == .onDevice ? OnDeviceSpeech.shared : nil,
+                           onDeviceModel: config.speech.onDeviceModel)
     }
 }
