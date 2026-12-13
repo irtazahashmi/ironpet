@@ -1,8 +1,8 @@
 //! Phone pairing on Windows. The host serves plain HTTP on 127.0.0.1, so an iPhone cannot reach it. While the app runs, the
-//! TLS front (`ironpet-front`) listens on the LAN port and forwards to the host. When the app quits, nothing listens.
+//! TLS front (`ironpet-front`) listens on the LAN port and forwards to the host's front port, the one after the host's own port. When the app quits, nothing listens.
 
 use ironpet_front::{
-    default_tls_folder, lan_address, phone_link, upstream_of, Front, FrontConfig, Identity, DEFAULT_FRONT_PORT,
+    default_tls_folder, lan_address, phone_link, front_upstream_of, Front, FrontConfig, Identity, DEFAULT_FRONT_PORT,
 };
 
 /// The LAN port: `IRONPET_FRONT_PORT`, else 47381.
@@ -18,7 +18,7 @@ fn identity() -> Result<Identity, String> {
 /// Starts the front for the host the app paired with. Returns `None`, with the reason on stderr, when it cannot: the host has not
 /// written its certificate yet, the host is not on this machine, or the LAN port is taken. The app works without it.
 pub fn start_front(host_base_url: &str) -> Option<Front> {
-    let Some(upstream) = upstream_of(host_base_url) else {
+    let Some(upstream) = front_upstream_of(host_base_url) else {
         eprintln!("ironpet: phone pairing is off, the host is not on this machine");
         return None;
     };

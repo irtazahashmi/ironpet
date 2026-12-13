@@ -5,6 +5,7 @@
 //! ironpet-front link <loopback pairing link> [--tls-folder DIR] [--lan-host HOST] [--port N]
 //! ```
 //!
+//! `--host-port` is the host's `remote.port`. The front forwards to the port after it, where the host serves the front.
 //! The first form runs the front until the process is killed and prints one line to wait for:
 //! `front listening addr=<ADDR:PORT> fingerprint=<hex>`. The second prints the link a phone scans.
 
@@ -56,7 +57,8 @@ fn main() {
     }
 
     let fingerprint = identity.fingerprint();
-    let config = FrontConfig { listen, upstream: ([127, 0, 0, 1], host_port).into(), identity };
+    let front_port = host_port.checked_add(1).unwrap_or_else(|| fail("--host-port leaves no port after it for the front"));
+    let config = FrontConfig { listen, upstream: ([127, 0, 0, 1], front_port).into(), identity };
     let front = Front::start(config).unwrap_or_else(|e| fail(&format!("cannot start: {e}")));
     println!("front listening addr={} fingerprint={fingerprint}", front.local_addr());
     use std::io::Write as _;

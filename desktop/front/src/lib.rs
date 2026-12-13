@@ -2,7 +2,7 @@
 //!
 //! The Windows host (`IronPetHost`) serves plain HTTP and WebSocket on 127.0.0.1 and has no TLS of its own. An iPhone pairs
 //! over HTTPS and pins the SHA-256 of the host's certificate. The front listens on a LAN port, ends TLS with the certificate
-//! and key the host wrote to its `tls` folder, and copies the decrypted bytes to and from the host's loopback port. It reads
+//! and key the host wrote to its `tls` folder, and copies the decrypted bytes to and from the host's front port, the loopback port after `remote.port`. It reads
 //! no HTTP, so requests, responses and WebSocket frames reach the host and come back unchanged.
 //!
 //! The front runs only while the desktop app runs. Stopping it, or quitting the app, closes the LAN port and every open
@@ -239,10 +239,12 @@ pub fn phone_link(loopback_link: &str, lan_host: &str, port: u16, fingerprint: &
     Ok(out.to_string())
 }
 
-/// The host's loopback address from the base URL the desktop app paired with, such as `http://127.0.0.1:47380`.
-pub fn upstream_of(base_url: &str) -> Option<SocketAddr> {
+/// The loopback address of the front's own listener on the host, from the base URL the desktop app paired with, such as
+/// `http://127.0.0.1:47380`. The host serves the front on the port after `remote.port`, so this is `47381` for that URL. `None`
+/// when the host is not on this machine or the next port does not exist.
+pub fn front_upstream_of(base_url: &str) -> Option<SocketAddr> {
     let url = url::Url::parse(base_url).ok()?;
-    let port = url.port_or_known_default()?;
+    let port = url.port_or_known_default()?.checked_add(1)?;
     let ip = match url.host()? {
         url::Host::Ipv4(ip) if ip.is_loopback() => IpAddr::V4(ip),
         url::Host::Ipv6(ip) if ip.is_loopback() => IpAddr::V6(ip),
@@ -341,11 +343,18 @@ mod tests {
     }
 
     #[test]
-    fn the_upstream_is_the_loopback_port_the_app_paired_with() {
-        assert_eq!(upstream_of("http://127.0.0.1:47380"), Some("127.0.0.1:47380".parse().unwrap()));
-        assert_eq!(upstream_of("http://localhost:5000/"), Some("127.0.0.1:5000".parse().unwrap()));
-        assert_eq!(upstream_of("http://192.168.1.5:47380"), None);
-        assert_eq!(upstream_of("not a url"), None);
+    fn the_upstream_is_the_hosts_front_port_on_loopback() {
+        assert_eq!(front_upstream_of("http://127.0.0.1:47380"), Some("127.0.0.1:47381".parse().unwrap()));
+        assert_eq!(front_upstream_of("http://localhost:5000/"), Some("127.0.0.1:5001".parse().unwrap()));
+        assert_eq!(front_upstream_of("http://[::1]:5000"), Some("[::1]:5001".parse().unwrap()));
+        assert_eq!(front_upstream_of("http://192.168.1.5:47380"), None);
+        assert_eq!(front_upstream_of("not a url"), None);
+    }
+
+    #[test]
+    fn there_is_no_front_port_after_the_last_port() {
+        assert_eq!(front_upstream_of("http://127.0.0.1:65534"), Some("127.0.0.1:65535".parse().unwrap()));
+        assert_eq!(front_upstream_of("http://127.0.0.1:65535"), None);
     }
 
     #[test]
