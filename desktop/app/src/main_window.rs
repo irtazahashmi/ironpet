@@ -17,6 +17,7 @@ use crate::onboarding_view::{OnboardingDone, OnboardingView};
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
 use crate::tasks_view::TasksView;
+use crate::timeline_view::{OpenChat, TimelineView};
 use crate::ui;
 
 pub const EXPANDED_WIDTH: f32 = 220.0;
@@ -28,6 +29,7 @@ pub struct Screens {
     pub tasks: Entity<TasksView>,
     pub automations: Entity<AutomationsView>,
     pub settings: Entity<SettingsView>,
+    pub timeline: Entity<TimelineView>,
     /// The read-only lists, one view each.
     pub browse: Vec<(Kind, Entity<BrowseView>)>,
     pub onboarding: Entity<OnboardingView>,
@@ -39,6 +41,7 @@ pub struct MainView {
     screens: Screens,
     _done: Subscription,
     _settings: Subscription,
+    _summary: Subscription,
 }
 
 impl MainView {
@@ -53,6 +56,7 @@ impl MainView {
             tasks: cx.new(|cx| TasksView::new(state.clone(), window, cx)),
             automations: cx.new(|cx| AutomationsView::new(state.clone(), window, cx)),
             settings: cx.new(|cx| SettingsView::new(state.clone(), cx)),
+            timeline: cx.new(|cx| TimelineView::new(state.clone(), cx)),
             browse: [Kind::Alerts, Kind::Agents, Kind::Today, Kind::Memory, Kind::Transcripts]
                 .into_iter()
                 .map(|kind| (kind, cx.new(|cx| BrowseView::new(state.clone(), kind, window, cx))))
@@ -87,12 +91,17 @@ impl MainView {
         let settings = cx.subscribe_in(&screens.chat, window, |this, _, _: &OpenSettings, window, cx| {
             this.select(NavItem::Settings, window, cx);
         });
+        // A summary sent from the Timeline is answered in the chat.
+        let summary = cx.subscribe_in(&screens.timeline, window, |this, _, _: &OpenChat, window, cx| {
+            this.select(NavItem::Chat, window, cx);
+        });
         let view = Self {
             state,
             nav,
             screens,
             _done: done,
             _settings: settings,
+            _summary: summary,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);
@@ -114,6 +123,9 @@ impl MainView {
         if item == NavItem::Settings {
             self.screens.settings.update(cx, |s, cx| s.refresh(cx));
         }
+        if item == NavItem::Timeline {
+            self.screens.timeline.update(cx, |v, cx| v.reload(cx));
+        }
         // A list is read again each time it is opened, so it shows what the host holds now.
         if let Screen::Browse(kind) = item.screen() {
             if let Some((_, view)) = self.screens.browse.iter().find(|(k, _)| *k == kind) {
@@ -130,6 +142,7 @@ impl MainView {
             Screen::Tasks => self.screens.tasks.focus_handle(cx),
             Screen::Automations => self.screens.automations.focus_handle(cx),
             Screen::Settings => self.screens.settings.focus_handle(cx),
+            Screen::Timeline => self.screens.timeline.focus_handle(cx),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.focus_handle(cx),
                 None => return,
@@ -283,6 +296,7 @@ impl Render for MainView {
             Screen::Tasks => self.screens.tasks.clone().into_any_element(),
             Screen::Automations => self.screens.automations.clone().into_any_element(),
             Screen::Settings => self.screens.settings.clone().into_any_element(),
+            Screen::Timeline => self.screens.timeline.clone().into_any_element(),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.clone().into_any_element(),
                 None => div().into_any_element(),

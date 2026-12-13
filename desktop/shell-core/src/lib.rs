@@ -28,6 +28,7 @@ pub mod settings_form;
 pub mod setup;
 pub mod tasks;
 pub mod theme;
+pub mod timeline;
 pub mod transcript;
 pub mod usage;
 pub mod writing_style;

@@ -676,6 +676,16 @@ impl Client {
         self.post("/v1/settings/voice-test", json!({}))
     }
 
+    /// `GET /v1/journal/days`: every day with an entry, newest first, with no text.
+    pub fn journal_days(&self) -> Result<crate::timeline::DayList, ClientError> {
+        self.get("/v1/journal/days")
+    }
+
+    /// `GET /v1/journal/:day` (`yyyy-MM-dd`): the entry with its Markdown body.
+    pub fn journal_day(&self, day: &str) -> Result<crate::timeline::Day, ClientError> {
+        self.get(&format!("/v1/journal/{}", path_segment(day)))
+    }
+
     /// `GET /v1/usage?range=<days>d`.
     pub fn usage(&self, days: u32) -> Result<crate::usage::Usage, ClientError> {
         self.get(&format!("/v1/usage?range={days}d"))

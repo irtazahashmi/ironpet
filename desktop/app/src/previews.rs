@@ -45,6 +45,7 @@ use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
 use crate::tasks_view::TasksView;
+use crate::timeline_view::TimelineView;
 
 /// A made-up sprite sheet in the atlas layout: one round ghost per cell that bobs and blinks with the frame number.
 fn sample_sheet() -> Sheet {
@@ -441,6 +442,54 @@ fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::
             now,
         ),
     }
+}
+
+/// The Mac sample's journal: today's entry still live, two finished days. The previews fix "today" at `PREVIEW_NOW`.
+fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_core::timeline::Day) {
+    use ironpet_shell_core::timeline::{App as JournalApp, Day, DayList, Time};
+    let app = |id: &str, name: &str| JournalApp { bundle_id: id.into(), name: name.into() };
+    let apps = vec![app("com.apple.Safari", "Safari"), app("com.apple.dt.Xcode", "Xcode"), app("com.apple.mail", "Mail")];
+    let today = Day {
+        day: "2026-12-13".into(),
+        finalized: false,
+        updated: "2026-12-13T11:00:00Z".into(),
+        screen_recorded: true,
+        top_apps: apps.clone(),
+        times: vec![
+            Time { name: "IronPet".into(), minutes: 190, label: "3 h 10 m".into() },
+            Time { name: "Rabbit Checkout".into(), minutes: 65, label: "1 h 5 m".into() },
+        ],
+        body: "**IronPet**\n\
+- Filed [#628](https://github.com/example/ironpet/issues/628) (reply hotkey writes into the field) and #629 (weekly review); both handed to agents.\n\
+- Reviewed [#625](https://github.com/example/ironpet/pull/625), the iPhone standalone work, and checked the new shortcut in Settings.\n\
+- Looked into why the Fabrik window stuck on loading after a restart.\n\n\
+**Rabbit Checkout**\n\
+- Answered a question about magic links: customer links are signed and reusable until they expire.\n\
+- Met for the Checkout sync and agreed to ship on Monday.\n\n\
+**Mail and admin**\n\
+- Drafted a reply to \"Bookkeeping October\" in Mail.\n\
+- Read messages from Marko.".into(),
+    };
+    let quiet = Day {
+        day: "2026-12-12".into(),
+        finalized: true,
+        updated: "2026-12-12T18:00:00Z".into(),
+        screen_recorded: true,
+        top_apps: apps[..2].to_vec(),
+        times: vec![],
+        body: String::new(),
+    };
+    let none = Day {
+        day: "2026-12-11".into(),
+        finalized: true,
+        updated: "2026-12-11T18:00:00Z".into(),
+        screen_recorded: false,
+        top_apps: vec![],
+        times: vec![],
+        body: String::new(),
+    };
+    let list = DayList { enabled: true, days: vec![Day { body: String::new(), ..today.clone() }, quiet, none] };
+    (list, today)
 }
 
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
@@ -877,6 +926,10 @@ enum PanelCase {
     ChatAttach,
     /// The chat's options popover.
     ChatPopover,
+    /// The Timeline with today's entry open.
+    TimelineDay,
+    /// The Timeline of a host whose journal is off.
+    TimelineOff,
 }
 
 /// The state of the Settings tabs that read the host's settings.
@@ -893,7 +946,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 47] = [
+const SHOTS: [Shot; 50] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1337,6 +1390,45 @@ const SHOTS: [Shot; 47] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-timeline",
+        item: NavItem::Timeline,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-timeline-day",
+        item: NavItem::Timeline,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::TimelineDay,
+    },
+    Shot {
+        name: "main-timeline-off",
+        item: NavItem::Timeline,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::TimelineOff,
+    },
+    Shot {
         name: "main-transcripts",
         item: NavItem::Transcripts,
         collapsed: false,
@@ -1608,6 +1700,15 @@ fn open_shot(
                     _ => {}
                 }
                 view
+            }),
+            timeline: cx.new(|cx| {
+                let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
+                let (mut list, today) = sample_journal();
+                let open = matches!(panel, PanelCase::TimelineDay).then_some(today);
+                if matches!(panel, PanelCase::TimelineOff) {
+                    list = ironpet_shell_core::timeline::DayList { enabled: false, days: vec![] };
+                }
+                TimelineView::for_preview(state.clone(), list, open, now, cx)
             }),
             settings: cx.new(|cx| {
                 let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);

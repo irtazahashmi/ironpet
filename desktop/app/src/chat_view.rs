@@ -74,7 +74,7 @@ fn time_label(time: Option<String>) -> Option<gpui::Div> {
     })
 }
 
-fn blocks_view(blocks: &[Block], window: &Window) -> gpui::Div {
+pub(crate) fn blocks_view(blocks: &[Block], window: &Window) -> gpui::Div {
     let p = ui::palette();
     let base = window.text_style().font();
     let colour = Hsla::from(rgb(p.text));

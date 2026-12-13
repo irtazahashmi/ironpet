@@ -19,6 +19,7 @@ mod previews;
 mod settings_view;
 mod state;
 mod tasks_view;
+mod timeline_view;
 mod text_input;
 mod ui;
 mod windows;
