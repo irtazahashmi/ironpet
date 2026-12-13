@@ -6,6 +6,7 @@ pub mod browse;
 pub mod automations;
 pub mod chat;
 pub mod client;
+pub mod connections;
 pub mod desktop_settings;
 pub mod events;
 pub mod hotkey;
@@ -14,12 +15,17 @@ pub mod menu;
 pub mod models;
 pub mod nav;
 pub mod notify;
+pub mod pages;
 pub mod pairing;
+pub mod prompts;
 pub mod secret;
+pub mod settings_form;
 pub mod setup;
 pub mod tasks;
 pub mod theme;
 pub mod transcript;
+pub mod usage;
+pub mod writing_style;
 
 /// The client kind this app sends when it pairs.
 pub const CLIENT_KIND: &str = "windows";

@@ -141,6 +141,30 @@ pub fn pill(text: impl Into<SharedString>, colour: u32) -> Div {
         .child(text.into())
 }
 
+/// An on and off switch. The caller gives it an id and an `on_click`, and ignores the click while `enabled` is false.
+pub fn switch(id: impl Into<gpui::ElementId>, on: bool, enabled: bool) -> Stateful<Div> {
+    let p = palette();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .flex_none()
+        .w(px(38.0))
+        .h(px(22.0))
+        .px(px(3.0))
+        .rounded_full()
+        .bg(rgb(if on { p.accent } else { p.field_hover }))
+        .when(on, |s| s.justify_end())
+        .opacity(if enabled { 1.0 } else { 0.4 })
+        .when(enabled, |s| s.cursor_pointer())
+        .child(
+            div()
+                .size(px(16.0))
+                .rounded_full()
+                .bg(rgb(if on { p.on_accent } else { p.muted })),
+        )
+}
+
 /// What the chat and the first-run screen show while an agent waits for a downloadable runtime: the line, the size, and the Install
 /// button. A press while the download runs does nothing, so the caller wires `on_install` as it is.
 pub fn runtime_card(

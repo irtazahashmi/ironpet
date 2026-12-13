@@ -27,6 +27,13 @@ use ironpet_shell_core::models::{AgentChoice, AgentOptions, PetChoice};
 use ironpet_shell_core::nav::{Nav, NavItem};
 use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel, SettingsTab};
 
+use ironpet_shell_core::connections::{App as ComposioApp, ConnectionsModel, Status};
+use ironpet_shell_core::pages::PagesModel;
+use ironpet_shell_core::prompts::{Prompt, PromptState, PromptUpdate, PromptsModel};
+use ironpet_shell_core::settings_form::SettingsForm;
+use ironpet_shell_core::usage::{Range, Row as UsageRow, Usage, UsageModel};
+use ironpet_shell_core::writing_style::{Rule, WritingModel};
+
 use crate::automations_view::AutomationsView;
 use crate::backend::{Sheet, Update};
 use crate::chat_view::ChatView;
@@ -552,6 +559,158 @@ impl HostSetup for SampleHost {
     }
 }
 
+/// The settings the Mac's own pages show by default, with a few switches turned on so each page has something to read.
+fn sample_pages(case: PagesCase) -> PagesModel {
+    let form = SettingsForm::with_json(r#"{
+        "memory": {"digestMinutes": 60, "learnFromMeetings": true, "learnFromScreen": false, "reflect": true,
+                   "reflectAgent": "claude", "reflectModel": "haiku"},
+        "tasks": {"inboxScan": true, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true,
+                  "inboxReview": false, "inboxReviewMinutes": 120, "meetingSuggestions": true},
+        "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30,
+                          "excludedApps": ["com.1password.1password", "com.apple.keychainaccess"]},
+        "desktopControl": {"enabled": false},
+        "journal": {"enabled": true, "retentionDays": 365},
+        "meetings": {"enabled": true, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
+                     "recogniseSpeakers": true, "summaryAgent": "claude", "summaryModel": null, "transcriptCharacters": 200000},
+        "voice": {"enabled": true, "baseUrl": "http://localhost:8000/v1", "model": "whisper-1", "holdToTalk": true,
+                  "provider": "server", "key_set": true}
+    }"#);
+
+    let prompt = |id: &str, title: &str, placeholders: &[&str], text: &str, state: PromptState| Prompt {
+        id: id.into(),
+        title: title.into(),
+        placeholders: placeholders.iter().map(|p| p.to_string()).collect(),
+        text: text.into(),
+        default_text: text.into(),
+        state,
+        update: None,
+    };
+    let mut wrapper = prompt(
+        "automation-prompt",
+        "Automations: run wrapper",
+        &["name", "prompt"],
+        "You are running the automation {name}.\nDo exactly what it asks and nothing else.\nAnswer in two sentences at most.\n\n{prompt}",
+        PromptState::Updated,
+    );
+    wrapper.update = Some(PromptUpdate {
+        previous: "You are running the automation {name}.\nDo exactly what it asks and nothing else.\n\n{prompt}".into(),
+        current: "You are running the automation {name}.\nDo exactly what it asks and nothing else.\nKeep the answer short.\n\n{prompt}".into(),
+    });
+    let mut prompts = PromptsModel::with_prompts(vec![
+        prompt(
+            "chat-preamble",
+            "Chat: context and instructions",
+            &["name", "files", "blocks", "memory"],
+            "You are {name}, a small desktop pet that watches coding agents and chats with the person who runs them.\nThe person's files are in {files}. Use what you know about them from {memory}.\nAnswer briefly, and ask before you change anything.\n\n{blocks}",
+            PromptState::Standard,
+        ),
+        prompt(
+            "memory-instructions",
+            "Chat: memory rules",
+            &[],
+            "Save a note only for a fact that will still matter next week.\nNever save keys, tokens or passwords.",
+            PromptState::Edited,
+        ),
+        wrapper,
+        prompt(
+            "meeting-summary",
+            "Meetings: summary",
+            &["note", "transcript"],
+            "Summarize the meeting in a short list of decisions and action items.\nMark the action items that are the person's own.\n\n{note}\n\n{transcript}",
+            PromptState::Standard,
+        ),
+        prompt(
+            "memory-reflection",
+            "Memory: learning from a chat",
+            &["pet", "source"],
+            "Read the chat below and name the facts worth keeping about people and the things discussed.",
+            PromptState::Standard,
+        ),
+        prompt(
+            "reply-tone-email",
+            "Reply drafts: email",
+            &[],
+            "Write in full sentences, with a greeting and a sign-off.",
+            PromptState::Edited,
+        ),
+    ]);
+    if matches!(case, PagesCase::PromptUpdate) {
+        prompts.select("automation-prompt");
+    }
+
+    let rule = |id: &str, text: &str, scope: &str, name: Option<&str>, source: &str, enabled: bool, edited: bool| Rule {
+        id: id.into(),
+        text: text.into(),
+        scope: scope.into(),
+        scope_name: name.map(str::to_string),
+        source: source.into(),
+        enabled,
+        edited,
+    };
+    let writing = WritingModel::with_rules(vec![
+        rule("r1", "Short and casual, no greeting", "all", None, "edits", true, false),
+        rule("r2", "No emoji unless the other person used one", "app:com.tinyspeck.slackmacgap", Some("Slack"), "sent", true, true),
+        rule("r3", "Sign off with just a first name", "site:mail.example.com", None, "user", true, false),
+        rule("r4", "Keep it under three sentences", "all", None, "user", false, false),
+    ]);
+
+    let app = |slug: &str, name: &str, account: Option<&str>| ComposioApp {
+        slug: slug.into(),
+        name: name.into(),
+        connected: account.is_some(),
+        account: account.map(str::to_string),
+    };
+    let connections = ConnectionsModel::with_status(match case {
+        PagesCase::SignedOut => Status {
+            state: "signed_out".into(),
+            ..Default::default()
+        },
+        _ => Status {
+            state: "signed_in".into(),
+            account: Some("me@example.com".into()),
+            uses_api_key: true,
+            can_disconnect: true,
+            loading: false,
+            error: None,
+            apps: vec![
+                app("gmail", "Gmail", Some("me@example.com")),
+                app("googlecalendar", "Google Calendar", Some("me@example.com")),
+                app("github", "GitHub", None),
+                app("linear", "Linear", None),
+                app("notion", "Notion", None),
+                app("slack", "Slack", None),
+            ],
+        },
+    });
+
+    let row = |feature: &str, model: &str, requests: i64, tokens: Option<i64>, cost: Option<f64>| UsageRow {
+        feature: feature.into(),
+        model: model.into(),
+        currency: None,
+        requests,
+        total_tokens: tokens,
+        cost,
+    };
+    let usage = UsageModel::with_usage(
+        Range::Month,
+        Usage {
+            days: 30,
+            rows: vec![
+                row("chat", "claude-sonnet", 148, Some(412_000), Some(3.12)),
+                row("chat", "gpt-5", 12, Some(38_500), Some(0.41)),
+                row("automations", "claude-haiku", 64, Some(96_000), Some(0.18)),
+                row("meetingSummary", "claude-sonnet", 9, Some(54_000), Some(0.57)),
+                row("voiceTranscription", "whisper-1", 31, None, None),
+                row("memory", "claude-haiku", 120, Some(210_000), Some(0.33)),
+            ],
+            today_cost: 0.42,
+            range_cost: 4.61,
+            has_cost: true,
+        },
+    );
+    PagesModel { form, prompts, writing, connections, usage }
+}
+
 /// The setup screens read their data through the same models the app uses. With a host they read it from the host.
 fn load_setup(host: Option<(&str, &str)>) -> (SettingsModel, OnboardingModel) {
     let client;
@@ -607,9 +766,21 @@ struct Shot {
     /// The tool rows of the chat that are open.
     open_tools: &'static [&'static str],
     settings_tab: SettingsTab,
+    /// What the new Settings tabs hold.
+    pages: PagesCase,
 }
 
-const SHOTS: [Shot; 23] = [
+/// The state of the Settings tabs that read the host's settings.
+#[derive(Clone, Copy)]
+enum PagesCase {
+    Standard,
+    /// A prompt whose default changed under the person's edit is open.
+    PromptUpdate,
+    /// No Composio account.
+    SignedOut,
+}
+
+const SHOTS: [Shot; 34] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -620,6 +791,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-chat-collapsed",
@@ -631,6 +803,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-tasks",
@@ -642,6 +815,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-tasks-by-date",
@@ -653,6 +827,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-tasks-edit",
@@ -664,6 +839,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-automations",
@@ -675,6 +851,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-automations-detail",
@@ -686,6 +863,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &["a4"],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-chat-tools-open",
@@ -697,6 +875,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &["2"],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "onboarding-1-welcome",
@@ -708,6 +887,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "onboarding-5-ready",
@@ -719,6 +899,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-settings-agent",
@@ -730,6 +911,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::Agent,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-settings-devices",
@@ -741,6 +923,139 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::Devices,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-memory",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Memory,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-inbox",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Inbox,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-prompts",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Prompts,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-prompts-update",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Prompts,
+        pages: PagesCase::PromptUpdate,
+    },
+    Shot {
+        name: "main-settings-writing-style",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::WritingStyle,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-connections",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-connections-signed-out",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::SignedOut,
+    },
+    Shot {
+        name: "main-settings-voice",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Voice,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-meetings",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Meetings,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-usage",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Usage,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "main-settings-screen",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Screen,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-alerts",
@@ -752,6 +1067,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-agents",
@@ -763,6 +1079,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-today",
@@ -774,6 +1091,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-memory",
@@ -785,6 +1103,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-transcripts",
@@ -796,6 +1115,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-settings",
@@ -807,6 +1127,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "onboarding-2-agent",
@@ -818,6 +1139,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "onboarding-3-sign-in",
@@ -829,6 +1151,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "onboarding-4-pet",
@@ -840,6 +1163,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-chat-streaming",
@@ -851,6 +1175,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
     Shot {
         name: "main-chat-empty",
@@ -862,6 +1187,7 @@ const SHOTS: [Shot; 23] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
     },
 ];
 
@@ -898,6 +1224,7 @@ fn open_shot(
     let automations_open = shot.automations_open;
     let open_tools = shot.open_tools;
     let settings_tab = shot.settings_tab;
+    let pages = sample_pages(shot.pages);
     let height = 680.0;
     let mut opts = options(1000.0, height, false);
     opts.titlebar = None;
@@ -914,7 +1241,7 @@ fn open_shot(
                 AutomationsView::for_preview(state.clone(), window, now, "MacBook Pro", automations_open, cx)
             }),
             settings: cx.new(|cx| {
-                let mut view = SettingsView::with_model(state.clone(), settings, cx);
+                let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);
                 view.show_tab(settings_tab);
                 view
             }),

@@ -1,4 +1,6 @@
-//! The one single-line text field every window uses: the chat composer, the new-task field and the hotkey field.
+//! The text field every window uses: the chat composer, the new-task field and the hotkey field. It is a single line, except where a
+//! screen asks for `TextInput::multiline` (the prompt editor), which wraps long lines, takes Enter as a new line and grows with its text.
+//! `TextInput::masked` shows a bullet for each character, for a key or a password.
 //!
 //! `InputState` holds the text, the caret and the selection, and has no GPUI in it, so unit tests cover editing and caret
 //! movement. `TextInput` is the view on top of it. It takes typing, IME composition and the clipboard through GPUI's
@@ -9,11 +11,12 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size, App, Bounds,
-    ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size, App, AvailableSpace,
+    Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun, TextStyle,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -23,6 +26,10 @@ const CARET_WIDTH: f32 = 1.5;
 const CARET_COLOUR: u32 = 0xe0e0e0;
 const PLACEHOLDER_COLOUR: u32 = 0x6b7280;
 const SELECTION_COLOUR: u32 = 0x0a6cf066;
+/// What a masked field shows for each character.
+const MASK: char = '\u{2022}';
+/// How many lines a multiline field is tall at least.
+const MIN_LINES: f32 = 3.0;
 
 actions!(
     text_input,
@@ -38,6 +45,8 @@ actions!(
         End,
         SelectHome,
         SelectEnd,
+        Up,
+        Down,
         Paste,
         Cut,
         Copy,
@@ -68,6 +77,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", End, Some("TextInput")),
         KeyBinding::new("shift-home", SelectHome, Some("TextInput")),
         KeyBinding::new("shift-end", SelectEnd, Some("TextInput")),
+        KeyBinding::new("up", Up, Some("TextInput")),
+        KeyBinding::new("down", Down, Some("TextInput")),
         KeyBinding::new("enter", Submit, Some("TextInput")),
     ]);
 }
@@ -319,7 +330,11 @@ pub struct TextInput {
     placeholder: SharedString,
     state: InputState,
     last_layout: Option<ShapedLine>,
+    /// A multiline field's lines as last drawn, each with the offset where it starts.
+    last_lines: Vec<(usize, WrappedLine)>,
     last_bounds: Option<Bounds<Pixels>>,
+    multiline: bool,
+    masked: bool,
     /// How far the text is scrolled left so the caret stays in view.
     scroll_x: Pixels,
     selecting: bool,
@@ -334,7 +349,10 @@ impl TextInput {
             placeholder: placeholder.into(),
             state: InputState::new(),
             last_layout: None,
+            last_lines: Vec::new(),
             last_bounds: None,
+            multiline: false,
+            masked: false,
             scroll_x: px(0.0),
             selecting: false,
             blink_on: true,
@@ -344,8 +362,53 @@ impl TextInput {
         input
     }
 
+    /// A field that wraps long lines, takes Enter as a new line and grows with its text. It never emits `InputEvent::Submit`.
+    pub fn multiline(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(placeholder, cx);
+        input.multiline = true;
+        input
+    }
+
+    /// A single-line field that shows a bullet for each character and does not copy or cut.
+    pub fn masked(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(placeholder, cx);
+        input.masked = true;
+        input
+    }
+
     pub fn text(&self) -> &str {
         self.state.text()
+    }
+
+    /// The text as drawn: the text, or a bullet for each character of a masked field.
+    fn shown(&self) -> String {
+        if self.masked {
+            MASK.to_string().repeat(self.state.text().graphemes(true).count())
+        } else {
+            self.state.text().to_string()
+        }
+    }
+
+    /// The offset of `offset` in `shown()`.
+    fn shown_offset(&self, offset: usize) -> usize {
+        if self.masked {
+            self.state.text()[..offset].graphemes(true).count() * MASK.len_utf8()
+        } else {
+            offset
+        }
+    }
+
+    /// The offset in the text of an offset in `shown()`.
+    fn offset_of_shown(&self, shown: usize) -> usize {
+        if self.masked {
+            self.state
+                .text()
+                .grapheme_indices(true)
+                .nth(shown / MASK.len_utf8())
+                .map_or(self.state.text().len(), |(i, _)| i)
+        } else {
+            shown
+        }
     }
 
     pub fn state(&self) -> &InputState {
@@ -454,6 +517,28 @@ impl TextInput {
             self.edited(window, cx);
         }
     }
+    fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_vertically(false, window, cx);
+    }
+    fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_vertically(true, window, cx);
+    }
+    /// Moves the caret one row up or down in a multiline field. The first row goes to the start, the last to the end.
+    fn move_vertically(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.multiline {
+            cx.propagate();
+            return;
+        }
+        let line_height = window.line_height();
+        let target = match self.position_of(self.state.cursor(), line_height) {
+            Some(at) if down => self.index_at(point(at.x, at.y + line_height * 1.5), line_height),
+            Some(at) if at.y < line_height => 0,
+            Some(at) => self.index_at(point(at.x, at.y - line_height * 0.5), line_height),
+            None => return,
+        };
+        self.state.move_to(target, false);
+        self.moved(window, cx);
+    }
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.state.insert(&text);
@@ -461,14 +546,14 @@ impl TextInput {
         }
     }
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.state.selection().is_empty() {
+        if !self.masked && !self.state.selection().is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.state.selected_text().to_string(),
             ));
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.state.selection().is_empty() {
+        if !self.masked && !self.state.selection().is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.state.selected_text().to_string(),
             ));
@@ -476,8 +561,13 @@ impl TextInput {
             self.edited(window, cx);
         }
     }
-    fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Submit);
+    fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.multiline {
+            self.state.insert("\n");
+            self.edited(window, cx);
+        } else {
+            cx.emit(InputEvent::Submit);
+        }
     }
 
     fn on_mouse_down(
@@ -488,7 +578,7 @@ impl TextInput {
     ) {
         window.focus(&self.focus, cx);
         self.selecting = true;
-        let offset = self.index_for_position(event.position);
+        let offset = self.index_for_position(event.position, window.line_height());
         self.state.move_to(offset, event.modifiers.shift);
         self.moved(window, cx);
     }
@@ -504,24 +594,71 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         if self.selecting {
-            let offset = self.index_for_position(event.position);
+            let offset = self.index_for_position(event.position, window.line_height());
             self.state.move_to(offset, true);
             self.moved(window, cx);
         }
     }
 
     /// The byte offset of the character nearest the pointer, as the text was last drawn.
-    fn index_for_position(&self, position: Point<Pixels>) -> usize {
+    fn index_for_position(&self, position: Point<Pixels>, line_height: Pixels) -> usize {
         if self.state.is_empty() {
             return 0;
         }
-        let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
-        else {
+        let Some(bounds) = self.last_bounds.as_ref() else {
+            return 0;
+        };
+        if self.multiline {
+            return self.index_at(position - bounds.origin, line_height);
+        }
+        let Some(line) = self.last_layout.as_ref() else {
             return 0;
         };
         // One line: only the x position counts, so a drag that leaves the field above or below keeps selecting along the line.
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
+        self.offset_of_shown(line.closest_index_for_x(position.x - bounds.left() + self.scroll_x))
     }
+
+    /// Where `offset` is in a multiline field, from the top left of the field.
+    fn position_of(&self, offset: usize, line_height: Pixels) -> Option<Point<Pixels>> {
+        position_in(&self.last_lines, offset, line_height)
+    }
+
+    /// The offset nearest to `at`, a point from the top left of a multiline field.
+    fn index_at(&self, at: Point<Pixels>, line_height: Pixels) -> usize {
+        index_in(&self.last_lines, at, line_height).unwrap_or(self.state.text().len())
+    }
+}
+
+/// Where `offset` is in `lines`, from the top left of the field.
+fn position_in(
+    lines: &[(usize, WrappedLine)],
+    offset: usize,
+    line_height: Pixels,
+) -> Option<Point<Pixels>> {
+    let mut top = px(0.0);
+    for (start, line) in lines {
+        if offset >= *start && offset <= start + line.len() {
+            let at = line.position_for_index(offset - start, line_height)?;
+            return Some(point(at.x, top + at.y));
+        }
+        top += line.size(line_height).height;
+    }
+    None
+}
+
+/// The offset nearest to `at` in `lines`. None below the last line.
+fn index_in(lines: &[(usize, WrappedLine)], at: Point<Pixels>, line_height: Pixels) -> Option<usize> {
+    let mut top = px(0.0);
+    for (start, line) in lines {
+        let height = line.size(line_height).height;
+        if at.y < top + height {
+            let local = point(at.x, (at.y - top).max(px(0.0)));
+            let index = line.closest_index_for_position(local, line_height);
+            return Some(start + index.unwrap_or_else(|i| i));
+        }
+        top += height;
+    }
+    None
 }
 
 impl Focusable for TextInput {
@@ -616,9 +753,18 @@ impl EntityInputHandler for TextInput {
         &mut self,
         range_utf16: std::ops::Range<usize>,
         bounds: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if self.multiline {
+            let line_height = window.line_height();
+            let range = self.state.range_from_utf16(&range_utf16);
+            let at = self.position_of(range.start, line_height).unwrap_or_default();
+            return Some(Bounds::new(
+                bounds.origin + at,
+                size(px(0.0), line_height),
+            ));
+        }
         let Some(line) = self.last_layout.as_ref() else {
             // An empty field has no shaped text yet. An input method still needs a spot for its candidate window.
             return Some(Bounds::new(
@@ -629,11 +775,11 @@ impl EntityInputHandler for TextInput {
         let range = self.state.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + line.x_for_index(range.start) - self.scroll_x,
+                bounds.left() + line.x_for_index(self.shown_offset(range.start)) - self.scroll_x,
                 bounds.top(),
             ),
             point(
-                bounds.left() + line.x_for_index(range.end) - self.scroll_x,
+                bounds.left() + line.x_for_index(self.shown_offset(range.end)) - self.scroll_x,
                 bounds.bottom(),
             ),
         ))
@@ -642,12 +788,16 @@ impl EntityInputHandler for TextInput {
     fn character_index_for_point(
         &mut self,
         point: Point<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
+        if self.multiline {
+            let index = self.index_at(line_point, window.line_height());
+            return Some(self.state.offset_to_utf16(index));
+        }
         let line = self.last_layout.as_ref()?;
-        let index = line.closest_index_for_x(line_point.x + self.scroll_x);
+        let index = self.offset_of_shown(line.closest_index_for_x(line_point.x + self.scroll_x));
         Some(self.state.offset_to_utf16(index))
     }
 }
@@ -658,10 +808,113 @@ struct TextElement {
 }
 
 struct Prepaint {
-    line: ShapedLine,
+    /// A single-line field's line.
+    line: Option<ShapedLine>,
+    /// A multiline field's lines, each with the offset where it starts.
+    lines: Vec<(usize, WrappedLine)>,
     scroll_x: Pixels,
     caret: Option<PaintQuad>,
-    selection: Option<PaintQuad>,
+    selection: Vec<PaintQuad>,
+}
+
+/// The text of a multiline field shaped to `width`, one entry per line of the text with the offset where it starts. An empty field
+/// shapes its placeholder.
+fn shape_lines(
+    input: &TextInput,
+    style: &TextStyle,
+    width: Pixels,
+    window: &Window,
+) -> Vec<(usize, WrappedLine)> {
+    let (display, colour) = if input.state.is_empty() {
+        (input.placeholder.clone(), rgb(PLACEHOLDER_COLOUR).into())
+    } else {
+        (SharedString::from(input.state.text().to_string()), style.color)
+    };
+    let run = TextRun {
+        len: display.len(),
+        font: style.font(),
+        color: colour,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let lines = window
+        .text_system()
+        .shape_text(display, font_size, &[run], Some(width), None)
+        .map(|lines| lines.into_iter().collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut start = 0;
+    lines
+        .into_iter()
+        .map(|line| {
+            let at = start;
+            start += line.len() + 1;
+            (at, line)
+        })
+        .collect()
+}
+
+impl TextElement {
+    fn prepaint_multiline(
+        &self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Prepaint {
+        let input = self.input.read(cx);
+        let style = window.text_style();
+        let focused = input.focus.is_focused(window);
+        let line_height = window.line_height();
+        let lines = shape_lines(input, &style, bounds.size.width, window);
+
+        let selection = input.state.selection();
+        let at = |offset: usize| position_in(&lines, offset, line_height).unwrap_or_default();
+        let (quads, caret) = if selection.is_empty() {
+            let quad = caret_shown(focused, input.blink_on).then(|| {
+                let at = at(input.state.cursor());
+                fill(
+                    Bounds::new(
+                        bounds.origin + at,
+                        size(px(CARET_WIDTH), line_height),
+                    ),
+                    rgb(CARET_COLOUR),
+                )
+            });
+            (Vec::new(), quad)
+        } else {
+            let (from, to) = (at(selection.start), at(selection.end));
+            let mut quads = Vec::new();
+            let mut row = |left: Pixels, right: Pixels, y: Pixels| {
+                quads.push(fill(
+                    Bounds::from_corners(
+                        point(bounds.left() + left, bounds.top() + y),
+                        point(bounds.left() + right, bounds.top() + y + line_height),
+                    ),
+                    rgba(SELECTION_COLOUR),
+                ));
+            };
+            if (to.y - from.y).abs() < line_height * 0.5 {
+                row(from.x, to.x, from.y);
+            } else {
+                row(from.x, bounds.size.width, from.y);
+                let mut y = from.y + line_height;
+                while y + line_height * 0.5 < to.y {
+                    row(px(0.0), bounds.size.width, y);
+                    y += line_height;
+                }
+                row(px(0.0), to.x, to.y);
+            }
+            (quads, None)
+        };
+        Prepaint {
+            line: None,
+            lines,
+            scroll_x: px(0.0),
+            caret,
+            selection: quads,
+        }
+    }
 }
 
 impl Element for TextElement {
@@ -685,8 +938,26 @@ impl Element for TextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
-        (window.request_layout(style, [], cx), ())
+        if !self.input.read(cx).multiline {
+            style.size.height = window.line_height().into();
+            return (window.request_layout(style, [], cx), ());
+        }
+        // The height is what the text needs at the width the layout gives the field.
+        let input = self.input.clone();
+        let text_style = window.text_style();
+        let line_height = window.line_height();
+        let layout = window.request_measured_layout(style, move |known, available, window, cx| {
+            let width = known.width.unwrap_or(match available.width {
+                AvailableSpace::Definite(width) => width,
+                _ => px(400.0),
+            });
+            let lines = shape_lines(input.read(cx), &text_style, width, window);
+            let height = lines
+                .iter()
+                .fold(px(0.0), |sum, (_, line)| sum + line.size(line_height).height);
+            size(width, height.max(line_height * MIN_LINES))
+        });
+        (layout, ())
     }
 
     fn prepaint(
@@ -698,6 +969,9 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Prepaint {
+        if self.input.read(cx).multiline {
+            return self.prepaint_multiline(bounds, window, cx);
+        }
         let input = self.input.read(cx);
         let state = input.state();
         let style = window.text_style();
@@ -706,7 +980,7 @@ impl Element for TextElement {
         let (display, colour) = if state.is_empty() {
             (input.placeholder.clone(), rgb(PLACEHOLDER_COLOUR).into())
         } else {
-            (SharedString::from(state.text().to_string()), style.color)
+            (SharedString::from(input.shown()), style.color)
         };
         let run = TextRun {
             len: display.len(),
@@ -716,7 +990,7 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = match state.marked() {
+        let runs = match state.marked().filter(|_| !input.masked) {
             Some(marked) => vec![
                 TextRun {
                     len: marked.start,
@@ -750,7 +1024,7 @@ impl Element for TextElement {
         let caret_x = if state.is_empty() {
             px(0.0)
         } else {
-            line.x_for_index(state.cursor())
+            line.x_for_index(input.shown_offset(state.cursor()))
         };
         let mut scroll_x = input.scroll_x;
         if caret_x - scroll_x > bounds.size.width - px(CARET_WIDTH) {
@@ -779,27 +1053,30 @@ impl Element for TextElement {
                     rgb(CARET_COLOUR),
                 )
             });
-            (None, quad)
+            (Vec::new(), quad)
         } else {
             (
-                Some(fill(
+                vec![fill(
                     Bounds::from_corners(
                         point(
-                            bounds.left() + line.x_for_index(selection.start) - scroll_x,
+                            bounds.left() + line.x_for_index(input.shown_offset(selection.start))
+                                - scroll_x,
                             bounds.top(),
                         ),
                         point(
-                            bounds.left() + line.x_for_index(selection.end) - scroll_x,
+                            bounds.left() + line.x_for_index(input.shown_offset(selection.end))
+                                - scroll_x,
                             bounds.bottom(),
                         ),
                     ),
                     rgba(SELECTION_COLOUR),
-                )),
+                )],
                 None,
             )
         };
         Prepaint {
-            line,
+            line: Some(line),
+            lines: Vec::new(),
             scroll_x,
             caret,
             selection: selection_quad,
@@ -822,28 +1099,38 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
+        let line_height = window.line_height();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            if let Some(selection) = prepaint.selection.take() {
+            for selection in prepaint.selection.drain(..) {
                 window.paint_quad(selection);
             }
             let origin = point(bounds.origin.x - prepaint.scroll_x, bounds.origin.y);
-            let _ = prepaint.line.paint(
-                origin,
-                window.line_height(),
-                gpui::TextAlign::Left,
-                None,
-                window,
-                cx,
-            );
+            if let Some(line) = &prepaint.line {
+                let _ = line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx);
+            }
+            let mut top = bounds.origin.y;
+            for (_, line) in &prepaint.lines {
+                let _ = line.paint(
+                    point(bounds.origin.x, top),
+                    line_height,
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+                top += line.size(line_height).height;
+            }
             if let Some(caret) = prepaint.caret.take() {
                 window.paint_quad(caret);
             }
         });
         let line = prepaint.line.clone();
+        let lines = std::mem::take(&mut prepaint.lines);
         let scroll_x = prepaint.scroll_x;
         self.input.update(cx, |input, _| {
             // A line shaped from the placeholder says nothing about where the text's characters are.
-            input.last_layout = (!input.state.is_empty()).then_some(line);
+            input.last_layout = line.filter(|_| !input.state.is_empty());
+            input.last_lines = if input.state.is_empty() { Vec::new() } else { lines };
             input.last_bounds = Some(bounds);
             input.scroll_x = scroll_x;
         });
@@ -867,6 +1154,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::select_home))
             .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
@@ -882,7 +1171,33 @@ impl Render for TextInput {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+
     use super::*;
+
+    #[gpui::test]
+    fn a_masked_field_shows_a_bullet_for_each_character_and_maps_offsets(cx: &mut TestAppContext) {
+        let input = cx.new(|cx| TextInput::masked("Key", cx));
+        input.update(cx, |input, cx| {
+            // Three characters, one of them made of several code points.
+            input.set_text("a\u{1F468}\u{200D}\u{1F469}b", cx);
+            assert_eq!(input.shown(), "\u{2022}\u{2022}\u{2022}");
+            let bullet = '\u{2022}'.len_utf8();
+            assert_eq!(input.shown_offset(0), 0);
+            assert_eq!(input.shown_offset(1), bullet);
+            assert_eq!(input.shown_offset(input.text().len()), 3 * bullet);
+            assert_eq!(input.offset_of_shown(bullet), 1);
+            assert_eq!(input.offset_of_shown(3 * bullet), input.text().len());
+        });
+        // A field that is not masked shows its text and maps offsets as they are.
+        let plain = cx.new(|cx| TextInput::new("Key", cx));
+        plain.update(cx, |input, cx| {
+            input.set_text("secret", cx);
+            assert_eq!(input.shown(), "secret");
+            assert_eq!(input.shown_offset(3), 3);
+            assert_eq!(input.offset_of_shown(3), 3);
+        });
+    }
 
     fn typed(text: &str) -> InputState {
         let mut s = InputState::new();

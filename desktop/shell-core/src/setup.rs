@@ -352,22 +352,53 @@ impl OnboardingModel {
     }
 }
 
-/// The tabs of Settings. The Mac has more (memory, inbox, prompts, writing, connections, voice, meetings, usage, screen). They need
-/// host settings the desktop app cannot read yet, or macOS features.
+/// The tabs of Settings, in the Mac's order, then the two only this app has (Agent and Devices). The Mac's Automations and Integrations
+/// pages are not here: automations have their own screen, and integrations are macOS apps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SettingsTab {
     #[default]
     General,
+    Memory,
+    Inbox,
+    Prompts,
+    WritingStyle,
+    Connections,
+    Voice,
+    Meetings,
+    Usage,
+    Screen,
     Agent,
     Devices,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 3] = [Self::General, Self::Agent, Self::Devices];
+    pub const ALL: [SettingsTab; 12] = [
+        Self::General,
+        Self::Memory,
+        Self::Inbox,
+        Self::Prompts,
+        Self::WritingStyle,
+        Self::Connections,
+        Self::Voice,
+        Self::Meetings,
+        Self::Usage,
+        Self::Screen,
+        Self::Agent,
+        Self::Devices,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Memory => "Memory",
+            Self::Inbox => "Inbox",
+            Self::Prompts => "Prompts",
+            Self::WritingStyle => "Writing style",
+            Self::Connections => "Connections",
+            Self::Voice => "Voice",
+            Self::Meetings => "Meetings",
+            Self::Usage => "Usage",
+            Self::Screen => "Screen",
             Self::Agent => "Agent",
             Self::Devices => "Devices",
         }
@@ -812,9 +843,15 @@ mod tests {
     }
 
     #[test]
-    fn settings_open_on_general_and_list_three_tabs() {
+    fn settings_open_on_general_and_list_the_tabs_in_the_macs_order() {
         assert_eq!(SettingsTab::default(), SettingsTab::General);
         let labels: Vec<_> = SettingsTab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(labels, ["General", "Agent", "Devices"]);
+        assert_eq!(
+            labels,
+            [
+                "General", "Memory", "Inbox", "Prompts", "Writing style", "Connections", "Voice", "Meetings", "Usage",
+                "Screen", "Agent", "Devices"
+            ]
+        );
     }
 }

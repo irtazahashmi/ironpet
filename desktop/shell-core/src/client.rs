@@ -170,6 +170,18 @@ impl Client {
         Self::decode(Self::finish(self.request("PATCH", path).send_json(body))?)
     }
 
+    fn put<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<T, ClientError> {
+        Self::decode(Self::finish(self.request("PUT", path).send_json(body))?)
+    }
+
+    fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        Self::decode(Self::finish(self.request("DELETE", path).call())?)
+    }
+
     // Pairing
 
     pub fn pair(&self, body: &PairRequest) -> Result<PairAccepted, ClientError> {
@@ -396,6 +408,151 @@ impl Client {
     pub fn stop_chat(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/chat/current/stop", json!({}))
             .map(|_| ())
+    }
+
+    // Settings pages (docs/protocol.md, "Routes for the desktop app")
+
+    /// `GET /v1/settings`: the phone's keys and the sections the Mac's Settings pages edit.
+    pub fn settings(&self) -> Result<serde_json::Value, ClientError> {
+        self.get("/v1/settings")
+    }
+
+    /// `PATCH /v1/settings` with a merge patch. The answer is the whole settings object after the change.
+    pub fn patch_settings(
+        &self,
+        patch: &serde_json::Value,
+    ) -> Result<serde_json::Value, ClientError> {
+        self.patch("/v1/settings", patch.clone())
+    }
+
+    /// `PUT /v1/settings/voice-key`. An empty key removes the stored one. The answer says whether a key is stored.
+    pub fn put_voice_key(&self, key: &str) -> Result<bool, ClientError> {
+        let answer: serde_json::Value = self.put("/v1/settings/voice-key", json!({ "key": key }))?;
+        Ok(answer
+            .get("key_set")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false))
+    }
+
+    pub fn prompts(&self) -> Result<Vec<crate::prompts::Prompt>, ClientError> {
+        Ok(self
+            .get::<crate::prompts::PromptList>("/v1/prompts")?
+            .prompts)
+    }
+
+    /// `PUT /v1/prompts/:id`.
+    pub fn save_prompt(&self, id: &str, text: &str) -> Result<crate::prompts::Prompt, ClientError> {
+        self.put(&format!("/v1/prompts/{}", path_segment(id)), json!({ "text": text }))
+    }
+
+    /// `POST /v1/prompts/:id/reset`: back to the default text.
+    pub fn reset_prompt(&self, id: &str) -> Result<crate::prompts::Prompt, ClientError> {
+        self.post(&format!("/v1/prompts/{}/reset", path_segment(id)), json!({}))
+    }
+
+    /// `POST /v1/prompts/:id/keep`: keep the person's text and drop the newer default.
+    pub fn keep_prompt(&self, id: &str) -> Result<crate::prompts::Prompt, ClientError> {
+        self.post(&format!("/v1/prompts/{}/keep", path_segment(id)), json!({}))
+    }
+
+    pub fn writing_rules(&self) -> Result<Vec<crate::writing_style::Rule>, ClientError> {
+        Ok(self
+            .get::<crate::writing_style::RuleList>("/v1/writing-style")?
+            .rules)
+    }
+
+    /// `POST /v1/writing-style`.
+    pub fn add_writing_rule(
+        &self,
+        text: &str,
+        scope: &str,
+        scope_name: Option<&str>,
+    ) -> Result<crate::writing_style::Rule, ClientError> {
+        let mut body = json!({ "text": text, "scope": scope });
+        if let Some(name) = scope_name {
+            body["scope_name"] = json!(name);
+        }
+        self.post("/v1/writing-style", body)
+    }
+
+    /// `PATCH /v1/writing-style/:id` with the text, the switch or both.
+    pub fn edit_writing_rule(
+        &self,
+        id: &str,
+        text: Option<&str>,
+        enabled: Option<bool>,
+    ) -> Result<crate::writing_style::Rule, ClientError> {
+        let mut body = json!({});
+        if let Some(text) = text {
+            body["text"] = json!(text);
+        }
+        if let Some(enabled) = enabled {
+            body["enabled"] = json!(enabled);
+        }
+        self.patch(&format!("/v1/writing-style/{}", path_segment(id)), body)
+    }
+
+    pub fn delete_writing_rule(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/writing-style/{}", path_segment(id)))
+            .map(|_| ())
+    }
+
+    /// `GET /v1/composio`. `refresh` reads the apps from Composio again.
+    pub fn composio(&self, refresh: bool) -> Result<crate::connections::Status, ClientError> {
+        self.get(if refresh {
+            "/v1/composio?refresh=1"
+        } else {
+            "/v1/composio"
+        })
+    }
+
+    /// `PUT /v1/composio/key`: signs in with a Composio API key.
+    pub fn composio_key(&self, key: &str) -> Result<crate::connections::Status, ClientError> {
+        self.put("/v1/composio/key", json!({ "key": key }))
+    }
+
+    /// `DELETE /v1/composio`.
+    pub fn composio_sign_out(&self) -> Result<crate::connections::Status, ClientError> {
+        self.delete("/v1/composio")
+    }
+
+    /// `POST /v1/composio/apps/:slug/connect`: the address where the person approves the connection.
+    pub fn composio_connect(&self, slug: &str) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.post(
+            &format!("/v1/composio/apps/{}/connect", path_segment(slug)),
+            json!({}),
+        )?;
+        answer
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the host sent no address".into()))
+    }
+
+    pub fn composio_disconnect(
+        &self,
+        slug: &str,
+    ) -> Result<crate::connections::Status, ClientError> {
+        self.post(
+            &format!("/v1/composio/apps/{}/disconnect", path_segment(slug)),
+            json!({}),
+        )
+    }
+
+    /// `GET /v1/usage?range=<days>d`.
+    pub fn usage(&self, days: u32) -> Result<crate::usage::Usage, ClientError> {
+        self.get(&format!("/v1/usage?range={days}d"))
+    }
+}
+
+/// The text of an error for a settings page. A refusal of the host (a 400 for a bad value, a 403 for a key the desktop app may not
+/// change) shows the host's own message.
+pub fn host_message(error: &ClientError) -> String {
+    match error {
+        ClientError::Api {
+            status, message, ..
+        } if *status != 429 && !message.is_empty() => message.clone(),
+        other => other.to_string(),
     }
 }
 
@@ -768,5 +925,49 @@ mod tests {
         let bubbles = Client::new(&fake.url, Some("t".into())).bubbles().unwrap();
         assert_eq!(bubbles[0].title, "Done");
         assert_eq!(bubbles[0].body.as_deref(), Some("All green"));
+    }
+
+    #[test]
+    fn the_settings_routes_send_their_bodies_and_a_refusal_carries_the_hosts_message() {
+        let fake = serve(vec![
+            (200, r#"{"memory":{"reflect":true}}"#),
+            (400, r#"{"error":{"code":"invalid","message":"\"journal.retentionDays\" must be a whole number from 7 to 3650"}}"#),
+            (200, r#"{"key_set":true}"#),
+            (200, r#"{"url":"https://connect.example.com/slack"}"#),
+            (200, r#"{"deleted":"r1"}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let answer = client
+            .patch_settings(&json!({"memory": {"reflect": true}}))
+            .unwrap();
+        assert_eq!(answer["memory"]["reflect"], true);
+        let refused = client
+            .patch_settings(&json!({"journal": {"retentionDays": 3}}))
+            .unwrap_err();
+        assert_eq!(
+            host_message(&refused),
+            "\"journal.retentionDays\" must be a whole number from 7 to 3650"
+        );
+        assert!(client.put_voice_key("sk-1").unwrap());
+        assert_eq!(
+            client.composio_connect("slack").unwrap(),
+            "https://connect.example.com/slack"
+        );
+        client.delete_writing_rule("r1").unwrap();
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "PATCH /v1/settings HTTP/1.1",
+                "PATCH /v1/settings HTTP/1.1",
+                "PUT /v1/settings/voice-key HTTP/1.1",
+                "POST /v1/composio/apps/slack/connect HTTP/1.1",
+                "DELETE /v1/writing-style/r1 HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[0].body, r#"{"memory":{"reflect":true}}"#);
+        assert_eq!(seen[2].body, r#"{"key":"sk-1"}"#);
+        assert_eq!(seen[0].header("Authorization"), Some("Bearer t"));
     }
 }

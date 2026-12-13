@@ -330,7 +330,7 @@ impl Focusable for TasksView {
 }
 
 /// Opens a web address in the person's browser.
-fn open_in_browser(url: &str) {
+pub(crate) fn open_in_browser(url: &str) {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return;
     }
