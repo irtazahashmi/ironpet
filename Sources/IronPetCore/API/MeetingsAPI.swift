@@ -546,6 +546,9 @@ package final class MeetingsAPI {
     /// Whether the encrypted voice file exists, even when it holds no voice ironpet can read.
     package var hasVoiceFile: Bool { recorder.voiceStore.hasFile }
 
+    /// True while the voice file exists but its key is not loaded (a Keychain dialog is pending or was denied). Reading `voiceprints()` asks again.
+    package var voicesLocked: Bool { recorder.voiceStore.isLocked }
+
     package func forgetVoice(_ id: String) throws {
         guard recorder.voiceStore.voices().contains(where: { $0.id == id }) else { throw APIError.notFound("no stored voice with id \"\(id)\"") }
         recorder.voiceStore.forget(id: id)

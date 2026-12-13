@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var taskStore: TaskStore?
     /// The named voices, shared by the meeting recorder and the regenerator, and kept in step with the change log (`voiceSync`).
     private var voiceStore: VoiceStore?
+    private var voiceKeys: VoiceKeyProvider?
     private var voiceSync: SyncVoices?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
@@ -225,7 +226,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         announcer.urlOpener = platform.opener
         chat.speech.voiceKey = voiceKey
         let keyCache = MeetingController.KeyCache(voiceKey: voiceKey)
-        let voiceStore = VoiceStore(url: VoiceStore.defaultURL, key: { [secrets = platform.secrets] in VoiceStoreKey(store: secrets).load() })
+        let voiceKeys = VoiceKeyProvider(key: VoiceStoreKey(store: platform.secrets))
+        self.voiceKeys = voiceKeys
+        let voiceStore = VoiceStore(url: VoiceStore.defaultURL, key: { voiceKeys.current() })
+        voiceStore.keyReady = { voiceKeys.isLoaded }
         self.voiceStore = voiceStore
         for owner in [meeting] {
             owner.spawner = platform.processes
@@ -238,6 +242,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         meetings.regenerator.speakerModelsReady = { MainActor.assumeIsolated { SpeakerModels.shared.isReady } }
         meetings.regenerator.voiceStore = voiceStore
         meetings.importer.transcoder = platform.audio
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { warmOnDeviceVoice() }
+
+    /// Loads the chosen on-device transcription model in the background, so the first dictation does not wait for it. Whisper's first load
+    /// on a Mac includes Core ML's compile, which Settings shows as "Preparing Whisper for this device…". A model that is not downloaded is
+    /// skipped, and the user's choice is read again at each call, so it covers a switch of engine too.
+    func warmOnDeviceVoice() {
+        let voice = ConfigStore.shared.config.voice
+        guard voice.provider == .onDevice else { return }
+        Task(priority: .utility) { @MainActor in await OnDeviceVoiceModels.shared.warmUp(model: voice.transcriptionModel) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -262,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Creating the models object registers the on-device engine when both models are on disk. Without this, voice
         // would report "not set up" after a restart until Settings, Voice was opened.
         _ = OnDeviceVoiceModels.shared
+        warmOnDeviceVoice()
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }
         announcer.openChat = { [weak self] in self?.showChat() }
@@ -468,7 +484,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
         // Named voices sync to the paired devices. The log holds each voiceprint sealed under the voice store's key.
-        if let voiceStore { voiceSync = SyncVoices(database: database, store: voiceStore) }
+        // The key loads on a background queue and without a dialog. When the Keychain would ask, the voices stay locked until a
+        // meeting or Settings needs them, and the catch-up runs then.
+        if let voiceStore, let voiceKeys {
+            let sync = SyncVoices(database: database, store: voiceStore, catchUp: false)
+            voiceSync = sync
+            voiceKeys.didLoad = { sync.catchUp() }
+            if sync.needsCatchUp { voiceKeys.warm(allowingPrompt: false) }
+        }
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
         // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)

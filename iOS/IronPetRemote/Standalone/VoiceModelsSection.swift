@@ -72,6 +72,13 @@ struct VoiceModelRows: View {
     }
 }
 
+extension VoiceSettingsRows {
+    /// The transcription models the picker offers: the ones on this phone, and the chosen one so the picker always shows it.
+    static func pickable(_ speech: SpeechModelsModel, chosen: SpeechModelID) -> [SpeechModel] {
+        SpeechModelCatalog.models(of: .transcription).filter { speech.state($0.id) == .ready || $0.id == chosen }
+    }
+}
+
 /// The voice choices of Settings: the speech model, spoken replies on or off, and the language of dictation.
 struct VoiceSettingsRows: View {
     @Bindable var agent: StandaloneAgentModel
@@ -79,16 +86,25 @@ struct VoiceSettingsRows: View {
     var body: some View {
         Section {
             Picker("Speech model", selection: $agent.voiceSettings.transcriptionModel) {
-                ForEach(SpeechModelCatalog.models(of: .transcription)) { Text($0.name).tag($0.id) }
+                ForEach(Self.pickable(agent.speech, chosen: agent.voiceSettings.transcriptionModel)) { Text($0.name).tag($0.id) }
             }.accessibilityIdentifier("voice-model-picker")
+            if agent.speech.whisperPreparing {
+                Label(VoiceModel.preparingLabel, systemImage: "gearshape.2").font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("voice-whisper-preparing")
+            }
             Toggle("Spoken replies", isOn: $agent.voiceSettings.spokenReplies).accessibilityIdentifier("voice-spoken-replies")
+            Picker("Keep voice ready", selection: $agent.voiceSettings.keepVoiceReady) {
+                ForEach(KeepVoiceReady.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .accessibilityIdentifier("voice-keep-ready")
             Picker("Dictation language", selection: $agent.voiceSettings.dictationLanguage) {
                 ForEach(DictationLanguage.allCases) { Text($0.title).tag($0) }
             }.accessibilityIdentifier("voice-language")
+            Toggle("Remove filler words", isOn: $agent.voiceSettings.removeFillerWords).accessibilityIdentifier("voice-remove-fillers")
         } header: {
             Text("Voice")
         } footer: {
-            Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only.")
+            Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only. Remove filler words takes \"um\", \"uh\" and stutters out of what you dictate. Pick the dictation language so words that are fillers only in it go too. Keep voice ready runs a muted audio engine in the background after a voice message, so the speech model stays loaded. It stops, and the model is released, when the time is up.")
         }
         VoiceModelRows(models: agent.speech, allowsRemove: true)
     }

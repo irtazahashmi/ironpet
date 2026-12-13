@@ -19,6 +19,7 @@ public final class LocalVoiceChannel: VoiceChannel, @unchecked Sendable {
     private let synthesizer: (any SpeechSynthesizing)?
     private let language: @Sendable () -> DictationLanguage
     private let spokenReplies: @Sendable () -> Bool
+    private let removeFillerWords: @Sendable () -> Bool
     private let respond: Respond
     private let messageText: MessageText
     private let lock = NSLock()
@@ -33,12 +34,14 @@ public final class LocalVoiceChannel: VoiceChannel, @unchecked Sendable {
     public init(transcriber: any SpeechTranscribing, synthesizer: (any SpeechSynthesizing)?,
                 language: @escaping @Sendable () -> DictationLanguage = { .automatic },
                 spokenReplies: @escaping @Sendable () -> Bool = { true },
+                removeFillerWords: @escaping @Sendable () -> Bool = { true },
                 respond: @escaping Respond,
                 messageText: @escaping MessageText = { _ in nil }) {
         self.transcriber = transcriber
         self.synthesizer = synthesizer
         self.language = language
         self.spokenReplies = spokenReplies
+        self.removeFillerWords = removeFillerWords
         self.respond = respond
         self.messageText = messageText
         (stream, continuation) = AsyncThrowingStream.makeStream()
@@ -81,7 +84,9 @@ public final class LocalVoiceChannel: VoiceChannel, @unchecked Sendable {
     private func transcribeAndReply(id: String, recording: Stream) async {
         let text: String
         do {
-            let segments = try await transcriber.transcribe(samples: PCMSamples.floats(fromPCM16: recording.pcm), language: language())
+            let language = language()
+            let spoken = try await transcriber.transcribe(samples: PCMSamples.floats(fromPCM16: recording.pcm), language: language)
+            let segments = TranscriptCleanup.clean(spoken, language: language, enabled: removeFillerWords())
             text = segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
             if !(error is CancellationError) { continuation.yield(.text(VoiceServerMessage.error(id: id, message: Self.message(for: error)).json)) }

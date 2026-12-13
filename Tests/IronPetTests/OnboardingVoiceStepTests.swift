@@ -82,7 +82,7 @@ final class OnboardingVoiceStepTests: XCTestCase {
         XCTAssertEqual(model.voiceConfirmed, .onDevice)
         XCTAssertEqual(SettingsAPI.live.config.voice.provider, .onDevice)
         XCTAssertTrue(models.isDownloading)
-        for kind in OnDeviceVoiceModels.Kind.allCases {
+        for kind in OnDeviceVoiceModels.Kind.required {
             XCTAssertEqual(models.state(kind), .downloading(fraction: 0))
         }
         try await Task.sleep(nanoseconds: 50_000_000)

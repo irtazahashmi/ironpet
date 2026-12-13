@@ -23,6 +23,53 @@ final class RecordingSecretStore: SecretStore, @unchecked Sendable {
     }
 }
 
+/// Holds one item the running build may not read without a dialog: it throws `interactionNeeded` without a prompt, and `denied` with one.
+final class LockedSecretStoreAllowingPrompt: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var main = 0
+    let item: Data
+    init(item: Data) { self.item = item }
+    var mainThreadReads: Int { lock.withLock { main } }
+    func get(service: String, account: String) throws -> Data? { lock.withLock { if Thread.isMainThread { main += 1 } }; return item }
+    func set(_ value: Data, service: String, account: String) throws {}
+    func delete(service: String, account: String) throws {}
+}
+
+/// A secret store whose reads wait until the test signals, as a Keychain dialog does.
+final class BlockingSecretStore: SecretStore, @unchecked Sendable {
+    let release = DispatchSemaphore(value: 0)
+    let entered = DispatchSemaphore(value: 0)
+    private let item = Data(repeating: 5, count: 32)
+    func get(service: String, account: String) throws -> Data? {
+        entered.signal()
+        release.wait()
+        return item
+    }
+    func set(_ value: Data, service: String, account: String) throws {}
+    func delete(service: String, account: String) throws {}
+}
+
+final class LockedSecretStore: SecretStore, @unchecked Sendable {
+    struct Denied: Error {}
+    private let lock = NSLock()
+    private var log: [String] = []
+    private(set) var item: Data
+    let deniesWithPrompt: Bool
+    init(item: Data, deniesWithPrompt: Bool = false) { self.item = item; self.deniesWithPrompt = deniesWithPrompt }
+
+    var ops: [String] { lock.withLock { log } }
+
+    func get(service: String, account: String) throws -> Data? { try get(service: service, account: account, allowingPrompt: true) }
+    func get(service: String, account: String, allowingPrompt: Bool) throws -> Data? {
+        lock.withLock { log.append("get") }
+        if !allowingPrompt { throw SecretStoreError.interactionNeeded }
+        if deniesWithPrompt { throw Denied() }
+        return item
+    }
+    func set(_ value: Data, service: String, account: String) throws { lock.withLock { log.append("set"); item = value } }
+    func delete(service: String, account: String) throws { lock.withLock { log.append("delete") } }
+}
+
 struct FakeAppInfo: AppInfo {
     var owners: [Int32: String]
     func owningBundleID(pid: Int32) throws -> String? { owners[pid] }
@@ -142,6 +189,97 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(first.withUnsafeBytes { Data($0) }, second.withUnsafeBytes { Data($0) })
         XCTAssertEqual(Set(store.calls.map { "\($0.service)/\($0.account)" }), ["ironpet.voiceprints/store-key"])
         XCTAssertEqual(store.calls.map(\.op), ["get", "set", "get"])
+    }
+
+    /// S2: a key that cannot be read is never answered with a new one, which would replace the item and orphan the stored voices.
+    func testVoiceStoreKeyNeverReplacesAnItemItCannotRead() {
+        let original = Data(repeating: 7, count: 32)
+        for store in [LockedSecretStore(item: original), LockedSecretStore(item: original, deniesWithPrompt: true)] {
+            let reader = VoiceStoreKey(store: store)
+            if case .locked = reader.read(allowingPrompt: false) {} else { XCTFail("a no-prompt read of a locked item must be .locked") }
+            if store.deniesWithPrompt {
+                if case .locked = reader.read(allowingPrompt: true) {} else { XCTFail("a denied read must be .locked") }
+                XCTAssertNil(reader.load())
+            }
+            XCTAssertEqual(store.item, original)
+            XCTAssertFalse(store.ops.contains("set"), "\(store.ops)")
+        }
+    }
+
+    /// S1 and S2: the provider answers nil on the main thread without reading, and loads the key on a background queue.
+    @MainActor
+    func testVoiceKeyProviderNeverReadsOnTheMainThread() async throws {
+        let allowing = LockedSecretStoreAllowingPrompt(item: Data(repeating: 9, count: 32))
+        let second = VoiceKeyProvider(key: VoiceStoreKey(store: allowing))
+        let loadedSecond = expectation(description: "second loaded")
+        second.didLoad = { loadedSecond.fulfill() }
+        XCTAssertNil(second.current())
+        await fulfillment(of: [loadedSecond], timeout: 5)
+        XCTAssertEqual(allowing.mainThreadReads, 0)
+        XCTAssertNotNil(second.current())
+        XCTAssertFalse(second.isLocked)
+    }
+
+    /// `VoiceStore` calls the key closure with its non-recursive lock held, and the catch-up reads the store again.
+    func testVoiceKeyProviderCallbackRunsOutsideTheCallersLock() {
+        let provider = VoiceKeyProvider(key: VoiceStoreKey(store: LockedSecretStoreAllowingPrompt(item: Data(repeating: 9, count: 32))), isMainThread: { false })
+        let outer = NSLock()
+        let ran = expectation(description: "didLoad ran")
+        provider.didLoad = { outer.lock(); outer.unlock(); ran.fulfill() }
+        outer.lock()
+        XCTAssertNotNil(provider.current())
+        outer.unlock()
+        wait(for: [ran], timeout: 5)
+    }
+
+    /// S1: a read that blocks on a dialog never stalls the main thread. Launch wiring returns, the voice list answers at once and reads
+    /// as locked, and it unlocks when the dialog is answered.
+    @MainActor
+    func testABlockedKeychainReadNeverStallsTheMainThread() async throws {
+        let secrets = BlockingSecretStore()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("voices-\(UUID().uuidString).enc")
+        try Data("x".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let started = Date()
+        let provider = VoiceKeyProvider(key: VoiceStoreKey(store: secrets))
+        let store = VoiceStore(url: file, key: { provider.current() })
+        store.keyReady = { provider.isLoaded }
+        let loaded = expectation(description: "key loaded")
+        provider.didLoad = { loaded.fulfill() }
+        provider.warm(allowingPrompt: false)
+        XCTAssertEqual(secrets.entered.wait(timeout: .now() + 5), .success, "the load starts on a background queue")
+        XCTAssertEqual(store.voices(), [])
+        XCTAssertNil(store.sealingKey())
+        XCTAssertTrue(store.isLocked)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2, "the main thread waited on the blocked read")
+        secrets.release.signal()
+        secrets.release.signal()
+        await fulfillment(of: [loaded], timeout: 5)
+        XCTAssertFalse(store.isLocked)
+    }
+
+    /// The Settings notice: locked only while a voice file exists and its key is not loaded.
+    func testVoicesAreLockedOnlyWhileAFileWaitsForItsKey() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("voices-\(UUID().uuidString).enc")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var ready = false
+        let store = VoiceStore(url: file, key: { nil })
+        store.keyReady = { ready }
+        XCTAssertFalse(store.isLocked, "no file, nothing to unlock")
+        try Data("x".utf8).write(to: file)
+        XCTAssertTrue(store.isLocked)
+        ready = true
+        XCTAssertFalse(store.isLocked)
+    }
+
+    func testVoiceKeyProviderReportsLockedWhenTheKeychainWouldAsk() {
+        let store = LockedSecretStore(item: Data(repeating: 9, count: 32))
+        let provider = VoiceKeyProvider(key: VoiceStoreKey(store: store), isMainThread: { false })
+        provider.warm(allowingPrompt: false)
+        let deadline = Date().addingTimeInterval(5)
+        while !provider.isLocked, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertTrue(provider.isLocked)
+        XCTAssertFalse(store.ops.contains("set"))
     }
 
     func testVoiceStoreKeyIsNilWhenTheStoreCannotKeepIt() {
@@ -268,7 +406,7 @@ final class LaunchSecretReadTests: XCTestCase {
             $0.range(of: #"(voiceKey|telegramTokens|keys)\.(load|isSet|read|maskedKey)\b|VoiceStoreKey\("#, options: .regularExpression) != nil
         }
         XCTAssertEqual(reads.count, 2, "\(reads)")
-        XCTAssertTrue(reads.allSatisfy { $0.contains("{") }, "a secret read outside a closure: \(reads)")
+        XCTAssertTrue(reads.allSatisfy { $0.contains("{") || $0.contains("VoiceKeyProvider(") }, "a secret read outside a closure: \(reads)")
     }
 }
 

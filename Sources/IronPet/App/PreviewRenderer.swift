@@ -37,6 +37,7 @@ enum PreviewRenderer {
             ConfigStore.shared.usePreview(on)
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(Form { SpeakerSettings(meetings: nil) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers" + suffix, scheme: scheme)
+                render(Form { SpeakerSettings(meetings: nil, previewLocked: true) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers-locked" + suffix, scheme: scheme)
             }
             return
         }
@@ -488,6 +489,25 @@ enum PreviewRenderer {
         ConfigStore.shared.usePreview(speechOn)
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(VoiceSettings(model: settingsModel).frame(width: 560, height: 1500).panel(), to: dir, "settings-voice" + suffix, scheme: scheme)
+        }
+        // Settings → Voice on this Mac with Whisper Turbo: downloaded and chosen with Serbian dictation, then compiling for the first time.
+        var whisperOn = patterned
+        whisperOn.voice.provider = .onDevice
+        whisperOn.voice.transcriptionModel = .whisperTurbo
+        whisperOn.voice.dictationLanguage = .serbian
+        ConfigStore.shared.usePreview(whisperOn)
+        let whisperSuite = UserDefaults(suiteName: "ironpet.preview.whisper")!
+        func whisperModels(_ whisper: OnDeviceVoiceModels.State) -> OnDeviceVoiceModels {
+            let models = OnDeviceVoiceModels(defaults: whisperSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
+                                             deleteFiles: { _ in }, bytesOnDisk: { $0 == .whisper ? 640_000_000 : 500_000_000 })
+            models.setStatesForPreview([.transcription: .ready, .speech: .ready, .whisper: whisper])
+            return models
+        }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(Form { OnDeviceVoiceSection(models: whisperModels(.ready)) }.formStyle(.grouped).frame(width: 560, height: 560).panel(),
+                   to: dir, "settings-voice-whisper" + suffix, scheme: scheme)
+            render(Form { OnDeviceVoiceSection(models: whisperModels(.downloading(fraction: 0.42))) }.formStyle(.grouped).frame(width: 560, height: 560).panel(),
+                   to: dir, "settings-voice-whisper-downloading" + suffix, scheme: scheme)
         }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
@@ -1025,6 +1045,13 @@ enum PreviewRenderer {
             DashboardNode(type: "datepicker", label: "Due", value: "2026-12-24", action: "h3"),
             DashboardNode(type: "stepper", label: "Count (max 3)", value: "3", action: "h4", min: 0, max: 3, step: 1),
             DashboardNode(type: "slider", label: "Volume", value: "35", action: "h5", min: 0, max: 100, step: 5),
+            DashboardNode(type: "row", children: [
+                DashboardNode(type: "button", label: "Plain", action: "b0"),
+                DashboardNode(type: "button", label: "Good", tone: "good", symbol: "checkmark", action: "b1"),
+                DashboardNode(type: "button", label: "Warn", tone: "warn", action: "b2"),
+                DashboardNode(type: "button", label: "Bad", tone: "bad", symbol: "trash", action: "b3"),
+                DashboardNode(type: "button", label: "Info", tone: "info", action: "b4"),
+            ]),
         ])
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let view = DashboardNodeView(node: controls, onAction: { _ in })

@@ -19,8 +19,11 @@ Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is ope
 | --- | --- | --- |
 | Parakeet TDT 0.6B v3 | Speech to text. The same model as the default mlx-audio server | About 500 MB |
 | Kokoro 82M | Text to speech, with 28 American and British English voices | About 110 MB |
+| Whisper Large v3 Turbo (optional) | Speech to text, better for Serbian and Croatian | About 630 MB |
 
 Nothing downloads until you press **Download**, and the button shows the size. Each model row says "Not downloaded" until its files are on disk, and has its own **Download** button, progress and size on disk. ironpet checks the disk each time the pane opens, so a model whose files were deleted shows as not downloaded again. If a download fails or is interrupted, the row shows the error with a **Retry** button, and **Retry download** retries every missing model: files already fetched are kept and continue where they stopped. A long reply is read in pieces, cut at sentence ends and then at commas, with emoji, links and code left out. If one piece fails, the others still play and the log names the length of the piece that failed. If the speech model cannot run even a short plain sentence, such as after a truncated download, its row shows as failed with **Retry**, and Retry downloads it again. **Remove** deletes both models and frees the space, and voice shows as not set up until you download them again.
+
+**Whisper Large v3 Turbo** is a second speech-to-text engine. Parakeet stays the default, and the main **Download** button never fetches Whisper. Its row has its own **Download**, progress, size on disk and **Remove**. Once it is downloaded, **Speech to text engine** offers it next to Parakeet, and **Dictation language** (Automatic, English, Serbian (Latin script) or Croatian) tells it what you speak. Serbian text always comes back in Latin script. Voice notes, dictation, spoken messages and meeting transcripts use the engine you pick, and the next one after a switch does. Switching back to Parakeet releases Whisper's memory. The wake word keeps using Parakeet. The first time Whisper loads on a Mac, Core ML compiles it for that chip, which takes a minute or more, and Settings shows "Preparing Whisper for this device…". ironpet loads the chosen engine when it opens and when it comes to the front, so a dictation does not wait for it. The files are in `~/Library/Application Support/IronPet/WhisperKit`, from `argmaxinc/whisperkit-coreml` on Hugging Face, and loading them needs no network.
 
 On-device voice needs a Mac with Apple silicon. On an Intel Mac, Settings says so and the speech server stays the only choice. The on-device models read WAV audio, so voice from Telegram, which arrives as Opus, is converted first when macOS can decode it. The word list's spelling fixes still apply, but its `prompt` hint is only sent to servers.
 
@@ -29,6 +32,8 @@ Choosing **A speech server** keeps everything below as it was. Existing configs 
 | Setting | `config.json` key | Notes |
 | --- | --- | --- |
 | Voice runs on | `voice.provider` | `server` (default) or `onDevice`. With `onDevice`, the base URL, models and API key are ignored |
+| Speech to text engine | `voice.transcriptionModel` | `parakeet-ultra` (default) or `whisper-turbo`, which counts only once it is downloaded. Used with `onDevice` |
+| Dictation language | `voice.dictationLanguage` | `automatic` (default), `english`, `serbian` or `croatian`. Used with `onDevice` |
 
 ## Voice notes
 
@@ -45,6 +50,7 @@ Turn on **Voice notes** under **Settings → Voice → Talk to …** (your pet's
 | Voice shortcut | `hotkeys.voice` | Default <kbd>⌥⌘V</kbd>. Registered only while voice notes are on |
 | Dictation shortcut | `hotkeys.dictation` | Default <kbd>⌃⌥Space</kbd>, empty turns it off. Any key combination with ⌘, ⌥ or ⌃, a function key, <kbd>§</kbd> alone or with modifiers, or `fn` for Fn hold-to-talk. Registered only while voice notes are on. See [Dictation in other apps](#dictation-in-other-apps) |
 | Hold to talk | `voice.holdToTalk` | Default on: hold the shortcut to record and release to transcribe. Off: press once to start and again to stop |
+| Remove filler words | `voice.removeFillerWords` | Default on. Takes "um", "uh" and stutters out of every transcript. See [Filler words](#filler-words) |
 
 **Test connection** sends a one-second tone and shows the server's answer or the error.
 
@@ -89,6 +95,21 @@ macOS asks for Input Monitoring only when you choose Fn, and ironpet installs a 
 The text goes in through Accessibility. In a web editor inside a Chromium or Electron app, such as Discord or Gmail in Chrome, ironpet pastes instead, because an Accessibility write leaves the editor's cursor state stale. If the app ignores an Accessibility write, or has no Accessibility text field as in many terminals, ironpet pastes it with <kbd>⌘V</kbd> and puts your earlier clipboard back, unless you copied something else in the meantime. Password fields never get text. When the app does not read the paste, or Accessibility isn't allowed, the transcript stays on the clipboard and a notice says so.
 
 Dictation uses the same transcription server as voice notes and needs Microphone and Accessibility access. It doesn't touch the chat's own voice note.
+
+## Filler words
+
+Settings, Voice has a **Remove filler words** switch, on by default. It cleans the final text of every transcript: voice notes, dictation, spoken messages, meetings and voice from the iPhone app. Live captions while you speak are not cleaned. The switch is the same on the iPhone, under More, Settings, Voice. It runs on the device after the speech model, with no extra model and no network request.
+
+Two kinds of filler go:
+
+- Sounds that are not a word in any language. Drawn-out "eee", "aaa", "yyy", "ööö", "ăăă", "эээ", "ммм", "εεε" and "μμμ", and "uh", "uhm", "umm", "hm", "hmm", "mmm", "хм". These go in every language, also on Automatic.
+- Sounds that are fillers in one language and a real word in another. English "um", "er" and "ah", German "äh" and "ähm", French "euh", and similar lists for 24 European languages. These go only when the dictation language is set. German "um" ("at") and Portuguese "um" ("a") stay.
+
+A word said three or more times in a row becomes one: "I I I I want" is "I want". Two repeats such as "no no" stay. A comma or full stop that follows a filler goes with it, and the next word takes the capital when the filler opened the sentence: "Um, so I think" is "So I think".
+
+Real words that people use as fillers, such as "like", "also", "well" and "ovaj", stay. Removing them needs a model that reads the sentence.
+
+On the iPhone, the dictation language picker lists the languages above. The Mac has no language picker, so it removes only the sounds that are not a word in any language. Serbian and Bosnian dictation still go to the model as Croatian, so the text stays in Latin script.
 
 ## Word list
 

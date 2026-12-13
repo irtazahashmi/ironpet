@@ -43,9 +43,15 @@ package struct Transcriber {
         usageFeature: UsageFeature? = nil,
         usageStore: UsageStore? = nil,
         prompt: String? = nil,
-        onDevice: OnDeviceSpeech? = nil
+        onDevice: OnDeviceSpeech? = nil,
+        onDeviceModel: SpeechModelID = .parakeetUltra,
+        onDeviceLanguage: DictationLanguage = .automatic,
+        removeFillerWords: Bool = true
     ) {
+        self.removeFillerWords = removeFillerWords
         self.onDevice = onDevice
+        self.onDeviceModel = onDeviceModel
+        self.onDeviceLanguage = onDeviceLanguage
         self.baseURL = baseURL
         self.model = model
         self.apiKey = apiKey
@@ -71,6 +77,12 @@ package struct Transcriber {
     package var prompt: String?
     /// When set, audio is transcribed by the models on this Mac and nothing is sent anywhere. Nil uses the server.
     package var onDevice: OnDeviceSpeech?
+    /// The on-device engine and the dictation language. Used only with `onDevice`.
+    package var onDeviceModel = SpeechModelID.parakeetUltra
+    package var onDeviceLanguage = DictationLanguage.automatic
+    /// Final text goes through `TranscriptCleanup`. It is the one place every Mac engine's text passes: the server, the on-device
+    /// model and a streamed clip. The wake word listens to the engine directly and is not cleaned.
+    package var removeFillerWords: Bool
 
     /// The transcriber for `voice`: on-device when the user chose it, the server at `voice.baseUrl` otherwise.
     package static func configured(
@@ -79,7 +91,9 @@ package struct Transcriber {
     ) -> Transcriber {
         Transcriber(baseURL: voice.baseUrl, model: voice.model, apiKey: apiKey, timeout: timeout,
                     usageFeature: usageFeature, prompt: prompt,
-                    onDevice: voice.provider == .onDevice ? OnDeviceSpeech.shared : nil)
+                    onDevice: voice.provider == .onDevice ? OnDeviceSpeech.shared : nil,
+                    onDeviceModel: voice.transcriptionModel, onDeviceLanguage: voice.dictationLanguage,
+                    removeFillerWords: voice.removeFillerWords)
     }
 
     /// A voice note. Asks for timed segments and drops the ones the audio does not support (see `SegmentFilter`), so
@@ -102,7 +116,7 @@ package struct Transcriber {
         let data = try await send(wav: audio, format: "json", filename: filename, mime: mime)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let text = object["text"] as? String else { throw TranscriptionError.malformedResponse }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TranscriptCleanup.clean(text.trimmingCharacters(in: .whitespacesAndNewlines), language: .automatic, enabled: removeFillerWords)
     }
 
     /// Runs the on-device model and applies the same silence checks as the server path.
@@ -110,7 +124,12 @@ package struct Transcriber {
         let engine = try onDevice.requireEngine()
         let samples = WAV.floatSamples(of: wav)
         guard !samples.isEmpty else { return [] }
-        return SegmentFilter.filter(try await engine.transcribe(samples: samples), wav: wav)
+        return cleaned(SegmentFilter.filter(try await engine.transcribe(samples: samples, model: onDeviceModel, language: onDeviceLanguage), wav: wav))
+    }
+
+    /// The Mac has no dictation language, so only the tokens that are fillers in every language go.
+    private func cleaned(_ segments: [TimedSegment]) -> [TimedSegment] {
+        TranscriptCleanup.clean(segments, language: .automatic, enabled: removeFillerWords)
     }
 
     private func segments(of wav: Data, filename: String, mime: String) async throws -> [TimedSegment] {
@@ -123,7 +142,7 @@ package struct Transcriber {
            SegmentFilter.rms(samples[...]) < SegmentFilter.silentRMS {
             kept = []
         }
-        return kept
+        return cleaned(kept)
     }
 
     private static func joined(_ segments: [TimedSegment]) -> String {
@@ -145,7 +164,7 @@ package struct Transcriber {
     package func transcribeSegments(wav: Data) async throws -> [TimedSegment] {
         if let onDevice { return try await localSegments(of: wav, onDevice: onDevice) }
         let data = try await sendPreferringSegments(wav: wav, filename: "meeting.wav", mime: "audio/wav")
-        return SegmentFilter.filter(try Self.parseSegments(data), wav: wav)
+        return cleaned(SegmentFilter.filter(try Self.parseSegments(data), wav: wav))
     }
 
     /// Reads Whisper-style `segments` and Parakeet-style `sentences` (each with `start`, `end`, `text`), from one JSON

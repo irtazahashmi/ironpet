@@ -1,4 +1,5 @@
 import IronPetCore
+import IronPetKit
 import SwiftUI
 
 /// Settings, Voice: where speech runs. Shows which source is in use, the two on-device models with their sizes and progress, and
@@ -51,6 +52,13 @@ struct OnDeviceVoiceSection: View {
                 ForEach(OnDeviceVoiceModels.Kind.allCases) { kind in
                     modelRow(kind)
                 }
+                if models.whisperPreparing {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(OnDeviceVoiceModels.whisperPreparingMessage).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                enginePicker
                 if models.isDownloading {
                     ProgressView(value: models.overallFraction)
                 }
@@ -78,7 +86,12 @@ struct OnDeviceVoiceSection: View {
             case .downloading(let fraction):
                 Text("\(Int(fraction * 100))%").monospacedDigit().foregroundStyle(.secondary)
             case .ready:
-                Text(Self.sizeText(models.bytesOnDisk(kind))).foregroundStyle(.secondary)
+                HStack {
+                    Text(Self.sizeText(models.bytesOnDisk(kind))).foregroundStyle(.secondary)
+                    if kind == .whisper {
+                        Button("Remove", role: .destructive) { removeWhisper() }.disabled(removing)
+                    }
+                }
             case .failed(let message):
                 HStack {
                     Text(message).foregroundStyle(.red).lineLimit(2).textSelection(.enabled)
@@ -93,9 +106,48 @@ struct OnDeviceVoiceSection: View {
         }
     }
 
+    /// The engines that are downloaded. Parakeet is always offered: it is the default, and voice needs it for the wake word.
+    static func availableEngines(whisperReady: Bool) -> [SpeechModelID] {
+        whisperReady ? [.parakeetUltra, .whisperTurbo] : [.parakeetUltra]
+    }
+
+    /// The engine the config names, or Parakeet when that engine is not downloaded.
+    static func effectiveEngine(chosen: SpeechModelID, whisperReady: Bool) -> SpeechModelID {
+        availableEngines(whisperReady: whisperReady).contains(chosen) ? chosen : .parakeetUltra
+    }
+
+    private func removeWhisper() {
+        removing = true
+        Task {
+            await models.removeWhisper()
+            if store.config.voice.transcriptionModel == .whisperTurbo { store.update { $0.voice.transcriptionModel = .parakeetUltra } }
+            removing = false
+        }
+    }
+
+    @ViewBuilder
+    private var enginePicker: some View {
+        let whisperReady = models.state(.whisper) == .ready
+        Picker("Speech to text engine", selection: Binding(
+            get: { Self.effectiveEngine(chosen: store.config.voice.transcriptionModel, whisperReady: whisperReady) },
+            set: { value in
+                store.update { $0.voice.transcriptionModel = value }
+                Task { await models.warmUp(model: value) }
+            })) {
+            ForEach(Self.availableEngines(whisperReady: whisperReady)) { Text(SpeechModelCatalog.model($0).name).tag($0) }
+        }
+        .accessibilityIdentifier("voice-engine-picker")
+        Picker("Dictation language", selection: Binding(
+            get: { store.config.voice.dictationLanguage },
+            set: { value in store.update { $0.voice.dictationLanguage = value } })) {
+            ForEach(DictationLanguage.allCases) { Text($0.title).tag($0) }
+        }
+        .accessibilityIdentifier("voice-language-picker")
+    }
+
     @ViewBuilder
     private var actions: some View {
-        let missing = OnDeviceVoiceModels.Kind.allCases.filter { models.state($0) != .ready }
+        let missing = OnDeviceVoiceModels.Kind.required.filter { models.state($0) != .ready }
         HStack {
             if models.isDownloading {
                 Button("Cancel") { models.cancel() }

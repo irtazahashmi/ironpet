@@ -7,16 +7,41 @@ import IronPetKit
 /// and Kokoro for speech. Both load from the cache that `OnDeviceVoiceModels` filled and never fetch anything, so a Mac with
 /// the network off keeps working. Each model loads on first use and stays loaded.
 actor FluidSpeechEngine: OnDeviceSpeechEngine {
-    private var asr: AsrManager?
     private var kokoro: KokoroAneManager?
+    /// Parakeet and Whisper. Choosing one unloads the other, so only the engine in use holds memory.
+    private let transcribers: SwitchingTranscriber
 
-    func transcribe(samples: [Float]) async throws -> [TimedSegment] {
-        let manager = try await loadedASR()
-        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        // Parakeet rejects audio shorter than one second, which a short dictation or the last meeting chunk can be. Silence pads it.
-        let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
-        let result = try await manager.transcribe(padded, decoderState: &state)
-        return Self.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
+    /// Told when Whisper starts and stops loading, which includes Core ML's compile on its first run on this Mac.
+    private let preparing = PreparingRelay()
+
+    /// The same Parakeet the switcher holds. The wake word calls it directly, so a chunk never makes the switcher unload Whisper.
+    private let parakeet = ParakeetV3Transcriber()
+
+    init() {
+        let relay = preparing, parakeet = parakeet
+        transcribers = SwitchingTranscriber(
+            engines: [.parakeetUltra: parakeet, .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) })],
+            model: { .parakeetUltra })
+    }
+
+    nonisolated func setPreparingHandler(_ handler: (@Sendable (Bool) -> Void)?) { preparing.handler = handler }
+
+    /// Drops the loaded transcription models, so Remove can delete their files.
+    func unloadTranscribers() async { await transcribers.unload() }
+
+    func transcribe(samples: [Float], model: SpeechModelID, language: DictationLanguage) async throws -> [TimedSegment] {
+        try await transcribers.transcribe(samples: samples, language: language, using: Self.usable(model))
+    }
+
+    func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
+        try await parakeet.transcribe(samples: samples, language: .automatic)
+    }
+
+    func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: Self.usable(model)) }
+
+    /// Whisper when it is downloaded, Parakeet otherwise, so a removed model never leaves dictation failing with "not set up".
+    private static func usable(_ model: SpeechModelID) -> SpeechModelID {
+        model == .whisperTurbo && !WhisperModelStore.isDownloaded() ? .parakeetUltra : model
     }
 
     /// Characters per piece. The model takes 510 phonemes in one pass (`KokoroAneConstants.maxPhonemeLength`). Ordinary English makes
@@ -59,25 +84,9 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
 
     /// Drops the loaded models so Remove can delete their files.
     func unload() async {
-        asr = nil
+        await transcribers.unload()
         if let kokoro { await kokoro.cleanup() }
         kokoro = nil
-    }
-
-    private func loadedASR() async throws -> AsrManager {
-        if let asr { return asr }
-        guard AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3) else {
-            throw OnDeviceSpeechError.notSetUp
-        }
-        do {
-            let models = try await AsrModels.loadFromCache(version: .v3)
-            let manager = AsrManager(config: .default)
-            try await manager.loadModels(models)
-            asr = manager
-            return manager
-        } catch {
-            throw OnDeviceSpeechError.failed(error.localizedDescription)
-        }
     }
 
     private func loadedKokoro() async throws -> KokoroAneManager {
@@ -98,5 +107,40 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     /// Groups Parakeet's tokens into sentence-sized segments. The grouping is shared with the iPhone, in IronPetKit.
     nonisolated static func segments(text: String, timings: [TokenTiming], duration: TimeInterval) -> [TimedSegment] {
         ParakeetSegmenter.segments(text: text, timings: timings, duration: duration)
+    }
+}
+
+/// Parakeet TDT 0.6B v3, the Mac's default engine. It loads from the files `OnDeviceVoiceModels` downloaded, once, and stays loaded
+/// until `unload`.
+actor ParakeetV3Transcriber: SpeechTranscribing {
+    private var asr: AsrManager?
+
+    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+        let manager = try await loadedASR()
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        // Parakeet rejects audio shorter than one second, which a short dictation or the last meeting chunk can be. Silence pads it.
+        let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
+        let result = try await manager.transcribe(padded, decoderState: &state)
+        return FluidSpeechEngine.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
+    }
+
+    func warmUp() async throws { _ = try await loadedASR() }
+
+    func unload() async { asr = nil }
+
+    private func loadedASR() async throws -> AsrManager {
+        if let asr { return asr }
+        guard AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3) else {
+            throw OnDeviceSpeechError.notSetUp
+        }
+        do {
+            let models = try await AsrModels.loadFromCache(version: .v3)
+            let manager = AsrManager(config: .default)
+            try await manager.loadModels(models)
+            asr = manager
+            return manager
+        } catch {
+            throw OnDeviceSpeechError.failed(error.localizedDescription)
+        }
     }
 }

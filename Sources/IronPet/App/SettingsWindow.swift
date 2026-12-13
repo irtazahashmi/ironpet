@@ -549,12 +549,14 @@ struct VoiceSettings: View {
                     ShortcutRow(title: "Dictation shortcut", path: \.dictation, allowsFn: true, model: model)
                     Toggle("Hold to talk", isOn: Binding(get: { store.config.voice.holdToTalk },
                                                          set: { on in store.update { $0.voice.holdToTalk = on } }))
+                    Toggle("Remove filler words", isOn: Binding(get: { store.config.voice.removeFillerWords },
+                                                                set: { on in store.update { $0.voice.removeFillerWords = on } }))
                 }
                 .disabled(!store.config.voice.enabled)
             } header: {
                 Text("Talk to \(name)")
             } footer: {
-                Text("Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box, or is sent at once when \"Send voice notes automatically\" is on in the chat's menu. With Hold to talk off, press once to start and again to stop. Esc cancels.\n\nThe dictation shortcut works in any app: press it, speak, and press it again (or Enter) to type the transcript where the cursor is. Esc cancels and types nothing. Text goes in through Accessibility. When the app has no Accessibility text field, as in many terminals, ironpet pastes it with Cmd+V and puts your clipboard back afterwards. Password fields never get text. When the app does not read the paste, the transcript stays on the clipboard. It needs Accessibility and Microphone access.\n\nChoose Use Fn to hold the Fn (globe) key to talk and let go to type; a quick tap starts dictation and a second tap stops it. Fn is read through Input Monitoring, which macOS asks for only when you choose Fn. ironpet only listens for Fn and never blocks it, so Fn with another key and the emoji picker keep working. Turn the Globe key's own action off in System Settings > Keyboard if it opens the emoji picker on a tap.")
+                Text("Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box, or is sent at once when \"Send voice notes automatically\" is on in the chat's menu. With Hold to talk off, press once to start and again to stop. Esc cancels. Remove filler words takes \"um\", \"uh\" and stutters out of the text.\n\nThe dictation shortcut works in any app: press it, speak, and press it again (or Enter) to type the transcript where the cursor is. Esc cancels and types nothing. Text goes in through Accessibility. When the app has no Accessibility text field, as in many terminals, ironpet pastes it with Cmd+V and puts your clipboard back afterwards. Password fields never get text. When the app does not read the paste, the transcript stays on the clipboard. It needs Accessibility and Microphone access.\n\nChoose Use Fn to hold the Fn (globe) key to talk and let go to type; a quick tap starts dictation and a second tap stops it. Fn is read through Input Monitoring, which macOS asks for only when you choose Fn. ironpet only listens for Fn and never blocks it, so Fn with another key and the emoji picker keep working. Turn the Globe key's own action off in System Settings > Keyboard if it opens the emoji picker on a tap.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             SpokenReplySettings(voiceAPI: model.voice)
@@ -968,9 +970,12 @@ private struct MeetingSettings: View {
 /// The "Recognise speakers in meetings" section: the toggle, the one-time model download and the stored voices.
 struct SpeakerSettings: View {
     let meetings: MeetingsAPI?
+    /// For `--render-previews`: shows the locked notice with no store behind it.
+    var previewLocked = false
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var models = SpeakerModels.shared
     @State private var voices: [StoredVoice] = []
+    @State private var locked = false
     @State private var confirmForgetAll = false
     @State private var renaming: String?
     @State private var draft = ""
@@ -982,6 +987,13 @@ struct SpeakerSettings: View {
                 get: { store.config.meetings.recogniseSpeakers }, set: setEnabled))
             if store.config.meetings.recogniseSpeakers {
                 status
+            }
+            if locked {
+                HStack {
+                    Text("Voices are locked. ironpet is waiting for Keychain access to the voice key.").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try again") { reload() }.controlSize(.small)
+                }
             }
             if !voices.isEmpty {
                 ForEach(voices) { voice in
@@ -1011,6 +1023,13 @@ struct SpeakerSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear(perform: reload)
+        .task(id: locked) {
+            // Watches the state without reading voices, so a denied dialog is not asked again every second.
+            while locked, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if meetings?.voicesLocked != true { reload() }
+            }
+        }
     }
 
     private func commitRename(_ voice: StoredVoice) {
@@ -1045,7 +1064,10 @@ struct SpeakerSettings: View {
         if on { models.prepare() }
     }
 
-    private func reload() { voices = meetings?.voiceprints() ?? [] }
+    private func reload() {
+        voices = meetings?.voiceprints() ?? []
+        locked = previewLocked || meetings?.voicesLocked == true
+    }
 }
 
 // MARK: - Integrations

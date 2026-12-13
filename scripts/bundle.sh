@@ -3,6 +3,7 @@
 # The bundle's version is the VERSION file at the repo root, unless IRONPET_VERSION overrides it (release_mac.sh does).
 # IRONPET_BUILD sets the build number. IRONPET_HARDENED=1 signs with the hardened runtime and Resources/IronPet.entitlements,
 # which notarization needs.
+# IRONPET_DSYM=1 also writes build/IronPet.dSYM before the executable is stripped.
 # Self-update (Sparkle): IRONPET_SPARKLE_PUBLIC_KEY is the EdDSA public key from `generate_keys` (CONTRIBUTING.md > Releasing the
 # Mac app). Without it the build has no SUPublicEDKey, and the app turns updates off and says why. The framework is copied
 # into Contents/Frameworks either way, so the binary always finds it.
@@ -37,6 +38,14 @@ ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
 # The app is not sandboxed, so Sparkle's XPC services (which only a sandboxed app needs) stay out of the bundle.
 rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
 install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/IronPet"
+# The linked binary carries a debug-map entry for every object file and every local symbol, about 50 MB of its size. Keep the
+# debug info in build/IronPet.dSYM (IRONPET_DSYM=1, for symbolicating crash reports), then drop the debug map and local symbols.
+# Global symbols stay, so crash logs still name functions. Both steps run before signing, which seals the final bytes.
+if [ "${IRONPET_DSYM:-}" = "1" ]; then
+  rm -rf build/IronPet.dSYM
+  dsymutil "$APP/Contents/MacOS/IronPet" -o build/IronPet.dSYM 2>/dev/null
+fi
+strip -Sx "$APP/Contents/MacOS/IronPet"
 # The database schema this build reaches, so the updater can refuse a "newer" build whose data is older (UpdatePolicy).
 SCHEMA=$("$APP/Contents/MacOS/IronPet" --schema-version)
 case "$SCHEMA" in ''|*[!0-9]*) echo "error: IronPet --schema-version printed '$SCHEMA'" >&2; exit 1 ;; esac
