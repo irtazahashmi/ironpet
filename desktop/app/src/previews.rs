@@ -43,6 +43,7 @@ use crate::dashboards_view::DashboardsView;
 use crate::main_window::{MainView, Screens};
 use crate::onboarding_view::OnboardingView;
 use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
+use crate::screen_view::ScreenView;
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
 use crate::tasks_view::TasksView;
@@ -585,6 +586,49 @@ fn sample_dashboards() -> (
     )
 }
 
+/// What the Mac's Screen sample holds: three captures of a Slack chat and a pull request, the last one a minute old.
+fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::screen::Capture) {
+    use ironpet_shell_core::screen::{Capture, Loaded, Status, Window};
+    let status = Status {
+        running: true,
+        accessibility: true,
+        screen_recording: true,
+        capture_count: 3,
+        last_capture: Some("2026-12-13T11:59:00Z".into()),
+        ..Status::default()
+    };
+    let windows = vec![
+        Window {
+            app: "Slack".into(),
+            window: "ana (DM) - Acme".into(),
+            changes: vec![
+                "11:59 changed | Looks good, merging now. | 2026-12-13 | c3 #screen_c3".into(),
+                "11:50 opened | Can you review PR 4649 before lunch? | 2026-12-13 | c1 #screen_c1".into(),
+            ],
+            ..Window::default()
+        },
+        Window {
+            app: "Safari".into(),
+            window: "Add screen capture by Ana".into(),
+            url: Some("https://github.com/acme/app/pull/4649".into()),
+            changes: vec!["11:55 opened | Ana wants to merge 3 commits into main | 2026-12-13 | c2 #screen_c2".into()],
+            ..Window::default()
+        },
+    ];
+    let capture = Capture {
+        id: 3,
+        time: "2026-12-13T11:59:00Z".into(),
+        app: "Slack".into(),
+        bundle_id: "com.tinyspeck.slackmacgap".into(),
+        window: "ana (DM) - Acme".into(),
+        trigger: "typing_pause".into(),
+        text: Some("Ana\nCan you review PR 4649 before lunch?\nThe deploy waits for it.\nLooks good, merging now.".into()),
+        reference: Some("screen_c3".into()),
+        ..Capture::default()
+    };
+    (Loaded { status: Ok(status), windows: Ok(windows) }, capture)
+}
+
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
@@ -1027,6 +1071,10 @@ enum PanelCase {
     DashboardView,
     /// A dashboard that asks to run a command, open.
     DashboardApproval,
+    /// A host with no screen capture, which says so.
+    ScreenUnavailable,
+    /// One capture open.
+    ScreenCapture,
 }
 
 /// The state of the Settings tabs that read the host's settings.
@@ -1043,7 +1091,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 53] = [
+const SHOTS: [Shot; 56] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1565,6 +1613,45 @@ const SHOTS: [Shot; 53] = [
         panel: PanelCase::DashboardApproval,
     },
     Shot {
+        name: "main-screen",
+        item: NavItem::Screen,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-screen-capture",
+        item: NavItem::Screen,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ScreenCapture,
+    },
+    Shot {
+        name: "main-screen-unavailable",
+        item: NavItem::Screen,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ScreenUnavailable,
+    },
+    Shot {
         name: "main-transcripts",
         item: NavItem::Transcripts,
         collapsed: false,
@@ -1854,6 +1941,26 @@ fn open_shot(
                     _ => None,
                 };
                 DashboardsView::for_preview(state.clone(), list, open, cx)
+            }),
+            captures: cx.new(|cx| {
+                let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
+                let (loaded, capture) = sample_screen();
+                let (loaded, open) = match panel {
+                    PanelCase::ScreenUnavailable => (
+                        ironpet_shell_core::screen::Loaded {
+                            status: Err(ironpet_shell_core::screen::Failure::Unavailable(
+                                "Screen capture is not available on this host".into(),
+                            )),
+                            windows: Err(ironpet_shell_core::screen::Failure::Unavailable(
+                                "Screen capture is not available on this host".into(),
+                            )),
+                        },
+                        None,
+                    ),
+                    PanelCase::ScreenCapture => (loaded, Some(capture)),
+                    _ => (loaded, None),
+                };
+                ScreenView::for_preview(state.clone(), loaded, open, now, window, cx)
             }),
             settings: cx.new(|cx| {
                 let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);

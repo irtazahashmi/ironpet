@@ -17,6 +17,7 @@ mod pet_view;
 mod phone;
 #[cfg(feature = "previews")]
 mod previews;
+mod screen_view;
 mod settings_view;
 mod state;
 mod tasks_view;

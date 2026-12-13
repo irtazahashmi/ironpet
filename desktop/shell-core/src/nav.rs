@@ -17,6 +17,7 @@ pub enum NavItem {
     Transcripts,
     Today,
     Memory,
+    Screen,
     Timeline,
     Dashboards,
     Automations,
@@ -31,6 +32,8 @@ pub enum Screen {
     Automations,
     Timeline,
     Dashboards,
+    /// What screen capture stored on the host.
+    Captures,
     /// One of the read-only lists: Alerts, Agents, Today, Memory or Transcripts.
     Browse(Kind),
     Settings,
@@ -40,12 +43,13 @@ pub enum Screen {
 
 impl NavItem {
     /// The entries above the divider, in order. Settings sits alone at the bottom.
-    pub const MAIN: [NavItem; 10] = [
+    pub const MAIN: [NavItem; 11] = [
         NavItem::Chat,
         NavItem::Agents,
         NavItem::Alerts,
         NavItem::Tasks,
         NavItem::Transcripts,
+        NavItem::Screen,
         NavItem::Automations,
         NavItem::Memory,
         NavItem::Timeline,
@@ -61,6 +65,7 @@ impl NavItem {
             Self::Transcripts => "Transcripts",
             Self::Today => "Today",
             Self::Memory => "Memory",
+            Self::Screen => "Screen",
             Self::Timeline => "Timeline",
             Self::Dashboards => "Dashboards",
             Self::Tasks => "Tasks",
@@ -79,6 +84,7 @@ impl NavItem {
             Self::Memory => Screen::Browse(Kind::Memory),
             Self::Tasks => Screen::Tasks,
             Self::Automations => Screen::Automations,
+            Self::Screen => Screen::Captures,
             Self::Timeline => Screen::Timeline,
             Self::Dashboards => Screen::Dashboards,
             Self::Settings => Screen::Settings,
@@ -226,7 +232,7 @@ mod tests {
         let labels: Vec<_> = NavItem::MAIN.iter().map(|i| i.label()).collect();
         assert_eq!(
             labels,
-            ["Chat", "Agents", "Alerts", "Tasks", "Transcripts", "Automations", "Memory", "Timeline", "Today", "Dashboards"]
+            ["Chat", "Agents", "Alerts", "Tasks", "Transcripts", "Screen", "Automations", "Memory", "Timeline", "Today", "Dashboards"]
         );
         assert_eq!(NavItem::Settings.label(), "Settings");
         assert!(!NavItem::MAIN.contains(&NavItem::Settings));
@@ -303,6 +309,7 @@ mod tests {
         assert_eq!(NavItem::Transcripts.screen(), Screen::Browse(Kind::Transcripts));
         assert_eq!(NavItem::Timeline.screen(), Screen::Timeline);
         assert_eq!(NavItem::Dashboards.screen(), Screen::Dashboards);
+        assert_eq!(NavItem::Screen.screen(), Screen::Captures);
         // Every sidebar item has a screen of its own.
         let mut screens: Vec<_> = NavItem::MAIN.iter().map(|i| format!("{:?}", i.screen())).collect();
         screens.sort();

@@ -24,6 +24,7 @@ pub mod onboarding_steps;
 pub mod pages;
 pub mod pairing;
 pub mod prompts;
+pub mod screen;
 pub mod secret;
 pub mod settings_form;
 pub mod setup;

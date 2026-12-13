@@ -15,6 +15,7 @@ use crate::browse_view::BrowseView;
 use crate::chat_view::{ChatView, OpenSettings};
 use crate::dashboards_view::DashboardsView;
 use crate::onboarding_view::{OnboardingDone, OnboardingView};
+use crate::screen_view::ScreenView;
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
 use crate::tasks_view::TasksView;
@@ -32,6 +33,7 @@ pub struct Screens {
     pub settings: Entity<SettingsView>,
     pub timeline: Entity<TimelineView>,
     pub dashboards: Entity<DashboardsView>,
+    pub captures: Entity<ScreenView>,
     /// The read-only lists, one view each.
     pub browse: Vec<(Kind, Entity<BrowseView>)>,
     pub onboarding: Entity<OnboardingView>,
@@ -61,6 +63,7 @@ impl MainView {
             settings: cx.new(|cx| SettingsView::new(state.clone(), cx)),
             timeline: cx.new(|cx| TimelineView::new(state.clone(), cx)),
             dashboards: cx.new(|cx| DashboardsView::new(state.clone(), cx)),
+            captures: cx.new(|cx| ScreenView::new(state.clone(), window, cx)),
             browse: [Kind::Alerts, Kind::Agents, Kind::Today, Kind::Memory, Kind::Transcripts]
                 .into_iter()
                 .map(|kind| (kind, cx.new(|cx| BrowseView::new(state.clone(), kind, window, cx))))
@@ -139,6 +142,9 @@ impl MainView {
         if item == NavItem::Timeline {
             self.screens.timeline.update(cx, |v, cx| v.reload(cx));
         }
+        if item == NavItem::Screen {
+            self.screens.captures.update(cx, |v, cx| v.reload(cx));
+        }
         if item == NavItem::Dashboards {
             self.screens.dashboards.update(cx, |v, cx| v.reload(cx));
         }
@@ -160,6 +166,7 @@ impl MainView {
             Screen::Settings => self.screens.settings.focus_handle(cx),
             Screen::Timeline => self.screens.timeline.focus_handle(cx),
             Screen::Dashboards => self.screens.dashboards.focus_handle(cx),
+            Screen::Captures => self.screens.captures.focus_handle(cx),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.focus_handle(cx),
                 None => return,
@@ -268,7 +275,7 @@ impl MainView {
                             .text_color(rgb(ui::palette().muted)),
                     ),
             );
-        let mut column = div()
+        let column = div()
             .w(px(if collapsed {
                 COLLAPSED_WIDTH
             } else {
@@ -282,11 +289,20 @@ impl MainView {
             .p_2()
             .bg(rgb(ui::palette().sidebar_bg))
             .child(toggle);
+        // The items scroll when the window is too short for them, and Settings stays at the bottom.
+        let mut items = div()
+            .id("nav-items")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1();
         for (ix, item) in NavItem::MAIN.into_iter().enumerate() {
-            column = column.child(self.item_row(item, ix, cx));
+            items = items.child(self.item_row(item, ix, cx));
         }
         column
-            .child(div().flex_1())
+            .child(items)
             .child(self.item_row(NavItem::Settings, NavItem::MAIN.len(), cx))
     }
 }
@@ -315,6 +331,7 @@ impl Render for MainView {
             Screen::Settings => self.screens.settings.clone().into_any_element(),
             Screen::Timeline => self.screens.timeline.clone().into_any_element(),
             Screen::Dashboards => self.screens.dashboards.clone().into_any_element(),
+            Screen::Captures => self.screens.captures.clone().into_any_element(),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.clone().into_any_element(),
                 None => div().into_any_element(),
