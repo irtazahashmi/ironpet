@@ -6,24 +6,32 @@ import IronPetKit
 /// Reads of the journal, prompts and writing rules follow the device token like every other route.
 @MainActor
 package struct RemoteDesktopHost {
-    package init(api: IronPetAPI, kind: String?) {
+    /// `desktop` is the answer of `isLocalDesktop(_:local:)` for the calling device and connection.
+    package init(api: IronPetAPI, desktop: Bool) {
         self.api = api
-        self.kind = kind
+        self.desktop = desktop
     }
 
     package let api: IronPetAPI
-    /// The calling device's kind. Only `windows`, the desktop app, may write.
-    package let kind: String?
+    /// Whether the caller is the desktop app on this machine. Only that caller may write.
+    package let desktop: Bool
 
-    /// The device is the desktop app of this machine, the same rule as approving the runtime download.
-    package nonisolated static func isLocalDesktop(kind: String?) -> Bool { RemoteChat.mayApproveRuntime(kind: kind) }
+    /// The one rule for every desktop-only route, including the runtime download of `POST /v1/chat/runtime`. A device kind is what the
+    /// client says of itself at pairing, so the kind alone proves nothing. All three must hold:
+    /// 1. the device is of kind `windows`;
+    /// 2. it paired through the loopback listener with no forwarded origin (`RemoteDevice.localPairing`), so it was on this machine;
+    /// 3. this request also came in on the loopback listener with no forwarded origin (`local`), so it is on this machine now.
+    package nonisolated static func isLocalDesktop(_ device: RemoteDevice?, local: Bool) -> Bool {
+        guard let device else { return false }
+        return RemoteChat.mayApproveRuntime(kind: device.kind.rawValue) && device.localPairing && local
+    }
 
     package static func desktopOnly() -> RemoteFailure {
         RemoteFailure(status: 403, code: "desktop_only", message: "only the desktop app on the machine that runs ironpet may do this")
     }
 
     private func requireDesktop() throws {
-        guard Self.isLocalDesktop(kind: kind) else { throw Self.desktopOnly() }
+        guard desktop else { throw Self.desktopOnly() }
     }
 
     private static func iso(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }

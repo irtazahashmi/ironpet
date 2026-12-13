@@ -289,14 +289,15 @@ package struct RemoteChat {
         return ["agent": agent, "name": DownloadedRuntime.name, "size": DownloadedRuntime.sizeDescription, "installing": options.installingRuntime, "reason": reason]
     }
 
-    /// Only a desktop app on this machine's own host may approve the download: it is the same person at the same machine as the Mac
+    /// Only a desktop app on this machine's own host may approve the download (`RemoteDesktopHost.isLocalDesktop`): it is the same person at the same machine as the Mac
     /// app's prompt. A phone is told to approve on the machine.
     package nonisolated static func mayApproveRuntime(kind: String?) -> Bool { kind == SyncPeerKind.windows.rawValue }
 
     /// `{action: "install" | "decline"}`. Install starts the one-time Bun download, and the chat sends the waiting message again when
     /// it ends.
-    package func runtime(_ body: [String: Any]) async throws -> [String: Any] {
-        guard Self.mayApproveRuntime(kind: sender?.kind) else {
+    /// `desktop` is `RemoteDesktopHost.isLocalDesktop(_:local:)` for the calling device and connection.
+    package func runtime(_ body: [String: Any], desktop: Bool) async throws -> [String: Any] {
+        guard desktop else {
             throw RemoteFailure(status: 403, code: "mac_only", message: "approve the runtime download on the machine that runs ironpet")
         }
         switch body["action"] as? String {

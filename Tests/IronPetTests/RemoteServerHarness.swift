@@ -146,9 +146,9 @@ final class RemoteServerHarness {
 
     /// Runs the whole pairing: a code, `POST /v1/pair`, the bubble's Allow and the poll that hands out the token.
     /// `extra` goes into the pairing request too, such as the device's `node_id`.
-    func pairDevice(name: String = "Test phone", extra: [String: Any] = [:]) async throws -> Paired {
+    func pairDevice(name: String = "Test phone", extra: [String: Any] = [:], headers: [String: String] = [:]) async throws -> Paired {
         let code = service.newPairingCode().code
-        let reply = try await request("POST", "/v1/pair", body: ["code": code, "device_name": name].merging(extra) { a, _ in a })
+        let reply = try await request("POST", "/v1/pair", body: ["code": code, "device_name": name].merging(extra) { a, _ in a }, headers: headers)
         XCTAssertEqual(reply.status, 202)
         let id = reply.json["pairing_id"] as! String, secret = reply.json["secret"] as! String
         try pressBubble(id, "Allow")

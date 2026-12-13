@@ -2,6 +2,8 @@ import XCTest
 @testable import IronPetKit
 @testable import IronPet
 @testable import IronPetCore
+@testable import IronPetServer
+import NIOCore
 
 /// The routes only the desktop app on this machine writes: prompts, writing rules, the settings of the Mac's pages and the path of
 /// `automations.json`. A phone reads some of them and writes none.
@@ -11,6 +13,8 @@ final class RemoteDesktopHostTests: XCTestCase {
     private var config: ConfigStore!
     private var desktop = ""
     private var phone = ""
+    private var desktopID = ""
+    private var phoneID = ""
 
     override func setUp() async throws {
         TestMemory.isolate()
@@ -20,14 +24,18 @@ final class RemoteDesktopHostTests: XCTestCase {
         // The controller closes a listener the settings do not ask for, and every settings change makes it look. Ask for this one.
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
         await h.controller.settled()
-        desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        let pc = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"])
+        desktop = pc.token
+        desktopID = pc.deviceID
+        let ph = try await h.pairDevice(name: "Phone")
+        phone = ph.token
+        phoneID = ph.deviceID
     }
 
     override func tearDown() async throws { await h.stop() }
 
-    private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil) async throws -> RemoteReply {
-        try await h.request(method, path, token: token, body: body)
+    private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil, headers: [String: String] = [:]) async throws -> RemoteReply {
+        try await h.request(method, path, token: token, body: body, headers: headers)
     }
 
     func testAPhoneCannotWriteAPrompt() async throws {
@@ -83,6 +91,7 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
     func testTheJournalReadsEmptyWithoutAStoreAndRejectsABadDay() async throws {
+        h.service.store.setScope(RemoteScope.screen, granted: true, device: phoneID)
         let days = try await call("GET", "/v1/journal/days", as: phone)
         XCTAssertEqual(days.status, 200)
         XCTAssertEqual((days.json["days"] as? [Any])?.count, 0)
@@ -98,6 +107,7 @@ final class RemoteDesktopHostTests: XCTestCase {
                                 screenRecorded: false, topApps: [JournalApp(bundleId: "com.apple.Terminal", name: "Terminal")]))
         store.save(JournalEntry(day: "2026-12-13", body: "- Wrote the report", finalized: false, updated: Date(), screenRecorded: true))
         h.api.attach(journal: JournalAPI(store: store))
+        h.service.store.setScope(RemoteScope.screen, granted: true, device: desktopID)
         let days = try await call("GET", "/v1/journal/days", as: desktop)
         let list = try XCTUnwrap(days.json["days"] as? [[String: Any]])
         XCTAssertEqual(list.map { $0["day"] as? String }, ["2026-12-13", "2026-12-12"])
@@ -169,6 +179,61 @@ final class RemoteDesktopHostTests: XCTestCase {
     func testNoSettingsAnswerCarriesASecret() async throws {
         let text = String(decoding: try await call("GET", "/v1/settings", as: desktop).data, as: UTF8.self).lowercased()
         for word in ["apikey", "api_key", "token", "password", "secret"] { XCTAssertFalse(text.contains(word), word) }
+    }
+
+    func testTheJournalNeedsTheScreenScope() async throws {
+        let list = try await call("GET", "/v1/journal/days", as: desktop)
+        XCTAssertEqual(list.status, 403)
+        let one = try await call("GET", "/v1/journal/2026-12-12", as: phone)
+        XCTAssertEqual(one.status, 403)
+        h.service.store.setScope(RemoteScope.screen, granted: true, device: phoneID)
+        let allowed = try await call("GET", "/v1/journal/days", as: phone)
+        XCTAssertEqual(allowed.status, 200)
+        h.service.store.setScope(RemoteScope.screen, granted: false, device: phoneID)
+        let taken = try await call("GET", "/v1/journal/days", as: phone)
+        XCTAssertEqual(taken.status, 403)
+    }
+
+    private func assertDesktopOnly(_ reply: RemoteReply, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(reply.status, 403, file: file, line: line)
+        let code = (reply.json["error"] as? [String: Any])?["code"] as? String
+        XCTAssertTrue(code == "desktop_only" || code == "mac_only", "\(String(describing: code))", file: file, line: line)
+    }
+
+    func testAWindowsDevicePairedThroughAFrontIsNotTheDesktop() async throws {
+        let front = try await h.pairDevice(name: "Front PC", extra: ["device_kind": "windows"], headers: ["X-Forwarded-For": "100.64.0.9"])
+        assertDesktopOnly(try await call("PUT", "/v1/prompts/memory-instructions", as: front.token, ["text": "x"]))
+        assertDesktopOnly(try await call("POST", "/v1/memory/forget-all", as: front.token, ["confirm": true]))
+        assertDesktopOnly(try await call("GET", "/v1/composio", as: front.token))
+        assertDesktopOnly(try await call("POST", "/v1/chat/runtime", as: front.token, ["action": "decline"]))
+        // Its settings go the phone's way: a key only the desktop may set is refused, and a read has no desktop sections.
+        let patch = try await call("PATCH", "/v1/settings", as: front.token, ["journal": ["retentionDays": 3]])
+        XCTAssertNotEqual(patch.status, 200)
+        let read = try await call("GET", "/v1/settings", as: front.token)
+        XCTAssertNil(read.json["memory"])
+    }
+
+    func testAForwardedRequestFromTheLocalDesktopIsRefused() async throws {
+        let front = ["X-Forwarded-For": "100.64.0.9"]
+        assertDesktopOnly(try await call("PUT", "/v1/prompts/memory-instructions", as: desktop, ["text": "x"], headers: front))
+        assertDesktopOnly(try await call("POST", "/v1/chat/runtime", as: desktop, ["action": "decline"], headers: front))
+        let read = try await call("GET", "/v1/settings", as: desktop, headers: ["Forwarded": "for=100.64.0.9"])
+        XCTAssertNil(read.json["memory"])
+        // The same device and calls without a forwarded origin work.
+        let saved = try await call("PUT", "/v1/prompts/memory-instructions", as: desktop, ["text": "Remember little."])
+        XCTAssertEqual(saved.status, 200)
+        let direct = try await call("GET", "/v1/settings", as: desktop)
+        XCTAssertNotNil(direct.json["memory"])
+    }
+
+    func testTheLoopbackTestAcceptsTheAddressesOfThisMachineOnly() {
+        XCTAssertTrue(HTTPConnection.isLoopback(try? SocketAddress(ipAddress: "127.0.0.1", port: 1)))
+        XCTAssertTrue(HTTPConnection.isLoopback(try? SocketAddress(ipAddress: "127.4.5.6", port: 1)))
+        XCTAssertTrue(HTTPConnection.isLoopback(try? SocketAddress(ipAddress: "::1", port: 1)))
+        XCTAssertTrue(HTTPConnection.isLoopback(try? SocketAddress(ipAddress: "::ffff:127.0.0.1", port: 1)))
+        XCTAssertFalse(HTTPConnection.isLoopback(try? SocketAddress(ipAddress: "192.168.1.5", port: 1)))
+        XCTAssertFalse(HTTPConnection.isLoopback(try? SocketAddress(ipAddress: "100.64.0.9", port: 1)))
+        XCTAssertFalse(HTTPConnection.isLoopback(nil))
     }
 }
 

@@ -17,7 +17,8 @@ package struct RemoteDevice: Equatable, Identifiable {
         publicKey: String? = nil,
         scopes: Set<String> = [],
         nodeID: String? = nil,
-        kind: SyncPeerKind = .phone
+        kind: SyncPeerKind = .phone,
+        localPairing: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -28,6 +29,7 @@ package struct RemoteDevice: Equatable, Identifiable {
         self.scopes = scopes
         self.nodeID = nodeID
         self.kind = kind
+        self.localPairing = localPairing
     }
 
     package let id: String
@@ -44,6 +46,9 @@ package struct RemoteDevice: Equatable, Identifiable {
     package var nodeID: String?
     /// A phone, or (from sync step 3) another Mac.
     package var kind: SyncPeerKind = .phone
+    /// The pairing request reached the host directly on its loopback listener, with no forwarded origin, so the device was on this machine when
+    /// it paired. A device the user approved over the network, or through a TLS front, never has this. See `RemoteDesktopHost.isLocalDesktop`.
+    package var localPairing = false
 
     package func has(_ scope: String) -> Bool { scopes.contains(scope) }
 }
@@ -138,6 +143,9 @@ package final class RemoteStore: @unchecked Sendable {
         .init(634, "remote: where the Mac holding a token this Mac gave it confirmed it reaches this Mac", sql: """
             ALTER TABLE remote_devices ADD COLUMN confirmed_endpoint TEXT;
             """),
+        .init(645, "remote: whether a device paired from this machine's loopback", sql: """
+            ALTER TABLE remote_devices ADD COLUMN local_pairing INTEGER NOT NULL DEFAULT 0;
+            """),
     ]
 
     private let database: Database
@@ -182,16 +190,16 @@ package final class RemoteStore: @unchecked Sendable {
         let rows = try database.read { try $0.rows("SELECT \(Self.deviceColumns), token_hash FROM remote_devices") }
         var found: RemoteDevice?
         for row in rows {
-            if let stored = row[9] as? String, RemoteHash.equal(stored, hash) { found = Self.device(row) }
+            if let stored = row[10] as? String, RemoteHash.equal(stored, hash) { found = Self.device(row) }
         }
         return found
     }
 
     package func add(_ device: RemoteDevice, tokenHash: String) throws {
         try database.write {
-            try $0.execute("INSERT INTO remote_devices(id, name, token_hash, created, last_seen, origin, public_key, node_id, kind) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+            try $0.execute("INSERT INTO remote_devices(id, name, token_hash, created, last_seen, origin, public_key, node_id, kind, local_pairing) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
                            [device.id, device.name, tokenHash, device.created.timeIntervalSince1970, device.origin, device.publicKey, device.nodeID,
-                            device.kind.rawValue])
+                            device.kind.rawValue, device.localPairing ? 1 : 0])
         }
     }
 
@@ -217,14 +225,15 @@ package final class RemoteStore: @unchecked Sendable {
 
     package func removeAll() { try? database.write { try $0.execute("DELETE FROM remote_devices") } }
 
-    private static let deviceColumns = "id, name, created, last_seen, origin, public_key, scopes, node_id, kind"
+    private static let deviceColumns = "id, name, created, last_seen, origin, public_key, scopes, node_id, kind, local_pairing"
 
     private static func device(_ row: [Database.Value]) -> RemoteDevice? {
         guard let id = row[0] as? String, let name = row[1] as? String, let created = row[2] as? Double else { return nil }
         return RemoteDevice(id: id, name: name, created: Date(timeIntervalSince1970: created),
                             lastSeen: (row[3] as? Double).map { Date(timeIntervalSince1970: $0) }, origin: row[4] as? String, publicKey: row[5] as? String,
                             scopes: Set((row[6] as? String ?? "").split(separator: ",").map(String.init)), nodeID: row[7] as? String,
-                            kind: (row[8] as? String).flatMap(SyncPeerKind.init) ?? .phone)
+                            kind: (row[8] as? String).flatMap(SyncPeerKind.init) ?? .phone,
+                            localPairing: (row[9] as? Int64).map { $0 != 0 } ?? false)
     }
 
     /// Grants or takes back one scope of a device. Returns false when the device is gone.

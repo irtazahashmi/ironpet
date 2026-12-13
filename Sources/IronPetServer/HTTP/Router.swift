@@ -86,6 +86,13 @@ final class Router: @unchecked Sendable {
         return false
     }
 
+    /// A request a front passed on says where it came from. Such a request is never from this machine, whoever connected to the front.
+    static func forwarded(_ headers: HTTPFields) -> Bool {
+        ["X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Host", "X-Forwarded-Proto"].contains { name in
+            HTTPField.Name(name).map { headers[$0] != nil } ?? false
+        }
+    }
+
     /// The template of the route a request would reach, so the connection knows the body limit before it reads the body.
     func template(method: HTTPTypes.HTTPRequest.Method, path: String) -> String? { match(method, path)?.route.template }
 
@@ -95,8 +102,9 @@ final class Router: @unchecked Sendable {
     }
 
     /// Runs the middleware around the route. No route answers 404, from inside the middleware, so the gate still asks for a token first.
-    func respond(_ request: Request) async -> Response {
+    func respond(_ request: Request, fromLoopback: Bool = false) async -> Response {
         var context = RemoteContext()
+        context.local = fromLoopback && !Self.forwarded(request.headers)
         let found = match(request.method, request.uri.path)
         if let found {
             context.endpointPath = found.route.template

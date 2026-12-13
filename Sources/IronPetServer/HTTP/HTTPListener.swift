@@ -157,11 +157,12 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
         // An oversize body is read and dropped, and the connection closes at its end.
         let isHead = head.method == .HEAD
         let router = router
+        let loopback = Self.isLoopback(context.channel.remoteAddress)
         let loop = context.eventLoop
         let bound = NIOLoopBound(context, eventLoop: loop)
         let version = head.version
         Task {
-            let response = await router.respond(request)
+            let response = await router.respond(request, fromLoopback: loopback)
             loop.execute {
                 let done = Self.write(response, version: version, keepAlive: keepAlive, closeNow: keepAlive == false && !exceeded, isHead: isHead, context: bound.value)
                 guard exceeded else { return }
@@ -171,6 +172,14 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
                 }
             }
         }
+    }
+
+    /// The peer of the TCP connection is 127.0.0.0/8, `::1` or an IPv4-mapped loopback address. Nothing known is not loopback.
+    static func isLoopback(_ address: SocketAddress?) -> Bool {
+        guard let text = address?.ipAddress else { return false }
+        if text == "::1" { return true }
+        let v4 = text.lowercased().hasPrefix("::ffff:") ? String(text.dropFirst(7)) : text
+        return v4.hasPrefix("127.") && v4.split(separator: ".").count == 4
     }
 
     @discardableResult

@@ -280,8 +280,9 @@ package final class RemoteServer {
                 }
                 peer = offer
             }
+            // A device that paired on this machine's loopback, with no forwarded origin, may later be the local desktop app (`isLocalDesktop`).
             switch service.pair(code: body["code"] as? String ?? "", deviceName: body["device_name"] as? String ?? "", publicKey: key, nodeID: node, kind: kind,
-                                peer: peer) {
+                                peer: peer, local: context.local) {
             case .accepted(let accepted):
                 return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn])
             case .invalid(let message): return Self.error(400, "invalid", message)
@@ -491,14 +492,26 @@ package final class RemoteServer {
         }
     }
 
-    /// Checks the device's `screen` scope (403) and its hourly limit (429), then runs the call on the main actor.
-    private func screenCall(_ context: RemoteContext, _ body: @MainActor (ScreenAPI) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+    /// The device's `screen` scope (403) and its hourly limit (429). Nil when the call may go on.
+    private func screenGate(_ device: RemoteDevice) -> Response? {
         switch service.authorizeScreen(device) {
         case .forbidden: return Self.error(403, "forbidden", "This device may not read the screen. Turn on Screen text for it in Settings → Devices on the Mac.")
         case .limited(let seconds): return Self.limited(seconds)
-        case .allowed: break
+        case .allowed: return nil
         }
+    }
+
+    /// A journal read: the same scope and limit as the screen routes, then the call.
+    private func journalCall(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        if let refused = screenGate(device) { return refused }
+        return await desktopHost(context, body)
+    }
+
+    /// Checks the device's `screen` scope (403) and its hourly limit (429), then runs the call on the main actor.
+    private func screenCall(_ context: RemoteContext, _ body: @MainActor (ScreenAPI) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        if let refused = screenGate(device) { return refused }
         guard let screen = api.screen else { return Self.error(503, "unavailable", "screen capture is not available") }
         do { return Self.json(200, try await body(screen)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
@@ -702,8 +715,8 @@ package final class RemoteServer {
             await self.phoneFour(context) { api, _ in
                 var object = RemotePhoneSettings(api: api).get()
                 // The desktop app also reads the sections the Mac's Settings pages edit. A secret is never in them.
-                if RemoteDesktopHost.isLocalDesktop(kind: context.device?.kind.rawValue) {
-                    let host = RemoteDesktopHost(api: api, kind: context.device?.kind.rawValue)
+                if RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) {
+                    let host = RemoteDesktopHost(api: api, desktop: true)
                     object = RemoteDesktopHost.merged(object, host.settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
                 }
                 return object
@@ -712,16 +725,16 @@ package final class RemoteServer {
         router.patch("/v1/settings") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in
-                guard RemoteDesktopHost.isLocalDesktop(kind: context.device?.kind.rawValue) else {
+                guard RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) else {
                     return try await RemotePhoneSettings(api: api).patch(body)
                 }
                 // The desktop app may set the phone's keys and the Mac's own pages' keys. Nothing is written when one is wrong.
                 guard !body.isEmpty else { throw RemoteFailure.invalid("the patch is empty") }
-                try RemoteDesktopHost(api: api, kind: context.device?.kind.rawValue).checkDesktopPatch(body)
+                try RemoteDesktopHost(api: api, desktop: true).checkDesktopPatch(body)
                 let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
                 _ = try api.settings.patch(PatchSettingsRequest(patch: text))
                 var result = RemotePhoneSettings(api: api).get()
-                result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, kind: "windows").settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
+                result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, desktop: true).settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
                 return result
             }
         }
@@ -747,10 +760,11 @@ package final class RemoteServer {
 
     /// The journal, prompts, writing rules and the path of automations.json (the desktop app on this machine).
     private func addDesktopHostRoutes(to router: Router) {
-        router.get("/v1/journal/days") { [self] _, context in await self.desktopHost(context) { $0.journalDays() } }
+        // The journal summarises screen activity, so its reads need the device's `screen` scope like `/v1/screen/*`.
+        router.get("/v1/journal/days") { [self] _, context in await self.journalCall(context) { $0.journalDays() } }
         router.get("/v1/journal/:day") { [self] _, context in
             let day = Self.parameter(context, "day")
-            return await self.desktopHost(context) { try $0.journalDay(day) }
+            return await self.journalCall(context) { try $0.journalDay(day) }
         }
         router.get("/v1/prompts") { [self] _, context in await self.desktopHost(context) { $0.prompts() } }
         router.get("/v1/prompts/:id") { [self] _, context in
@@ -774,7 +788,7 @@ package final class RemoteServer {
         router.put("/v1/settings/voice-key") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
-                guard RemoteDesktopHost.isLocalDesktop(kind: host.kind) else { throw RemoteDesktopHost.desktopOnly() }
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
                 guard let secrets = self.secrets else {
                     throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "this host has no secret store")
                 }
@@ -820,7 +834,7 @@ package final class RemoteServer {
         router.post("/v1/screen/resume") { [self] _, context in await self.desktopHost(context) { try $0.resumeScreen() } }
         router.post("/v1/inbox/review") { [self] _, context in
             await self.desktopHost(context) { host in
-                guard RemoteDesktopHost.isLocalDesktop(kind: host.kind) else { throw RemoteDesktopHost.desktopOnly() }
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
                 guard let review = self.reviewInbox else { throw RemoteDesktopHost.unavailable("the inbox review") }
                 review()
                 return ["started": true]
@@ -830,7 +844,7 @@ package final class RemoteServer {
         // is in neither the answer nor a log line.
         router.post("/v1/settings/voice-test") { [self] _, context in
             await self.desktopHost(context) { host in
-                guard RemoteDesktopHost.isLocalDesktop(kind: host.kind) else { throw RemoteDesktopHost.desktopOnly() }
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
                 let voice = host.api.settings.config.voice
                 let key = self.secrets.flatMap { VoiceKey(store: $0).load() }
                 let problem = await VoiceAPICheck().run(baseURL: voice.baseUrl, model: voice.model, apiKey: key)
@@ -855,14 +869,14 @@ package final class RemoteServer {
 
     private func composioCall(_ context: RemoteContext, _ body: @MainActor (RemoteComposio) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(200, try await body(RemoteComposio(composio: composio, kind: device.kind.rawValue))) } catch {
+        do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)))) } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
     }
 
     private func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(200, try await body(RemoteDesktopHost(api: api, kind: device.kind.rawValue))) } catch {
+        do { return Self.json(200, try await body(RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)))) } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
     }
@@ -1002,7 +1016,8 @@ package final class RemoteServer {
         }
         router.post("/v1/chat/runtime") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.chat(context, request) { try await $0.runtime(body) }
+            let desktop = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
+            return await self.chat(context, request) { try await $0.runtime(body, desktop: desktop) }
         }
         router.post("/v1/chat/new") { [self] request, context in await self.chat(context, request) { try await $0.newChat() } }
         router.post("/v1/chat/approvals/:id") { [self] request, context in

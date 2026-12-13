@@ -105,6 +105,9 @@ struct HTTPResponseError: Error, Sendable {
 /// What each request carries through the router: the device the token named, once the gate has checked it.
 struct RemoteContext: Sendable {
     var device: RemoteDevice?
+    /// The request came in from this machine's loopback address and carries no forwarded origin, so it did not pass through a front such as
+    /// `tailscale serve` or arrive over the network. False when unknown.
+    var local = false
     /// The path of the route that matched, with its parameters as `:name`. Nil when no route matched.
     var endpointPath: String?
     var parameters = Parameters()

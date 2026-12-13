@@ -5,16 +5,17 @@ import IronPetKit
 /// app on this machine: the list of apps is account data. The API key goes to the host's secret store and is never answered or logged.
 @MainActor
 package struct RemoteComposio {
-    package init(composio: ComposioAPI?, kind: String?) {
+    /// `desktop` is the answer of `RemoteDesktopHost.isLocalDesktop(_:local:)` for the calling device and connection.
+    package init(composio: ComposioAPI?, desktop: Bool) {
         self.composio = composio
-        self.kind = kind
+        self.desktop = desktop
     }
 
     private let composio: ComposioAPI?
-    private let kind: String?
+    private let desktop: Bool
 
     private func account() throws -> ComposioAPI {
-        guard RemoteDesktopHost.isLocalDesktop(kind: kind) else { throw RemoteDesktopHost.desktopOnly() }
+        guard desktop else { throw RemoteDesktopHost.desktopOnly() }
         guard let composio else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "this host has no Composio account") }
         return composio
     }
