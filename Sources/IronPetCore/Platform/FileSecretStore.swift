@@ -1,16 +1,21 @@
 import Foundation
 import IronPetKit
-#if os(Windows)
-import WinSDK
-#endif
 
-/// Secrets in `~/.ironpet/secrets/`, one file each, for a host that has no Keychain. On Windows the bytes are encrypted with DPAPI
-/// (`CryptProtectData`, tied to the signed-in user), so another user of the PC cannot read them. Elsewhere the file is readable by
-/// its owner only (mode 0600), like the identity key. Neither the name of a file nor a log line ever holds a value.
+/// Secrets in `~/.ironpet/secrets/`, one file each, for a host that has no Keychain. The file is readable by its owner only (mode 0600),
+/// like the identity key. A host can pass `seal` and `open` to encrypt the bytes: the Windows host passes DPAPI (`CryptProtectData`, tied
+/// to the signed-in user), so another user of the PC cannot read them. Core stays free of platform frameworks, so the DPAPI code lives in
+/// `IronPetHost`. Neither the name of a file nor a log line ever holds a value.
 package struct FileSecretStore: SecretStore {
-    package init(folder: URL = Paths.root.appendingPathComponent("secrets", isDirectory: true)) { self.folder = folder }
+    package init(folder: URL = Paths.root.appendingPathComponent("secrets", isDirectory: true),
+                 seal: @escaping @Sendable (Data) -> Data? = { $0 }, open: @escaping @Sendable (Data) -> Data? = { $0 }) {
+        self.folder = folder
+        self.seal = seal
+        self.open = open
+    }
 
     private let folder: URL
+    private let seal: @Sendable (Data) -> Data?
+    private let open: @Sendable (Data) -> Data?
 
     private func file(_ service: String, _ account: String) -> URL {
         // The name is a hash, so a service or account with a slash cannot leave the folder.
@@ -25,11 +30,11 @@ package struct FileSecretStore: SecretStore {
 
     package func get(service: String, account: String) throws -> Data? {
         guard let stored = try? Data(contentsOf: file(service, account)) else { return nil }
-        return Self.unprotect(stored)
+        return open(stored)
     }
 
     package func set(_ value: Data, service: String, account: String) throws {
-        guard let sealed = Self.protect(value) else { throw CocoaError(.fileWriteUnknown) }
+        guard let sealed = seal(value) else { throw CocoaError(.fileWriteUnknown) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let url = file(service, account)
         // Created with the final mode, so the file is never readable by others even for an instant.
@@ -44,23 +49,4 @@ package struct FileSecretStore: SecretStore {
         try FileManager.default.removeItem(at: url)
     }
 
-    #if os(Windows)
-    private static func protect(_ data: Data) -> Data? { transform(data) { CryptProtectData($0, nil, nil, nil, nil, 0, $1) } }
-    private static func unprotect(_ data: Data) -> Data? { transform(data) { CryptUnprotectData($0, nil, nil, nil, nil, 0, $1) } }
-
-    private static func transform(_ data: Data, _ run: (UnsafeMutablePointer<DATA_BLOB>, UnsafeMutablePointer<DATA_BLOB>) -> WindowsBool) -> Data? {
-        var bytes = [UInt8](data)
-        var output = DATA_BLOB()
-        let done: Bool = bytes.withUnsafeMutableBufferPointer { buffer in
-            var input = DATA_BLOB(cbData: DWORD(buffer.count), pbData: buffer.baseAddress)
-            return run(&input, &output).boolValue
-        }
-        guard done, let pointer = output.pbData else { return nil }
-        defer { LocalFree(pointer) }
-        return Data(bytes: pointer, count: Int(output.cbData))
-    }
-    #else
-    private static func protect(_ data: Data) -> Data? { data }
-    private static func unprotect(_ data: Data) -> Data? { data }
-    #endif
 }

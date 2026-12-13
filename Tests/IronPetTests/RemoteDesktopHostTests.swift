@@ -36,6 +36,10 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual((phoneWrite.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
         let reset = try await call("POST", "/v1/prompts/chat-preamble/reset", as: phone)
         XCTAssertEqual(reset.status, 403)
+        let keep = try await call("POST", "/v1/prompts/chat-preamble/keep", as: phone)
+        XCTAssertEqual(keep.status, 403)
+        let patchRule = try await call("PATCH", "/v1/writing-style/any", as: phone, ["enabled": false])
+        XCTAssertEqual(patchRule.status, 403)
     }
 
     func testThePromptsReadAndTheDesktopSavesAndResetsOne() async throws {
@@ -261,6 +265,16 @@ final class RemoteComposioRouteTests: XCTestCase {
         try store.delete(service: "s", account: "a")
         XCTAssertNil(try store.get(service: "s", account: "a"))
         XCTAssertNoThrow(try store.delete(service: "s", account: "a"))
+    }
+
+    func testASealedStoreKeepsThePlainValueOffTheDisk() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-secrets-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = FileSecretStore(folder: folder, seal: { Data($0.reversed()) }, open: { Data($0.reversed()) })
+        try store.set(Data("abc".utf8), service: "s", account: "a")
+        let name = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder.path).first)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(name)), Data("cba".utf8))
+        XCTAssertEqual(try store.get(service: "s", account: "a"), Data("abc".utf8))
     }
 }
 
