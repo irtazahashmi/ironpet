@@ -337,6 +337,14 @@ package struct RemoteDesktopHost {
         return ["deleted": true]
     }
 
+    /// `POST /v1/screen/resume`: the phone can pause capture but not resume it, so only the desktop app on this machine may.
+    package func resumeScreen() throws -> [String: Any] {
+        try requireDesktop()
+        guard let screen = api.screen else { throw Self.unavailable("screen capture") }
+        screen.resume()
+        return ["resumed": true]
+    }
+
     /// What this host can do, for the desktop app's pages to say why a control does nothing.
     package func capabilities() -> [String: Any] {
         ["memory": api.memory != nil, "journal": api.journal != nil, "screen": api.screen != nil,

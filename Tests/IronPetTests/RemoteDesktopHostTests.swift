@@ -300,7 +300,7 @@ final class RemoteDesktopActionTests: XCTestCase {
 
     func testEveryActionRefusesOtherDevices() async throws {
         for (method, path) in [("POST", "/v1/memory/facts"), ("GET", "/v1/memory/export"), ("POST", "/v1/memory/forget-all"), ("POST", "/v1/journal/clear"),
-                               ("POST", "/v1/screen/captures/delete"), ("POST", "/v1/inbox/review"), ("POST", "/v1/settings/voice-test")] {
+                               ("POST", "/v1/screen/captures/delete"), ("POST", "/v1/screen/resume"), ("POST", "/v1/inbox/review"), ("POST", "/v1/settings/voice-test")] {
             let reply = try await call(method, path, as: phone, method == "POST" ? ["confirm": true, "page": "me", "text": "x"] : nil)
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
         }
@@ -331,7 +331,7 @@ final class RemoteDesktopActionTests: XCTestCase {
     }
 
     func testAHostWithoutAJournalOrScreenAnswers503AndSaysSoInTheSettings() async throws {
-        for path in ["/v1/journal/clear", "/v1/screen/captures/delete"] {
+        for path in ["/v1/journal/clear", "/v1/screen/captures/delete", "/v1/screen/resume"] {
             let reply = try await call("POST", path, as: desktop, ["confirm": true])
             XCTAssertEqual(reply.status, 503, path)
             XCTAssertTrue(((reply.json["error"] as? [String: Any])?["message"] as? String)?.contains("not available on this host") == true)

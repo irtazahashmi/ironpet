@@ -817,6 +817,7 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.deleteCaptures(body) }
         }
+        router.post("/v1/screen/resume") { [self] _, context in await self.desktopHost(context) { try $0.resumeScreen() } }
         router.post("/v1/inbox/review") { [self] _, context in
             await self.desktopHost(context) { host in
                 guard RemoteDesktopHost.isLocalDesktop(kind: host.kind) else { throw RemoteDesktopHost.desktopOnly() }
