@@ -1,28 +1,104 @@
-//! Colours and small pieces shared by the main window's screens. The palette follows the Mac app's dark theme.
+//! Colours and small pieces shared by the main window's screens. The palettes follow the Mac app's dark and light themes.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{div, prelude::*, px, rgb, Div, SharedString, Stateful};
+use ironpet_shell_core::theme::Mode;
 
-pub const SIDEBAR_BG: u32 = 0x15171c;
-pub const CONTENT_BG: u32 = 0x1b1d23;
-pub const FIELD_BG: u32 = 0x2a2d36;
-pub const HOVER_BG: u32 = 0x24272e;
-pub const ACCENT: u32 = 0x0a6cf0;
-pub const TEXT: u32 = 0xe0e0e0;
-pub const MUTED: u32 = 0x9aa5b1;
-pub const GOOD: u32 = 0x9ece6a;
-pub const WARN: u32 = 0xe0af68;
-pub const BAD: u32 = 0xf7768e;
+/// One set of colours. The dark set follows the Mac app's dark theme, the light set its light theme.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub sidebar_bg: u32,
+    pub content_bg: u32,
+    /// Fields, buttons and pills.
+    pub field_bg: u32,
+    /// A field or button under the pointer.
+    pub field_hover: u32,
+    /// A row in a list, one step off the content background.
+    pub card_bg: u32,
+    pub hover_bg: u32,
+    pub accent: u32,
+    /// Text on the accent colour and on the person's chat bubble.
+    pub on_accent: u32,
+    pub text: u32,
+    pub muted: u32,
+    pub good: u32,
+    pub warn: u32,
+    pub bad: u32,
+}
+
+pub const DARK: Palette = Palette {
+    sidebar_bg: 0x15171c,
+    content_bg: 0x1b1d23,
+    field_bg: 0x2a2d36,
+    field_hover: 0x343843,
+    card_bg: 0x23262d,
+    hover_bg: 0x24272e,
+    accent: 0x0a6cf0,
+    on_accent: 0xffffff,
+    text: 0xe0e0e0,
+    muted: 0x9aa5b1,
+    good: 0x9ece6a,
+    warn: 0xe0af68,
+    bad: 0xf7768e,
+};
+
+pub const LIGHT: Palette = Palette {
+    sidebar_bg: 0xececee,
+    content_bg: 0xf6f6f8,
+    field_bg: 0xe3e5ea,
+    field_hover: 0xd6d9e0,
+    card_bg: 0xe9eaee,
+    hover_bg: 0xdfe1e6,
+    accent: 0x0a6cf0,
+    on_accent: 0xffffff,
+    text: 0x1d1f24,
+    muted: 0x5c6470,
+    good: 0x26692a,
+    warn: 0x8a5200,
+    bad: 0xb8233a,
+};
+
+static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Switches every view to the palette of `mode`. The caller redraws the windows.
+pub fn set_mode(mode: Mode) {
+    LIGHT_MODE.store(mode == Mode::Light, Ordering::Relaxed);
+}
+
+pub fn mode() -> Mode {
+    if LIGHT_MODE.load(Ordering::Relaxed) {
+        Mode::Light
+    } else {
+        Mode::Dark
+    }
+}
+
+/// The palette in use now. Views read it while they render, so a change shows on the next frame.
+pub fn palette() -> Palette {
+    palette_for(mode())
+}
+
+pub fn palette_for(mode: Mode) -> Palette {
+    match mode {
+        Mode::Light => LIGHT,
+        Mode::Dark => DARK,
+    }
+}
 
 pub fn heading(text: &'static str) -> Div {
     div()
         .text_sm()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(TEXT))
+        .text_color(rgb(palette().text))
         .child(text)
 }
 
 pub fn muted(text: impl Into<SharedString>) -> Div {
-    div().text_xs().text_color(rgb(MUTED)).child(text.into())
+    div()
+        .text_xs()
+        .text_color(rgb(palette().muted))
+        .child(text.into())
 }
 
 /// A rounded button. The caller gives it an id and an `on_click`.
@@ -36,11 +112,11 @@ pub fn button(
         .px_3()
         .py_1p5()
         .rounded_md()
-        .bg(rgb(FIELD_BG))
+        .bg(rgb(palette().field_bg))
         .text_sm()
         .text_color(rgb(colour))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x343843)))
+        .hover(|s| s.bg(rgb(palette().field_hover)))
         .child(label.into())
 }
 
@@ -52,7 +128,7 @@ pub fn pill(text: impl Into<SharedString>, colour: u32) -> Div {
         .flex()
         .items_center()
         .rounded_full()
-        .bg(rgb(FIELD_BG))
+        .bg(rgb(palette().field_bg))
         .text_xs()
         .text_color(rgb(colour))
         .child(text.into())
@@ -69,7 +145,11 @@ pub fn runtime_card(
     let install = button(
         "install-runtime",
         offer.button(),
-        if installing { MUTED } else { TEXT },
+        if installing {
+            palette().muted
+        } else {
+            palette().text
+        },
     );
     div()
         .flex()
@@ -77,14 +157,64 @@ pub fn runtime_card(
         .gap_2()
         .p_3()
         .rounded_md()
-        .bg(rgb(FIELD_BG))
+        .bg(rgb(palette().field_bg))
         .child(div().text_sm().whitespace_normal().child(offer.prompt()))
         .when_some(error.map(str::to_string), |card, e| {
-            card.child(div().text_xs().text_color(rgb(BAD)).child(e))
+            card.child(div().text_xs().text_color(rgb(palette().bad)).child(e))
         })
         .child(div().flex().child(if installing {
             install
         } else {
             install.on_click(on_install)
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(rgb: u32) -> f64 {
+        let channel = |shift: u32| {
+            let c = f64::from((rgb >> shift) & 0xff) / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    fn contrast(a: u32, b: u32) -> f64 {
+        let (hi, lo) = (
+            luminance(a).max(luminance(b)),
+            luminance(a).min(luminance(b)),
+        );
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn text_is_readable_on_every_background_in_both_palettes() {
+        for (name, p) in [("dark", DARK), ("light", LIGHT)] {
+            for bg in [p.content_bg, p.sidebar_bg, p.card_bg, p.field_bg] {
+                for (what, fg) in [
+                    ("text", p.text),
+                    ("muted", p.muted),
+                    ("good", p.good),
+                    ("bad", p.bad),
+                    ("warn", p.warn),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 4.5, "{name} {what} on {bg:06x} is {ratio:.2}:1");
+                }
+            }
+            assert!(contrast(p.on_accent, p.accent) >= 4.5, "{name} accent text");
+        }
+    }
+
+    #[test]
+    fn each_mode_picks_its_palette() {
+        assert_eq!(palette_for(Mode::Light).content_bg, LIGHT.content_bg);
+        assert_eq!(palette_for(Mode::Dark).content_bg, DARK.content_bg);
+    }
 }

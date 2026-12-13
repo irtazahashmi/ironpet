@@ -19,6 +19,7 @@ use ironpet_shell_core::models::{
 };
 use ironpet_shell_core::notify::{request_for_approval, request_for_bubble, NotificationRequest};
 use ironpet_shell_core::tasks::{run_task_command, TaskCommand};
+use ironpet_shell_core::theme::ThemeChoice;
 
 use ironpet_shell_core::models::{AgentChoice, AgentOptions, PetChoice};
 use ironpet_shell_core::nav::{Nav, NavItem};
@@ -275,10 +276,12 @@ fn sample_state(
     host: Option<(Pet, Arc<Sheet>)>,
     lists: Lists,
     case: ChatCase,
+    theme: ThemeChoice,
 ) -> gpui::Entity<AppState> {
     let (commands, _unused) = channel();
     cx.new(|cx| {
         let mut state = AppState::new(commands);
+        state.theme = theme;
         let (pet, sheet) = host.unwrap_or_else(|| {
             (
                 Pet {
@@ -613,12 +616,23 @@ pub fn run(dir: PathBuf) {
         _ => None,
     };
     let host_args = value("--host").zip(value("--token"));
+    // `--theme light` draws every window in the light palette and adds `-light` to the file names. The palette is one setting for the
+    // whole process, so a run draws one theme.
+    let theme = match value("--theme").as_deref() {
+        Some("light") => ThemeChoice::Light,
+        _ => ThemeChoice::Dark,
+    };
+    let suffix = if theme == ThemeChoice::Light {
+        "-light"
+    } else {
+        ""
+    };
     gpui_platform::application()
         .with_assets(crate::assets::Assets)
         .run(move |cx: &mut App| {
             let notifications = lists.notifications.clone();
             let sample_host = host.clone();
-            let state = sample_state(cx, host, lists.clone(), ChatCase::Done);
+            let state = sample_state(cx, host, lists.clone(), ChatCase::Done, theme);
             let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
                 let state = state.clone();
                 move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
@@ -637,7 +651,7 @@ pub fn run(dir: PathBuf) {
                 .map(|shot| {
                     let host = host_args.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
                     let own = match shot.chat {
-                        Some(case) => sample_state(cx, sample_host.clone(), lists.clone(), case),
+                        Some(case) => sample_state(cx, sample_host.clone(), lists.clone(), case, theme),
                         None => state.clone(),
                     };
                     (shot.name, open_shot(cx, &own, shot, host))
@@ -679,7 +693,7 @@ pub fn run(dir: PathBuf) {
                     match shot {
                         Ok(image) => {
                             image
-                                .save(dir.join(format!("{name}.png")))
+                                .save(dir.join(format!("{name}{suffix}.png")))
                                 .expect("cannot write the preview");
                             if name == "pet" {
                                 // The pet window must be transparent: the corners of the frame and every pixel outside the sprite
@@ -708,10 +722,10 @@ pub fn run(dir: PathBuf) {
                                     Rgba([0x3b, 0x4a, 0x5f, 0xff]),
                                 );
                                 image::imageops::overlay(&mut flat, &image, 0, 0);
-                                flat.save(dir.join("pet-on-desktop.png"))
+                                flat.save(dir.join(format!("pet-on-desktop{suffix}.png")))
                                     .expect("cannot write the preview");
                             }
-                            println!("wrote {name}.png ({}x{})", image.width(), image.height());
+                            println!("wrote {name}{suffix}.png ({}x{})", image.width(), image.height());
                         }
                         Err(e) => {
                             eprintln!("ironpet: cannot render {name}: {e}");

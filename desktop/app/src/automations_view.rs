@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use crate::state::AppState;
+use crate::ui;
 
 pub struct AutomationsView {
     state: Entity<AppState>,
@@ -50,8 +51,8 @@ impl Render for AutomationsView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x1b1d23))
-            .text_color(rgb(0xe0e0e0))
+            .bg(rgb(ui::palette().content_bg))
+            .text_color(rgb(ui::palette().text))
             .child(
                 div()
                     .id("automation-list")
@@ -62,13 +63,13 @@ impl Render for AutomationsView {
                     .flex_col()
                     .gap_2()
                     .when(none, |list| {
-                        list.child(div().text_sm().text_color(rgb(0x9aa5b1)).child(empty))
+                        list.child(div().text_sm().text_color(rgb(ui::palette().muted)).child(empty))
                     })
                     .children(rows.into_iter().enumerate().map(|(ix, row)| {
                         let state_colour = match row.state.as_str() {
-                            "Active" => 0x9ece6a,
-                            "Paused" => 0x9aa5b1,
-                            _ => 0xe0af68,
+                            "Active" => ui::palette().good,
+                            "Paused" => ui::palette().muted,
+                            _ => ui::palette().warn,
                         };
                         let id = row.id.clone();
                         let mut line = div()
@@ -78,7 +79,7 @@ impl Render for AutomationsView {
                             .px_3()
                             .py_2()
                             .rounded(px(8.0))
-                            .bg(rgb(0x23262d))
+                            .bg(rgb(ui::palette().card_bg))
                             .child(
                                 div()
                                     .flex_1()
@@ -88,7 +89,7 @@ impl Render for AutomationsView {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(0x9aa5b1))
+                                            .text_color(rgb(ui::palette().muted))
                                             .child(SharedString::from(row.schedule)),
                                     )
                                     .child(
@@ -101,7 +102,7 @@ impl Render for AutomationsView {
                                         col.child(
                                             div()
                                                 .text_xs()
-                                                .text_color(rgb(0x9aa5b1))
+                                                .text_color(rgb(ui::palette().muted))
                                                 .child(SharedString::from(row.runs.clone())),
                                         )
                                     }),
@@ -113,7 +114,7 @@ impl Render for AutomationsView {
                                     .px_2()
                                     .py_1()
                                     .rounded_md()
-                                    .bg(rgb(0x2a2d36))
+                                    .bg(rgb(ui::palette().field_bg))
                                     .text_xs()
                                     .cursor_pointer()
                                     .child(action.label)
@@ -132,7 +133,7 @@ impl Render for AutomationsView {
                     .px_3()
                     .h(px(24.0))
                     .text_xs()
-                    .text_color(rgb(0xf7768e))
+                    .text_color(rgb(ui::palette().bad))
                     .child(status),
             )
     }

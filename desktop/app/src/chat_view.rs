@@ -7,6 +7,7 @@ use gpui::{
 
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
+use crate::ui;
 
 /// Who a transcript row is from. It decides the row's look, as on the Mac: a blue bubble on the right for the person, plain text for the
 /// agent, a small grey line for a tool, red text for an error.
@@ -27,9 +28,9 @@ fn message_row(role: Role, text: SharedString) -> gpui::Div {
                 .px_3()
                 .py_1p5()
                 .rounded(px(16.0))
-                .bg(rgb(crate::ui::ACCENT))
+                .bg(rgb(ui::palette().accent))
                 .text_sm()
-                .text_color(rgb(0xffffff))
+                .text_color(rgb(ui::palette().on_accent))
                 .whitespace_normal()
                 .child(text),
         ),
@@ -38,7 +39,7 @@ fn message_row(role: Role, text: SharedString) -> gpui::Div {
                 .flex_1()
                 .min_w_0()
                 .text_sm()
-                .text_color(rgb(crate::ui::TEXT))
+                .text_color(rgb(ui::palette().text))
                 .whitespace_normal()
                 .child(text),
         ),
@@ -47,7 +48,7 @@ fn message_row(role: Role, text: SharedString) -> gpui::Div {
                 .flex_1()
                 .min_w_0()
                 .text_xs()
-                .text_color(rgb(crate::ui::MUTED))
+                .text_color(rgb(ui::palette().muted))
                 .whitespace_normal()
                 .child(text),
         ),
@@ -56,7 +57,7 @@ fn message_row(role: Role, text: SharedString) -> gpui::Div {
                 .flex_1()
                 .min_w_0()
                 .text_sm()
-                .text_color(rgb(crate::ui::BAD))
+                .text_color(rgb(ui::palette().bad))
                 .whitespace_normal()
                 .child(text),
         ),
@@ -157,8 +158,8 @@ impl Render for ChatView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x1b1d23))
-            .text_color(rgb(0xe0e0e0))
+            .bg(rgb(ui::palette().content_bg))
+            .text_color(rgb(ui::palette().text))
             .child(
                 div()
                     .id("transcript")
@@ -185,7 +186,7 @@ impl Render for ChatView {
                     .px_3()
                     .h(px(20.0))
                     .text_xs()
-                    .text_color(rgb(0x9aa5b1))
+                    .text_color(rgb(ui::palette().muted))
                     .child(status),
             )
             .child(
@@ -196,9 +197,9 @@ impl Render for ChatView {
                     .px_3()
                     .py_2()
                     .rounded(px(20.0))
-                    .bg(rgb(0x2a2d36))
+                    .bg(rgb(ui::palette().field_bg))
                     .text_sm()
-                    .text_color(rgb(0xffffff))
+                    .text_color(rgb(ui::palette().text))
                     // A click anywhere on the bar, also outside the text, gives the field the keyboard.
                     .on_click(cx.listener(|this, _, window, cx| {
                         window.focus(&this.input.read(cx).focus_handle(cx), cx);

@@ -1,7 +1,10 @@
 //! The main window: a sidebar with Chat, Tasks and Automations and, at the bottom, Settings, and the screen of the item picked. The
 //! sidebar collapses to an icon rail. The first-run screens take the whole window until they are finished.
 
-use gpui::{div, prelude::*, px, rgb, svg, Context, Entity, Focusable, Subscription, Window};
+use gpui::{
+    div, prelude::*, px, rgb, svg, Context, Entity, Focusable, Subscription, Window,
+    WindowAppearance,
+};
 use ironpet_shell_core::nav::{Nav, NavItem, Screen};
 use ironpet_shell_core::notify::Target;
 
@@ -59,6 +62,9 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        // A change of the system appearance redraws the window in the other palette.
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+            .detach();
         let done = cx.subscribe_in(
             &screens.onboarding,
             window,
@@ -115,9 +121,9 @@ impl MainView {
         let selected = self.nav.selected() == item && self.nav.screen() != Screen::Onboarding;
         let badge = Nav::badge(item, self.state.read(cx).open_tasks());
         let (fg, bg) = if selected {
-            (0xffffff, ui::ACCENT)
+            (ui::palette().on_accent, ui::palette().accent)
         } else {
-            (ui::TEXT, ui::SIDEBAR_BG)
+            (ui::palette().text, ui::palette().sidebar_bg)
         };
         div()
             .id(("nav", ix))
@@ -132,7 +138,9 @@ impl MainView {
             .text_color(rgb(fg))
             .cursor_pointer()
             .when(collapsed, |row| row.justify_center().px_0().h(px(40.0)))
-            .when(!selected, |row| row.hover(|s| s.bg(rgb(ui::HOVER_BG))))
+            .when(!selected, |row| {
+                row.hover(|s| s.bg(rgb(ui::palette().hover_bg)))
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.select(item, window, cx)))
             .child(
                 svg()
@@ -147,9 +155,9 @@ impl MainView {
                             div()
                                 .px_1p5()
                                 .rounded_full()
-                                .bg(rgb(ui::FIELD_BG))
+                                .bg(rgb(ui::palette().field_bg))
                                 .text_xs()
-                                .text_color(rgb(ui::MUTED))
+                                .text_color(rgb(ui::palette().muted))
                                 .child(count.to_string()),
                         )
                     })
@@ -168,9 +176,9 @@ impl MainView {
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .bg(rgb(ui::ACCENT))
+                            .bg(rgb(ui::palette().accent))
                             .text_xs()
-                            .text_color(rgb(0xffffff))
+                            .text_color(rgb(ui::palette().on_accent))
                             .child(count.to_string()),
                     )
                 })
@@ -194,7 +202,7 @@ impl MainView {
                     .p_1p5()
                     .rounded_md()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(ui::HOVER_BG)))
+                    .hover(|s| s.bg(rgb(ui::palette().hover_bg)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.nav.toggle_collapsed();
                         cx.notify();
@@ -203,7 +211,7 @@ impl MainView {
                         svg()
                             .path("icons/sidebar.svg")
                             .size(px(16.0))
-                            .text_color(rgb(ui::MUTED)),
+                            .text_color(rgb(ui::palette().muted)),
                     ),
             );
         let mut column = div()
@@ -218,7 +226,7 @@ impl MainView {
             .flex_col()
             .gap_1()
             .p_2()
-            .bg(rgb(ui::SIDEBAR_BG))
+            .bg(rgb(ui::palette().sidebar_bg))
             .child(toggle);
         for (ix, item) in NavItem::MAIN.into_iter().enumerate() {
             column = column.child(self.item_row(item, ix, cx));
@@ -230,12 +238,18 @@ impl MainView {
 }
 
 impl Render for MainView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The palette is chosen before any screen below draws, so every view of this frame uses the same one.
+        let system_is_light = matches!(
+            window.appearance(),
+            WindowAppearance::Light | WindowAppearance::VibrantLight
+        );
+        ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
         let root = div()
             .size_full()
             .flex()
-            .bg(rgb(ui::CONTENT_BG))
-            .text_color(rgb(ui::TEXT));
+            .bg(rgb(ui::palette().content_bg))
+            .text_color(rgb(ui::palette().text));
         let screen = self.nav.screen();
         if screen == Screen::Onboarding {
             return root.child(self.screens.onboarding.clone());

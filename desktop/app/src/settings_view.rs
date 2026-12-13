@@ -5,6 +5,7 @@ use gpui::{
 };
 use ironpet_shell_core::pairing::PairingStore;
 use ironpet_shell_core::setup::SettingsModel;
+use ironpet_shell_core::theme::ThemeChoice;
 
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
@@ -121,6 +122,18 @@ impl SettingsView {
         .detach();
     }
 
+    /// Saves the appearance and redraws every window in it.
+    fn set_theme(&mut self, theme: ThemeChoice, cx: &mut Context<Self>) {
+        let setup = self.state.read(cx).setup.clone();
+        if let Some(setup) = setup {
+            setup.settings.update(|s| s.theme = theme);
+        }
+        self.state.update(cx, |state, cx| {
+            state.theme = theme;
+            cx.notify();
+        });
+    }
+
     fn save_hotkey(&mut self, cx: &mut Context<Self>) {
         let Some(setup) = self.state.read(cx).setup.clone() else {
             return;
@@ -150,14 +163,27 @@ fn row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
         .px_3()
         .py_2()
         .rounded_md()
-        .bg(rgb(ui::FIELD_BG))
+        .bg(rgb(ui::palette().field_bg))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x343843)))
+        .hover(|s| s.bg(rgb(ui::palette().field_hover)))
 }
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model = &self.model;
+        let chosen = self.state.read(cx).theme;
+        let mut appearance = div().flex().gap_2();
+        for choice in ThemeChoice::ALL {
+            let colour = if choice == chosen {
+                ui::palette().accent
+            } else {
+                ui::palette().text
+            };
+            appearance = appearance.child(
+                button(("theme", choice as usize), choice.label(), colour)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_theme(choice, cx))),
+            );
+        }
         let mut agents = div().flex().flex_col().gap_1p5();
         if model.agents().is_empty() {
             agents = agents.child(muted("No supported agent CLI was found on this computer."));
@@ -177,7 +203,7 @@ impl Render for SettingsView {
                         } else {
                             agent.state.label().to_string()
                         },
-                        if agent.current { ui::GOOD } else { ui::MUTED },
+                        if agent.current { ui::palette().good } else { ui::palette().muted },
                     )),
             );
         }
@@ -191,7 +217,7 @@ impl Render for SettingsView {
                         this.run(cx, move |model, client| model.choose_pet(client, &id));
                     }))
                     .child(div().flex_1().text_sm().child(pet.name.clone()))
-                    .when(pet.selected, |r| r.child(pill("In use", ui::GOOD))),
+                    .when(pet.selected, |r| r.child(pill("In use", ui::palette().good))),
             );
         }
 
@@ -202,9 +228,9 @@ impl Render for SettingsView {
             .to_string()
             .into();
         let message_colour = if model.error().is_some() {
-            ui::BAD
+            ui::palette().bad
         } else {
-            ui::GOOD
+            ui::palette().good
         };
         let host: SharedString = if model.host().is_empty() {
             "this host".into()
@@ -216,8 +242,8 @@ impl Render for SettingsView {
             .id("settings")
             .size_full()
             .overflow_y_scroll()
-            .bg(rgb(ui::CONTENT_BG))
-            .text_color(rgb(ui::TEXT))
+            .bg(rgb(ui::palette().content_bg))
+            .text_color(rgb(ui::palette().text))
             .child(
                 div()
                     .max_w(px(560.0))
@@ -252,6 +278,15 @@ impl Render for SettingsView {
                             .flex()
                             .flex_col()
                             .gap_2()
+                            .child(heading("Appearance"))
+                            .child(muted("System follows the operating system."))
+                            .child(appearance),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
                             .child(heading("Global hotkey"))
                             .child(muted(
                                 "Opens the chat from any app. Type a combination and press Enter.",
@@ -261,9 +296,9 @@ impl Render for SettingsView {
                                     .px_3()
                                     .py_2()
                                     .rounded_md()
-                                    .bg(rgb(ui::FIELD_BG))
+                                    .bg(rgb(ui::palette().field_bg))
                                     .text_sm()
-                                    .text_color(rgb(0xffffff))
+                                    .text_color(rgb(ui::palette().text))
                                     .child(self.hotkey.clone()),
                             ),
                     )
@@ -276,7 +311,7 @@ impl Render for SettingsView {
                             .child(div().text_sm().child(format!("Paired with {host}")))
                             .child(
                                 div().child(
-                                    button("unpair", "Unpair", ui::BAD)
+                                    button("unpair", "Unpair", ui::palette().bad)
                                         .on_click(cx.listener(|this, _, _, cx| this.unpair(cx))),
                                 ),
                             ),

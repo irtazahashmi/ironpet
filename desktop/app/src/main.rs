@@ -79,6 +79,7 @@ fn main() {
             let saved_hotkey = setup.settings.load().hotkey;
             let state = cx.new(|_| {
                 let mut state = AppState::new(commands_for_state);
+                state.theme = setup.settings.load().theme;
                 state.setup = Some(setup);
                 state
             });

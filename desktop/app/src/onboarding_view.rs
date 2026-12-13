@@ -98,7 +98,7 @@ impl Render for OnboardingView {
                             "No supported agent CLI was found. Install Claude Code, Codex or Cursor, then check again.",
                         ))
                         .child(
-                            button("recheck", "Check again", ui::TEXT).on_click(cx.listener(
+                            button("recheck", "Check again", ui::palette().text).on_click(cx.listener(
                                 |this, _, _, cx| this.reload(cx),
                             )),
                         );
@@ -106,9 +106,9 @@ impl Render for OnboardingView {
                 for (ix, row) in model.agents().iter().enumerate() {
                     let id = row.id.clone();
                     let colour = match row.state {
-                        AgentState::Found => ui::MUTED,
-                        AgentState::NeedsSignIn => ui::WARN,
-                        AgentState::SignedIn => ui::GOOD,
+                        AgentState::Found => ui::palette().muted,
+                        AgentState::NeedsSignIn => ui::palette().warn,
+                        AgentState::SignedIn => ui::palette().good,
                     };
                     body = body.child(
                         div()
@@ -119,9 +119,9 @@ impl Render for OnboardingView {
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(ui::FIELD_BG))
+                            .bg(rgb(ui::palette().field_bg))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x343843)))
+                            .hover(|s| s.bg(rgb(ui::palette().field_hover)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let id = id.clone();
                                 this.run(cx, move |model, client| model.choose_agent(client, &id));
@@ -150,7 +150,7 @@ impl Render for OnboardingView {
                                 div()
                                     .w(px(18.0))
                                     .text_sm()
-                                    .text_color(rgb(ui::MUTED))
+                                    .text_color(rgb(ui::palette().muted))
                                     .child(format!("{}.", ix + 1)),
                             )
                             .child(div().flex_1().text_sm().whitespace_normal().child(step)),
@@ -161,14 +161,14 @@ impl Render for OnboardingView {
                         .flex()
                         .gap_2()
                         .mt_3()
-                        .child(button("back", "Back", ui::MUTED).on_click(cx.listener(
+                        .child(button("back", "Back", ui::palette().muted).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.model.back();
                                 cx.notify();
                             },
                         )))
                         .child(
-                            button("continue", "Continue", ui::TEXT).on_click(cx.listener(
+                            button("continue", "Continue", ui::palette().text).on_click(cx.listener(
                                 |this, _, _, cx| {
                                     this.model.continue_to_pet();
                                     cx.notify();
@@ -188,21 +188,21 @@ impl Render for OnboardingView {
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(ui::FIELD_BG))
+                            .bg(rgb(ui::palette().field_bg))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x343843)))
+                            .hover(|s| s.bg(rgb(ui::palette().field_hover)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let id = id.clone();
                                 this.run(cx, move |model, client| model.choose_pet(client, &id));
                             }))
                             .child(div().flex_1().text_sm().child(pet.name.clone()))
-                            .when(pet.selected, |row| row.child(pill("Current", ui::GOOD))),
+                            .when(pet.selected, |row| row.child(pill("Current", ui::palette().good))),
                     );
                 }
                 body = body.child(
                     div()
                         .mt_3()
-                        .child(button("back", "Back", ui::MUTED).on_click(cx.listener(
+                        .child(button("back", "Back", ui::palette().muted).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.model.back();
                                 cx.notify();
@@ -218,8 +218,8 @@ impl Render for OnboardingView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgb(ui::CONTENT_BG))
-            .text_color(rgb(ui::TEXT))
+            .bg(rgb(ui::palette().content_bg))
+            .text_color(rgb(ui::palette().text))
             .child(
                 div()
                     .w(px(520.0))
@@ -239,7 +239,7 @@ impl Render for OnboardingView {
                         div()
                             .h(px(20.0))
                             .text_xs()
-                            .text_color(rgb(ui::BAD))
+                            .text_color(rgb(ui::palette().bad))
                             .child(error),
                     ),
             )

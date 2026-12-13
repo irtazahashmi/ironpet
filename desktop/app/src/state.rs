@@ -10,6 +10,7 @@ use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
 use ironpet_shell_core::tasks::{TaskCommand, TasksModel};
+use ironpet_shell_core::theme::ThemeChoice;
 
 use crate::backend::{Command, Sheet, Update};
 
@@ -38,6 +39,8 @@ pub struct AppState {
     pub setup: Option<Setup>,
     /// A hotkey the person saved in Settings. The loop that owns the OS registration takes it and registers it.
     pub pending_hotkey: Option<String>,
+    /// What the person chose in Settings. The main window resolves it against the system appearance.
+    pub theme: ThemeChoice,
     commands: Sender<Command>,
 }
 
@@ -56,6 +59,7 @@ impl AppState {
             unpaired: false,
             setup: None,
             pending_hotkey: None,
+            theme: ThemeChoice::System,
             commands,
         }
     }

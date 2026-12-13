@@ -7,6 +7,7 @@ use ironpet_shell_core::tasks::TasksModel;
 
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
+use crate::ui;
 
 pub struct TasksView {
     state: Entity<AppState>,
@@ -46,7 +47,7 @@ fn button(label: &'static str, colour: u32) -> gpui::Div {
         .px_2()
         .py_1()
         .rounded_md()
-        .bg(rgb(0x2a2d36))
+        .bg(rgb(ui::palette().field_bg))
         .text_xs()
         .text_color(rgb(colour))
         .cursor_pointer()
@@ -86,8 +87,8 @@ impl Render for TasksView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x1b1d23))
-            .text_color(rgb(0xe0e0e0))
+            .bg(rgb(ui::palette().content_bg))
+            .text_color(rgb(ui::palette().text))
             .child(
                 div()
                     .flex()
@@ -104,7 +105,7 @@ impl Render for TasksView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0x9aa5b1))
+                            .text_color(rgb(ui::palette().muted))
                             .child(format!("{open} open")),
                     ),
             )
@@ -114,9 +115,9 @@ impl Render for TasksView {
                     .px_3()
                     .py_2()
                     .rounded_md()
-                    .bg(rgb(0x2a2d36))
+                    .bg(rgb(ui::palette().field_bg))
                     .text_sm()
-                    .text_color(rgb(0xffffff))
+                    .text_color(rgb(ui::palette().text))
                     .child(self.input.clone()),
             )
             .child(
@@ -129,7 +130,7 @@ impl Render for TasksView {
                     .flex_col()
                     .gap_2()
                     .when(none, |list| {
-                        list.child(div().text_sm().text_color(rgb(0x9aa5b1)).child(empty))
+                        list.child(div().text_sm().text_color(rgb(ui::palette().muted)).child(empty))
                     })
                     .children(
                         rows.into_iter()
@@ -144,7 +145,7 @@ impl Render for TasksView {
                                     .px_3()
                                     .py_2()
                                     .rounded(px(8.0))
-                                    .bg(rgb(0x23262d))
+                                    .bg(rgb(ui::palette().card_bg))
                                     .child(
                                         div()
                                             .flex_1()
@@ -155,17 +156,17 @@ impl Render for TasksView {
                                                 col.child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(0x9aa5b1))
+                                                        .text_color(rgb(ui::palette().muted))
                                                         .child(detail),
                                                 )
                                             }),
                                     )
-                                    .child(button("Done", 0x9ece6a).id(("done", ix)).on_click(
+                                    .child(button("Done", ui::palette().good).id(("done", ix)).on_click(
                                         cx.listener(move |this, _, _, cx| {
                                             this.state.read(cx).complete_task(&done_id)
                                         }),
                                     ))
-                                    .child(button("Delete", 0xf7768e).id(("delete", ix)).on_click(
+                                    .child(button("Delete", ui::palette().bad).id(("delete", ix)).on_click(
                                         cx.listener(move |this, _, _, cx| {
                                             this.state.read(cx).delete_task(&delete_id)
                                         }),
@@ -178,7 +179,7 @@ impl Render for TasksView {
                     .px_3()
                     .h(px(24.0))
                     .text_xs()
-                    .text_color(rgb(0xf7768e))
+                    .text_color(rgb(ui::palette().bad))
                     .child(status),
             )
     }

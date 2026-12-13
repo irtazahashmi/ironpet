@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::pairing::PairingStore;
+use crate::theme::ThemeChoice;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopSettings {
@@ -18,6 +19,9 @@ pub struct DesktopSettings {
     /// The global hotkey as the person typed it, such as `Ctrl+Alt+Space`. None uses the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
+    /// System, Light or Dark. System follows the operating system.
+    #[serde(default)]
+    pub theme: ThemeChoice,
 }
 
 /// One JSON file next to the pairing file.
@@ -87,11 +91,13 @@ mod tests {
         SettingsStore::new(&path).update(|s| {
             s.sidebar_collapsed = true;
             s.hotkey = Some("Ctrl+Shift+P".into());
+            s.theme = ThemeChoice::Light;
         });
         let again = SettingsStore::new(&path).load();
         assert!(again.sidebar_collapsed);
         assert!(!again.onboarding_done);
         assert_eq!(again.hotkey.as_deref(), Some("Ctrl+Shift+P"));
+        assert_eq!(again.theme, ThemeChoice::Light);
     }
 
     #[test]
