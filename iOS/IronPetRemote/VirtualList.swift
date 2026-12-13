@@ -268,7 +268,9 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         let newOrder = rows.map(\.id)
         let structural = newOrder != order
         let wasEmpty = order.isEmpty
-        let anchor = structural && !wasEmpty ? firstVisibleAnchor() : nil
+        // An in-place change (a streamed reply ends, a read brings new text for the same ids) drops the layout's measured sizes too, so the
+        // reader's place is kept for it as well. A list that follows the end keeps the end in view instead, as for a change of order.
+        let anchor = (structural || (!stale.isEmpty && !(handle.follow.pinned && followsEnd))) && !wasEmpty ? firstVisibleAnchor() : nil
         rowsByID = newByID
         guard structural || !stale.isEmpty else { return }
 
