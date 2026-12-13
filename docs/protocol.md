@@ -616,7 +616,7 @@ These routes serve the desktop app on the machine that runs the host. They match
 
 1. The device is of kind `windows`.
 2. It paired through the loopback listener with no forwarding header, which the host records on the device (`local_pairing`). A device the user approved over the network, or through a TLS front such as `tailscale serve`, never has it.
-3. The request itself arrives from a loopback address with no `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `X-Forwarded-Host` or `X-Forwarded-Proto` header.
+3. The request itself arrives from a loopback address with no forwarding header: `Forwarded`, `Via`, `X-Real-IP`, `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`, `X-Original-Forwarded-For`, any `X-Forwarded-*` or any `Tailscale-*` header.
 
 The bundled TLS front (`desktop/front`) copies bytes and reads no HTTP, so it cannot add a forwarding header. The Windows host therefore opens a second loopback listener for it on the port after `remote.port`, and every connection on that listener counts as forwarded, whatever its address. The front's upstream is that port. A phone that pairs through the front is never the local desktop app, and neither is the desktop app's own token on that listener. If the second port is taken, the host logs it and phones cannot pair through the front. The Mac app opens no such listener.
 
