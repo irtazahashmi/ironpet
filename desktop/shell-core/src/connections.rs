@@ -91,6 +91,11 @@ impl ConnectionsModel {
         self.status.error.as_deref().or(self.notice.as_deref())
     }
 
+    /// Forgets the last refusal, for a screen that is left.
+    pub fn clear_problem(&mut self) {
+        self.notice = None;
+    }
+
     /// What the list of apps says while it has no rows.
     pub fn empty_text(&self) -> &'static str {
         if self.status.loading {

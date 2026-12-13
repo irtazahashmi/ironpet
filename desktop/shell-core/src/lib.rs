@@ -15,6 +15,7 @@ pub mod menu;
 pub mod models;
 pub mod nav;
 pub mod notify;
+pub mod onboarding_steps;
 pub mod pages;
 pub mod pairing;
 pub mod prompts;

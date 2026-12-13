@@ -25,7 +25,8 @@ use ironpet_shell_core::theme::ThemeChoice;
 
 use ironpet_shell_core::models::{AgentChoice, AgentOptions, PetChoice};
 use ironpet_shell_core::nav::{Nav, NavItem};
-use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel, SettingsTab};
+use ironpet_shell_core::onboarding_steps::VoiceChoice;
+use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel, SettingsTab, Step};
 
 use ironpet_shell_core::connections::{App as ComposioApp, ConnectionsModel, Status};
 use ironpet_shell_core::pages::PagesModel;
@@ -755,7 +756,8 @@ struct Shot {
     name: &'static str,
     item: NavItem,
     collapsed: bool,
-    /// None draws the window as it is after the first run. Some(n) draws first-run step n (0 welcome, 1 agent, 2 sign-in, 3 pet, 4 ready).
+    /// None draws the window as it is after the first run. Some(n) draws first-run step n, counted as `Step::ALL` does (0 welcome, 1 agent,
+    /// 2 sign-in, 3 apps, 4 voice, 5 screen, 6 about you, 7 pet, 8 ready). 9 is the About you summary and 10 the Apps step with no Composio account.
     onboarding_step: Option<usize>,
     /// The chat this window's own state holds, when it is not the usual finished one.
     chat: Option<ChatCase>,
@@ -780,7 +782,7 @@ enum PagesCase {
     SignedOut,
 }
 
-const SHOTS: [Shot; 34] = [
+const SHOTS: [Shot; 40] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -890,10 +892,10 @@ const SHOTS: [Shot; 34] = [
         pages: PagesCase::Standard,
     },
     Shot {
-        name: "onboarding-5-ready",
+        name: "onboarding-9-ready",
         item: NavItem::Chat,
         collapsed: false,
-        onboarding_step: Some(4),
+        onboarding_step: Some(8),
         chat: None,
         inbox: None,
         automations_open: &[],
@@ -1154,10 +1156,82 @@ const SHOTS: [Shot; 34] = [
         pages: PagesCase::Standard,
     },
     Shot {
-        name: "onboarding-4-pet",
+        name: "onboarding-apps",
         item: NavItem::Chat,
         collapsed: false,
         onboarding_step: Some(3),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "onboarding-apps-signed-out",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(10),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "onboarding-voice",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(4),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "onboarding-screen",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(5),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "onboarding-about-you",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(6),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "onboarding-about-you-summary",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(9),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+    },
+    Shot {
+        name: "onboarding-8-pet",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(7),
         chat: None,
         inbox: None,
         automations_open: &[],
@@ -1199,19 +1273,55 @@ fn open_shot(
 ) -> gpui::Task<gpui::Result<gpui::WindowHandle<MainView>>> {
     let (settings, mut onboarding) = load_setup(host);
     let source: &dyn HostSetup = &SampleHost;
-    // Step 0 is the welcome screen. Each later step is reached the way a person reaches it.
-    if let Some(step) = shot.onboarding_step {
-        if step >= 1 {
+    let mut other = None;
+    // Each step is shown in the state a person leaves it in, with the earlier steps answered.
+    if let Some(ix) = shot.onboarding_step {
+        let sample = sample_pages(if ix == 10 { PagesCase::SignedOut } else { PagesCase::Standard });
+        onboarding = onboarding.with_pages(sample.connections, sample.form);
+        if ix >= 1 {
             onboarding.begin();
         }
-        if step >= 2 {
+        if ix >= 2 {
             onboarding.choose_agent(source, "claude");
         }
-        if step >= 3 {
-            onboarding.continue_to_pet();
-        }
-        if step >= 4 {
+        let step = match ix {
+            9 => Step::AboutYou,
+            10 => Step::Apps,
+            n => Step::ALL[n],
+        };
+        if ix == 8 {
+            onboarding = onboarding
+                .with_answer(Step::Apps, "Gmail, Google Calendar")
+                .with_answer(Step::Voice, "Speech API \u{b7} api.openai.com")
+                .with_answer(Step::Screen, "On \u{b7} kept 30 days")
+                .with_answer(Step::AboutYou, &ironpet_shell_core::onboarding_steps::about_answer(5));
             onboarding.choose_pet(source, "p1");
+        } else {
+            onboarding.show_step(step);
+        }
+        match ix {
+            4 => onboarding.select_voice(VoiceChoice::Server),
+            5 => {
+                onboarding.set_remember(true);
+                onboarding.set_read_images(true);
+            }
+            6 => {
+                for chip in ["Meetings and email", "Weekdays, 9 to 6", "Quietly, only when it matters", "Remembering follow-ups", "Prepping for meetings"] {
+                    onboarding.choose_chip(chip);
+                }
+                other = Some("Tax papers");
+            }
+            9 => {
+                for chip in ["Meetings and email", "Weekdays, 9 to 6", "Quietly, only when it matters"] {
+                    onboarding.choose_chip(chip);
+                }
+                onboarding.choose_chip("Remembering follow-ups");
+                onboarding.choose_chip("Prepping for meetings");
+                onboarding.submit_draft("");
+                onboarding.choose_chip("Deadlines");
+                onboarding.submit_draft("");
+            }
+            _ => {}
         }
     }
     let nav = {
@@ -1253,7 +1363,7 @@ fn open_shot(
                     (kind, cx.new(|cx| crate::browse_view::BrowseView::for_preview(state.clone(), kind, rows, window, cx)))
                 })
                 .collect(),
-            onboarding: cx.new(|_| OnboardingView::with_model(state.clone(), onboarding)),
+            onboarding: cx.new(|cx| OnboardingView::with_model(state.clone(), onboarding, other, cx)),
         };
         cx.new(|cx| MainView::from_screens(state, nav, screens, window, cx))
     })

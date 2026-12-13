@@ -1,11 +1,16 @@
-//! The first-run screens (choose an agent, sign in, choose a pet) and the Settings screen. Both read and change the host through the
+//! The first-run screens (choose an agent, sign in, apps, voice, screen, about you, choose a pet) and the Settings screen. Both read and change the host through the
 //! `HostSetup` calls, so a test drives them against a fake host.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::client::Client;
+use crate::connections::ConnectionsModel;
 use crate::desktop_settings::SettingsStore;
 use crate::hotkey::{Hotkey, DEFAULT_HOTKEY};
 use crate::models::{AgentChoice, AgentOptions, PetChoice, RuntimeOffer};
+use crate::onboarding_steps::{AboutYou, ScreenChoices, VoiceChoice};
 use crate::pairing::PairingStore;
+use crate::settings_form::SettingsForm;
 
 /// What the setup screens ask of the host. `Client` is the real one.
 pub trait HostSetup {
@@ -143,19 +148,34 @@ pub fn sign_in_steps(agent: &AgentChoice, platform: Platform) -> Vec<String> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
     Welcome,
     Agent,
     SignIn,
+    Apps,
+    Voice,
+    Screen,
+    AboutYou,
     Pet,
     Ready,
 }
 
 impl Step {
-    /// The steps in the order the person sees them. The Mac has four more (about you, apps, screen, voice) that need host settings
-    /// or macOS features the desktop app does not have.
-    pub const ALL: [Step; 5] = [Self::Welcome, Self::Agent, Self::SignIn, Self::Pet, Self::Ready];
+    /// The steps in the order the person sees them: the Mac's order (welcome, agent, apps, voice, screen, about you, pet, ready) with
+    /// the agent's sign-in as its own step after the agent. The Mac's "open at login" step is not here, since this app starts with the
+    /// system through its installer.
+    pub const ALL: [Step; 9] = [
+        Self::Welcome,
+        Self::Agent,
+        Self::SignIn,
+        Self::Apps,
+        Self::Voice,
+        Self::Screen,
+        Self::AboutYou,
+        Self::Pet,
+        Self::Ready,
+    ];
 
     /// 1 for the first step.
     pub fn number(self) -> usize {
@@ -171,12 +191,16 @@ impl Step {
             Self::Welcome => "Welcome",
             Self::Agent => "Agent",
             Self::SignIn => "Sign in",
+            Self::Apps => "Apps",
+            Self::Voice => "Voice",
+            Self::Screen => "Screen",
+            Self::AboutYou => "About you",
             Self::Pet => "Pet",
             Self::Ready => "Ready",
         }
     }
 
-    /// "Agent, 2 of 5", as the Mac words the line over its progress bar.
+    /// "Agent, 2 of 9", as the Mac words the line over its progress bar.
     pub fn progress_label(self) -> String {
         format!("{}, {} of {}", self.label(), self.number(), Self::total())
     }
@@ -214,6 +238,19 @@ pub struct OnboardingModel {
     error: Option<String>,
     loaded: bool,
     finished: bool,
+    /// One short line per step that was answered, for the ready screen.
+    pub(crate) answers: BTreeMap<Step, String>,
+    pub(crate) skipped: BTreeSet<Step>,
+    pub(crate) connections: ConnectionsModel,
+    pub(crate) form: SettingsForm,
+    pub(crate) screen: ScreenChoices,
+    pub(crate) voice_choice: Option<VoiceChoice>,
+    pub(crate) about: AboutYou,
+    /// The chips ticked on the About you question that is up.
+    pub(crate) picks: Vec<String>,
+    pub(crate) choosing_change: bool,
+    /// An address the screen opens in the browser.
+    pub(crate) open_url: Option<String>,
 }
 
 impl OnboardingModel {
@@ -228,7 +265,36 @@ impl OnboardingModel {
             error: None,
             loaded: false,
             finished: false,
+            answers: BTreeMap::new(),
+            skipped: BTreeSet::new(),
+            connections: ConnectionsModel::new(),
+            form: SettingsForm::new(),
+            screen: ScreenChoices::default(),
+            voice_choice: None,
+            about: AboutYou::new(),
+            picks: Vec::new(),
+            choosing_change: false,
+            open_url: None,
         }
+    }
+
+    /// Fills the Composio account and the settings, for previews.
+    pub fn with_pages(mut self, connections: ConnectionsModel, form: SettingsForm) -> Self {
+        self.screen = ScreenChoices::from_form(&form);
+        self.connections = connections;
+        self.form = form;
+        self
+    }
+
+    /// Notes the answer of a step, for previews of the ready screen.
+    pub fn with_answer(mut self, step: Step, answer: &str) -> Self {
+        self.answers.insert(step, answer.to_string());
+        self
+    }
+
+    /// Moves a preview to `step` without the host calls that reach it.
+    pub fn show_step(&mut self, step: Step) {
+        self.step = step;
     }
 
     pub fn step(&self) -> Step {
@@ -240,8 +306,13 @@ impl OnboardingModel {
     pub fn pets(&self) -> &[PetChoice] {
         &self.pets
     }
+    /// The last refusal. The steps that call the host's settings and Composio show the refusal of that call.
     pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        self.error.as_deref().or_else(|| match self.step {
+            Step::Apps => self.connections.problem(),
+            Step::Voice | Step::Screen => self.form.error(),
+            _ => None,
+        })
     }
     pub fn loaded(&self) -> bool {
         self.loaded
@@ -314,18 +385,36 @@ impl OnboardingModel {
         }
     }
 
-    pub fn continue_to_pet(&mut self) {
-        if self.step == Step::SignIn {
-            self.step = Step::Pet;
+    /// Moves on from a step that has no choice of its own to make: Sign in, Apps, Voice, Screen and About you. Leaving Apps notes the
+    /// apps that are connected.
+    pub fn next(&mut self) {
+        if !matches!(
+            self.step,
+            Step::SignIn | Step::Apps | Step::Voice | Step::Screen | Step::AboutYou
+        ) {
+            return;
+        }
+        if self.step == Step::Apps {
+            if let Some(answer) = crate::onboarding_steps::apps_answer(self.connections.status()) {
+                self.record(answer);
+            }
+        }
+        self.advance();
+    }
+
+    pub(crate) fn advance(&mut self) {
+        self.error = None;
+        if let Some(next) = Step::ALL.get(self.step.number()) {
+            self.step = *next;
         }
     }
 
     pub fn back(&mut self) {
         self.error = None;
-        self.step = match self.step {
-            Step::Ready => Step::Pet,
-            Step::Pet => Step::SignIn,
-            Step::SignIn => Step::Agent,
+        self.form.clear_error();
+        self.connections.clear_problem();
+        self.step = match Step::ALL.iter().position(|s| *s == self.step) {
+            Some(i) if i > 0 => Step::ALL[i - 1],
             _ => Step::Welcome,
         };
     }
@@ -736,7 +825,7 @@ mod tests {
     }
 
     #[test]
-    fn the_steps_run_welcome_agent_sign_in_pet_ready_and_ready_finishes_them() {
+    fn the_steps_run_through_the_new_ones_to_ready_and_ready_finishes_them() {
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
@@ -744,8 +833,12 @@ mod tests {
         model.begin();
         assert_eq!(model.step(), Step::Agent);
         model.choose_agent(&host, "codex");
-        model.continue_to_pet();
-        assert_eq!(model.step(), Step::Pet);
+        for expected in [Step::Apps, Step::Voice, Step::Screen, Step::AboutYou, Step::Pet] {
+            model.next();
+            assert_eq!(model.step(), expected);
+        }
+        model.next();
+        assert_eq!(model.step(), Step::Pet, "the pet is chosen, not skipped");
         assert!(!model.finished());
         model.choose_pet(&host, "p2");
         assert_eq!(model.step(), Step::Ready);
@@ -763,9 +856,21 @@ mod tests {
         model.load(&host);
         model.begin();
         model.choose_agent(&host, "codex");
-        model.continue_to_pet();
+        for _ in 0..5 {
+            model.next();
+        }
         model.choose_pet(&host, "p2");
-        for expected in [Step::Pet, Step::SignIn, Step::Agent, Step::Welcome, Step::Welcome] {
+        for expected in [
+            Step::Pet,
+            Step::AboutYou,
+            Step::Screen,
+            Step::Voice,
+            Step::Apps,
+            Step::SignIn,
+            Step::Agent,
+            Step::Welcome,
+            Step::Welcome,
+        ] {
             model.back();
             assert_eq!(model.step(), expected);
         }
@@ -773,12 +878,18 @@ mod tests {
 
     #[test]
     fn the_progress_line_counts_the_steps() {
-        assert_eq!(Step::Welcome.progress_label(), "Welcome, 1 of 5");
-        assert_eq!(Step::Agent.progress_label(), "Agent, 2 of 5");
-        assert_eq!(Step::Ready.progress_label(), "Ready, 5 of 5");
+        assert_eq!(Step::Welcome.progress_label(), "Welcome, 1 of 9");
+        assert_eq!(Step::Agent.progress_label(), "Agent, 2 of 9");
+        assert_eq!(Step::SignIn.progress_label(), "Sign in, 3 of 9");
+        assert_eq!(Step::Apps.progress_label(), "Apps, 4 of 9");
+        assert_eq!(Step::Voice.progress_label(), "Voice, 5 of 9");
+        assert_eq!(Step::Screen.progress_label(), "Screen, 6 of 9");
+        assert_eq!(Step::AboutYou.progress_label(), "About you, 7 of 9");
+        assert_eq!(Step::Pet.progress_label(), "Pet, 8 of 9");
+        assert_eq!(Step::Ready.progress_label(), "Ready, 9 of 9");
         assert_eq!(Step::Ready.fraction(), 1.0);
         let numbers: Vec<_> = Step::ALL.iter().map(|s| s.number()).collect();
-        assert_eq!(numbers, [1, 2, 3, 4, 5]);
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 
     #[test]

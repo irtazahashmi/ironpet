@@ -12,7 +12,7 @@ use ironpet_shell_core::writing_style::website_scope;
 
 use super::{AddScope, Effect, Field, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
-use crate::ui::{self, button, heading, muted};
+use crate::ui::{self, button, framed, heading, muted};
 
 /// What the Memory page's source switches do, as the Mac words it.
 const MEMORY_NOTE: &str = "Chats covers your chats and automation answers, meetings the meeting summaries, and the screen the text of screen captures. Once an hour, PET sends what is new from each source that is on to the pet that already had it, which names the facts worth keeping. Each pass uses that pet's quota and shows as Memory in the Usage tab.";
@@ -88,20 +88,6 @@ fn stacked(label: impl Into<SharedString>, help: Option<&str>, control: impl Int
 
 fn text_line(text: impl Into<SharedString>) -> Div {
     div().py_2().text_sm().child(text.into())
-}
-
-/// A field with a frame. The input draws itself inside.
-fn framed(input: Entity<TextInput>) -> Div {
-    div()
-        .flex_1()
-        .min_w(px(0.0))
-        .px_3()
-        .py_1p5()
-        .rounded_md()
-        .bg(rgb(ui::palette().field_bg))
-        .text_sm()
-        .text_color(rgb(ui::palette().text))
-        .child(input)
 }
 
 /// A choice among several, drawn as a button that is lit while it is the one in use.

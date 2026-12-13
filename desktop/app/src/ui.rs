@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{div, prelude::*, px, rgb, Div, SharedString, Stateful};
+use gpui::{div, prelude::*, px, rgb, Div, Entity, SharedString, Stateful};
 use ironpet_shell_core::theme::Mode;
 
 /// One set of colours. The dark set follows the Mac app's dark theme, the light set its light theme.
@@ -125,6 +125,20 @@ pub fn button(
         .cursor_pointer()
         .hover(|s| s.bg(rgb(palette().field_hover)))
         .child(label.into())
+}
+
+/// A field with a frame. The input draws itself inside.
+pub fn framed(input: Entity<crate::text_input::TextInput>) -> Div {
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .px_3()
+        .py_1p5()
+        .rounded_md()
+        .bg(rgb(palette().field_bg))
+        .text_sm()
+        .text_color(rgb(palette().text))
+        .child(input)
 }
 
 /// A pill with a short word, such as an agent's state.
