@@ -1,0 +1,253 @@
+import Foundation
+import IronPetKit
+
+/// The host routes only the desktop app on the same machine uses: the journal, the prompts, the writing rules, the path of
+/// `automations.json` and the settings the Mac's own Settings pages edit. A phone cannot call the writes (`403 desktop_only`).
+/// Reads of the journal, prompts and writing rules follow the device token like every other route.
+@MainActor
+package struct RemoteDesktopHost {
+    package init(api: IronPetAPI, kind: String?) {
+        self.api = api
+        self.kind = kind
+    }
+
+    package let api: IronPetAPI
+    /// The calling device's kind. Only `windows`, the desktop app, may write.
+    package let kind: String?
+
+    /// The device is the desktop app of this machine, the same rule as approving the runtime download.
+    package nonisolated static func isLocalDesktop(kind: String?) -> Bool { RemoteChat.mayApproveRuntime(kind: kind) }
+
+    package static func desktopOnly() -> RemoteFailure {
+        RemoteFailure(status: 403, code: "desktop_only", message: "only the desktop app on the machine that runs ironpet may do this")
+    }
+
+    private func requireDesktop() throws {
+        guard Self.isLocalDesktop(kind: kind) else { throw Self.desktopOnly() }
+    }
+
+    private static func iso(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
+    // MARK: Journal
+
+    private static func entry(_ e: JournalEntry, withBody: Bool) -> [String: Any] {
+        var object: [String: Any] = [
+            "day": e.day, "finalized": e.finalized, "updated": iso(e.updated), "screen_recorded": e.screenRecorded,
+            "top_apps": e.topApps.map { ["bundle_id": $0.bundleId, "name": $0.name] },
+            "times": e.times.map { ["name": $0.name, "minutes": $0.minutes, "label": $0.label] },
+        ]
+        if withBody { object["body"] = e.body }
+        return object
+    }
+
+    /// `GET /v1/journal/days`: every day that has an entry, newest first, without the text. `enabled` is the journal setting.
+    package func journalDays() -> [String: Any] {
+        guard let journal = api.journal else { return ["enabled": false, "days": [[String: Any]]()] }
+        return ["enabled": journal.enabled, "days": journal.days().map { Self.entry($0, withBody: false) }]
+    }
+
+    /// `GET /v1/journal/:day`: one entry with its text. The day is `yyyy-MM-dd`.
+    package func journalDay(_ day: String) throws -> [String: Any] {
+        guard JournalDay.start(day) != nil else { throw RemoteFailure.invalid("a day is written yyyy-MM-dd") }
+        guard let entry = api.journal?.entry(day: day) else {
+            throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no journal entry for \(day)")
+        }
+        return Self.entry(entry, withBody: true)
+    }
+
+    // MARK: Prompts
+
+    private static func prompt(_ p: PromptsAPI.Prompt) -> [String: Any] {
+        var object: [String: Any] = [
+            "id": p.id, "title": p.title, "placeholders": p.placeholders, "required": p.required, "text": p.text,
+            "default_text": p.defaultText, "state": p.state == .standard ? "standard" : (p.state == .edited ? "edited" : "updated"),
+        ]
+        if let update = p.update { object["update"] = ["previous": update.previous, "current": update.current] }
+        return object
+    }
+
+    /// `GET /v1/prompts`.
+    package func prompts() -> [String: Any] { ["prompts": api.prompts.list().map(Self.prompt)] }
+
+    /// `GET /v1/prompts/:id`.
+    package func prompt(_ id: String) throws -> [String: Any] { Self.prompt(try failing { try api.prompts.get(id) }) }
+
+    /// `PUT /v1/prompts/:id` with `{text}`, or `POST /v1/prompts/:id/reset`, or `POST /v1/prompts/:id/keep`.
+    package func savePrompt(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let text = body["text"] as? String else { throw RemoteFailure.invalid("text is required") }
+        return Self.prompt(try failing { try api.prompts.save(id, text: text) })
+    }
+
+    package func resetPrompt(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        return Self.prompt(try failing { try api.prompts.reset(id) })
+    }
+
+    package func keepPrompt(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        return Self.prompt(try failing { try api.prompts.keepMine(id) })
+    }
+
+    // MARK: Writing style
+
+    private static func rule(_ r: WritingRule) -> [String: Any] {
+        var object: [String: Any] = [
+            "id": r.id, "text": r.text, "scope": r.scope.description, "source": r.source.rawValue, "enabled": r.enabled,
+            "edited": r.edited, "created": iso(r.created), "updated": iso(r.updated),
+        ]
+        if let name = r.scopeName { object["scope_name"] = name }
+        return object
+    }
+
+    /// `GET /v1/writing-style`.
+    package func writingRules() -> [String: Any] { ["rules": api.writingStyle.list().map(Self.rule)] }
+
+    /// `POST /v1/writing-style` with `{text, scope?, scope_name?}`. The scope is `all`, `app:<bundle id>` or `site:<host>`.
+    package func addWritingRule(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let text = body["text"] as? String else { throw RemoteFailure.invalid("text is required") }
+        let scopeText = body["scope"] as? String ?? "all"
+        guard let scope = WritingRuleScope(stored: scopeText) else { throw RemoteFailure.invalid("scope must be all, app:<bundle id> or site:<host>") }
+        let request = AddWritingRuleRequest(text: text, scope: scope, scopeName: body["scope_name"] as? String, source: .user)
+        return Self.rule(try failing { try api.writingStyle.add(request) })
+    }
+
+    /// `PATCH /v1/writing-style/:id` with `{text?}` and `{enabled?}`.
+    package func patchWritingRule(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard body["text"] != nil || body["enabled"] != nil else { throw RemoteFailure.invalid("send text or enabled") }
+        var rule: WritingRule?
+        if let text = body["text"] {
+            guard let text = text as? String else { throw RemoteFailure.invalid("text must be a string") }
+            rule = try failing { try api.writingStyle.edit(id, text: text) }
+        }
+        if let enabled = body["enabled"] {
+            guard let enabled = enabled as? Bool else { throw RemoteFailure.invalid("enabled must be true or false") }
+            rule = try failing { try api.writingStyle.setEnabled(id, enabled) }
+        }
+        return Self.rule(try rule ?? failing { try api.writingStyle.get(id) })
+    }
+
+    /// `DELETE /v1/writing-style/:id`.
+    package func deleteWritingRule(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        try failing { try api.writingStyle.delete(id) }
+        return ["deleted": id]
+    }
+
+    // MARK: automations.json
+
+    /// `GET /v1/automations/file`: the absolute path of `automations.json`, for the desktop app that opens it.
+    package func automationsFile(paths: AutomationPaths = .standard) throws -> [String: Any] {
+        try requireDesktop()
+        return ["path": paths.file.path, "exists": FileManager.default.fileExists(atPath: paths.file.path)]
+    }
+
+    // MARK: Settings
+
+    /// What a setting's value must be.
+    package enum Rule {
+        case bool
+        case int(ClosedRange<Int>)
+        case text(max: Int)
+        /// A string or null, which clears it.
+        case optionalText(max: Int)
+        case choice([String])
+        case url
+        case textList(max: Int)
+    }
+
+    /// The keys the Mac's Settings pages and onboarding steps edit, with what each value may be. The ranges are the Mac's own.
+    package static let desktopKeys: [String: Rule] = [
+        "memory.digestMinutes": .int(Config.Memory.digestMinutesRange),
+        "memory.learnFromMeetings": .bool, "memory.learnFromScreen": .bool, "memory.reflect": .bool,
+        "memory.reflectAgent": .optionalText(max: 64), "memory.reflectModel": .optionalText(max: 128),
+        "tasks.inboxScan": .bool, "tasks.inboxScanMinutes": .int(Config.Tasks.inboxScanMinutesRange),
+        "tasks.inboxScanScreen": .bool, "tasks.inboxScanBubbles": .bool, "tasks.inboxReview": .bool,
+        "tasks.inboxReviewMinutes": .int(Config.Tasks.inboxReviewMinutesRange), "tasks.meetingSuggestions": .bool,
+        "screenCapture.enabled": .bool, "screenCapture.ocr": .bool, "screenCapture.retentionDays": .int(1...365),
+        "screenCapture.excludedApps": .textList(max: 200),
+        "desktopControl.enabled": .bool, "journal.enabled": .bool, "journal.retentionDays": .int(Config.Journal.retentionDaysRange),
+        "meetings.enabled": .bool, "meetings.autoSummary": .bool, "meetings.offerToRecordCalls": .bool,
+        "meetings.suggestRoomRecordings": .bool, "meetings.recogniseSpeakers": .bool, "meetings.summaryAgent": .text(max: 64),
+        "meetings.summaryModel": .optionalText(max: 128),
+        "meetings.transcriptCharacters": .int(Config.Meetings.transcriptCharactersRange),
+        "voice.enabled": .bool, "voice.baseUrl": .url, "voice.model": .text(max: 200), "voice.holdToTalk": .bool,
+        "voice.provider": .choice(["server", "onDevice"]),
+        "speech.enabled": .bool, "speech.voice": .text(max: 64), "speech.model": .text(max: 200),
+    ]
+
+    private static func check(_ value: Any, _ rule: Rule, key: String) throws {
+        func bad(_ what: String) -> RemoteFailure { RemoteFailure.invalid("\"\(key)\" must be \(what)") }
+        switch rule {
+        case .bool:
+            guard let n = value as? NSNumber, n.isJSONBoolean else { throw bad("true or false") }
+        case .int(let range):
+            guard let n = value as? NSNumber, !n.isJSONBoolean, n.doubleValue == n.doubleValue.rounded(), range.contains(n.intValue) else {
+                throw bad("a whole number from \(range.lowerBound) to \(range.upperBound)")
+            }
+        case .text(let max):
+            guard let s = value as? String, !s.trimmingCharacters(in: .whitespaces).isEmpty, s.count <= max else { throw bad("text of 1 to \(max) characters") }
+        case .optionalText(let max):
+            guard value is NSNull || ((value as? String).map { $0.count <= max } ?? false) else { throw bad("text of up to \(max) characters, or null") }
+        case .choice(let options):
+            guard let s = value as? String, options.contains(s) else { throw bad("one of " + options.joined(separator: ", ")) }
+        case .url:
+            guard let s = value as? String, let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
+                  s.count <= 500 else { throw bad("an http or https address") }
+        case .textList(let max):
+            guard let list = value as? [Any], list.count <= max, list.allSatisfy({ ($0 as? String).map { !$0.isEmpty && $0.count <= 200 } ?? false }) else {
+                throw bad("a list of up to \(max) texts")
+            }
+        }
+    }
+
+    /// `PATCH /v1/settings` from the desktop app. Every key is checked against `desktopKeys` and every value against its rule before
+    /// anything is written, so a bad key or value changes nothing. The caller handles the keys of a phone first.
+    package func checkDesktopPatch(_ patch: [String: Any]) throws {
+        try requireDesktop()
+        for (path, value) in RemotePhoneSettings.leaves(patch) {
+            if RemotePhoneSettings.allowed.contains(path) { continue }
+            guard let rule = Self.desktopKeys[path] else { throw RemoteFailure.forbidden("\"\(path)\" cannot be changed from the desktop app") }
+            try Self.check(value, rule, key: path)
+        }
+    }
+
+    /// The settings the desktop pages show: the phone's object plus these sections. A secret is never here; `*_key_set` says whether one is.
+    package func settingsSections(voiceKeySet: Bool) -> [String: Any] {
+        let c = api.settings.config
+        return [
+            "memory": ["digestMinutes": c.memory.digestMinutes, "learnFromMeetings": c.memory.learnFromMeetings,
+                       "learnFromScreen": c.memory.learnFromScreen, "reflect": c.memory.reflect,
+                       "reflectAgent": c.memory.reflectAgent ?? NSNull(), "reflectModel": c.memory.reflectModel ?? NSNull()],
+            "tasks": ["inboxScan": c.tasks.inboxScan, "inboxScanMinutes": c.tasks.inboxScanMinutes, "inboxScanScreen": c.tasks.inboxScanScreen,
+                      "inboxScanBubbles": c.tasks.inboxScanBubbles, "inboxReview": c.tasks.inboxReview,
+                      "inboxReviewMinutes": c.tasks.inboxReviewMinutes, "meetingSuggestions": c.tasks.meetingSuggestions],
+            "screenCapture": ["enabled": c.screenCapture.enabled, "ocr": c.screenCapture.ocr, "retentionDays": c.screenCapture.retentionDays,
+                              "excludedApps": c.screenCapture.excludedApps],
+            "desktopControl": ["enabled": c.desktopControl.enabled],
+            "journal": ["enabled": c.journal.enabled, "retentionDays": c.journal.retentionDays],
+            "meetings": ["enabled": c.meetings.enabled, "autoSummary": c.meetings.autoSummary, "offerToRecordCalls": c.meetings.offerToRecordCalls,
+                         "suggestRoomRecordings": c.meetings.suggestRoomRecordings, "recogniseSpeakers": c.meetings.recogniseSpeakers,
+                         "summaryAgent": c.meetings.summaryAgent, "summaryModel": c.meetings.summaryModel ?? NSNull(),
+                         "transcriptCharacters": c.meetings.transcriptCharacters],
+            "voice": ["enabled": c.voice.enabled, "baseUrl": c.voice.baseUrl, "model": c.voice.model, "holdToTalk": c.voice.holdToTalk,
+                      "provider": c.voice.provider.rawValue, "key_set": voiceKeySet],
+        ]
+    }
+
+    /// Adds the desktop sections to the phone's settings object. A section both have, such as `tasks`, keeps the phone's keys and gains the others.
+    package static func merged(_ phone: [String: Any], _ desktop: [String: Any]) -> [String: Any] {
+        phone.merging(desktop) { a, b in
+            guard var left = a as? [String: Any], let right = b as? [String: Any] else { return a }
+            left.merge(right) { x, _ in x }
+            return left
+        }
+    }
+
+    /// Runs an API call and turns its `APIError` into the route's failure.
+    private func failing<T>(_ body: () throws -> T) throws -> T {
+        do { return try body() } catch { throw RemoteFailure(error) }
+    }
+}

@@ -7,6 +7,7 @@ import Foundation
 import HTTPTypes
 import IronPetCore
 import class IronPetKit.IronPetClient
+import protocol IronPetKit.SecretStore
 import struct IronPetKit.PeerTokenOffer
 import enum IronPetKit.SyncStream
 import enum IronPetKit.TerminalWire
@@ -110,6 +111,8 @@ package final class RemoteServer {
     private let sends = RemoteSendLedger()
     /// How often one message's `chat.item` event may reach a socket.
     package var itemInterval: Duration = .milliseconds(100)
+    /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
+    package var secrets: (any SecretStore)?
     private var listeners: [HTTPListener] = []
     /// The port the listeners are bound to, while they run.
     package private(set) var port: Int?
@@ -510,6 +513,8 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).request(body) }
         }
+        // Before `:id`, which would take "file" for an id.
+        router.get("/v1/automations/file") { [self] _, context in await self.desktopHost(context) { try $0.automationsFile() } }
         router.get("/v1/automations/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).get(id) }
@@ -689,11 +694,34 @@ package final class RemoteServer {
 
     /// Settings, the pet gallery and usage (phase 4).
     private func addSettingsRoutes(to router: Router) {
-        router.get("/v1/settings") { [self] _, context in await self.phoneFour(context) { api, _ in RemotePhoneSettings(api: api).get() } }
+        router.get("/v1/settings") { [self] _, context in
+            await self.phoneFour(context) { api, _ in
+                var object = RemotePhoneSettings(api: api).get()
+                // The desktop app also reads the sections the Mac's Settings pages edit. A secret is never in them.
+                if RemoteDesktopHost.isLocalDesktop(kind: context.device?.kind.rawValue) {
+                    let host = RemoteDesktopHost(api: api, kind: context.device?.kind.rawValue)
+                    object = RemoteDesktopHost.merged(object, host.settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
+                }
+                return object
+            }
+        }
         router.patch("/v1/settings") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).patch(body) }
+            return await self.phoneFour(context) { api, _ in
+                guard RemoteDesktopHost.isLocalDesktop(kind: context.device?.kind.rawValue) else {
+                    return try await RemotePhoneSettings(api: api).patch(body)
+                }
+                // The desktop app may set the phone's keys and the Mac's own pages' keys. Nothing is written when one is wrong.
+                guard !body.isEmpty else { throw RemoteFailure.invalid("the patch is empty") }
+                try RemoteDesktopHost(api: api, kind: context.device?.kind.rawValue).checkDesktopPatch(body)
+                let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+                _ = try api.settings.patch(PatchSettingsRequest(patch: text))
+                var result = RemotePhoneSettings(api: api).get()
+                result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, kind: "windows").settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
+                return result
+            }
         }
+        addDesktopHostRoutes(to: router)
         router.get("/v1/settings/pets") { [self] _, context in await self.phoneFour(context) { api, _ in await RemotePhoneSettings(api: api).pets() } }
         router.post("/v1/settings/pet") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -709,6 +737,55 @@ package final class RemoteServer {
         router.get("/v1/usage") { [self] request, context in
             let range = Self.query(request)["range"]?.first
             return await self.phoneFour(context) { api, _ in try RemotePhoneSettings(api: api).usage(range: range) }
+        }
+    }
+
+
+    /// The journal, prompts, writing rules and the path of automations.json (the desktop app on this machine).
+    private func addDesktopHostRoutes(to router: Router) {
+        router.get("/v1/journal/days") { [self] _, context in await self.desktopHost(context) { $0.journalDays() } }
+        router.get("/v1/journal/:day") { [self] _, context in
+            let day = Self.parameter(context, "day")
+            return await self.desktopHost(context) { try $0.journalDay(day) }
+        }
+        router.get("/v1/prompts") { [self] _, context in await self.desktopHost(context) { $0.prompts() } }
+        router.get("/v1/prompts/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.prompt(id) }
+        }
+        router.put("/v1/prompts/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.savePrompt(id, body) }
+        }
+        router.post("/v1/prompts/:id/reset") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.resetPrompt(id) }
+        }
+        router.post("/v1/prompts/:id/keep") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.keepPrompt(id) }
+        }
+        router.get("/v1/writing-style") { [self] _, context in await self.desktopHost(context) { $0.writingRules() } }
+        router.post("/v1/writing-style") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.addWritingRule(body) }
+        }
+        router.patch("/v1/writing-style/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.patchWritingRule(id, body) }
+        }
+        router.delete("/v1/writing-style/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.deleteWritingRule(id) }
+        }
+    }
+
+    private func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do { return Self.json(200, try await body(RemoteDesktopHost(api: api, kind: device.kind.rawValue))) } catch {
+            return Self.errorResponse(RemoteFailure(error))
         }
     }
 

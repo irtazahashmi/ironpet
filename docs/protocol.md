@@ -356,11 +356,11 @@ The phone's Memory screen uses five REST routes that have no dispatcher method. 
 
 ### `prompts`
 
-The prompts ironpet sends to agents on its own: the chat context and rules, the automation run wrapper, the messages that ask the chat agent to create or fix an automation, the meeting summary and the mail and calendar checks. Each one's text is `~/.ironpet/prompts/<id>.md`, copied from the default the app ships the first time. `PromptsAPI` lists them with their default and whether a newer default is waiting, and saves, resets or keeps the user's text. Settings → Prompts is its only client today, so no RPC method or REST route exists yet.
+The prompts ironpet sends to agents on its own: the chat context and rules, the automation run wrapper, the messages that ask the chat agent to create or fix an automation, the meeting summary and the mail and calendar checks. Each one's text is `~/.ironpet/prompts/<id>.md`, copied from the default the app ships the first time. `PromptsAPI` lists them with their default and whether a newer default is waiting, and saves, resets or keeps the user's text. Settings → Prompts and the desktop app are its clients; the REST routes are in "Routes for the desktop app". No RPC method exists.
 
 ### `writingstyle`
 
-The writing rules reply drafts and rewrites follow, in `~/.ironpet/writing-style.json`. A rule has an id, a short text, a scope (`all`, `app:<bundle id>` or `site:<host>`), a source (`user`, `edits` or `sent`), `enabled`, `edited` and dates. `WritingStyleAPI` lists the rules, the enabled ones for a scope plus the all-apps rules, and adds, edits, switches and deletes them. A deleted rule's scope and text stay as a tombstone so learning does not add it again. Settings → Writing style is its only client today, so no RPC method or REST route exists yet. Learning writes through the store, and `changes` fires for those writes too.
+The writing rules reply drafts and rewrites follow, in `~/.ironpet/writing-style.json`. A rule has an id, a short text, a scope (`all`, `app:<bundle id>` or `site:<host>`), a source (`user`, `edits` or `sent`), `enabled`, `edited` and dates. `WritingStyleAPI` lists the rules, the enabled ones for a scope plus the all-apps rules, and adds, edits, switches and deletes them. A deleted rule's scope and text stay as a tombstone so learning does not add it again. Settings → Writing style and the desktop app are its clients; the REST routes are in "Routes for the desktop app". No RPC method exists. Learning writes through the store, and `changes` fires for those writes too.
 
 ### `settings`
 
@@ -551,7 +551,7 @@ Not yet on the wire. The requests and results are Codable, but the asset calls r
 
 ### `journal`
 
-`JournalAPI.days()`, `entry(day:)`, `entries(from:to:)`, `regenerate(day:)`, `summaryRequest(_:)` and `clear()` read and control the daily journal. `callTool` is the MCP form (`journal_get`). Mac app only for now: not in `session.hello`, with no methods on the wire and no REST routes.
+`JournalAPI.days()`, `entry(day:)`, `entries(from:to:)`, `regenerate(day:)`, `summaryRequest(_:)` and `clear()` read and control the daily journal. `callTool` is the MCP form (`journal_get`). No methods on the wire and not in `session.hello`. Two read-only REST routes serve it, see "Routes for the desktop app".
 
 ### `screen`
 
@@ -609,6 +609,16 @@ Not on the RPC wire or a REST route yet: the Mac's chat window and remote mode w
 `VoiceAPI.status` returns `VoiceStatus`. `speak(_:)` and `preview(_:)` read text aloud on the Mac. `audio(_:)` returns an `AsyncThrowingStream` of audio chunks, and `transcribe(_:)` takes recorded audio.
 
 Not yet on the wire. Audio does not fit a request and response, so it has its own WebSocket at `GET /v1/voice`.
+
+## Routes for the desktop app
+
+These routes serve the desktop app (a device paired with `device_kind` `windows`) on the machine that runs the host. They match what the Mac's own Settings pages and views do. A device of another kind that calls a write gets `403` with the code `desktop_only`, the same rule as `POST /v1/chat/runtime`. The Mac app's own behaviour does not change.
+
+- `GET /v1/journal/days` answers `{enabled, days}`, newest first. A day is `{day, finalized, updated, screen_recorded, top_apps: [{bundle_id, name}], times: [{name, minutes, label}]}` with no text. `GET /v1/journal/:day` (`yyyy-MM-dd`) adds `body`, the entry's Markdown. A day that is not a date is `400`, a day with no entry `404`. A host that never opened a journal database answers `{enabled: false, days: []}`. Any paired device may read both.
+- `GET /v1/prompts` and `GET /v1/prompts/:id` answer `{prompts: [...]}` and one prompt: `id`, `title`, `placeholders`, `required`, `text` (in use), `default_text`, `state` (`standard`, `edited` or `updated`) and, while `state` is `updated`, `update` (`previous`, `current`). `PUT /v1/prompts/:id` with `{text}` saves the text (`400` when it is blank), `POST /v1/prompts/:id/reset` restores the default and `POST /v1/prompts/:id/keep` keeps the user's text and drops the newer default. The three writes are desktop only.
+- `GET /v1/writing-style` answers `{rules: [...]}`. A rule is `id`, `text`, `scope` (`all`, `app:<bundle id>` or `site:<host>`), `scope_name`, `source`, `enabled`, `edited`, `created` and `updated`. `POST /v1/writing-style` with `{text, scope?, scope_name?}` adds a rule with the source `user` (`400` for an empty text or a bad scope, `409` for a text the scope already has or learning offers after a delete). `PATCH /v1/writing-style/:id` with `{text?, enabled?}` edits or switches a rule and `DELETE /v1/writing-style/:id` deletes it. The three writes are desktop only.
+- `GET /v1/automations/file` answers `{path, exists}`: the absolute path of `automations.json`, for the desktop app to open with the system's default app. Desktop only, because the path is only useful on the host's own machine.
+- `GET /v1/settings` and `PATCH /v1/settings` keep the phone's short key list for every device. The desktop app may also read and write the keys the Mac's Settings pages and onboarding steps edit, listed in `RemoteDesktopHost.desktopKeys`: `memory.*` (digest minutes, learn from meetings and screen, reflect, reflect agent and model), `tasks.*` (inbox scan and review switches and minutes, meeting suggestions), `screenCapture.enabled`, `ocr`, `retentionDays` and `excludedApps`, `desktopControl.enabled`, `journal.enabled` and `retentionDays`, `meetings.*` (the switches, summary agent and model, transcript characters), `voice.enabled`, `baseUrl`, `model`, `holdToTalk` and `provider`, and `speech.enabled`, `voice` and `model`. Each value is checked for type and range with the Mac's own ranges. A key outside the list is `403`, a wrong value `400`, and nothing is written when any key or value is wrong. The desktop app's `GET` carries those sections too. A secret is never in it: `voice.key_set` says whether the voice server's key is stored.
 
 ## Differences between RPC and REST
 
@@ -724,6 +734,18 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/settings/pet` | none |
 | `POST /v1/settings/background` | none |
 | `GET /v1/usage` | none |
+| `GET /v1/journal/days` | none |
+| `GET /v1/journal/:day` | none |
+| `GET /v1/prompts` | none |
+| `GET /v1/prompts/:id` | none |
+| `PUT /v1/prompts/:id` | none |
+| `POST /v1/prompts/:id/reset` | none |
+| `POST /v1/prompts/:id/keep` | none |
+| `GET /v1/writing-style` | none |
+| `POST /v1/writing-style` | none |
+| `PATCH /v1/writing-style/:id` | none |
+| `DELETE /v1/writing-style/:id` | none |
+| `GET /v1/automations/file` | none |
 | `POST /v1/sync/changes` | none |
 | `POST /v1/sync/push` | none |
 | `PUT /v1/sync/peer-token` | none |
