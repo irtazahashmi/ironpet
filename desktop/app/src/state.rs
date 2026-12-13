@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::Context;
 use ironpet_shell_core::automations::{AutomationCommand, AutomationsModel};
-use ironpet_shell_core::chat::{new_client_id, ChatModel};
+use ironpet_shell_core::chat::{new_client_id, Attached, ChatModel};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
@@ -93,13 +93,15 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn send(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(outgoing) = self.chat.begin_send(text, new_client_id()) else {
+    /// Sends the text with the files the host already holds. False when there is nothing to send, so the window keeps the draft.
+    pub fn send(&mut self, text: &str, files: Vec<Attached>, cx: &mut Context<Self>) -> bool {
+        let Some(outgoing) = self.chat.begin_send_with(text, new_client_id(), files) else {
             return false;
         };
         let _ = self.commands.send(Command::Send {
             text: outgoing.text,
             client_id: outgoing.client_id,
+            upload_ids: outgoing.upload_ids,
         });
         cx.notify();
         true
@@ -111,6 +113,7 @@ impl AppState {
             let _ = self.commands.send(Command::Send {
                 text: outgoing.text,
                 client_id: outgoing.client_id,
+                upload_ids: outgoing.upload_ids,
             });
             cx.notify();
         }
@@ -265,11 +268,13 @@ mod tests {
             Command::Send {
                 text: "a".into(),
                 client_id: "1".into(),
+                upload_ids: vec![],
             },
             Command::RefreshChat,
             Command::Send {
                 text: "b".into(),
                 client_id: "2".into(),
+                upload_ids: vec![],
             },
             Command::RefreshPet,
         ];

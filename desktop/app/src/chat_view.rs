@@ -5,9 +5,13 @@ use std::collections::HashSet;
 
 use gpui::{
     div, img, prelude::*, px, rgb, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    FontWeight, Hsla, KeyDownEvent, ScrollHandle, SharedString, StyledText, TextRun, Window,
+    FontWeight, Hsla, KeyDownEvent, PathPromptOptions, ScrollHandle, SharedString, StyledText,
+    TextRun, Window,
 };
 use ironpet_shell_core::atlas::AtlasRow;
+use ironpet_shell_core::chat::{Attachments, Chip, FileState};
+use ironpet_shell_core::chat_options::OptionsModel;
+use ironpet_shell_core::client::{host_message, Client};
 use ironpet_shell_core::models::Approval;
 use ironpet_shell_core::transcript::{self, Block, Row, Span, Style, ToolStatus};
 
@@ -15,7 +19,7 @@ use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui;
 
-/// The header's settings button was pressed. The main window shows Settings.
+/// The "Settings" link in the chat's options popover was pressed. The main window shows Settings.
 pub struct OpenSettings;
 
 #[cfg(target_os = "macos")]
@@ -117,6 +121,12 @@ pub struct ChatView {
     open_tools: HashSet<String>,
     /// Seconds east of UTC for the clock under each message. The previews fix it so a capture is the same on every run.
     offset_secs: Option<i32>,
+    /// The files attached to the message being written.
+    attachments: Attachments,
+    /// Why the last attach or send of files did not go, under the chips.
+    attach_error: Option<String>,
+    /// The options popover, while it is open.
+    popover: Option<OptionsModel>,
 }
 
 impl EventEmitter<OpenSettings> for ChatView {}
@@ -138,7 +148,152 @@ impl ChatView {
             last_len: 0,
             open_tools: HashSet::new(),
             offset_secs: None,
+            attachments: Attachments::new(),
+            attach_error: None,
+            popover: None,
         }
+    }
+
+    /// A view with two files attached and a third uploading, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_attachments(&mut self, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_text("Can you read these before the review?", cx));
+        for (name, size, done) in [
+            ("design-notes.pdf", 245_760, true),
+            ("checkout-flow.png", 1_258_291, true),
+            ("server-2026-12-12.log", 4_404_019, false),
+        ] {
+            if let Ok(key) = self.attachments.begin(name, size) {
+                if done {
+                    self.attachments.finished(key, Ok(format!("up-{key}")));
+                }
+            }
+        }
+    }
+
+    /// The options popover open with these options, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_popover(&mut self, options: ironpet_shell_core::chat_options::ChatOptions) {
+        self.popover = Some(OptionsModel::with_options(options));
+    }
+
+    /// Runs a call against the host off the UI thread. A view without a host does nothing.
+    fn on_host<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Client) -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        let Some(setup) = self.state.read(cx).setup.clone() else {
+            return;
+        };
+        let task = cx.background_spawn(async move { work(&setup.client) });
+        cx.spawn(async move |this, cx| {
+            let value = task.await;
+            let _ = this.update(cx, |this, cx| {
+                done(this, value, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The attach button: the system's file dialog, then one chip and one upload for each file.
+    fn pick_files(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = picked.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        for path in paths {
+                            this.add_file(path, cx);
+                        }
+                    }
+                    Ok(Err(e)) => this.attach_error = Some(format!("Cannot open the file dialog: {e}")),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Adds a chip for the file and uploads it. The host keeps it until the message that names it is sent.
+    fn add_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        let size = match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => meta.len(),
+            Ok(_) => {
+                self.attach_error = Some(format!("{name} is not a file."));
+                return;
+            }
+            Err(e) => {
+                self.attach_error = Some(format!("Cannot read {name}: {e}"));
+                return;
+            }
+        };
+        let key = match self.attachments.begin(&name, size) {
+            Ok(key) => key,
+            Err(e) => {
+                self.attach_error = Some(e);
+                return;
+            }
+        };
+        self.attach_error = None;
+        self.on_host(
+            cx,
+            move |client| {
+                let bytes = std::fs::read(&path).map_err(|e| format!("cannot read the file: {e}"))?;
+                client.upload(&name, &bytes).map_err(|e| host_message(&e))
+            },
+            move |this, result, _| this.attachments.finished(key, result),
+        );
+    }
+
+    fn toggle_popover(&mut self, cx: &mut Context<Self>) {
+        if self.popover.take().is_some() {
+            return;
+        }
+        self.popover = Some(OptionsModel::new());
+        self.on_host(
+            cx,
+            |client| {
+                let mut model = OptionsModel::new();
+                model.load(client);
+                model
+            },
+            |this, model, _| {
+                if this.popover.is_some() {
+                    this.popover = Some(model);
+                }
+            },
+        );
+    }
+
+    fn choose_option(&mut self, change: ironpet_shell_core::chat_options::Change, cx: &mut Context<Self>) {
+        let Some(mut model) = self.popover.clone() else { return };
+        self.on_host(
+            cx,
+            move |client| {
+                model.choose(client, &change);
+                model
+            },
+            |this, model, _| {
+                if this.popover.is_some() {
+                    this.popover = Some(model);
+                }
+            },
+        );
     }
 
     /// A view with a fixed time zone and some tool rows open, for previews.
@@ -163,9 +318,18 @@ impl ChatView {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = self.attachments.can_send() {
+            self.attach_error = Some(e);
+            cx.notify();
+            return;
+        }
         let text = self.input.update(cx, |input, cx| input.take_text(cx));
-        let sent = self.state.update(cx, |state, cx| state.send(&text, cx));
-        if !sent {
+        let files = self.attachments.ready();
+        let sent = self.state.update(cx, |state, cx| state.send(&text, files, cx));
+        if sent {
+            self.attachments.take();
+            self.attach_error = None;
+        } else {
             // A refused send keeps what the person typed.
             self.input.update(cx, |input, cx| input.restore(&text, cx));
         }
@@ -301,6 +465,162 @@ impl ChatView {
     }
 }
 
+impl ChatView {
+    /// An attached file: its name and size, or what is happening to it, and a button that removes it.
+    fn chip(&self, ix: usize, chip: &Chip, cx: &mut Context<Self>) -> gpui::Div {
+        let p = ui::palette();
+        let key = chip.key;
+        let colour = match chip.state {
+            FileState::Failed(_) => p.bad,
+            FileState::Uploading => p.muted,
+            FileState::Ready(_) => p.text,
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .pl_2p5()
+            .pr_1()
+            .py_0p5()
+            .rounded_full()
+            .bg(rgb(p.field_bg))
+            .text_xs()
+            .text_color(rgb(colour))
+            .child(SharedString::from(chip.label()))
+            .child(
+                div()
+                    .id(("remove-file", ix))
+                    .size(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_color(rgb(p.muted))
+                    .hover(|s| s.bg(rgb(p.field_hover)))
+                    .child("\u{d7}")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.attachments.remove(key);
+                        this.attach_error = None;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    /// The chat settings popover, under the header button: the project, agent, model and mode the host offers, and a link to Settings.
+    fn popover_panel(&self, model: &OptionsModel, cx: &mut Context<Self>) -> gpui::Div {
+        let p = ui::palette();
+        let mut panel = div()
+            .id("chat-popover")
+            .occlude()
+            .absolute()
+            .top(px(46.0))
+            .right(px(12.0))
+            .w(px(360.0))
+            .max_h(px(560.0))
+            .overflow_y_scroll()
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded(px(12.0))
+            .bg(rgb(p.card_bg))
+            .border_1()
+            .border_color(rgb(p.field_hover))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Chat settings"),
+            );
+        match model.options() {
+            None => {
+                panel = panel.child(match model.error() {
+                    Some(e) => div().text_xs().text_color(rgb(p.bad)).child(SharedString::from(e.to_string())),
+                    None => ui::muted("Loading the options"),
+                });
+            }
+            Some(options) => {
+                let mut ix = 0usize;
+                for section in options.sections() {
+                    let mut chips = div().flex().flex_wrap().gap_1p5();
+                    let mut detail = None;
+                    for pick in &section.choices {
+                        ix += 1;
+                        if pick.chosen && !pick.detail.is_empty() {
+                            detail = Some(pick.detail.clone());
+                        }
+                        let colour = if pick.chosen { p.accent } else { p.text };
+                        let change = pick.change.clone();
+                        let button = ui::button(("option", ix), pick.label.clone(), colour);
+                        chips = chips.child(if section.locked {
+                            button.opacity(0.5).cursor_default()
+                        } else {
+                            button.on_click(cx.listener(move |this, _, _, cx| this.choose_option(change.clone(), cx)))
+                        });
+                    }
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(p.muted))
+                                    .child(section.label),
+                            )
+                            .child(chips)
+                            .children(detail.map(ui::muted)),
+                    );
+                }
+                if let Some(note) = options.locked_note() {
+                    panel = panel.child(ui::muted(note));
+                }
+                if let Some(e) = model.error() {
+                    panel = panel.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(p.bad))
+                            .whitespace_normal()
+                            .child(SharedString::from(e.to_string())),
+                    );
+                }
+            }
+        }
+        // The backdrop closes the popover on a click outside it. The panel is in front, so a click inside never reaches it.
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .child(
+                div()
+                    .id("chat-popover-backdrop")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .size_full()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.popover = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                panel.child(
+                    div().flex().child(
+                        ui::button("popover-settings", "Open Settings", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            this.popover = None;
+                            cx.emit(OpenSettings);
+                            cx.notify();
+                        })),
+                    ),
+                ),
+            )
+    }
+}
+
 impl Focusable for ChatView {
     fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
         self.input.read(cx).focus_handle(cx)
@@ -317,7 +637,7 @@ impl Render for ChatView {
             for (n, pending) in chat.pending().iter().enumerate() {
                 rows.push(Row::User {
                     id: format!("pending-{n}"),
-                    text: pending.text.clone(),
+                    text: pending.shown_text(),
                     time: None,
                 });
             }
@@ -327,7 +647,9 @@ impl Render for ChatView {
                 .map(|pet| pet.name.clone())
                 .or_else(|| chat.agent_name().map(str::to_string))
                 .unwrap_or_else(|| "ironpet".into());
-            let status: SharedString = if state.unpaired {
+            let status: SharedString = if let Some(error) = self.attach_error.clone() {
+                error.into()
+            } else if state.unpaired {
                 "Not paired. Start ironpet with a pairing link.".into()
             } else if let Some(notice) = state.connection_notice() {
                 notice.into()
@@ -353,7 +675,10 @@ impl Render for ChatView {
             self.last_len = rows.len();
             self.scroll.scroll_to_bottom();
         }
-        let has_text = !self.input.read(cx).text().trim().is_empty();
+        let has_text = !self.input.read(cx).text().trim().is_empty()
+            || !self.attachments.ready().is_empty();
+        let chips = self.attachments.chips().to_vec();
+        let popover = self.popover.clone();
 
         let mut transcript = div()
             .id("transcript")
@@ -415,6 +740,7 @@ impl Render for ChatView {
 
         div()
             .id("chat")
+            .relative()
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .flex()
@@ -445,8 +771,9 @@ impl Render for ChatView {
                             .p_1p5()
                             .rounded_md()
                             .cursor_pointer()
+                            .when(popover.is_some(), |b| b.bg(rgb(p.hover_bg)))
                             .hover(|s| s.bg(rgb(p.hover_bg)))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSettings)))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(cx)))
                             .child(
                                 gpui::svg()
                                     .path("icons/settings.svg")
@@ -476,6 +803,13 @@ impl Render for ChatView {
                     .text_color(rgb(p.muted))
                     .child(status),
             )
+            .when(!chips.is_empty(), |col| {
+                let mut row = div().flex_none().flex().flex_wrap().gap_1p5().px_3().pb_2();
+                for (ix, chip) in chips.iter().enumerate() {
+                    row = row.child(self.chip(ix, chip, cx));
+                }
+                col.child(row)
+            })
             .child(
                 div()
                     .id("composer")
@@ -495,6 +829,25 @@ impl Render for ChatView {
                     .on_click(cx.listener(|this, _, window, cx| {
                         window.focus(&this.input.read(cx).focus_handle(cx), cx);
                     }))
+                    .child(
+                        div()
+                            .id("attach")
+                            .flex_none()
+                            .size(px(28.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(p.field_hover)))
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
+                            .child(
+                                gpui::svg()
+                                    .path("icons/paperclip.svg")
+                                    .size(px(16.0))
+                                    .text_color(rgb(p.muted)),
+                            ),
+                    )
                     .child(div().flex_1().min_w_0().child(self.input.clone()))
                     .child(
                         div()
@@ -512,6 +865,7 @@ impl Render for ChatView {
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),
             )
+            .children(popover.map(|model| self.popover_panel(&model, cx)))
     }
 }
 

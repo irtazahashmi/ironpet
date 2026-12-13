@@ -25,6 +25,7 @@ pub enum Command {
     Send {
         text: String,
         client_id: String,
+        upload_ids: Vec<String>,
     },
     Stop,
     /// The person allowed the one-time runtime download (`install`) or turned it down.
@@ -301,9 +302,13 @@ fn run_worker(
         }
         for command in coalesce(batch) {
             match command {
-                Command::Send { text, client_id } => {
+                Command::Send {
+                    text,
+                    client_id,
+                    upload_ids,
+                } => {
                     let result = client
-                        .send_message(&text, &client_id)
+                        .send_message(&text, &client_id, &upload_ids)
                         .map_err(|e| e.to_string());
                     let _ = updates.send(Update::SendDone { client_id, result });
                     refresh_chat(

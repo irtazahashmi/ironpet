@@ -751,6 +751,36 @@ fn options(width: f32, height: f32, popup: bool) -> WindowOptions {
     }
 }
 
+/// What the host offers in the chat's options popover, as a Windows host with Claude Code and Cursor installed would.
+fn sample_chat_options() -> ironpet_shell_core::chat_options::ChatOptions {
+    use ironpet_shell_core::chat_options::{ChatOptions, Choice};
+    let choice = |id: &str, name: &str, detail: &str| Choice {
+        id: id.into(),
+        name: name.into(),
+        detail: detail.into(),
+    };
+    ChatOptions {
+        agents: vec![choice("claude", "Claude Code", ""), choice("cursor", "Cursor", "")],
+        models: vec![choice("sonnet", "Sonnet", ""), choice("opus", "Opus", ""), choice("haiku", "Haiku", "")],
+        folders: vec![
+            choice("C:\\Users\\me\\code\\ironpet", "ironpet", ""),
+            choice("C:\\Users\\me\\code\\web", "web", ""),
+            choice("C:\\Users\\me\\code\\infra", "infra", ""),
+        ],
+        modes: vec![
+            choice("default", "Ask before edits", "Asks before it changes a file or runs a command"),
+            choice("plan", "Plan", "Reads and plans, changes nothing"),
+            choice("acceptEdits", "Accept edits", "Edits files without asking"),
+        ],
+        agent: Some("claude".into()),
+        model: Some("sonnet".into()),
+        mode: Some("plan".into()),
+        folder: Some("C:\\Users\\me\\code\\ironpet".into()),
+        folder_label: "ironpet".into(),
+        running: false,
+    }
+}
+
 /// The form of a once-only reminder with a time that has passed.
 fn sample_draft() -> ironpet_shell_core::automation_editor::Draft {
     use ironpet_shell_core::automation_editor::{Draft, Kind, Schedule};
@@ -834,6 +864,10 @@ enum PanelCase {
     NewAutomation,
     /// The host's automations as read-only JSON.
     AutomationsJson,
+    /// Two files attached to a message and a third uploading.
+    ChatAttach,
+    /// The chat's options popover.
+    ChatPopover,
 }
 
 /// The state of the Settings tabs that read the host's settings.
@@ -846,7 +880,7 @@ enum PagesCase {
     SignedOut,
 }
 
-const SHOTS: [Shot; 42] = [
+const SHOTS: [Shot; 44] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -859,6 +893,32 @@ const SHOTS: [Shot; 42] = [
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-chat-attach",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatAttach,
+    },
+    Shot {
+        name: "main-chat-popover",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatPopover,
     },
     Shot {
         name: "main-chat-collapsed",
@@ -1471,7 +1531,15 @@ fn open_shot(
     opts.titlebar = None;
     cx.open_window(opts, move |window, cx| {
         let screens = Screens {
-            chat: cx.new(|cx| ChatView::for_preview(state.clone(), window, open_tools, cx)),
+            chat: cx.new(|cx| {
+                let mut view = ChatView::for_preview(state.clone(), window, open_tools, cx);
+                match panel {
+                    PanelCase::ChatAttach => view.preview_attachments(cx),
+                    PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
+                    _ => {}
+                }
+                view
+            }),
             tasks: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
                 let (group_by, edit) = inbox.unwrap_or((GroupBy::Source, None));
@@ -1484,7 +1552,7 @@ fn open_shot(
                 match panel {
                     PanelCase::NewAutomation => view.preview_new(sample_draft(), sample_host_errors(), cx),
                     PanelCase::AutomationsJson => view.preview_json(&sample_automations_json(), cx),
-                    PanelCase::None => {}
+                    _ => {}
                 }
                 view
             }),

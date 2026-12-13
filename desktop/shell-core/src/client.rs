@@ -432,12 +432,49 @@ impl Client {
             .map(|_| ())
     }
 
-    /// `client_id` is a UUID made for this message, so a resend after a lost answer creates one message.
-    pub fn send_message(&self, text: &str, client_id: &str) -> Result<SendResult, ClientError> {
+    /// `client_id` is a UUID made for this message, so a resend after a lost answer creates one message. `upload_ids` are files
+    /// `upload` stored on the host for it.
+    pub fn send_message(
+        &self,
+        text: &str,
+        client_id: &str,
+        upload_ids: &[String],
+    ) -> Result<SendResult, ClientError> {
         self.post(
             "/v1/chat/current/messages",
-            json!({ "text": text, "client_id": client_id }),
+            crate::chat::Outgoing {
+                client_id: client_id.to_string(),
+                text: text.to_string(),
+                upload_ids: upload_ids.to_vec(),
+            }
+            .body(),
         )
+    }
+
+    /// `POST /v1/uploads`: one file as the raw body, up to 20 MiB. The answer's id goes into `send_message`.
+    pub fn upload(&self, name: &str, bytes: &[u8]) -> Result<String, ClientError> {
+        let request = self
+            .request("POST", "/v1/uploads")
+            .set("Content-Type", "application/octet-stream")
+            .set("X-File-Name", &crate::chat::upload_header_name(name))
+            .timeout(Duration::from_secs(120));
+        let answer: serde_json::Value = Self::decode(Self::finish(request.send_bytes(bytes))?)?;
+        answer
+            .get("id")
+            .and_then(|id| id.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the upload has no id".into()))
+    }
+
+    /// `GET /v1/chat/current` as the host sent it, for the options popover.
+    pub fn chat_state(&self) -> Result<serde_json::Value, ClientError> {
+        self.get("/v1/chat/current")
+    }
+
+    /// `PATCH /v1/chat/options` with one choice: `{agent}`, `{model}`, `{folder}`, `{no_project}` or `{mode}`.
+    pub fn patch_chat_options(&self, change: &serde_json::Value) -> Result<(), ClientError> {
+        self.patch::<serde_json::Value>("/v1/chat/options", change.clone())
+            .map(|_| ())
     }
 
     /// `POST /v1/chat/approvals/:id`: allows or denies a tool call that waits.
@@ -751,7 +788,7 @@ mod tests {
     fn calls_carry_the_bearer_token() {
         let fake = serve(vec![(200, r#"{"outcome":"started","item_id":"i1"}"#)]);
         let client = Client::new(&fake.url, Some("tok".into()));
-        let result = client.send_message("hi", "c1").unwrap();
+        let result = client.send_message("hi", "c1", &[]).unwrap();
         assert_eq!(result.outcome, "started");
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "POST /v1/chat/current/messages HTTP/1.1");
@@ -947,6 +984,30 @@ mod tests {
                 "GET /v1/automations/file HTTP/1.1",
             ]
         );
+    }
+
+    #[test]
+    fn a_file_is_uploaded_raw_and_its_id_goes_into_the_message() {
+        let fake = serve(vec![
+            (201, r#"{"id":"up-1","file_name":"my notes.txt","stored_name":"ab12-my notes.txt","bytes":5}"#),
+            (200, r#"{"outcome":"started"}"#),
+            (200, r#"{"state":"idle","items":[],"running":false,"agent":{"id":"claude","name":"Claude Code"},"options":{"agents":[]}}"#),
+            (200, r#"{"changed":true}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let id = client.upload("my notes.txt", b"hello").unwrap();
+        assert_eq!(id, "up-1");
+        client.send_message("read it", "c1", &[id]).unwrap();
+        assert!(client.chat_state().unwrap().get("agent").is_some());
+        client.patch_chat_options(&json!({"model": null})).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/uploads HTTP/1.1");
+        assert_eq!(seen[0].header("x-file-name"), Some("my%20notes.txt"));
+        assert_eq!(seen[0].body, "hello");
+        let body: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+        assert_eq!(body, json!({"text": "read it", "client_id": "c1", "upload_ids": ["up-1"]}));
+        assert_eq!(seen[3].line, "PATCH /v1/chat/options HTTP/1.1");
+        assert_eq!(seen[3].body, r#"{"model":null}"#);
     }
 
     #[test]
