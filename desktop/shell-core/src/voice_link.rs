@@ -153,14 +153,16 @@ fn connect(url: &str, token: Option<&str>) -> Result<Socket, String> {
     // The upgrade is read with a longer timeout than the polling that follows.
     let _ = stream.set_read_timeout(Some(CONNECT_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONNECT_TIMEOUT));
-    let reader = stream.try_clone().map_err(|e| e.to_string())?;
-    let (socket, _) = tungstenite::client(request, MaybeTlsStream::Plain(stream)).map_err(|e| match e {
+    let (mut socket, _) = tungstenite::client(request, MaybeTlsStream::Plain(stream)).map_err(|e| match e {
         tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)) => {
             connect_failure_message(response.status().as_u16(), response.body().as_deref().unwrap_or(&[]))
         }
         other => format!("Cannot open the voice connection: {other}"),
     })?;
-    let _ = reader.set_read_timeout(Some(POLL));
+    // The polling timeout goes on the socket the reader uses. A cloned handle does not carry it on Windows.
+    if let MaybeTlsStream::Plain(stream) = socket.get_mut() {
+        let _ = stream.set_read_timeout(Some(POLL));
+    }
     Ok(socket)
 }
 
