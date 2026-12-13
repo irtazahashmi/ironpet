@@ -48,5 +48,4 @@ package struct FileSecretStore: SecretStore {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         try FileManager.default.removeItem(at: url)
     }
-
 }
