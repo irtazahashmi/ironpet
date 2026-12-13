@@ -1,12 +1,15 @@
 //! The automations window: a search field, each automation with a switch, its schedule, the next run as a relative time and the
 //! computer it runs on, a menu of actions and a detail view with the log. The Mac Automations window is the reference.
 
+mod editor;
+
 use std::collections::HashSet;
 
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
 use ironpet_shell_core::automations::meta_line;
+use ironpet_shell_core::client::Client;
 use ironpet_shell_core::inbox;
 
 use crate::state::AppState;
@@ -24,6 +27,12 @@ pub struct AutomationsView {
     device: String,
     /// Seconds since 1970. The previews fix it so a capture is the same on every run.
     now: Option<i64>,
+    /// The form, editor or JSON view that replaces the list while it is open.
+    panel: editor::Panel,
+    /// The automation whose Delete waits for a second press.
+    confirm_delete: Option<String>,
+    /// What the last action did, when it is not an error of the host's list.
+    notice: Option<String>,
 }
 
 impl AutomationsView {
@@ -46,7 +55,31 @@ impl AutomationsView {
             menu: None,
             device,
             now: None,
+            panel: editor::Panel::None,
+            confirm_delete: None,
+            notice: None,
         }
+    }
+
+    /// Runs a call against the host off the UI thread. A view without a host does nothing.
+    fn on_host<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Client) -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        let Some(setup) = self.state.read(cx).setup.clone() else {
+            return;
+        };
+        let task = cx.background_spawn(async move { work(&setup.client) });
+        cx.spawn(async move |this, cx| {
+            let value = task.await;
+            let _ = this.update(cx, |this, cx| {
+                done(this, value, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A view with a fixed clock and device name, with the details of some automations open, for previews.
@@ -113,9 +146,22 @@ fn outcome_colour(outcome: &str) -> u32 {
 impl Render for AutomationsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
+        if !matches!(self.panel, editor::Panel::None) {
+            let panel = self.render_panel(cx);
+            return div()
+                .id("automations")
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .pt_3()
+                .bg(rgb(p.content_bg))
+                .text_color(rgb(p.text))
+                .child(panel);
+        }
         let now = self.now.unwrap_or_else(inbox::now);
         let query = self.search.read(cx).text().to_string();
-        let (rows, nexts, logs, status, loaded) = {
+        let (rows, nexts, logs, status, loaded, is_problem) = {
             let state = self.state.read(cx);
             let model = &state.automations;
             let rows = model.rows_matching(&query);
@@ -124,12 +170,15 @@ impl Render for AutomationsView {
                 .map(|r| model.next_run(&r.id).map(str::to_string))
                 .collect();
             let logs: Vec<_> = rows.iter().map(|r| model.log(&r.id).cloned()).collect();
-            let status: SharedString = state
+            let problem = state
                 .connection_notice()
-                .or_else(|| model.error().map(str::to_string))
+                .or_else(|| model.error().map(str::to_string));
+            let status: SharedString = problem
+                .clone()
+                .or_else(|| self.notice.clone())
                 .unwrap_or_default()
                 .into();
-            (rows, nexts, logs, status, model.loaded())
+            (rows, nexts, logs, status, model.loaded(), problem.is_some())
         };
         let empty = if loaded { "No automations" } else { "Loading automations" };
         let none = rows.is_empty();
@@ -215,7 +264,7 @@ impl Render for AutomationsView {
             if menu_open {
                 let run_id = id.clone();
                 let detail_id = id.clone();
-                let mut actions = div().flex().gap_2().px_3().pb_2().pl(px(60.0));
+                let mut actions = div().flex().flex_wrap().gap_2().px_3().pb_2().pl(px(60.0));
                 if row.action.is_some() {
                     actions = actions.child(
                         ui::button(("run", ix), "Run now", p.text).on_click(cx.listener(
@@ -227,6 +276,22 @@ impl Render for AutomationsView {
                         )),
                     );
                 }
+                let edit_id = id.clone();
+                let edit_name = row.name.clone();
+                let delete_id = id.clone();
+                let confirming = self.confirm_delete.as_deref() == Some(id.as_str());
+                actions = actions
+                    .child(ui::button(("edit", ix), "Edit", p.text).on_click(cx.listener(
+                        move |this, _, _, cx| this.open_edit(edit_id.clone(), edit_name.clone(), cx),
+                    )))
+                    .child(
+                        ui::button(
+                            ("delete", ix),
+                            if confirming { "Press again to delete" } else { "Delete" },
+                            p.bad,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.delete(delete_id.clone(), cx))),
+                    );
                 actions = actions.child(
                     ui::button(
                         ("details", ix),
@@ -341,10 +406,17 @@ impl Render for AutomationsView {
                     )
                     .when(none, |col| col.child(ui::muted(empty)))
                     .when(!none, |col| col.child(list))
-                    .when(!none, |col| {
-                        col.child(
-                            div().flex().child(
-                                ui::button("show-logs", "Show logs", p.text).on_click(cx.listener(
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                ui::button("new-automation", "New automation", p.text)
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_new(cx))),
+                            )
+                            .when(!none, |row| {
+                                row.child(ui::button("show-logs", "Show logs", p.text).on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         let ids: Vec<String> =
                                             this.state.read(cx).automations.rows().into_iter().map(|r| r.id).collect();
@@ -355,17 +427,20 @@ impl Render for AutomationsView {
                                         }
                                         cx.notify();
                                     },
-                                )),
+                                )))
+                            })
+                            .child(
+                                ui::button("open-file", "Open automations.json", p.text)
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
                             ),
-                        )
-                    }),
+                    ),
             )
             .child(
                 div()
                     .px_3()
                     .h(px(24.0))
                     .text_xs()
-                    .text_color(rgb(p.bad))
+                    .text_color(rgb(if is_problem { p.bad } else { p.muted }))
                     .child(status),
             )
     }

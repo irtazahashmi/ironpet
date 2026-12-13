@@ -751,6 +751,58 @@ fn options(width: f32, height: f32, popup: bool) -> WindowOptions {
     }
 }
 
+/// The form of a once-only reminder with a time that has passed.
+fn sample_draft() -> ironpet_shell_core::automation_editor::Draft {
+    use ironpet_shell_core::automation_editor::{Draft, Kind, Schedule};
+    Draft {
+        name: "Call the dentist".into(),
+        kind: Kind::Reminder,
+        text: "Ask for an appointment next week".into(),
+        schedule: Schedule::Once,
+        at: "2026-12-01 09:00".into(),
+        ..Draft::default()
+    }
+}
+
+/// What the host answers with a 400 for it, one problem per line.
+fn sample_host_errors() -> Vec<String> {
+    vec!["trigger.at is in the past".into()]
+}
+
+/// The host's list as it answers `GET /v1/automations`, indented.
+fn sample_automations_json() -> String {
+    r#"{
+  "automations": [
+    {
+      "id": "drink-water",
+      "name": "Drink water",
+      "enabled": true,
+      "trigger": "every 45 min (keyboard time)",
+      "trigger_type": "interval",
+      "action": "bubble",
+      "created_by": "user",
+      "next_run": "2026-12-13T12:30:00Z",
+      "last_run": {
+        "date": "2026-12-13T11:45:00Z",
+        "outcome": "fired",
+        "output": ""
+      }
+    },
+    {
+      "id": "github-pr-and-ci-alerts",
+      "name": "GitHub PR and CI alerts",
+      "enabled": true,
+      "trigger": "runs a script every 2 min",
+      "trigger_type": "script",
+      "action": "none",
+      "created_by": "agent:ghost",
+      "next_run": "2026-12-13T12:02:00Z"
+    }
+  ]
+}"#
+    .into()
+}
+
 /// One main window in a given state: which item, whether the sidebar is collapsed, and which first-run step.
 struct Shot {
     name: &'static str,
@@ -770,6 +822,18 @@ struct Shot {
     settings_tab: SettingsTab,
     /// What the new Settings tabs hold.
     pages: PagesCase,
+    /// A panel open over the screen.
+    panel: PanelCase,
+}
+
+/// A panel drawn over a screen: a form, an editor or a popover.
+#[derive(Clone, Copy)]
+enum PanelCase {
+    None,
+    /// The New automation form, after the host refused a time in the past.
+    NewAutomation,
+    /// The host's automations as read-only JSON.
+    AutomationsJson,
 }
 
 /// The state of the Settings tabs that read the host's settings.
@@ -782,7 +846,7 @@ enum PagesCase {
     SignedOut,
 }
 
-const SHOTS: [Shot; 40] = [
+const SHOTS: [Shot; 42] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -794,6 +858,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-chat-collapsed",
@@ -806,6 +871,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-tasks",
@@ -818,6 +884,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-tasks-by-date",
@@ -830,6 +897,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-tasks-edit",
@@ -842,6 +910,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-automations",
@@ -854,6 +923,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-automations-detail",
@@ -866,6 +936,33 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-automations-new",
+        item: NavItem::Automations,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::NewAutomation,
+    },
+    Shot {
+        name: "main-automations-json",
+        item: NavItem::Automations,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::AutomationsJson,
     },
     Shot {
         name: "main-chat-tools-open",
@@ -878,6 +975,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &["2"],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-1-welcome",
@@ -890,6 +988,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-9-ready",
@@ -902,6 +1001,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-agent",
@@ -914,6 +1014,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Agent,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-devices",
@@ -926,6 +1027,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Devices,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-memory",
@@ -938,6 +1040,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Memory,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-inbox",
@@ -950,6 +1053,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Inbox,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-prompts",
@@ -962,6 +1066,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Prompts,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-prompts-update",
@@ -974,6 +1079,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Prompts,
         pages: PagesCase::PromptUpdate,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-writing-style",
@@ -986,6 +1092,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::WritingStyle,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-connections",
@@ -998,6 +1105,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Connections,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-connections-signed-out",
@@ -1010,6 +1118,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Connections,
         pages: PagesCase::SignedOut,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-voice",
@@ -1022,6 +1131,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Voice,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-meetings",
@@ -1034,6 +1144,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Meetings,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-usage",
@@ -1046,6 +1157,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Usage,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings-screen",
@@ -1058,6 +1170,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::Screen,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-alerts",
@@ -1070,6 +1183,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-agents",
@@ -1082,6 +1196,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-today",
@@ -1094,6 +1209,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-memory",
@@ -1106,6 +1222,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-transcripts",
@@ -1118,6 +1235,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-settings",
@@ -1130,6 +1248,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-2-agent",
@@ -1142,6 +1261,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-3-sign-in",
@@ -1154,6 +1274,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-apps",
@@ -1166,6 +1287,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-apps-signed-out",
@@ -1178,6 +1300,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-voice",
@@ -1190,6 +1313,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-screen",
@@ -1202,6 +1326,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-about-you",
@@ -1214,6 +1339,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-about-you-summary",
@@ -1226,6 +1352,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "onboarding-8-pet",
@@ -1238,6 +1365,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-chat-streaming",
@@ -1250,6 +1378,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
     Shot {
         name: "main-chat-empty",
@@ -1262,6 +1391,7 @@ const SHOTS: [Shot; 40] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
     },
 ];
 
@@ -1332,6 +1462,7 @@ fn open_shot(
     let state = state.clone();
     let inbox = shot.inbox;
     let automations_open = shot.automations_open;
+    let panel = shot.panel;
     let open_tools = shot.open_tools;
     let settings_tab = shot.settings_tab;
     let pages = sample_pages(shot.pages);
@@ -1348,7 +1479,14 @@ fn open_shot(
             }),
             automations: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
-                AutomationsView::for_preview(state.clone(), window, now, "MacBook Pro", automations_open, cx)
+                let mut view =
+                    AutomationsView::for_preview(state.clone(), window, now, "MacBook Pro", automations_open, cx);
+                match panel {
+                    PanelCase::NewAutomation => view.preview_new(sample_draft(), sample_host_errors(), cx),
+                    PanelCase::AutomationsJson => view.preview_json(&sample_automations_json(), cx),
+                    PanelCase::None => {}
+                }
+                view
             }),
             settings: cx.new(|cx| {
                 let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);

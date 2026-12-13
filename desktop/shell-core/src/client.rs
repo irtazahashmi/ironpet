@@ -346,6 +346,50 @@ impl Client {
         .map(|_| ())
     }
 
+    /// `POST /v1/automations`: the host validates the definition and answers 400 with every problem, one per line.
+    pub fn create_automation(&self, body: &serde_json::Value) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/automations", body.clone())
+            .map(|_| ())
+    }
+
+    /// `PATCH /v1/automations/:id`: the body is merged into the automation, and a `null` removes a key.
+    pub fn update_automation(&self, id: &str, patch: &serde_json::Value) -> Result<(), ClientError> {
+        self.patch::<serde_json::Value>(&format!("/v1/automations/{}", path_segment(id)), patch.clone())
+            .map(|_| ())
+    }
+
+    /// `DELETE /v1/automations/:id`.
+    pub fn delete_automation(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/automations/{}", path_segment(id)))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/automations/request`: the text goes to the chat and the agent builds the automation.
+    pub fn request_automation(&self, text: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/automations/request", json!({ "text": text }))
+            .map(|_| ())
+    }
+
+    /// The definition of one automation as the JSON text the host stores, from `GET /v1/automations/:id`.
+    pub fn automation_definition(&self, id: &str) -> Result<String, ClientError> {
+        let detail: serde_json::Value = self.get(&format!("/v1/automations/{}", path_segment(id)))?;
+        detail
+            .get("definition")
+            .and_then(|d| d.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the automation has no definition".into()))
+    }
+
+    /// `GET /v1/automations/file`: where `automations.json` is on the host's machine.
+    pub fn automations_file(&self) -> Result<crate::automation_editor::AutomationFile, ClientError> {
+        self.get("/v1/automations/file")
+    }
+
+    /// `GET /v1/automations` as the host sent it, for the read-only JSON view.
+    pub fn automations_raw(&self) -> Result<serde_json::Value, ClientError> {
+        self.get("/v1/automations")
+    }
+
     // Bubbles
 
     pub fn bubbles(&self) -> Result<Vec<Bubble>, ClientError> {
@@ -867,6 +911,42 @@ mod tests {
         assert_eq!(seen[0].line, "GET /v1/automations HTTP/1.1");
         assert_eq!(seen[1].line, "POST /v1/automations/a1/pause HTTP/1.1");
         assert_eq!(seen[2].line, "POST /v1/automations/a1/resume HTTP/1.1");
+    }
+
+    #[test]
+    fn automations_are_created_changed_deleted_and_their_file_is_found() {
+        let fake = serve(vec![
+            (200, r#"{"id":"stretch","name":"Stretch"}"#),
+            (400, r#"{"error":{"code":"invalid","message":"trigger.at is in the past\naction.prompt is empty"}}"#),
+            (200, r#"{"id":"stretch"}"#),
+            (200, r#"{"deleted":"stretch"}"#),
+            (200, r#"{"outcome":"sent"}"#),
+            (200, r#"{"id":"stretch","definition":"{\"name\":\"Stretch\"}"}"#),
+            (200, r#"{"path":"/Users/me/.ironpet/automations.json","exists":true}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.create_automation(&json!({"name": "Stretch"})).unwrap();
+        let refused = client.update_automation("stretch", &json!({"name": "x"})).unwrap_err();
+        assert_eq!(host_message(&refused), "trigger.at is in the past\naction.prompt is empty");
+        client.update_automation("stretch", &json!({"name": "y"})).unwrap();
+        client.delete_automation("stretch").unwrap();
+        client.request_automation("remind me").unwrap();
+        assert_eq!(client.automation_definition("stretch").unwrap(), r#"{"name":"Stretch"}"#);
+        assert!(client.automations_file().unwrap().exists);
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<&str> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/automations HTTP/1.1",
+                "PATCH /v1/automations/stretch HTTP/1.1",
+                "PATCH /v1/automations/stretch HTTP/1.1",
+                "DELETE /v1/automations/stretch HTTP/1.1",
+                "POST /v1/automations/request HTTP/1.1",
+                "GET /v1/automations/stretch HTTP/1.1",
+                "GET /v1/automations/file HTTP/1.1",
+            ]
+        );
     }
 
     #[test]
