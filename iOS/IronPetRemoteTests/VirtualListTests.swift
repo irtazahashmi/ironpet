@@ -137,6 +137,30 @@ final class VirtualListTests: XCTestCase {
         XCTAssertTrue(shown.contains("older-page"))
     }
 
+    func testABarFloatingOverTheListGetsABackdropAndTheRowsStayAboveIt() async {
+        let harness = harness(rows(1...300))
+        await settle()
+        let list = harness.controller
+        XCTAssertTrue(list.backdrop.isHidden, "a list with no floating bar has no backdrop")
+        let barTop: CGFloat = 700
+        list.obscuredFromY = barTop
+        list.view.layoutIfNeeded()
+        XCTAssertFalse(list.backdrop.isHidden)
+        XCTAssertEqual(list.backdrop.frame.minY, barTop, accuracy: 1, "the backdrop starts at the top of the bar")
+        XCTAssertEqual(list.backdrop.frame.maxY, list.view.bounds.maxY, accuracy: 1, "and runs to the bottom of the screen")
+        XCTAssertFalse(list.backdrop.isUserInteractionEnabled, "touches reach what is under it")
+        guard let last = frame(harness, "r300") else { return XCTFail("the newest row is on screen") }
+        XCTAssertLessThanOrEqual(last.maxY, barTop + 0.5, "the newest row ends above the bar (\(last))")
+        // The bar grows with a longer draft, and the newest row follows it up.
+        list.obscuredFromY = 600
+        list.view.layoutIfNeeded()
+        await settle()
+        guard let moved = frame(harness, "r300") else { return XCTFail("the newest row is on screen") }
+        XCTAssertLessThanOrEqual(moved.maxY, 600.5, "the newest row stays above a taller bar (\(moved))")
+        list.obscuredFromY = nil
+        XCTAssertTrue(list.backdrop.isHidden)
+    }
+
     // S4
     func testScrollingToARowThatIsNotBuiltShowsIt() async {
         let harness = harness(rows(1...2000))
