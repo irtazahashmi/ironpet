@@ -5,6 +5,7 @@
 //! code, so a test can drive it.
 
 use std::collections::{HashMap, VecDeque};
+use std::io::Read;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -758,6 +759,82 @@ pub fn decision_error(error: &crate::client::ClientError) -> String {
     }
 }
 
+// Pictures.
+
+/// The most bytes of one picture the desktop downloads.
+pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+/// How long a picture may take, connecting and reading together.
+pub const IMAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// True for an address the desktop loads a picture from: http or https with a host. A `file:`, `data:` or relative address is not
+/// fetched, so the alt text stands in.
+pub fn image_url_ok(url: &str) -> bool {
+    match url::Url::parse(url.trim()) {
+        Ok(parsed) => matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some_and(|h| !h.is_empty()),
+        Err(_) => false,
+    }
+}
+
+/// The address of an `image` node when the desktop can load it.
+pub fn image_source(node: &Node) -> Option<&str> {
+    if node.kind != "image" {
+        return None;
+    }
+    node.url.as_deref().map(str::trim).filter(|u| image_url_ok(u))
+}
+
+/// The addresses of every loadable picture of the tree, each once.
+pub fn image_urls(root: &Node) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    walk(root, "0", &mut |_, node| {
+        if let Some(url) = image_source(node) {
+            if !found.iter().any(|f| f == url) {
+                found.push(url.to_string());
+            }
+        }
+    });
+    found
+}
+
+/// Why a picture did not load. The view shows the alt text for each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageError {
+    BadUrl,
+    TooLarge,
+    Failed(String),
+}
+
+/// Reads at most `limit` bytes. A source with more is `TooLarge`, so a host cannot fill memory.
+pub fn read_capped(mut reader: impl std::io::Read, limit: usize) -> Result<Vec<u8>, ImageError> {
+    let mut bytes = Vec::new();
+    (&mut reader)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| ImageError::Failed(e.to_string()))?;
+    if bytes.len() > limit {
+        return Err(ImageError::TooLarge);
+    }
+    Ok(bytes)
+}
+
+/// Downloads a picture: 10 seconds in all, 5 MiB at most. Blocks, so the caller runs it off the UI thread.
+pub fn fetch_image(url: &str) -> Result<Vec<u8>, ImageError> {
+    fetch_image_limited(url, MAX_IMAGE_BYTES, IMAGE_TIMEOUT)
+}
+
+fn fetch_image_limited(url: &str, limit: usize, timeout: std::time::Duration) -> Result<Vec<u8>, ImageError> {
+    if !image_url_ok(url) {
+        return Err(ImageError::BadUrl);
+    }
+    let agent = ureq::AgentBuilder::new().timeout(timeout).redirects(3).build();
+    let response = agent.get(url.trim()).call().map_err(|e| ImageError::Failed(e.to_string()))?;
+    if response.header("Content-Length").and_then(|v| v.trim().parse::<usize>().ok()).is_some_and(|n| n > limit) {
+        return Err(ImageError::TooLarge);
+    }
+    read_capped(response.into_reader(), limit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1180,5 +1257,70 @@ mod tests {
         assert_eq!(Tone::parse(Some("info")), Tone::Info);
         assert_eq!(Tone::parse(Some("pink")), Tone::Neutral);
         assert_eq!(Tone::parse(None), Tone::Neutral);
+    }
+
+    #[test]
+    fn only_http_and_https_addresses_with_a_host_are_loaded() {
+        for ok in ["http://example.com/a.png", "https://example.com/a.png?x=1", " https://cdn.example.com/a.webp "] {
+            assert!(image_url_ok(ok), "{ok}");
+        }
+        for bad in ["", "a.png", "/a.png", "file:///etc/passwd", "data:image/png;base64,AAAA", "ftp://example.com/a.png", "javascript:alert(1)", "https://"] {
+            assert!(!image_url_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_tree_lists_each_loadable_picture_once() {
+        let root: Node = serde_json::from_str(
+            r#"{"type":"column","children":[
+              {"type":"image","url":"https://example.com/a.png","text":"A"},
+              {"type":"image","url":"https://example.com/a.png"},
+              {"type":"image","path":"b.png","text":"B"},
+              {"type":"image","url":"file:///c.png"},
+              {"type":"card","children":[{"type":"image","url":"http://example.com/d.jpg"}]},
+              {"type":"text","url":"https://example.com/e.png"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(image_urls(&root), ["https://example.com/a.png", "http://example.com/d.jpg"]);
+        assert_eq!(image_source(&root.children[2]), None);
+    }
+
+    #[test]
+    fn a_read_stops_one_byte_past_the_limit() {
+        assert_eq!(read_capped(&[7u8; 10][..], 10).unwrap().len(), 10);
+        assert_eq!(read_capped(&[7u8; 11][..], 10), Err(ImageError::TooLarge));
+        assert_eq!(read_capped(&b""[..], 10).unwrap(), Vec::<u8>::new());
+    }
+
+    /// Answers one request with `head` and `body`, then closes.
+    fn serve_once(head: &'static str, body: Vec<u8>, delay: std::time::Duration) -> String {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/pic.png", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            std::thread::sleep(delay);
+            let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\n{head}Connection: close\r\n\r\n").as_bytes());
+            let _ = stream.write_all(&body);
+        });
+        url
+    }
+
+    #[test]
+    fn a_picture_is_downloaded_within_the_size_cap_and_the_timeout() {
+        let none = std::time::Duration::ZERO;
+        let url = serve_once("Content-Type: image/png\r\n", vec![1, 2, 3], none);
+        assert_eq!(fetch_image(&url).unwrap(), vec![1, 2, 3]);
+        // Over the cap by its declared length, and over it with no length at all.
+        let url = serve_once("Content-Length: 100\r\n", vec![0; 100], none);
+        assert_eq!(fetch_image_limited(&url, 50, IMAGE_TIMEOUT), Err(ImageError::TooLarge));
+        let url = serve_once("", vec![0; 100], none);
+        assert_eq!(fetch_image_limited(&url, 50, IMAGE_TIMEOUT), Err(ImageError::TooLarge));
+        // A host that stays silent is given up on.
+        let url = serve_once("", vec![1], std::time::Duration::from_secs(3));
+        assert!(matches!(fetch_image_limited(&url, 50, std::time::Duration::from_millis(300)), Err(ImageError::Failed(_))));
+        assert_eq!(fetch_image("file:///etc/passwd"), Err(ImageError::BadUrl));
     }
 }

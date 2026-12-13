@@ -2,10 +2,11 @@
 //! `DashboardNodeView` and the iPhone's Dashboards screen are the reference. The desktop never runs a script. A click, a change of a
 //! field or a control goes to the host, and the view is read again after it and every 3 seconds while the dashboard is open.
 //!
-//! What the desktop cannot draw is said in the view: an `image` shows its alt text (GPUI loads no remote pictures here), a `web`
-//! node and a `terminal` node point to the host, and a SF Symbol is shown as the first letter of the title or not at all.
+//! What the desktop cannot draw is said in the view: an `image` with an http or https `url` is downloaded off the UI thread and
+//! drawn, and shows its alt text while it loads or when it cannot load, a `web` node and a `terminal` node point to the host, and a SF Symbol is shown as the first letter of the title or not at all.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ironpet_shell_core::client::{host_message, Client};
@@ -16,8 +17,8 @@ use ironpet_shell_core::dashboards::{
 use ironpet_shell_core::{timeline, transcript};
 
 use gpui::{
-    canvas, div, fill, prelude::*, px, relative, rgb, rgba, AnyElement, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, PathBuilder, SharedString, Subscription, Window,
+    canvas, div, fill, img, prelude::*, px, relative, rgb, rgba, AnyElement, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, PathBuilder, RenderImage, SharedString, Subscription, Window,
 };
 
 use crate::chat_view::{blocks_view, MONO};
@@ -51,6 +52,31 @@ pub struct DashboardsView {
     epoch: u64,
     /// Approve or Deny is on its way.
     deciding: bool,
+    /// The pictures of the open dashboard by address.
+    pictures: HashMap<String, Picture>,
+}
+
+/// Where a picture is.
+enum Picture {
+    Loading,
+    Ready(Arc<RenderImage>),
+    /// The alt text stands in.
+    Failed,
+}
+
+/// Decodes the bytes of a picture into what GPUI draws. A picture with more pixels than the limit fails instead of filling memory.
+fn decode_picture(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let mut rgba = reader.decode().ok()?.into_rgba8();
+    for pixel in rgba.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
 }
 
 impl EventEmitter<OpenChat> for DashboardsView {}
@@ -76,6 +102,7 @@ impl DashboardsView {
             fields: HashMap::new(),
             epoch: 0,
             deciding: false,
+            pictures: HashMap::new(),
         };
         view.reload(cx);
         view
@@ -131,6 +158,36 @@ impl DashboardsView {
         }
     }
 
+    /// Starts the download of each picture of the open view that is not loaded yet. The bytes and the decoding both run off the UI
+    /// thread. One that fails stays failed until the dashboard is opened again.
+    fn sync_images(&mut self, cx: &mut Context<Self>) {
+        let wanted = match self.model.current().and_then(|o| o.view.as_ref()) {
+            Some(Ok(DashboardView { root: Some(root), .. })) => dashboards::image_urls(root),
+            _ => vec![],
+        };
+        self.pictures.retain(|url, _| wanted.contains(url));
+        for url in wanted {
+            if self.pictures.contains_key(&url) {
+                continue;
+            }
+            self.pictures.insert(url.clone(), Picture::Loading);
+            let source = url.clone();
+            let task = cx.background_spawn(async move {
+                dashboards::fetch_image(&source).ok().and_then(|bytes| decode_picture(&bytes))
+            });
+            cx.spawn(async move |this, cx| {
+                let picture = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(slot) = this.pictures.get_mut(&url) {
+                        *slot = picture.map(Picture::Ready).unwrap_or(Picture::Failed);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
     fn fetch_view(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.model.open_id().map(str::to_string) else { return };
         let key = id.clone();
@@ -140,12 +197,14 @@ impl DashboardsView {
             move |this, view, cx| {
                 this.model.apply_view(&id, view);
                 this.sync_fields(cx);
+                this.sync_images(cx);
             },
         );
     }
 
     fn open_dashboard(&mut self, id: String, cx: &mut Context<Self>) {
         self.fields.clear();
+        self.pictures.clear();
         self.model.open(&id);
         self.deciding = false;
         self.fetch_view(cx);
@@ -175,6 +234,7 @@ impl DashboardsView {
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.epoch += 1;
         self.fields.clear();
+        self.pictures.clear();
         if let Some(id) = self.model.close() {
             self.on_host(cx, move |client| client.dashboard_close(&id), |_, _, _| {});
         }
@@ -645,9 +705,15 @@ impl DashboardsView {
                 None => div().into_any_element(),
             },
             "image" => {
-                // GPUI loads no picture from an address here, so the alt text stands in, as the Mac does for one that does not load.
-                match node.text.as_deref().filter(|t| !t.is_empty()) {
-                    Some(alt) => div()
+                let alt = node.text.as_deref().filter(|t| !t.is_empty());
+                let ready = dashboards::image_source(node).and_then(|url| match self.pictures.get(url) {
+                    Some(Picture::Ready(image)) => Some(image.clone()),
+                    _ => None,
+                });
+                match (ready, alt) {
+                    (Some(image), _) => img(image).max_w_full().rounded_md().into_any_element(),
+                    // The alt text stands in while a picture loads and when it cannot load, as the Mac does.
+                    (None, Some(alt)) => div()
                         .px_2()
                         .py_1p5()
                         .rounded_md()
@@ -656,7 +722,7 @@ impl DashboardsView {
                         .text_color(rgb(p.muted))
                         .child(SharedString::from(format!("Image: {alt}")))
                         .into_any_element(),
-                    None => div().into_any_element(),
+                    (None, None) => div().into_any_element(),
                 }
             }
             "progress" => {

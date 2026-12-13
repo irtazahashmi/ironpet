@@ -1,5 +1,5 @@
 //! The Screen page: what screen capture stored on the host. The host answers `GET /v1/screen/status`, `/changes`, `/search`,
-//! `/captures/:id` and `POST /v1/screen/pause`. A host with no capture adapter (the Windows and Linux host) answers 503, and a device
+//! `/captures/:id`, `POST /v1/screen/pause` and `POST /v1/screen/resume`. A host with no capture adapter (the Windows and Linux host) answers 503, and a device
 //! without the `screen` scope gets 403. Both come with the host's own words, which the page shows in place of the list. This
 //! module reads those shapes and words the status line. No GUI code, so a test can drive it.
 
@@ -68,10 +68,19 @@ impl Status {
         }
     }
 
-    /// The pause buttons show while capture runs and is not paused. The host has no route to resume, so a pause ends by its time or
-    /// on the Mac.
+    /// The pause buttons show while capture runs and is not paused.
     pub fn can_pause(&self) -> bool {
         self.running && !self.paused
+    }
+
+    /// Resume is enabled only while capture is paused, as the Mac's Screen settings do.
+    pub fn can_resume(&self) -> bool {
+        self.paused
+    }
+
+    /// The Resume button sits beside the pause buttons, so it shows whenever those show or a pause is on.
+    pub fn shows_resume(&self) -> bool {
+        self.can_pause() || self.paused
     }
 }
 
@@ -258,6 +267,19 @@ impl Client {
     pub fn screen_pause(&self, pause: Pause) -> Result<Status, ClientError> {
         self.post("/v1/screen/pause", pause.body())
     }
+
+    /// `POST /v1/screen/resume` (desktop only). The host answers `{resumed: true}`, so the status is read again.
+    pub fn screen_resume(&self) -> Result<Status, ClientError> {
+        let _: Resumed = self.post("/v1/screen/resume", json!({}))?;
+        self.screen_status()
+    }
+}
+
+/// The answer of `POST /v1/screen/resume`.
+#[derive(Deserialize)]
+struct Resumed {
+    #[allow(dead_code)]
+    resumed: bool,
 }
 
 /// A query value with every byte outside the unreserved set escaped.
@@ -368,6 +390,17 @@ impl ScreenModel {
             Ok(status) => {
                 self.status = Some(status);
                 self.notice = Some("Capture is paused. It starts again when the time ends.".into());
+            }
+            Err(f) => self.notice = Some(f.message().to_string()),
+        }
+    }
+
+    /// The status read again after a resume.
+    pub fn apply_resume(&mut self, result: Result<Status, Failure>) {
+        match result {
+            Ok(status) => {
+                self.status = Some(status);
+                self.notice = Some("Capture is running again.".into());
             }
             Err(f) => self.notice = Some(f.message().to_string()),
         }
@@ -590,6 +623,19 @@ mod tests {
     }
 
     #[test]
+    fn resume_is_enabled_only_while_paused_and_shows_beside_the_pause_buttons() {
+        assert!(!status(true, false).can_resume() && status(true, false).shows_resume());
+        assert!(status(true, true).can_resume() && status(true, true).shows_resume());
+        assert!(!status(false, false).can_resume() && !status(false, false).shows_resume());
+        let mut model = ScreenModel::new();
+        model.apply_resume(Ok(status(true, false)));
+        assert!(!model.status().unwrap().paused);
+        assert_eq!(model.notice.as_deref(), Some("Capture is running again."));
+        model.apply_resume(Err(Failure::Unavailable("screen capture is not available on this host".into())));
+        assert_eq!(model.notice.as_deref(), Some("screen capture is not available on this host"));
+    }
+
+    #[test]
     fn a_host_without_capture_gives_an_empty_state_with_its_message_and_no_second_request() {
         let fake = serve(vec![(503, r#"{"error":{"code":"unavailable","message":"Screen capture is not available on this host"}}"#)]);
         let client = Client::new(&fake.url, Some("t".into()));
@@ -610,6 +656,8 @@ mod tests {
             (200, r#"{"count":0,"hits":[]}"#),
             (200, r#"{"capture":{"id":3,"time":"2026-12-13T09:12:00Z","app":"Mail","window":"Inbox","text":"Hello"}}"#),
             (200, r#"{"running":true,"paused":true,"paused_until":"2026-12-13T12:15:00Z","capture_count":12}"#),
+            (200, r#"{"resumed":true}"#),
+            (200, r#"{"running":true,"paused":false,"capture_count":12}"#),
         ]);
         let client = Client::new(&fake.url, Some("t".into()));
         let mut model = ScreenModel::new();
@@ -620,6 +668,7 @@ mod tests {
         assert_eq!(client.screen_search("q4 budget & more").unwrap().len(), 0);
         assert_eq!(client.screen_capture(3).unwrap().text.as_deref(), Some("Hello"));
         assert!(client.screen_pause(Pause::Minutes(15)).unwrap().paused);
+        assert!(!client.screen_resume().unwrap().paused);
         let seen = fake.seen.lock().unwrap();
         let lines: Vec<&str> = seen.iter().map(|s| s.line.as_str()).collect();
         assert_eq!(
@@ -630,6 +679,8 @@ mod tests {
                 "GET /v1/screen/search?q=q4%20budget%20%26%20more&limit=50 HTTP/1.1",
                 "GET /v1/screen/captures/3 HTTP/1.1",
                 "POST /v1/screen/pause HTTP/1.1",
+                "POST /v1/screen/resume HTTP/1.1",
+                "GET /v1/screen/status HTTP/1.1",
             ]
         );
         assert_eq!(seen[4].body, r#"{"minutes":15}"#);

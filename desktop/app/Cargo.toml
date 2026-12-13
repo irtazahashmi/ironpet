@@ -21,7 +21,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 unicode-segmentation = "1"
 # The local time zone, for the clock under each chat message.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = "=0.28.0"

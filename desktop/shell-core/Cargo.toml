@@ -8,7 +8,7 @@ description = "Protocol client, pairing store, sprite atlas, chat model and tray
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = { version = "2.12", default-features = false, features = ["json"] }
+ureq = { version = "2.12", default-features = false, features = ["json", "tls"] }
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 imagesize = "0.13"
 url = "2"

@@ -142,6 +142,14 @@ impl ScreenView {
         cx.notify();
     }
 
+    fn resume(&mut self, cx: &mut Context<Self>) {
+        self.on_host(
+            cx,
+            move |client| client.screen_resume().map_err(|e| screen::failure(&e)),
+            |this, status: Result<screen::Status, Failure>, _| this.model.apply_resume(status),
+        );
+    }
+
     fn pause(&mut self, pause: Pause, cx: &mut Context<Self>) {
         self.on_host(
             cx,
@@ -177,6 +185,16 @@ impl ScreenView {
                     ui::button(("pause", ix), pause.label(), p.text).on_click(cx.listener(move |this, _, _, cx| this.pause(pause, cx))),
                 );
             }
+        }
+        if status.shows_resume() {
+            let enabled = status.can_resume();
+            let mut resume = ui::button("resume", "Resume", if enabled { p.text } else { p.muted }).opacity(if enabled { 1.0 } else { 0.5 });
+            if enabled {
+                resume = resume.on_click(cx.listener(|this, _, _, cx| this.resume(cx)));
+            } else {
+                resume = resume.cursor_default();
+            }
+            buttons = buttons.child(resume);
         }
         Some(
             card()
