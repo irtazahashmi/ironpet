@@ -235,7 +235,7 @@ pub struct OnboardingModel {
     rows: Vec<AgentRow>,
     pets: Vec<PetChoice>,
     chosen: Option<AgentChoice>,
-    error: Option<String>,
+    pub(crate) error: Option<String>,
     loaded: bool,
     finished: bool,
     /// One short line per step that was answered, for the ready screen.
@@ -246,6 +246,8 @@ pub struct OnboardingModel {
     pub(crate) screen: ScreenChoices,
     pub(crate) voice_choice: Option<VoiceChoice>,
     pub(crate) about: AboutYou,
+    /// The facts About you saved to the host, by question, so a changed answer replaces its fact instead of adding a second one.
+    pub(crate) saved_facts: BTreeMap<crate::onboarding_steps::Question, (String, String)>,
     /// The chips ticked on the About you question that is up.
     pub(crate) picks: Vec<String>,
     pub(crate) choosing_change: bool,
@@ -272,6 +274,7 @@ impl OnboardingModel {
             screen: ScreenChoices::default(),
             voice_choice: None,
             about: AboutYou::new(),
+            saved_facts: BTreeMap::new(),
             picks: Vec::new(),
             choosing_change: false,
             open_url: None,

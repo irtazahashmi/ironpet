@@ -3,6 +3,7 @@
 
 use crate::client::{host_message, Client};
 use crate::connections::{ConnectionsModel, Status};
+use crate::data_actions::{DataModel, ExportFile, VoiceTest};
 use crate::prompts::{Prompt, PromptsModel};
 use crate::settings_form::SettingsForm;
 use crate::setup::SettingsTab;
@@ -28,6 +29,15 @@ pub trait PagesHost {
     fn composio_connect(&self, slug: &str) -> Result<String, String>;
     fn composio_disconnect(&self, slug: &str) -> Result<Status, String>;
     fn usage(&self, days: u32) -> Result<Usage, String>;
+    /// Adds a fact to a memory page. Returns the fact's ref.
+    fn add_fact(&self, page: &str, text: &str) -> Result<String, String>;
+    fn forget_fact(&self, fact_ref: &str) -> Result<(), String>;
+    fn export_memory(&self) -> Result<Vec<ExportFile>, String>;
+    fn forget_all_memory(&self) -> Result<(), String>;
+    fn clear_journal(&self) -> Result<(), String>;
+    fn delete_captures(&self) -> Result<(), String>;
+    fn review_inbox(&self) -> Result<(), String>;
+    fn voice_test(&self) -> Result<VoiceTest, String>;
 }
 
 impl PagesHost for Client {
@@ -82,6 +92,30 @@ impl PagesHost for Client {
     fn usage(&self, days: u32) -> Result<Usage, String> {
         Client::usage(self, days).map_err(|e| host_message(&e))
     }
+    fn add_fact(&self, page: &str, text: &str) -> Result<String, String> {
+        Client::add_fact(self, page, text).map_err(|e| host_message(&e))
+    }
+    fn forget_fact(&self, fact_ref: &str) -> Result<(), String> {
+        Client::forget_fact(self, fact_ref).map_err(|e| host_message(&e))
+    }
+    fn export_memory(&self) -> Result<Vec<ExportFile>, String> {
+        Client::export_memory(self).map_err(|e| host_message(&e))
+    }
+    fn forget_all_memory(&self) -> Result<(), String> {
+        Client::forget_all_memory(self).map_err(|e| host_message(&e))
+    }
+    fn clear_journal(&self) -> Result<(), String> {
+        Client::clear_journal(self).map_err(|e| host_message(&e))
+    }
+    fn delete_captures(&self) -> Result<(), String> {
+        Client::delete_captures(self).map_err(|e| host_message(&e))
+    }
+    fn review_inbox(&self) -> Result<(), String> {
+        Client::review_inbox(self).map_err(|e| host_message(&e))
+    }
+    fn voice_test(&self) -> Result<VoiceTest, String> {
+        Client::voice_test(self).map_err(|e| host_message(&e))
+    }
 }
 
 /// The models of the new tabs. A tab reads what it shows when it opens.
@@ -92,6 +126,7 @@ pub struct PagesModel {
     pub writing: WritingModel,
     pub connections: ConnectionsModel,
     pub usage: UsageModel,
+    pub data: DataModel,
 }
 
 impl PagesModel {
@@ -101,6 +136,7 @@ impl PagesModel {
 
     /// Reads what `tab` shows from the host.
     pub fn load_tab(&mut self, tab: SettingsTab, host: &dyn PagesHost) {
+        self.data.clear();
         match tab {
             SettingsTab::Memory
             | SettingsTab::Inbox
@@ -162,6 +198,12 @@ pub(crate) mod fake {
         pub usage: RefCell<Usage>,
         pub calls: RefCell<Vec<String>>,
         pub fail: RefCell<Option<String>>,
+        pub export: RefCell<Vec<ExportFile>>,
+        pub voice_test: RefCell<VoiceTest>,
+        /// Refs handed out by `add_fact`, in order, as `fact_1`, `fact_2`.
+        pub facts: RefCell<Vec<(String, String, String)>>,
+        /// A call that fails while the others work: its name as it is recorded in `calls`, with the message.
+        pub fail_call: RefCell<Option<(String, String)>>,
     }
 
     impl FakePages {
@@ -176,10 +218,20 @@ pub(crate) mod fake {
                 usage: RefCell::new(Usage::default()),
                 calls: RefCell::new(Vec::new()),
                 fail: RefCell::new(None),
+                export: RefCell::new(Vec::new()),
+                voice_test: RefCell::new(VoiceTest { ok: true, message: "Connected.".into() }),
+                facts: RefCell::new(Vec::new()),
+                fail_call: RefCell::new(None),
             }
         }
 
         fn check(&self, call: String) -> Result<(), String> {
+            if let Some((name, message)) = self.fail_call.borrow().clone() {
+                if call.starts_with(&name) {
+                    self.calls.borrow_mut().push(call);
+                    return Err(message);
+                }
+            }
             self.calls.borrow_mut().push(call);
             match self.fail.borrow().clone() {
                 Some(e) => Err(e),
@@ -303,6 +355,38 @@ pub(crate) mod fake {
         fn usage(&self, days: u32) -> Result<Usage, String> {
             self.check(format!("usage {days}"))?;
             Ok(self.usage.borrow().clone())
+        }
+        fn add_fact(&self, page: &str, text: &str) -> Result<String, String> {
+            self.check(format!("add_fact {page} {text}"))?;
+            let mut facts = self.facts.borrow_mut();
+            let fact_ref = format!("fact_{}", facts.len() + 1);
+            facts.push((fact_ref.clone(), page.into(), text.into()));
+            Ok(fact_ref)
+        }
+        fn forget_fact(&self, fact_ref: &str) -> Result<(), String> {
+            self.check(format!("forget_fact {fact_ref}"))?;
+            self.facts.borrow_mut().retain(|(r, _, _)| r != fact_ref);
+            Ok(())
+        }
+        fn export_memory(&self) -> Result<Vec<ExportFile>, String> {
+            self.check("export_memory".into())?;
+            Ok(self.export.borrow().clone())
+        }
+        fn forget_all_memory(&self) -> Result<(), String> {
+            self.check("forget_all_memory".into())
+        }
+        fn clear_journal(&self) -> Result<(), String> {
+            self.check("clear_journal".into())
+        }
+        fn delete_captures(&self) -> Result<(), String> {
+            self.check("delete_captures".into())
+        }
+        fn review_inbox(&self) -> Result<(), String> {
+            self.check("review_inbox".into())
+        }
+        fn voice_test(&self) -> Result<VoiceTest, String> {
+            self.check("voice_test".into())?;
+            Ok(self.voice_test.borrow().clone())
         }
     }
 }

@@ -338,6 +338,11 @@ impl SettingsForm {
             .unwrap_or_default()
     }
 
+    /// The parts the host has (the `host` object of the settings answer). All of them until the host says otherwise.
+    pub fn host_parts(&self) -> crate::host_parts::HostParts {
+        crate::host_parts::HostParts::from_settings(&self.values)
+    }
+
     /// Whether the host stores a key for the voice server. The key itself is never here.
     pub fn voice_key_set(&self) -> bool {
         self.bool("voice.key_set")

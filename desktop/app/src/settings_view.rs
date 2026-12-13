@@ -9,6 +9,7 @@ use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
 use ironpet_shell_core::client::Client;
+use ironpet_shell_core::data_actions::{ExportFile, Pending};
 use ironpet_shell_core::pages::PagesModel;
 use ironpet_shell_core::pairing::PairingStore;
 use ironpet_shell_core::setup::{SettingsModel, SettingsTab};
@@ -49,6 +50,8 @@ enum Effect {
     Open(String),
     /// Empty a field that was sent (a key is never kept in the screen).
     Clear(Field),
+    /// Ask for a folder and save the memory export's files in it.
+    Export(Vec<ExportFile>),
 }
 
 #[derive(Clone, Copy)]
@@ -86,6 +89,9 @@ pub struct SettingsView {
     add_scope: AddScope,
     /// The rule whose Delete was pressed once.
     confirm_delete: Option<String>,
+    scroll: gpui::ScrollHandle,
+    /// The destructive data button whose question is open (Forget Everything, Delete all captures, Delete the journal).
+    confirm: Pending,
     /// A problem of the screen itself, such as a website that is not one.
     local_error: Option<String>,
 }
@@ -126,6 +132,8 @@ impl SettingsView {
             inputs: Self::page_inputs(cx),
             add_scope: AddScope::All,
             confirm_delete: None,
+            confirm: Pending::default(),
+            scroll: gpui::ScrollHandle::new(),
             local_error: None,
         };
         view.run(cx, |model, client| model.load(client));
@@ -153,6 +161,8 @@ impl SettingsView {
             inputs: Self::page_inputs(cx),
             add_scope: AddScope::All,
             confirm_delete: None,
+            confirm: Pending::default(),
+            scroll: gpui::ScrollHandle::new(),
             local_error: None,
         };
         view.sync_inputs(cx);
@@ -163,6 +173,18 @@ impl SettingsView {
     #[cfg(feature = "previews")]
     pub fn show_tab(&mut self, tab: SettingsTab) {
         self.tab = tab;
+    }
+
+    /// Scrolls the page down, for previews of a part below the first screen.
+    #[cfg(feature = "previews")]
+    pub fn preview_scroll(&mut self, pixels: f32) {
+        self.scroll.set_offset(gpui::point(px(0.0), px(-pixels)));
+    }
+
+    /// Opens the question of a destructive button, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_confirm(&mut self, action: ironpet_shell_core::data_actions::Action) {
+        self.confirm.press(action);
     }
 
     /// The hotkey field, filled with the saved combination. Enter saves it.
@@ -190,6 +212,7 @@ impl SettingsView {
         self.tab = tab;
         self.local_error = None;
         self.confirm_delete = None;
+        self.confirm.cancel();
         self.load_tab(cx);
         cx.notify();
     }
@@ -239,6 +262,7 @@ impl SettingsView {
                     Effect::None => {}
                     Effect::Open(url) => crate::tasks_view::open_in_browser(&url),
                     Effect::Clear(field) => this.clear_field(field, cx),
+                    Effect::Export(files) => this.choose_export_folder(files, cx),
                 }
                 cx.notify();
                 this.pump(cx);
@@ -469,6 +493,7 @@ impl Render for SettingsView {
             .id("settings")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .bg(rgb(ui::palette().content_bg))
             .text_color(rgb(ui::palette().text))
             .child(
@@ -695,6 +720,8 @@ mod tests {
                         voice_enabled = body.contains(r#""enabled":true"#);
                         (200, format!(r#"{{"voice":{{"enabled":{voice_enabled},"holdToTalk":true,"provider":"server","baseUrl":"http://localhost:8000/v1","model":"whisper-1","key_set":false}}}}"#))
                     }
+                } else if line.starts_with("POST /v1/screen/captures/delete") {
+                    (503, r#"{"error":{"code":"unavailable","message":"Screen capture is not available on this host"}}"#.to_string())
                 } else if line.starts_with("GET /v1/settings ") {
                     (200, format!(r#"{{"voice":{{"enabled":{voice_enabled},"holdToTalk":true,"provider":"server","baseUrl":"http://localhost:8000/v1","model":"whisper-1","key_set":false}}}}"#))
                 } else {
@@ -767,5 +794,46 @@ mod tests {
             .unwrap();
         assert_eq!(error.as_deref(), Some("\"voice.holdToTalk\" must be true or false"));
         assert!(hold);
+    }
+
+    #[gpui::test]
+    fn a_destructive_button_calls_the_host_on_the_second_press_and_a_503_shows_the_hosts_line(cx: &mut TestAppContext) {
+        use ironpet_shell_core::data_actions::Action;
+
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Memory, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.form.loaded()).unwrap());
+        let forgets = || seen.lock().unwrap().iter().filter(|l| l.contains("/v1/memory/forget-all")).count();
+
+        window.update(cx, |v, _, cx| v.press_data(Action::ForgetMemory, cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(forgets(), 0, "the first press only asks");
+        assert_eq!(window.read_with(cx, |v, _| v.confirm.open()).unwrap(), Some(Action::ForgetMemory));
+
+        window.update(cx, |v, _, cx| v.press_data(Action::ForgetMemory, cx)).unwrap();
+        wait_for(cx, |_| forgets() == 1);
+        assert!(seen.lock().unwrap().iter().any(|l| l == r#"POST /v1/memory/forget-all HTTP/1.1 {"confirm":true}"#));
+        assert_eq!(window.read_with(cx, |v, _| v.confirm.open()).unwrap(), None);
+
+        window.update(cx, |v, _, cx| v.press_data(Action::DeleteCaptures, cx)).unwrap();
+        window.update(cx, |v, _, cx| v.press_data(Action::DeleteCaptures, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.data.unavailable(Action::DeleteCaptures).is_some()).unwrap());
+        let message = window
+            .read_with(cx, |v, _| v.pages.data.unavailable(Action::DeleteCaptures).map(str::to_string))
+            .unwrap();
+        assert_eq!(message.as_deref(), Some("Screen capture is not available on this host"));
+        assert_eq!(window.read_with(cx, |v, _| v.page_error()).unwrap(), None, "not a generic error");
     }
 }

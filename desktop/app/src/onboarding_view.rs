@@ -170,9 +170,13 @@ impl OnboardingView {
         self.enter(cx);
     }
 
+    /// Saves the answers to the host, then moves on. A refusal keeps the summary and shows the host's message.
     fn go_next_about(&mut self, cx: &mut Context<Self>) {
-        self.model.confirm_about();
-        self.enter(cx);
+        self.run(cx, |model, client| {
+            if model.confirm_about(client) {
+                model.enter(client);
+            }
+        });
     }
 
     fn skip(&mut self, cx: &mut Context<Self>) {
@@ -863,7 +867,7 @@ impl Render for OnboardingView {
                                     }),
                                 )),
                         )
-                        .child(muted(steps::ABOUT_PRIVACY).whitespace_normal());
+                        .child(muted(steps::ABOUT_SUMMARY_NOTE).whitespace_normal());
                 }
                 self.about_scroll.scroll_to_bottom();
                 body = body.child(

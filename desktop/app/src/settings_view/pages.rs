@@ -4,6 +4,8 @@
 
 use gpui::{div, prelude::*, px, rgb, Context, Div, Entity, SharedString, Stateful};
 use ironpet_shell_core::connections::{Account, ABOUT as COMPOSIO_ABOUT};
+use ironpet_shell_core::data_actions::{self, Action, ExportFile, Note};
+use ironpet_shell_core::host_parts::Control;
 use ironpet_shell_core::prompts::PromptState;
 use ironpet_shell_core::settings_form::{self, stepper_label};
 use ironpet_shell_core::setup::SettingsTab;
@@ -18,6 +20,7 @@ use crate::ui::{self, button, framed, heading, muted};
 const MEMORY_NOTE: &str = "Chats covers your chats and automation answers, meetings the meeting summaries, and the screen the text of screen captures. Once an hour, PET sends what is new from each source that is on to the pet that already had it, which names the facts worth keeping. Each pass uses that pet's quota and shows as Memory in the Usage tab.";
 const INBOX_SCAN_NOTE: &str = "Chats and the screen are off by default, since each scan sends text to an agent. The chat goes to its own agent, the screen text to the agent of the current chat and a meeting's action items to the summary agent. The agent only answers: it can add an item or add information to one, and never marks anything done. An item already in the Inbox is not added again, and one you removed does not come back. Apps on the screen capture skip list and secure fields are never read.";
 const INBOX_REVIEW_NOTE: &str = "An agent looks at each item's pull request, ticket, mail thread or calendar event with the same tools as the chat: your MCP servers and command-line tools such as gh, acli, gws and hc. It runs in the permission mode you picked for the agent in the chat, and a request that mode still asks about is refused. It resolves an item only with evidence it read, adds a dated note with the current state, and merges items about the same thing. The prompt tells it to only read, never to comment, reply, merge or change anything outside ironpet. Items added in the last hour and items labelled keep are skipped. Each run sends item titles and notes to your chat's agent. Off by default.";
+const MEMORY_DATA_NOTE: &str = "Stored on the host in ironpet.db. Export saves a Markdown copy of each page to the folder you pick; ironpet does not read it back.";
 const PROMPTS_NOTE: &str = "What PET tells the pet on its own. Changes apply to the next run. Words in braces, such as {name}, are filled in on each run.";
 const WRITING_NOTE: &str = "Reply drafts and rewrites follow the rules for the app or website you are in and the rules for all apps. ironpet adds rules from messages you send and from how you change its drafts. A rule you edit stays as you wrote it, and a rule you delete is not learned again. Press Enter in a rule to save an edit.";
 const VOICE_NOTE: &str = "Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box. With Hold to talk off, press once to start and again to stop. Esc cancels.";
@@ -426,6 +429,150 @@ impl SettingsView {
         });
     }
 
+    // Data buttons
+
+    /// A button that acts on the host's data, with the line that explains it. The line takes the control's place when the host lacks
+    /// the part it needs, or when the host answered 503. A destructive button opens its question under the row first, and the answer
+    /// of the call shows under the row.
+    fn data_rows(&self, action: Action, help: &'static str, colour: u32, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = ui::palette();
+        let parts = self.pages.form.host_parts();
+        let data = &self.pages.data;
+        let reason = action
+            .control()
+            .and_then(|c| parts.reason(c))
+            .map(str::to_string)
+            .or_else(|| data.unavailable(action).map(str::to_string));
+        if let Some(reason) = reason {
+            return vec![muted(reason).py_2()];
+        }
+        let id = SharedString::from(format!("data-{action:?}"));
+        let press = button(id, action.label(), colour)
+            .on_click(cx.listener(move |this, _, _, cx| this.press_data(action, cx)));
+        let mut rows = vec![line(help, None, press)];
+        if self.confirm.open() == Some(action) {
+            if let Some(ask) = action.confirmation(&self.pet_name()) {
+                rows.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .py_2()
+                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(ask.title))
+                        .child(muted(ask.message))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    button(SharedString::from(format!("data-go-{action:?}")), ask.button, p.bad)
+                                        .on_click(cx.listener(move |this, _, _, cx| this.press_data(action, cx))),
+                                )
+                                .child(
+                                    button(SharedString::from(format!("data-cancel-{action:?}")), "Cancel", p.text)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm.cancel();
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                );
+            }
+        }
+        match data.note(action) {
+            Some(Note::Done(text)) => rows.push(div().py_1().text_xs().text_color(rgb(p.good)).child(text.clone())),
+            Some(Note::Failed(text)) => rows.push(div().py_1().text_xs().text_color(rgb(p.bad)).child(text.clone())),
+            _ => {}
+        }
+        rows
+    }
+
+    /// A press of a data button. A destructive one asks first, and the second press calls the host.
+    pub(super) fn press_data(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.local_error = None;
+        if !self.confirm.press(action) {
+            cx.notify();
+            return;
+        }
+        match action {
+            Action::ExportMemory => self.run_pages(cx, |pages, client| match pages.data.export(client) {
+                Some(files) => Effect::Export(files),
+                None => Effect::None,
+            }),
+            Action::ForgetMemory => self.run_pages(cx, |pages, client| {
+                pages.data.forget_memory(client);
+                Effect::None
+            }),
+            Action::ReviewInbox => self.run_pages(cx, |pages, client| {
+                pages.data.review_inbox(client);
+                Effect::None
+            }),
+            Action::DeleteCaptures => self.run_pages(cx, |pages, client| {
+                pages.data.delete_captures(client);
+                Effect::None
+            }),
+            Action::ClearJournal => self.run_pages(cx, |pages, client| {
+                pages.data.clear_journal(client);
+                Effect::None
+            }),
+            Action::TestVoice => self.test_voice(cx),
+        }
+    }
+
+    /// Asks for a folder, then writes the export's files in it. `prompt_for_paths` is the only folder dialog GPUI has.
+    pub(super) fn choose_export_folder(&mut self, files: Vec<ExportFile>, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Export here".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = picked.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(folder) = paths.into_iter().next() {
+                            this.run_pages(cx, move |pages, _| {
+                                let done = data_actions::write_export(&folder, &files)
+                                    .map(|count| data_actions::export_done(count, &folder));
+                                pages.data.finish_export(done);
+                                Effect::None
+                            });
+                        }
+                    }
+                    Ok(Err(e)) => this.local_error = Some(format!("Cannot open the folder dialog: {e}")),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Test connection. Like the Mac, it saves the server fields and a typed key first, so the host tests what the fields show.
+    fn test_voice(&mut self, cx: &mut Context<Self>) {
+        let url = self.inputs.voice_url.input.read(cx).text().to_string();
+        let name = self.inputs.voice_model.input.read(cx).text().to_string();
+        let key = self.inputs.voice_key.read(cx).text().to_string();
+        self.run_pages(cx, move |pages, client| {
+            for (setting, text) in [("voice.baseUrl", &url), ("voice.model", &name)] {
+                if pages.form.text(setting) != Some(text.trim()) && !pages.form.set_text(client, setting, text) {
+                    return Effect::None;
+                }
+            }
+            let mut saved_key = false;
+            if !key.trim().is_empty() {
+                if !pages.form.save_voice_key(client, &key) {
+                    return Effect::None;
+                }
+                saved_key = true;
+            }
+            pages.data.test_voice(client);
+            if saved_key { Effect::Clear(Field::VoiceKey) } else { Effect::None }
+        });
+    }
+
     // Prompts
 
     fn prompt_draft(&self, cx: &Context<Self>) -> String {
@@ -568,6 +715,14 @@ impl SettingsView {
             line("Model", None, muted("Haiku for Claude Code, each harness's default for the others"))
         };
         let note = MEMORY_NOTE.replace("PET", &self.pet_name());
+        let parts = form.host_parts();
+        let mut data_rows = Vec::new();
+        if let Some(reason) = parts.reason(Control::MemoryExport) {
+            data_rows.push(muted(reason).py_2());
+        } else {
+            data_rows.extend(self.data_rows(Action::ExportMemory, "Saves a Markdown copy of each page to a folder you choose.", ui::palette().text, cx));
+            data_rows.extend(self.data_rows(Action::ForgetMemory, "Deletes everything the pet has learned.", ui::palette().bad, cx));
+        }
         vec![group(
             Some("Learning"),
             vec![
@@ -579,13 +734,24 @@ impl SettingsView {
                 self.toggle_row("memory.learnFromScreen", cx),
             ],
             Some(note),
-        )]
+        ),
+        group(Some("Data"), data_rows, Some(MEMORY_DATA_NOTE.to_string()))]
     }
 
     fn inbox_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
         if let Some(wait) = self.waiting() {
             return wait;
         }
+        let mut review = vec![
+            self.toggle_row("tasks.inboxReview", cx),
+            self.stepper_row("tasks.inboxReviewMinutes", cx),
+        ];
+        review.extend(self.data_rows(
+            Action::ReviewInbox,
+            "Checks every open item now, except items added in the last hour and items labelled keep.",
+            ui::palette().text,
+            cx,
+        ));
         vec![
             group(
                 None,
@@ -598,14 +764,7 @@ impl SettingsView {
                 ],
                 Some(INBOX_SCAN_NOTE.into()),
             ),
-            group(
-                None,
-                vec![
-                    self.toggle_row("tasks.inboxReview", cx),
-                    self.stepper_row("tasks.inboxReviewMinutes", cx),
-                ],
-                Some(INBOX_REVIEW_NOTE.into()),
-            ),
+            group(None, review, Some(INBOX_REVIEW_NOTE.into())),
         ]
     }
 
@@ -998,7 +1157,10 @@ impl SettingsView {
                     self.text_row("voice.baseUrl", &self.inputs.voice_url.input, true, cx),
                     self.text_row("voice.model", &self.inputs.voice_model.input, true, cx),
                     stacked("API key", Some(key_help), key_row),
-                ],
+                ]
+                .into_iter()
+                .chain(self.data_rows(Action::TestVoice, "Connection", p.text, cx))
+                .collect(),
                 Some(SERVER_NOTE.to_string()),
             ));
         }
@@ -1011,7 +1173,13 @@ impl SettingsView {
         }
         let name = self.pet_name();
         let model = self.text_row("meetings.summaryModel", &self.inputs.summary_model.input, true, cx);
-        vec![
+        // The switches below still save. What needs recording on the host (its status, the speaker list, kept recordings) has no
+        // controls here, and a host without recording says so where the Mac shows them.
+        let status = self.pages.form.host_parts().reason(Control::MeetingStatus).map(|reason| {
+            group(Some("Recording"), vec![muted(reason).py_2()], None)
+        });
+        let mut sections: Vec<Div> = status.into_iter().collect();
+        sections.extend(vec![
             group(None, vec![self.toggle_row("meetings.enabled", cx)], Some(MEETINGS_NOTE.to_string())),
             group(
                 None,
@@ -1034,7 +1202,8 @@ impl SettingsView {
                 ],
                 Some(SUMMARY_NOTE.to_string()),
             ),
-        ]
+        ]);
+        sections
     }
 
     fn screen_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
@@ -1052,7 +1221,15 @@ impl SettingsView {
         if form.bool("journal.enabled") {
             journal.push(self.stepper_row("journal.retentionDays", cx));
         }
+        if form.bool("journal.enabled") {
+            journal.extend(self.data_rows(Action::ClearJournal, "Deletes every entry the host has written.", p.bad, cx));
+        }
         sections.push(group(Some("Journal"), journal, Some(JOURNAL_NOTE.to_string())));
+        // The switches still save. A host with no capture says so where the Mac shows the capture status, and the controls that
+        // need capture (pause, permission, the capture count) are not offered.
+        if let Some(reason) = form.host_parts().reason(Control::ScreenStatus) {
+            sections.push(group(Some("Status"), vec![muted(reason).py_2()], None));
+        }
         if form.bool("screenCapture.enabled") {
             sections.push(group(
                 Some("Screenshot fallback"),
@@ -1086,9 +1263,11 @@ impl SettingsView {
                     ),
             ));
             sections.push(group(Some("Never capture"), rows, Some(EXCLUDE_NOTE.to_string())));
+            let mut data = vec![self.stepper_row("screenCapture.retentionDays", cx)];
+            data.extend(self.data_rows(Action::DeleteCaptures, "Deletes every capture the host has stored.", p.bad, cx));
             sections.push(group(
                 Some("Data"),
-                vec![self.stepper_row("screenCapture.retentionDays", cx)],
+                data,
                 Some("Older captures are deleted automatically.".to_string()),
             ));
         }

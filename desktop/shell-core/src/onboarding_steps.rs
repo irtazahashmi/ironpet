@@ -149,8 +149,10 @@ pub const ABOUT_INTRO: &str = "Now a few questions so I know how to help. Short 
 pub const ABOUT_THANKS: &str = "Thanks. Here's what I'll do for you:";
 pub const ABOUT_CHANGE_PROMPT: &str = "Which answer do you want to change?";
 pub const ABOUT_CHANGING: &str = "Sure, what would you like to say now?";
-/// The desktop host has no route that stores the answers, so the screen says they stay in this window.
-pub const ABOUT_PRIVACY: &str = "Your answers stay in this window for now. Saving them to the host's memory needs a host route that does not exist yet.";
+/// Under a question.
+pub const ABOUT_PRIVACY: &str = "Your answers go to the host's memory. Forget Everything in Settings, Memory deletes them.";
+/// Under the summary.
+pub const ABOUT_SUMMARY_NOTE: &str = "Goes to the host's memory when you continue. Forget Everything in Settings, Memory deletes it.";
 
 /// The longest free-text answer, so it fits one memory fact.
 pub const MAX_OTHER: usize = 80;
@@ -158,6 +160,7 @@ pub const MAX_OTHER: usize = 80;
 const WEEKDAYS_9_TO_6: &str = "Weekdays, 9 to 6";
 const ANY_TIME: &str = "Any time";
 const QUIETLY: &str = "Quietly, only when it matters";
+const PROACTIVELY: &str = "Proactively, when I could use a nudge";
 
 /// The five questions, in the order the pet asks them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -363,6 +366,45 @@ impl AboutYou {
         lines.split_off(skip)
     }
 
+    /// The nudging mode the answer picks, as the host spells it. Free text names none.
+    pub fn nudge_mode(&self) -> Option<&'static str> {
+        let picks = &self.answers.get(&Question::Nudging)?.picks;
+        if picks.iter().any(|p| p == QUIETLY) {
+            Some("quiet")
+        } else if picks.iter().any(|p| p == PROACTIVELY) {
+            Some("proactive")
+        } else {
+            None
+        }
+    }
+
+    /// The work hours the hours answer sets. None when it sets none (no answer, or words that name no time).
+    pub fn work_hours(&self) -> Option<WorkHours> {
+        let answer = self.answers.get(&Question::Hours)?;
+        if answer.picks.iter().any(|p| p == ANY_TIME) {
+            return Some(WorkHours { enabled: false, ..WorkHours::default() });
+        }
+        for (chip, start, end) in [(WEEKDAYS_9_TO_6, "09:00", "18:00"), ("Weekdays, 8 to 4", "08:00", "16:00"), ("Weekdays, 10 to 7", "10:00", "19:00")] {
+            if answer.picks.iter().any(|p| p == chip) {
+                return Some(WorkHours { enabled: true, start: start.into(), end: end.into(), ..WorkHours::default() });
+            }
+        }
+        parse_hours(&answer.other)
+    }
+
+    /// The merge patch for `PATCH /v1/settings` that the nudging and hours answers make, or None when they set nothing. The hours
+    /// replace the whole work hours setting, as the Mac does.
+    pub fn nudges_patch(&self) -> Option<serde_json::Value> {
+        let mut nudges = serde_json::Map::new();
+        if let Some(mode) = self.nudge_mode() {
+            nudges.insert("mode".into(), json!(mode));
+        }
+        if let Some(hours) = self.work_hours() {
+            nudges.insert("workHours".into(), hours.to_json());
+        }
+        (!nudges.is_empty()).then(|| json!({ "nudges": nudges }))
+    }
+
     fn nudge_line(&self) -> String {
         let quiet = self.answers.get(&Question::Nudging).is_some_and(|a| a.picks.iter().any(|p| p == QUIETLY));
         let hours = self.silent_hours().map(|h| format!(" I stay silent outside {h}.")).unwrap_or_default();
@@ -383,6 +425,133 @@ impl AboutYou {
             .map(|(_, hours)| *hours)?;
         Some(format!("weekdays {} to {}", clock(start), clock(end)))
     }
+}
+
+/// The days and hours the pet may nudge, as `nudges.workHours` holds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkHours {
+    pub enabled: bool,
+    /// 24-hour `HH:mm`.
+    pub start: String,
+    pub end: String,
+    /// `mon` to `sun`.
+    pub weekdays: Vec<String>,
+}
+
+impl Default for WorkHours {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start: "09:00".into(),
+            end: "18:00".into(),
+            weekdays: ["mon", "tue", "wed", "thu", "fri"].map(String::from).to_vec(),
+        }
+    }
+}
+
+impl WorkHours {
+    pub fn to_json(&self) -> serde_json::Value {
+        json!({ "enabled": self.enabled, "start": self.start, "end": self.end, "weekdays": self.weekdays })
+    }
+}
+
+/// One time of day in typed hours: hour, optional minutes, optional am or pm. Returns it and the index after it.
+/// An hour, optional minutes and an optional "am" or "pm".
+type Typed = (u32, Option<u32>, Option<&'static str>);
+
+fn time_at(chars: &[char], mut at: usize, digits: usize) -> Option<(Typed, usize)> {
+    let number = |from: usize, len: usize| -> Option<u32> {
+        let part = chars.get(from..from + len)?;
+        part.iter().all(char::is_ascii_digit).then(|| part.iter().collect::<String>().parse().ok()).flatten()
+    };
+    let hour = number(at, digits)?;
+    at += digits;
+    let mut minute = None;
+    if chars.get(at) == Some(&':') {
+        if let Some(m) = number(at + 1, 2) {
+            minute = Some(m);
+            at += 3;
+        }
+    }
+    while chars.get(at).is_some_and(|c| c.is_whitespace()) {
+        at += 1;
+    }
+    let mut meridiem = None;
+    for word in ["am", "pm"] {
+        if chars.get(at..at + 2).is_some_and(|w| w.iter().collect::<String>() == word) {
+            meridiem = Some(word);
+            at += 2;
+            break;
+        }
+    }
+    Some(((hour, minute, meridiem), at))
+}
+
+/// Reads "9 to 6", "weekends 10am-4pm" or "8:30 until 5:30 every day", as the Mac does. None when two times cannot be found. An end
+/// with no am or pm that falls before the start is the afternoon ("9 to 6" is 09:00 to 18:00).
+pub fn parse_hours(text: &str) -> Option<WorkHours> {
+    let lower = text.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    let skip_space = |mut at: usize| {
+        while chars.get(at).is_some_and(|c| c.is_whitespace()) {
+            at += 1;
+        }
+        at
+    };
+    let mut found = None;
+    'start: for from in 0..chars.len() {
+        for digits in [2, 1] {
+            let Some((start, after)) = time_at(&chars, from, digits) else { continue };
+            let at = skip_space(after);
+            let separator = ["to", "until", "till", "-", "\u{2013}"]
+                .into_iter()
+                .find(|w| chars.get(at..at + w.chars().count()).is_some_and(|c| c.iter().collect::<String>() == *w));
+            let Some(separator) = separator else { continue };
+            let at = skip_space(at + separator.chars().count());
+            if let Some((end, _)) = time_at(&chars, at, 2).or_else(|| time_at(&chars, at, 1)) {
+                found = Some((start, end));
+                break 'start;
+            }
+        }
+    }
+    let ((sh, sm, smer), (eh, em, emer)) = found?;
+    let minutes = |hour: u32, minute: Option<u32>, meridiem: Option<&str>, after: Option<u32>| -> Option<u32> {
+        if hour > 24 {
+            return None;
+        }
+        let minute = minute.unwrap_or(0);
+        if minute >= 60 {
+            return None;
+        }
+        let mut h = hour;
+        if meridiem == Some("pm") && h < 12 {
+            h += 12;
+        }
+        if meridiem == Some("am") && h == 12 {
+            h = 0;
+        }
+        let mut total = h * 60 + minute;
+        if let (None, Some(start)) = (meridiem, after) {
+            if total <= start && h < 12 {
+                total += 12 * 60;
+            }
+        }
+        (total < 24 * 60).then_some(total)
+    };
+    let start = minutes(sh, sm, smer, None)?;
+    let end = minutes(eh, em, emer, Some(start))?;
+    if start == end {
+        return None;
+    }
+    let weekdays: Vec<&str> = if lower.contains("weekend") {
+        vec!["sat", "sun"]
+    } else if lower.contains("every day") || lower.contains("daily") || lower.contains("7 days") {
+        vec!["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+    } else {
+        vec!["mon", "tue", "wed", "thu", "fri"]
+    };
+    let clock = |m: u32| format!("{:02}:{:02}", m / 60 % 24, m % 60);
+    Some(WorkHours { enabled: true, start: clock(start), end: clock(end), weekdays: weekdays.into_iter().map(String::from).collect() })
 }
 
 fn clock(hour: u32) -> u32 {
@@ -412,9 +581,9 @@ fn lowercase_first(text: &str) -> String {
     }
 }
 
-/// The line the ready screen shows for About you.
-pub fn about_answer(count: usize) -> String {
-    format!("{count} {} (not saved to memory yet)", if count == 1 { "answer" } else { "answers" })
+/// The line the ready screen shows for About you. `saved` counts the facts the host took.
+pub fn about_answer(saved: usize) -> String {
+    format!("{saved} {} saved to memory", if saved == 1 { "answer" } else { "answers" })
 }
 
 // The model's calls for these steps
@@ -680,13 +849,51 @@ impl OnboardingModel {
         old.other
     }
 
-    /// "Sounds good" and Continue on the summary: moves on with the answers noted.
-    pub fn confirm_about(&mut self) {
+    /// "Sounds good" and Continue on the summary: sets the nudge settings, saves each answer as a fact on the host's "me" page and moves
+    /// on. A fact saved before whose answer changed is forgotten first, so it is replaced and not doubled, and a fact already saved is
+    /// not sent again. When the host refuses a call, the step stays and shows the host's message, and Continue tries what is left.
+    /// Returns whether the step moved on.
+    pub fn confirm_about(&mut self, host: &dyn PagesHost) -> bool {
         if self.step() != Step::AboutYou || self.about.question().is_some() {
-            return;
+            return false;
         }
-        self.record(about_answer(self.about.answer_count()));
+        let mut problem: Option<String> = None;
+        if let Some(patch) = self.about.nudges_patch() {
+            if let Err(e) = host.patch_settings(&patch) {
+                problem = Some(e);
+            }
+        }
+        let facts: Vec<(Question, String)> = self
+            .about
+            .history()
+            .into_iter()
+            .map(|(q, a)| (q, format!("{}: {}", q.memory_lead(), a.text())))
+            .collect();
+        for (question, fact) in facts {
+            if self.saved_facts.get(&question).is_some_and(|(_, saved)| *saved == fact) {
+                continue;
+            }
+            if let Some((old, _)) = self.saved_facts.remove(&question) {
+                // A fact the person already deleted is not a reason to keep the new one out.
+                let _ = host.forget_fact(&old);
+            }
+            match host.add_fact("me", &fact) {
+                Ok(fact_ref) => {
+                    self.saved_facts.insert(question, (fact_ref, fact));
+                }
+                Err(e) => {
+                    problem.get_or_insert(e);
+                }
+            }
+        }
+        if let Some(e) = problem {
+            self.error = Some(e);
+            return false;
+        }
+        let saved = self.about.history().iter().filter(|(q, _)| self.saved_facts.contains_key(q)).count();
+        self.record(about_answer(saved));
         self.advance();
+        true
     }
 
     pub(crate) fn reset_draft(&mut self) {
@@ -1063,9 +1270,9 @@ mod tests {
     #[test]
     fn confirming_the_summary_moves_to_the_pet_with_a_count_and_skipping_forgets_the_answers() {
         let mut model = answered();
-        model.confirm_about();
+        assert!(model.confirm_about(&FakePages::new()));
         assert_eq!(model.step(), Step::Pet);
-        assert_eq!(model.summary()[3], ("About you", Some("5 answers (not saved to memory yet)")));
+        assert_eq!(model.summary()[3], ("About you", Some("5 answers saved to memory")));
 
         let mut model = answered();
         model.skip();
@@ -1077,10 +1284,130 @@ mod tests {
 
     #[test]
     fn confirm_does_nothing_while_a_question_is_up() {
+        let pages = FakePages::new();
         let mut model = at_about();
-        model.confirm_about();
+        assert!(!model.confirm_about(&pages));
         assert_eq!(model.step(), Step::AboutYou);
-        assert_eq!(about_answer(1), "1 answer (not saved to memory yet)");
+        assert!(pages.calls.borrow().is_empty());
+        assert_eq!(about_answer(1), "1 answer saved to memory");
+    }
+
+    #[test]
+    fn confirming_saves_one_fact_per_answer_on_the_me_page_and_sets_the_nudges() {
+        let pages = FakePages::new();
+        let mut model = answered();
+        assert!(model.confirm_about(&pages));
+        assert_eq!(
+            *pages.calls.borrow(),
+            [
+                "add_fact me Spends most days on: Meetings and email",
+                "add_fact me Usually works: Weekdays, 9 to 6",
+                "add_fact me Prefers to be nudged: Quietly, only when it matters",
+                "add_fact me Would like help with: Remembering follow-ups, Prepping for meetings, Writing and replies",
+                "add_fact me Often forgets or drops: Deadlines, my taxes",
+            ]
+        );
+        assert_eq!(
+            *pages.patches.borrow(),
+            [json!({"nudges": {"mode": "quiet", "workHours": {"enabled": true, "start": "09:00", "end": "18:00", "weekdays": ["mon", "tue", "wed", "thu", "fri"]}}})]
+        );
+        assert_eq!(model.summary()[3], ("About you", Some("5 answers saved to memory")));
+    }
+
+    #[test]
+    fn going_back_and_changing_an_answer_replaces_its_fact_and_keeps_the_others() {
+        let pages = FakePages::new();
+        let mut model = answered();
+        assert!(model.confirm_about(&pages));
+        model.back();
+        assert_eq!(model.step(), Step::AboutYou);
+        model.set_choosing_change(true);
+        model.start_change(Question::Nudging);
+        model.choose_chip(PROACTIVELY);
+        assert_eq!(model.about().phase(), Phase::Summary);
+        pages.calls.borrow_mut().clear();
+        assert!(model.confirm_about(&pages));
+        assert_eq!(
+            *pages.calls.borrow(),
+            ["forget_fact fact_3", "add_fact me Prefers to be nudged: Proactively, when I could use a nudge"]
+        );
+        let facts = pages.facts.borrow();
+        assert_eq!(facts.len(), 5, "one fact per question, none doubled");
+        assert!(facts.iter().all(|(_, page, _)| page == "me"));
+        assert!(facts.iter().any(|(_, _, t)| t == "Prefers to be nudged: Proactively, when I could use a nudge"));
+        assert!(!facts.iter().any(|(_, _, t)| t.contains("Quietly")));
+        assert_eq!(pages.patches.borrow().last().unwrap()["nudges"]["mode"], "proactive");
+    }
+
+    #[test]
+    fn a_refused_fact_keeps_the_step_with_the_hosts_message_and_continue_sends_only_what_is_left() {
+        let pages = FakePages::new();
+        *pages.fail_call.borrow_mut() = Some(("add_fact me Usually works".into(), "Memory is not available on this host".into()));
+        let mut model = answered();
+        assert!(!model.confirm_about(&pages));
+        assert_eq!(model.step(), Step::AboutYou);
+        assert_eq!(model.error(), Some("Memory is not available on this host"));
+        assert_eq!(pages.facts.borrow().len(), 4);
+        *pages.fail_call.borrow_mut() = None;
+        pages.calls.borrow_mut().clear();
+        assert!(model.confirm_about(&pages));
+        assert_eq!(*pages.calls.borrow(), ["add_fact me Usually works: Weekdays, 9 to 6"]);
+        assert_eq!(pages.facts.borrow().len(), 5);
+        assert_eq!(model.error(), None);
+    }
+
+    #[test]
+    fn answers_that_name_no_mode_or_hours_send_no_settings() {
+        let pages = FakePages::new();
+        let mut model = at_about();
+        model.choose_chip("A bit of everything");
+        model.submit_draft("whenever");
+        model.submit_draft("quiet please");
+        pick(&mut model, &["Deadlines"], "");
+        pick(&mut model, &["Deadlines"], "");
+        assert_eq!(model.about().phase(), Phase::Summary);
+        assert!(model.confirm_about(&pages));
+        assert!(pages.patches.borrow().is_empty());
+        assert_eq!(pages.facts.borrow().len(), 5);
+    }
+
+    #[test]
+    fn hours_are_read_from_chips_and_from_typed_words() {
+        let hours = |text: &str| parse_hours(text).map(|h| (h.start, h.end, h.weekdays.join(",")));
+        let weekdays = "mon,tue,wed,thu,fri";
+        assert_eq!(hours("9 to 6"), Some(("09:00".into(), "18:00".into(), weekdays.into())));
+        assert_eq!(hours("weekends 10am-4pm"), Some(("10:00".into(), "16:00".into(), "sat,sun".into())));
+        assert_eq!(hours("8:30 until 5:30 every day"), Some(("08:30".into(), "17:30".into(), "sun,mon,tue,wed,thu,fri,sat".into())));
+        assert_eq!(hours("Mon-Fri 7 till 3"), Some(("07:00".into(), "15:00".into(), weekdays.into())));
+        assert_eq!(hours("10 \u{2013} 7"), Some(("10:00".into(), "19:00".into(), weekdays.into())));
+        assert_eq!(hours("12 am to 6 am"), Some(("00:00".into(), "06:00".into(), weekdays.into())));
+        assert_eq!(hours("11pm to 7"), Some(("23:00".into(), "19:00".into(), weekdays.into())), "the Mac reads a bare end before the start as the afternoon");
+        assert_eq!(hours("whenever"), None);
+        assert_eq!(hours("9am to 9am"), None, "an empty window");
+        assert_eq!(hours("25 to 6"), None);
+        assert_eq!(hours("9:75 to 6"), None);
+        assert_eq!(hours("only 9"), None);
+        assert_eq!(hours(""), None);
+    }
+
+    #[test]
+    fn the_chips_set_the_macs_hours_and_any_time_turns_them_off() {
+        let mut about = AboutYou::new();
+        about.answer(vec!["Meetings and email".into()], "");
+        about.answer(vec!["Weekdays, 8 to 4".into()], "");
+        assert_eq!(about.work_hours().unwrap().to_json(), json!({"enabled": true, "start": "08:00", "end": "16:00", "weekdays": ["mon", "tue", "wed", "thu", "fri"]}));
+        let mut about = AboutYou::new();
+        about.answer(vec!["Meetings and email".into()], "");
+        about.answer(vec![ANY_TIME.into()], "");
+        about.answer(vec![PROACTIVELY.into()], "");
+        assert_eq!(about.work_hours().unwrap().enabled, false);
+        assert_eq!(about.nudges_patch().unwrap()["nudges"]["mode"], "proactive");
+        let mut about = AboutYou::new();
+        about.answer(vec!["Meetings and email".into()], "");
+        about.answer(vec![], "weekdays 9 to 5");
+        assert_eq!(about.work_hours().unwrap().end, "17:00");
+        assert_eq!(about.nudges_patch().unwrap()["nudges"].get("mode"), None);
+        assert_eq!(AboutYou::new().nudges_patch(), None);
     }
 
     #[test]

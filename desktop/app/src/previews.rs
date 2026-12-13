@@ -28,6 +28,7 @@ use ironpet_shell_core::nav::{Nav, NavItem};
 use ironpet_shell_core::onboarding_steps::VoiceChoice;
 use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel, SettingsTab, Step};
 
+use ironpet_shell_core::data_actions::{Action, DataModel, Note};
 use ironpet_shell_core::connections::{App as ComposioApp, ConnectionsModel, Status};
 use ironpet_shell_core::pages::PagesModel;
 use ironpet_shell_core::prompts::{Prompt, PromptState, PromptUpdate, PromptsModel};
@@ -562,7 +563,8 @@ impl HostSetup for SampleHost {
 
 /// The settings the Mac's own pages show by default, with a few switches turned on so each page has something to read.
 fn sample_pages(case: PagesCase) -> PagesModel {
-    let form = SettingsForm::with_json(r#"{
+    let form = SettingsForm::with_json(
+    &r#"{
         "memory": {"digestMinutes": 60, "learnFromMeetings": true, "learnFromScreen": false, "reflect": true,
                    "reflectAgent": "claude", "reflectModel": "haiku"},
         "tasks": {"inboxScan": true, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true,
@@ -574,8 +576,11 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "meetings": {"enabled": true, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
                      "recogniseSpeakers": true, "summaryAgent": "claude", "summaryModel": null, "transcriptCharacters": 200000},
         "voice": {"enabled": true, "baseUrl": "http://localhost:8000/v1", "model": "whisper-1", "holdToTalk": true,
-                  "provider": "server", "key_set": true}
-    }"#);
+                  "provider": "server", "key_set": true},
+        "host": {"memory": true, "journal": true, "screen": HAS_CAPTURE, "meeting_recording": HAS_CAPTURE}
+    }"#
+    .replace("HAS_CAPTURE", if matches!(case, PagesCase::NoCapture) { "false" } else { "true" }),
+    );
 
     let prompt = |id: &str, title: &str, placeholders: &[&str], text: &str, state: PromptState| Prompt {
         id: id.into(),
@@ -709,7 +714,11 @@ fn sample_pages(case: PagesCase) -> PagesModel {
             has_cost: true,
         },
     );
-    PagesModel { form, prompts, writing, connections, usage }
+    let data = DataModel::with_notes(match case {
+        PagesCase::Standard => vec![(Action::TestVoice, Note::Done("Connected. The server accepted the test clip.".into()))],
+        _ => Vec::new(),
+    });
+    PagesModel { form, prompts, writing, connections, usage, data }
 }
 
 /// The setup screens read their data through the same models the app uses. With a host they read it from the host.
@@ -878,9 +887,13 @@ enum PagesCase {
     PromptUpdate,
     /// No Composio account.
     SignedOut,
+    /// A host without screen capture or meeting recording (the Windows and Linux host).
+    NoCapture,
+    /// The Forget Everything question is open on the Memory tab.
+    ForgetConfirm,
 }
 
-const SHOTS: [Shot; 44] = [
+const SHOTS: [Shot; 47] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1233,6 +1246,45 @@ const SHOTS: [Shot; 44] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-screen-unavailable",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Screen,
+        pages: PagesCase::NoCapture,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-meetings-unavailable",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Meetings,
+        pages: PagesCase::NoCapture,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-memory-confirm",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Memory,
+        pages: PagesCase::ForgetConfirm,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-alerts",
         item: NavItem::Alerts,
         collapsed: false,
@@ -1526,6 +1578,7 @@ fn open_shot(
     let open_tools = shot.open_tools;
     let settings_tab = shot.settings_tab;
     let pages = sample_pages(shot.pages);
+    let case_pages = shot.pages;
     let height = 680.0;
     let mut opts = options(1000.0, height, false);
     opts.titlebar = None;
@@ -1559,6 +1612,14 @@ fn open_shot(
             settings: cx.new(|cx| {
                 let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);
                 view.show_tab(settings_tab);
+                match case_pages {
+                    PagesCase::ForgetConfirm => {
+                        view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
+                        view.preview_scroll(420.0);
+                    }
+                    PagesCase::NoCapture => view.preview_scroll(if settings_tab == SettingsTab::Screen { 560.0 } else { 0.0 }),
+                    _ => {}
+                }
                 view
             }),
             browse: [BrowseKind::Alerts, BrowseKind::Agents, BrowseKind::Today, BrowseKind::Memory, BrowseKind::Transcripts]

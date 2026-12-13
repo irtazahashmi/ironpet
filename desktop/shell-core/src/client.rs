@@ -620,6 +620,62 @@ impl Client {
         )
     }
 
+    /// `POST /v1/memory/facts`: adds a fact to a memory page (`me` is the person's own). Returns the fact's ref.
+    pub fn add_fact(&self, page: &str, text: &str) -> Result<String, ClientError> {
+        let answer: serde_json::Value =
+            self.post("/v1/memory/facts", json!({ "page": page, "text": text }))?;
+        answer
+            .get("ref")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the host sent no fact ref".into()))
+    }
+
+    /// `DELETE /v1/memory/facts/:ref`.
+    pub fn forget_fact(&self, fact_ref: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/memory/facts/{}", path_segment(fact_ref)))
+            .map(|_| ())
+    }
+
+    /// `GET /v1/memory/export`: the Markdown of each page. The screen saves them where the person chooses.
+    pub fn export_memory(&self) -> Result<Vec<crate::data_actions::ExportFile>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Files {
+            #[serde(default)]
+            files: Vec<crate::data_actions::ExportFile>,
+        }
+        Ok(self.get::<Files>("/v1/memory/export")?.files)
+    }
+
+    /// `POST /v1/memory/forget-all`. The host does nothing without `confirm`.
+    pub fn forget_all_memory(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/memory/forget-all", json!({ "confirm": true }))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/journal/clear`.
+    pub fn clear_journal(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/journal/clear", json!({ "confirm": true }))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/screen/captures/delete`.
+    pub fn delete_captures(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/screen/captures/delete", json!({ "confirm": true }))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/inbox/review`: "Review all now".
+    pub fn review_inbox(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/inbox/review", json!({}))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/settings/voice-test`: the host sends a quiet clip to the saved voice server.
+    pub fn voice_test(&self) -> Result<crate::data_actions::VoiceTest, ClientError> {
+        self.post("/v1/settings/voice-test", json!({}))
+    }
+
     /// `GET /v1/usage?range=<days>d`.
     pub fn usage(&self, days: u32) -> Result<crate::usage::Usage, ClientError> {
         self.get(&format!("/v1/usage?range={days}d"))
@@ -1110,5 +1166,55 @@ mod tests {
         assert_eq!(seen[0].body, r#"{"memory":{"reflect":true}}"#);
         assert_eq!(seen[2].body, r#"{"key":"sk-1"}"#);
         assert_eq!(seen[0].header("Authorization"), Some("Bearer t"));
+    }
+
+    #[test]
+    fn the_data_routes_send_confirm_only_where_the_host_asks_for_it() {
+        let fake = serve(vec![
+            (200, r#"{"ref":"fact_9","page":"me","text":"Usually works: Any time"}"#),
+            (200, r#"{"forgotten":"fact_9"}"#),
+            (200, r##"{"files":[{"name":"me.md","content":"# Me"},{"name":"people/ada.md","content":"# Ada"}]}"##),
+            (200, r#"{"forgotten":true}"#),
+            (200, r#"{"cleared":true}"#),
+            (200, r#"{"deleted":true}"#),
+            (200, r#"{"started":true}"#),
+            (200, r#"{"ok":false,"message":"The server answered 401."}"#),
+            (503, r#"{"error":{"code":"unavailable","message":"Screen capture is not available on this host"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.add_fact("me", "Usually works: Any time").unwrap(), "fact_9");
+        client.forget_fact("fact_9").unwrap();
+        let files = client.export_memory().unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[1].name, "people/ada.md");
+        client.forget_all_memory().unwrap();
+        client.clear_journal().unwrap();
+        client.delete_captures().unwrap();
+        client.review_inbox().unwrap();
+        let test = client.voice_test().unwrap();
+        assert!(!test.ok);
+        assert_eq!(test.message, "The server answered 401.");
+        let refused = client.delete_captures().unwrap_err();
+        assert_eq!(host_message(&refused), "Screen capture is not available on this host");
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/memory/facts HTTP/1.1",
+                "DELETE /v1/memory/facts/fact_9 HTTP/1.1",
+                "GET /v1/memory/export HTTP/1.1",
+                "POST /v1/memory/forget-all HTTP/1.1",
+                "POST /v1/journal/clear HTTP/1.1",
+                "POST /v1/screen/captures/delete HTTP/1.1",
+                "POST /v1/inbox/review HTTP/1.1",
+                "POST /v1/settings/voice-test HTTP/1.1",
+                "POST /v1/screen/captures/delete HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[0].body, r#"{"page":"me","text":"Usually works: Any time"}"#);
+        for confirmed in [3, 4, 5] {
+            assert_eq!(seen[confirmed].body, r#"{"confirm":true}"#);
+        }
     }
 }
