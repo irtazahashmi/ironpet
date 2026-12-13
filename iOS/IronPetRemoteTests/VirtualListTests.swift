@@ -50,7 +50,7 @@ final class VirtualListTests: XCTestCase {
 
     private func update(_ harness: Harness, _ rows: [TestRow], context: Int = 0) {
         harness.controller.update(rows: rows, context: context, environment: EnvironmentValues()) { row in
-            row.text == "late" ? AnyView(LateGrowRow()) : AnyView(Text(row.text).frame(maxWidth: .infinity, minHeight: row.height, alignment: .leading))
+            row.text == "late" ? AnyView(LateGrowRow()) : AnyView(Text(row.text).frame(maxWidth: .infinity, minHeight: row.text.hasPrefix("tall") ? CGFloat(row.text.count) * 20 : row.height, alignment: .leading))
         }
         harness.controller.view.layoutIfNeeded()
     }
@@ -256,6 +256,57 @@ final class VirtualListTests: XCTestCase {
             }
             for (a, b) in zip(cells, cells.dropFirst()) {
                 XCTAssertLessThanOrEqual(a.1.frame.maxY, b.1.frame.minY + 0.5, "rows \(a.0.item) and \(b.0.item) overlap in step \(number)")
+            }
+        }
+    }
+
+    /// A read replaces rows while the reader scrolls (rows get new text with the same ids, a streaming row ends taller, the newest page
+    /// is replaced). Rows never overlap and the row under the reader stays under the finger.
+    func testRowsChangedWhileScrollingNeitherOverlapNorMoveTheReader() async {
+        var all = (1...400).map { TestRow(id: "r\($0)", text: "Row \($0)") }
+        let harness = harness(all)
+        await settle()
+        harness.handle.scroll(toRow: "r300")
+        harness.controller.view.layoutIfNeeded()
+        await settle()
+        let list = harness.controller.collectionView
+        for number in 1...60 {
+            // A short scroll up, then a read lands.
+            list.contentOffset.y -= 53
+            list.layoutIfNeeded()
+            let watched = list.indexPathsForVisibleItems.sorted().compactMap { path -> (String, CGRect)? in
+                guard let cell = list.cellForItem(at: path) else { return nil }
+                let frame = cell.convert(cell.bounds, to: nil)
+                return frame.minY >= 100 && frame.maxY < 700 ? ("r\(1 + path.item)", frame) : nil
+            }.first
+            guard let (id, before) = watched else { return XCTFail("a row is on screen in step \(number)") }
+            let visible = Set(list.indexPathsForVisibleItems.map { "r\(1 + $0.item)" })
+            switch number % 3 {
+            case 0:
+                // In-place content changes: rows above and below the reader get taller or shorter, same ids.
+                for index in all.indices where index % 5 == number % 5 { all[index].text = index % 2 == 0 ? "tall" + String(repeating: "x", count: 6 + number % 4) : "Row \(index + 1) edited" }
+            case 1:
+                // A streaming row on screen finishes taller.
+                if let streaming = visible.sorted().last, let index = all.firstIndex(where: { $0.id == streaming }) { all[index].text = "tall" + String(repeating: "y", count: 8) }
+            default:
+                // The newest page is replaced by a read: the last 30 rows come back as new values.
+                for index in all.indices.suffix(30) { all[index].text = "Row \(index + 1) read \(number)" }
+            }
+            update(harness, all)
+            list.layoutIfNeeded()
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            list.layoutIfNeeded()
+            if let after = frame(harness, id), all.first(where: { $0.id == id }).map({ !$0.text.hasPrefix("tall") && !$0.text.hasSuffix("edited") }) ?? false {
+                XCTAssertEqual(after.minY, before.minY, accuracy: 1, "\(id) stays where the reader sees it after update \(number)")
+            }
+            let cells = list.indexPathsForVisibleItems.sorted().compactMap { path in list.cellForItem(at: path).map { (path, $0) } }
+            for (path, cell) in cells {
+                let row = all[path.item]
+                let expected = row.text.hasPrefix("tall") ? CGFloat(row.text.count) * 20 : row.height
+                XCTAssertGreaterThanOrEqual(cell.frame.height, expected - 0.5, "row \(path.item) is shorter than its content (\(cell.frame.height) of \(expected)) after update \(number)")
+            }
+            for (a, b) in zip(cells, cells.dropFirst()) {
+                XCTAssertLessThanOrEqual(a.1.frame.maxY, b.1.frame.minY + 0.5, "rows \(a.0.item) and \(b.0.item) overlap after update \(number)")
             }
         }
     }
