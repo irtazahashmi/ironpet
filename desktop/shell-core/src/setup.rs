@@ -145,9 +145,62 @@ pub fn sign_in_steps(agent: &AgentChoice, platform: Platform) -> Vec<String> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    Welcome,
     Agent,
     SignIn,
     Pet,
+    Ready,
+}
+
+impl Step {
+    /// The steps in the order the person sees them. The Mac has four more (about you, apps, screen, voice) that need host settings
+    /// or macOS features the desktop app does not have.
+    pub const ALL: [Step; 5] = [Self::Welcome, Self::Agent, Self::SignIn, Self::Pet, Self::Ready];
+
+    /// 1 for the first step.
+    pub fn number(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).map_or(1, |i| i + 1)
+    }
+
+    pub fn total() -> usize {
+        Self::ALL.len()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Welcome => "Welcome",
+            Self::Agent => "Agent",
+            Self::SignIn => "Sign in",
+            Self::Pet => "Pet",
+            Self::Ready => "Ready",
+        }
+    }
+
+    /// "Agent, 2 of 5", as the Mac words the line over its progress bar.
+    pub fn progress_label(self) -> String {
+        format!("{}, {} of {}", self.label(), self.number(), Self::total())
+    }
+
+    /// How far the progress bar is filled, from a little to all of it.
+    pub fn fraction(self) -> f32 {
+        self.number() as f32 / Self::total() as f32
+    }
+}
+
+/// The agent CLIs the desktop app knows. The ones the host did not find are listed as not installed.
+pub const KNOWN_AGENTS: [(&str, &str); 3] = [
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("cursor", "Cursor"),
+];
+
+/// The names of the known agents that the host did not list.
+pub fn missing_agents(rows: &[AgentRow]) -> Vec<&'static str> {
+    KNOWN_AGENTS
+        .iter()
+        .filter(|(id, _)| !rows.iter().any(|r| r.id == *id))
+        .map(|(_, name)| *name)
+        .collect()
 }
 
 #[derive(Clone)]
@@ -166,7 +219,7 @@ pub struct OnboardingModel {
 impl OnboardingModel {
     pub fn new(platform: Platform) -> Self {
         Self {
-            step: Step::Agent,
+            step: Step::Welcome,
             platform,
             options: AgentOptions::default(),
             rows: Vec::new(),
@@ -254,6 +307,13 @@ impl OnboardingModel {
             .unwrap_or_default()
     }
 
+    /// Leaves the welcome screen.
+    pub fn begin(&mut self) {
+        if self.step == Step::Welcome {
+            self.step = Step::Agent;
+        }
+    }
+
     pub fn continue_to_pet(&mut self) {
         if self.step == Step::SignIn {
             self.step = Step::Pet;
@@ -263,12 +323,21 @@ impl OnboardingModel {
     pub fn back(&mut self) {
         self.error = None;
         self.step = match self.step {
+            Step::Ready => Step::Pet,
             Step::Pet => Step::SignIn,
-            _ => Step::Agent,
+            Step::SignIn => Step::Agent,
+            _ => Step::Welcome,
         };
     }
 
-    /// Makes the pet the host's pet. The first-run screens are finished after it.
+    /// Ends the first-run screens, from the last step.
+    pub fn finish(&mut self) {
+        if self.step == Step::Ready {
+            self.finished = true;
+        }
+    }
+
+    /// Makes the pet the host's pet and shows the last step.
     pub fn choose_pet(&mut self, host: &dyn HostSetup, id: &str) {
         match host.select_pet(id) {
             Ok(()) => {
@@ -276,9 +345,31 @@ impl OnboardingModel {
                 for pet in &mut self.pets {
                     pet.selected = pet.id == id;
                 }
-                self.finished = true;
+                self.step = Step::Ready;
             }
             Err(e) => self.error = Some(e),
+        }
+    }
+}
+
+/// The tabs of Settings. The Mac has more (memory, inbox, prompts, writing, connections, voice, meetings, usage, screen). They need
+/// host settings the desktop app cannot read yet, or macOS features.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Agent,
+    Devices,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 3] = [Self::General, Self::Agent, Self::Devices];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Agent => "Agent",
+            Self::Devices => "Devices",
         }
     }
 }
@@ -574,6 +665,7 @@ mod tests {
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
+        model.begin();
         model.choose_agent(&host, "claude");
         assert_eq!(*host.calls.borrow(), ["set_agent claude"]);
         assert_eq!(model.step(), Step::SignIn);
@@ -604,6 +696,7 @@ mod tests {
         *host.fail.borrow_mut() = Some("The agent is working. Stop it first.".into());
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
+        model.begin();
         model.choose_agent(&host, "codex");
         assert_eq!(model.step(), Step::Agent);
         assert_eq!(model.error(), Some("The agent is working. Stop it first."));
@@ -612,16 +705,21 @@ mod tests {
     }
 
     #[test]
-    fn the_steps_run_agent_sign_in_pet_and_the_pet_finishes_them() {
+    fn the_steps_run_welcome_agent_sign_in_pet_ready_and_ready_finishes_them() {
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
+        assert_eq!(model.step(), Step::Welcome);
+        model.begin();
         assert_eq!(model.step(), Step::Agent);
         model.choose_agent(&host, "codex");
         model.continue_to_pet();
         assert_eq!(model.step(), Step::Pet);
         assert!(!model.finished());
         model.choose_pet(&host, "p2");
+        assert_eq!(model.step(), Step::Ready);
+        assert!(!model.finished(), "choosing the pet is not the end");
+        model.finish();
         assert!(model.finished());
         assert_eq!(*host.calls.borrow(), ["set_agent codex", "select_pet p2"]);
         assert!(model.pets().iter().any(|p| p.id == "p2" && p.selected));
@@ -632,12 +730,38 @@ mod tests {
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
+        model.begin();
         model.choose_agent(&host, "codex");
         model.continue_to_pet();
-        model.back();
-        assert_eq!(model.step(), Step::SignIn);
-        model.back();
-        assert_eq!(model.step(), Step::Agent);
+        model.choose_pet(&host, "p2");
+        for expected in [Step::Pet, Step::SignIn, Step::Agent, Step::Welcome, Step::Welcome] {
+            model.back();
+            assert_eq!(model.step(), expected);
+        }
+    }
+
+    #[test]
+    fn the_progress_line_counts_the_steps() {
+        assert_eq!(Step::Welcome.progress_label(), "Welcome, 1 of 5");
+        assert_eq!(Step::Agent.progress_label(), "Agent, 2 of 5");
+        assert_eq!(Step::Ready.progress_label(), "Ready, 5 of 5");
+        assert_eq!(Step::Ready.fraction(), 1.0);
+        let numbers: Vec<_> = Step::ALL.iter().map(|s| s.number()).collect();
+        assert_eq!(numbers, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn agents_the_host_did_not_find_are_listed_as_not_installed() {
+        let rows = vec![AgentRow { id: "codex".into(), name: "Codex".into(), state: AgentState::Found, current: false }];
+        assert_eq!(missing_agents(&rows), ["Claude Code", "Cursor"]);
+        assert!(missing_agents(&[]).len() == 3);
+    }
+
+    #[test]
+    fn finish_does_nothing_before_the_last_step() {
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.finish();
+        assert!(!model.finished());
     }
 
     #[test]
@@ -685,5 +809,12 @@ mod tests {
         *host.fail.borrow_mut() = None;
         assert!(model.unpair(&host, &pairing).is_ok());
         assert!(!pairing_path.exists());
+    }
+
+    #[test]
+    fn settings_open_on_general_and_list_three_tabs() {
+        assert_eq!(SettingsTab::default(), SettingsTab::General);
+        let labels: Vec<_> = SettingsTab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(labels, ["General", "Agent", "Devices"]);
     }
 }

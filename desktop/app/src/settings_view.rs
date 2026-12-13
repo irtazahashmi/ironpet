@@ -4,7 +4,7 @@ use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
 use ironpet_shell_core::pairing::PairingStore;
-use ironpet_shell_core::setup::SettingsModel;
+use ironpet_shell_core::setup::{SettingsModel, SettingsTab};
 use ironpet_shell_core::theme::ThemeChoice;
 
 use crate::state::AppState;
@@ -16,6 +16,7 @@ pub struct SettingsView {
     model: SettingsModel,
     /// The hotkey field.
     hotkey: Entity<TextInput>,
+    tab: SettingsTab,
 }
 
 impl SettingsView {
@@ -31,6 +32,7 @@ impl SettingsView {
             hotkey: hotkey_input,
             state,
             model,
+            tab: SettingsTab::default(),
         };
         view.run(cx, |model, client| model.load(client));
         view
@@ -48,7 +50,14 @@ impl SettingsView {
             hotkey,
             state,
             model,
+            tab: SettingsTab::default(),
         }
+    }
+
+    /// Opens a tab, for previews.
+    #[cfg(feature = "previews")]
+    pub fn show_tab(&mut self, tab: SettingsTab) {
+        self.tab = tab;
     }
 
     /// The hotkey field, filled with the saved combination. Enter saves it.
@@ -238,6 +247,57 @@ impl Render for SettingsView {
             model.host().to_string().into()
         };
 
+        let section = |title: &'static str, note: Option<&'static str>, body: gpui::Div| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(heading(title))
+                .children(note.map(muted))
+                .child(body)
+        };
+        let mut tabs = div().flex().gap_1();
+        for tab in SettingsTab::ALL {
+            let colour = if tab == self.tab { ui::palette().accent } else { ui::palette().text };
+            tabs = tabs.child(
+                button(("settings-tab", tab as usize), tab.label(), colour)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = tab;
+                        cx.notify();
+                    })),
+            );
+        }
+        let hotkey_field = div()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(rgb(ui::palette().field_bg))
+            .text_sm()
+            .text_color(rgb(ui::palette().text))
+            .child(self.hotkey.clone());
+        let unpair = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(format!("Paired with {host}")))
+            .child(div().child(
+                button("unpair", "Unpair", ui::palette().bad)
+                    .on_click(cx.listener(|this, _, _, cx| this.unpair(cx))),
+            ));
+        let sections: Vec<gpui::Div> = match self.tab {
+            SettingsTab::General => vec![
+                section("Appearance", Some("System follows the operating system."), appearance),
+                section(
+                    "Global hotkey",
+                    Some("Opens the chat from any app. Type a combination and press Enter."),
+                    hotkey_field,
+                ),
+                section("Pet", None, pets),
+            ],
+            SettingsTab::Agent => vec![section("Agent", None, agents)],
+            SettingsTab::Devices => vec![section("Host", None, unpair)],
+        };
+
         div()
             .id("settings")
             .size_full()
@@ -257,65 +317,8 @@ impl Render for SettingsView {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Settings"),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Agent"))
-                            .child(agents),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Pet"))
-                            .child(pets),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Appearance"))
-                            .child(muted("System follows the operating system."))
-                            .child(appearance),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Global hotkey"))
-                            .child(muted(
-                                "Opens the chat from any app. Type a combination and press Enter.",
-                            ))
-                            .child(
-                                div()
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_md()
-                                    .bg(rgb(ui::palette().field_bg))
-                                    .text_sm()
-                                    .text_color(rgb(ui::palette().text))
-                                    .child(self.hotkey.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Host"))
-                            .child(div().text_sm().child(format!("Paired with {host}")))
-                            .child(
-                                div().child(
-                                    button("unpair", "Unpair", ui::palette().bad)
-                                        .on_click(cx.listener(|this, _, _, cx| this.unpair(cx))),
-                                ),
-                            ),
-                    )
+                    .child(tabs)
+                    .children(sections)
                     .child(
                         div()
                             .h(px(20.0))

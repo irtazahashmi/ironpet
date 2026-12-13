@@ -24,7 +24,7 @@ use ironpet_shell_core::theme::ThemeChoice;
 
 use ironpet_shell_core::models::{AgentChoice, AgentOptions, PetChoice};
 use ironpet_shell_core::nav::{Nav, NavItem};
-use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel};
+use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel, SettingsTab};
 
 use crate::automations_view::AutomationsView;
 use crate::backend::{Sheet, Update};
@@ -545,7 +545,7 @@ struct Shot {
     name: &'static str,
     item: NavItem,
     collapsed: bool,
-    /// None draws the window as it is after the first run. Some(n) draws first-run step n (0 agent, 1 sign-in, 2 pet).
+    /// None draws the window as it is after the first run. Some(n) draws first-run step n (0 welcome, 1 agent, 2 sign-in, 3 pet, 4 ready).
     onboarding_step: Option<usize>,
     /// The chat this window's own state holds, when it is not the usual finished one.
     chat: Option<ChatCase>,
@@ -555,9 +555,10 @@ struct Shot {
     automations_open: &'static [&'static str],
     /// The tool rows of the chat that are open.
     open_tools: &'static [&'static str],
+    settings_tab: SettingsTab,
 }
 
-const SHOTS: [Shot; 14] = [
+const SHOTS: [Shot; 18] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -567,6 +568,7 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-chat-collapsed",
@@ -577,6 +579,7 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-tasks",
@@ -587,6 +590,7 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-tasks-by-date",
@@ -597,6 +601,7 @@ const SHOTS: [Shot; 14] = [
         inbox: Some((GroupBy::Date, None)),
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-tasks-edit",
@@ -607,6 +612,7 @@ const SHOTS: [Shot; 14] = [
         inbox: Some((GroupBy::Source, Some("t1"))),
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-automations",
@@ -617,6 +623,7 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-automations-detail",
@@ -627,6 +634,7 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &["a4"],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-chat-tools-open",
@@ -637,6 +645,51 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &["2"],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
+        name: "onboarding-1-welcome",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(0),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
+        name: "onboarding-5-ready",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(4),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
+        name: "main-settings-agent",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Agent,
+    },
+    Shot {
+        name: "main-settings-devices",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Devices,
     },
     Shot {
         name: "main-settings",
@@ -647,19 +700,10 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
-        name: "onboarding-1-agent",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(0),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-    },
-    Shot {
-        name: "onboarding-2-sign-in",
+        name: "onboarding-2-agent",
         item: NavItem::Chat,
         collapsed: false,
         onboarding_step: Some(1),
@@ -667,9 +711,10 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
-        name: "onboarding-3-pet",
+        name: "onboarding-3-sign-in",
         item: NavItem::Chat,
         collapsed: false,
         onboarding_step: Some(2),
@@ -677,6 +722,18 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
+    },
+    Shot {
+        name: "onboarding-4-pet",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(3),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-chat-streaming",
@@ -687,6 +744,7 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
     Shot {
         name: "main-chat-empty",
@@ -697,6 +755,7 @@ const SHOTS: [Shot; 14] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
     },
 ];
 
@@ -708,14 +767,20 @@ fn open_shot(
 ) -> gpui::Task<gpui::Result<gpui::WindowHandle<MainView>>> {
     let (settings, mut onboarding) = load_setup(host);
     let source: &dyn HostSetup = &SampleHost;
-    match shot.onboarding_step {
-        Some(step) if step >= 1 => {
-            onboarding.choose_agent(source, "claude");
-            if step >= 2 {
-                onboarding.continue_to_pet();
-            }
+    // Step 0 is the welcome screen. Each later step is reached the way a person reaches it.
+    if let Some(step) = shot.onboarding_step {
+        if step >= 1 {
+            onboarding.begin();
         }
-        _ => {}
+        if step >= 2 {
+            onboarding.choose_agent(source, "claude");
+        }
+        if step >= 3 {
+            onboarding.continue_to_pet();
+        }
+        if step >= 4 {
+            onboarding.choose_pet(source, "p1");
+        }
     }
     let nav = {
         let mut nav = Nav::in_memory(shot.collapsed, shot.onboarding_step.is_some());
@@ -726,12 +791,8 @@ fn open_shot(
     let inbox = shot.inbox;
     let automations_open = shot.automations_open;
     let open_tools = shot.open_tools;
-    // Settings is longer than the window, so its preview is taller to show the host section.
-    let height = if shot.item == NavItem::Settings && shot.onboarding_step.is_none() {
-        940.0
-    } else {
-        680.0
-    };
+    let settings_tab = shot.settings_tab;
+    let height = 680.0;
     let mut opts = options(1000.0, height, false);
     opts.titlebar = None;
     cx.open_window(opts, move |window, cx| {
@@ -746,7 +807,11 @@ fn open_shot(
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
                 AutomationsView::for_preview(state.clone(), window, now, "MacBook Pro", automations_open, cx)
             }),
-            settings: cx.new(|cx| SettingsView::with_model(state.clone(), settings, cx)),
+            settings: cx.new(|cx| {
+                let mut view = SettingsView::with_model(state.clone(), settings, cx);
+                view.show_tab(settings_tab);
+                view
+            }),
             onboarding: cx.new(|_| OnboardingView::with_model(state.clone(), onboarding)),
         };
         cx.new(|cx| MainView::from_screens(state, nav, screens, window, cx))
