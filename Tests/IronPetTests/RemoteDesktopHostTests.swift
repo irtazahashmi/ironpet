@@ -262,3 +262,113 @@ final class RemoteComposioRouteTests: XCTestCase {
         XCTAssertNoThrow(try store.delete(service: "s", account: "a"))
     }
 }
+
+/// Memory, journal, screen, inbox and voice actions of the desktop app, and what a host without those parts answers.
+@MainActor
+final class RemoteDesktopActionTests: XCTestCase {
+    private var h: RemoteServerHarness!
+    private var config: ConfigStore!
+    private var secrets: InMemorySecretStore!
+    private var desktop = ""
+    private var phone = ""
+    private var memory: EntityMemoryStore!
+    private var reviews = 0
+
+    override func setUp() async throws {
+        TestMemory.isolate()
+        config = ConfigStore(memory: Config())
+        h = RemoteServerHarness(config: config)
+        secrets = InMemorySecretStore()
+        memory = EntityMemoryStore(database: APITestSupport.memoryDatabase())
+        EntityMemoryStore.shared = memory
+        h.api.attach(memory: { [memory] in MemoryMCP.Services(store: memory!, index: memory!.index) })
+        h.controller.server!.secrets = secrets
+        h.controller.server!.reviewInbox = { [unowned self] in reviews += 1 }
+        EntityMemoryStore.exportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-export-\(UUID().uuidString)")
+        try await h.start()
+        config.update { $0.remote.enabled = true; $0.remote.port = h.port }
+        await h.controller.settled()
+        desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
+        phone = try await h.pairDevice(name: "Phone").token
+    }
+
+    override func tearDown() async throws { await h.stop() }
+
+    private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil) async throws -> RemoteReply {
+        try await h.request(method, path, token: token, body: body)
+    }
+
+    func testEveryActionRefusesOtherDevices() async throws {
+        for (method, path) in [("POST", "/v1/memory/facts"), ("GET", "/v1/memory/export"), ("POST", "/v1/memory/forget-all"), ("POST", "/v1/journal/clear"),
+                               ("POST", "/v1/screen/captures/delete"), ("POST", "/v1/inbox/review"), ("POST", "/v1/settings/voice-test")] {
+            let reply = try await call(method, path, as: phone, method == "POST" ? ["confirm": true, "page": "me", "text": "x"] : nil)
+            XCTAssertEqual(reply.status, 403, "\(method) \(path)")
+        }
+        XCTAssertEqual(reviews, 0)
+    }
+
+    func testAFactGoesToThePageAndShowsInTheExport() async throws {
+        let added = try await call("POST", "/v1/memory/facts", as: desktop, ["page": "me", "text": "Usually works: weekdays, 9 to 6"])
+        XCTAssertEqual(added.status, 200, String(decoding: added.data, as: UTF8.self))
+        XCTAssertEqual(added.json["text"] as? String, "Usually works: weekdays, 9 to 6")
+        let blank = try await call("POST", "/v1/memory/facts", as: desktop, ["page": "me", "text": "  "])
+        XCTAssertEqual(blank.status, 400)
+        let export = try await call("GET", "/v1/memory/export", as: desktop)
+        let files = try XCTUnwrap(export.json["files"] as? [[String: Any]])
+        XCTAssertTrue(files.contains { ($0["name"] as? String) == "me.md" && ($0["content"] as? String)?.contains("weekdays, 9 to 6") == true }, "\(files)")
+    }
+
+    func testForgettingNeedsAnExplicitConfirm() async throws {
+        _ = try await call("POST", "/v1/memory/facts", as: desktop, ["page": "me", "text": "Likes tea"])
+        for body: [String: Any] in [[:], ["confirm": false], ["confirm": "yes"], ["confirm": 1]] {
+            let reply = try await call("POST", "/v1/memory/forget-all", as: desktop, body)
+            XCTAssertEqual(reply.status, 400, "\(body)")
+        }
+        XCTAssertFalse(memory.claims(of: "me").isEmpty, "a stray call forgot nothing")
+        let done = try await call("POST", "/v1/memory/forget-all", as: desktop, ["confirm": true])
+        XCTAssertEqual(done.status, 200)
+        XCTAssertTrue(memory.claims(of: "me").isEmpty)
+    }
+
+    func testAHostWithoutAJournalOrScreenAnswers503AndSaysSoInTheSettings() async throws {
+        for path in ["/v1/journal/clear", "/v1/screen/captures/delete"] {
+            let reply = try await call("POST", path, as: desktop, ["confirm": true])
+            XCTAssertEqual(reply.status, 503, path)
+            XCTAssertTrue(((reply.json["error"] as? [String: Any])?["message"] as? String)?.contains("not available on this host") == true)
+        }
+        let settings = try await call("GET", "/v1/settings", as: desktop)
+        let host = try XCTUnwrap(settings.json["host"] as? [String: Any])
+        XCTAssertEqual(host["screen"] as? Bool, false)
+        XCTAssertEqual(host["memory"] as? Bool, true)
+    }
+
+    func testTheJournalClearsOnlyWithConfirm() async throws {
+        let store = JournalStore(database: h.database)
+        store.save(JournalEntry(day: "2026-12-12", body: "- x", finalized: true, updated: Date(), screenRecorded: false))
+        h.api.attach(journal: JournalAPI(store: store))
+        let refused = try await call("POST", "/v1/journal/clear", as: desktop, [:])
+        XCTAssertEqual(refused.status, 400)
+        XCTAssertEqual(store.count, 1)
+        let done = try await call("POST", "/v1/journal/clear", as: desktop, ["confirm": true])
+        XCTAssertEqual(done.status, 200)
+        XCTAssertEqual(store.count, 0)
+    }
+
+    func testReviewAllNowStartsTheReviewer() async throws {
+        let reply = try await call("POST", "/v1/inbox/review", as: desktop)
+        XCTAssertEqual(reply.json["started"] as? Bool, true)
+        XCTAssertEqual(reviews, 1)
+        h.controller.server!.reviewInbox = nil
+        let none = try await call("POST", "/v1/inbox/review", as: desktop)
+        XCTAssertEqual(none.status, 503)
+    }
+
+    func testTheVoiceTestReportsTheServersAnswerWithoutTheKey() async throws {
+        _ = try await call("PUT", "/v1/settings/voice-key", as: desktop, ["key": "sk-test-secret-123"])
+        _ = try await call("PATCH", "/v1/settings", as: desktop, ["voice": ["baseUrl": "http://127.0.0.1:1/v1"]])
+        let reply = try await call("POST", "/v1/settings/voice-test", as: desktop)
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertEqual(reply.json["ok"] as? Bool, false, "nothing listens on port 1")
+        XCTAssertFalse(String(decoding: reply.data, as: UTF8.self).contains("sk-test-secret-123"))
+    }
+}

@@ -38,6 +38,7 @@ package final class HostApp {
     package let database: Database
     package let settings: HostSettings
     package let spawner: ProcessSpawner
+    package let reviewer: InboxReviewer
     /// The kind this host reports for itself to a client: `windows` on Windows, `mac` on macOS and `cli` elsewhere.
     package nonisolated static var kind: ClientKind {
         #if os(Windows)
@@ -81,6 +82,17 @@ package final class HostApp {
             spawner: spawner), events: events, clients: clients)
         api.session.serverVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         api.attach(sync: database)
+        // The parts of the Mac's app that are data and agent work, so the desktop app's Memory, Timeline and inbox review have a host to ask.
+        let memoryStore = EntityMemoryStore(database: database)
+        EntityMemoryStore.shared = memoryStore
+        api.attach(memory: { MemoryMCP.Services(store: memoryStore, index: memoryStore.index) })
+        api.attach(journal: JournalAPI(store: JournalStore(database: database)))
+        let reviewer = InboxReviewer(store: tasks, reviews: ReviewStore(database: database), spawner: spawner)
+        reviewer.automatic = false
+        reviewer.config = { config.config.tasks }
+        reviewer.agent = { [weak chat] in chat?.agent.id }
+        reviewer.post = { [weak chat] text in chat?.postSystemNotice(kind: "inbox-review", text: text, title: "Inbox review", triggersTurn: false) }
+        self.reviewer = reviewer
         let name = settings.name ?? ProcessInfo.processInfo.hostName
         api.attach(jobHost: database, thisName: { name })
         clients.registerLocal(name: name, kind: Self.kind, capabilities: [])
@@ -97,6 +109,7 @@ package final class HostApp {
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         })
         server.composio = composio
+        server.reviewInbox = { [reviewer] in reviewer.reviewAllNow() }
         ACPBackend.defaultMCPServers = { MainActor.assumeIsolated { composio.mcpServers } }
         ACPBackend.prepareMCPServers = { _ = await composio.renewIfNeeded() }
         Task { await composio.loadCredential(); composio.scheduleRenewal() }

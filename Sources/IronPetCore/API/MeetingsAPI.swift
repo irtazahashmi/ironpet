@@ -149,6 +149,8 @@ package final class MeetingsAPI {
     /// Fires before the recording, the library or a regeneration change.
     package let changes = ChangeSignal()
     private let recorder: MeetingRecorder
+    /// False on a host with no audio capture, where the recording controls cannot work.
+    package var recordingSupported: Bool { recorder.isSupported }
     private let library: MeetingLibrary
     private var forwarding: [ChangeToken] = []
 

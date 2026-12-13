@@ -115,6 +115,8 @@ package final class RemoteServer {
     package var secrets: (any SecretStore)?
     /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
     package var composio: ComposioAPI?
+    /// Starts "Review all now" on the inbox. Nil when the host has no reviewer, and the route answers `503`.
+    package var reviewInbox: (@MainActor () -> Void)?
     private var listeners: [HTTPListener] = []
     /// The port the listeners are bound to, while they run.
     package private(set) var port: Int?
@@ -797,6 +799,42 @@ package final class RemoteServer {
         router.post("/v1/composio/apps/:slug/disconnect") { [self] _, context in
             let slug = Self.parameter(context, "slug")
             return await self.composioCall(context) { try await $0.disconnect(slug) }
+        }
+        router.post("/v1/memory/facts") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.addFact(body) }
+        }
+        router.get("/v1/memory/export") { [self] _, context in await self.desktopHost(context) { try $0.exportMemory() } }
+        router.post("/v1/memory/forget-all") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.forgetAllMemory(body) }
+        }
+        router.post("/v1/journal/clear") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.clearJournal(body) }
+        }
+        router.post("/v1/screen/captures/delete") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.deleteCaptures(body) }
+        }
+        router.post("/v1/inbox/review") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard RemoteDesktopHost.isLocalDesktop(kind: host.kind) else { throw RemoteDesktopHost.desktopOnly() }
+                guard let review = self.reviewInbox else { throw RemoteDesktopHost.unavailable("the inbox review") }
+                review()
+                return ["started": true]
+            }
+        }
+        // The Mac's Test connection: one second of a quiet tone sent to the saved voice server. The key is read from the secret store and
+        // is in neither the answer nor a log line.
+        router.post("/v1/settings/voice-test") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard RemoteDesktopHost.isLocalDesktop(kind: host.kind) else { throw RemoteDesktopHost.desktopOnly() }
+                let voice = host.api.settings.config.voice
+                let key = self.secrets.flatMap { VoiceKey(store: $0).load() }
+                let problem = await VoiceAPICheck().run(baseURL: voice.baseUrl, model: voice.model, apiKey: key)
+                return problem.map { ["ok": false, "message": $0] } ?? ["ok": true, "message": "Connected. The server accepted the test clip."]
+            }
         }
         router.get("/v1/writing-style") { [self] _, context in await self.desktopHost(context) { $0.writingRules() } }
         router.post("/v1/writing-style") { [self] request, context in

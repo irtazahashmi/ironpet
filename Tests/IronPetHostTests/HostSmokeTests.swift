@@ -67,6 +67,21 @@ final class HostSmokeTests: XCTestCase {
         XCTAssertNil(app.server.secureAddress)
     }
 
+    /// The desktop app's Memory, Timeline, inbox review, secrets and Composio need these on the host, and capture and meeting audio are absent.
+    func testTheHostAttachesMemoryTheJournalTheReviewerAndSecretsButNoCapture() async throws {
+        let app = try await startHost(bind: "none")
+        XCTAssertNotNil(app.api.memory)
+        XCTAssertNotNil(app.api.journal)
+        XCTAssertNotNil(app.server.reviewInbox)
+        XCTAssertNotNil(app.server.secrets)
+        XCTAssertNotNil(app.server.composio)
+        XCTAssertNil(app.api.screen)
+        XCTAssertFalse(app.api.meetings.recordingSupported)
+        // The memory is the host's own database: a fact written through the API is there to read.
+        if case .failure(let failure) = app.api.memory!.addClaim("Likes tea", to: "me") { XCTFail(failure.message) }
+        XCTAssertEqual(app.api.memory?.claims(of: "me").map(\.text), ["Likes tea"])
+    }
+
     func testAutoAllowIsRefusedForANetworkAddress() async throws {
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "192.0.2.5", autoAllowPairing: true))
         do {

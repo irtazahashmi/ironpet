@@ -243,6 +243,7 @@ package struct RemoteDesktopHost {
                          "suggestRoomRecordings": c.meetings.suggestRoomRecordings, "recogniseSpeakers": c.meetings.recogniseSpeakers,
                          "summaryAgent": c.meetings.summaryAgent, "summaryModel": c.meetings.summaryModel ?? NSNull(),
                          "transcriptCharacters": c.meetings.transcriptCharacters],
+            "host": capabilities(),
             "nudges": ["mode": c.nudges.mode.rawValue,
                        "workHours": ["enabled": c.nudges.workHours.enabled, "start": c.nudges.workHours.start, "end": c.nudges.workHours.end,
                                      "weekdays": c.nudges.workHours.weekdays]],
@@ -258,6 +259,88 @@ package struct RemoteDesktopHost {
             left.merge(right) { x, _ in x }
             return left
         }
+    }
+
+    // MARK: Memory, voice, journal and screen actions
+
+    package static func unavailable(_ what: String) -> RemoteFailure {
+        RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "\(what) is not available on this host")
+    }
+
+    /// A destructive route does nothing unless the body says `"confirm": true`.
+    private static func requireConfirm(_ body: [String: Any]) throws {
+        guard let confirm = body["confirm"] as? NSNumber, confirm.isJSONBoolean, confirm.boolValue else {
+            throw RemoteFailure.invalid("send \"confirm\": true to do this")
+        }
+    }
+
+    private func memory() throws -> MemoryAPI {
+        guard let memory = api.memory else { throw Self.unavailable("memory") }
+        return memory
+    }
+
+    /// `POST /v1/memory/facts` with `{page, text}`: the Mac's own way to add a fact to a page (`me` is the user's page).
+    package func addFact(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let page = (body["page"] as? String)?.trimmingCharacters(in: .whitespaces), !page.isEmpty, page.count <= 200,
+              let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 2000 else {
+            throw RemoteFailure.invalid("page and text are required")
+        }
+        switch try memory().addClaim(text, to: page) {
+        case .success(let claim): return ["ref": claim.ref, "page": claim.entity, "text": claim.text]
+        case .failure(let failure): throw RemoteFailure.invalid(failure.message)
+        }
+    }
+
+    /// `GET /v1/memory/export`: the Markdown of each page, as `{files: [{name, content}]}`. The host writes its own export folder as the
+    /// Mac does and reads it back; the desktop app saves the files wherever the person chooses.
+    package func exportMemory() throws -> [String: Any] {
+        try requireDesktop()
+        let folder: URL
+        switch try memory().exportMarkdown() {
+        case .success(let url): folder = url
+        case .failure(let failure): throw RemoteFailure(status: 500, code: APIError.Code.failed.rawValue, message: failure.message)
+        }
+        var files: [[String: Any]] = []
+        let manager = FileManager.default
+        let root = folder.resolvingSymlinksInPath().path
+        for case let url as URL in manager.enumerator(at: folder, includingPropertiesForKeys: nil)! where url.pathExtension == "md" {
+            guard let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            files.append(["name": String(url.resolvingSymlinksInPath().path.dropFirst(root.count + 1)), "content": content])
+        }
+        return ["files": files.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }]
+    }
+
+    /// `POST /v1/memory/forget-all` with `{confirm: true}`.
+    package func forgetAllMemory(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        try Self.requireConfirm(body)
+        try memory().forgetEverything()
+        return ["forgotten": true]
+    }
+
+    /// `POST /v1/journal/clear` with `{confirm: true}`.
+    package func clearJournal(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        try Self.requireConfirm(body)
+        guard let journal = api.journal else { throw Self.unavailable("the journal") }
+        journal.clear()
+        return ["cleared": true]
+    }
+
+    /// `POST /v1/screen/captures/delete` with `{confirm: true}`.
+    package func deleteCaptures(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        try Self.requireConfirm(body)
+        guard let screen = api.screen else { throw Self.unavailable("screen capture") }
+        screen.clear()
+        return ["deleted": true]
+    }
+
+    /// What this host can do, for the desktop app's pages to say why a control does nothing.
+    package func capabilities() -> [String: Any] {
+        ["memory": api.memory != nil, "journal": api.journal != nil, "screen": api.screen != nil,
+         "meeting_recording": api.meetings.recordingSupported]
     }
 
     /// Runs an API call and turns its `APIError` into the route's failure.
