@@ -113,6 +113,8 @@ package final class RemoteServer {
     package var itemInterval: Duration = .milliseconds(100)
     /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
     package var secrets: (any SecretStore)?
+    /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
+    package var composio: ComposioAPI?
     private var listeners: [HTTPListener] = []
     /// The port the listeners are bound to, while they run.
     package private(set) var port: Int?
@@ -766,6 +768,36 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { try $0.keepPrompt(id) }
         }
+        // The voice server's key: write only. An empty key removes it, and `voice.key_set` in the settings says whether one is stored.
+        router.put("/v1/settings/voice-key") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard RemoteDesktopHost.isLocalDesktop(kind: host.kind) else { throw RemoteDesktopHost.desktopOnly() }
+                guard let secrets = self.secrets else {
+                    throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "this host has no secret store")
+                }
+                guard let key = body["key"] as? String, key.count <= 512 else { throw RemoteFailure.invalid("key must be text of up to 512 characters") }
+                guard VoiceKey(store: secrets).save(key) else { throw RemoteFailure(status: 500, code: APIError.Code.failed.rawValue, message: "the host could not store the key") }
+                return ["key_set": !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty]
+            }
+        }
+        router.get("/v1/composio") { [self] request, context in
+            let refresh = Self.query(request)["refresh"]?.first == "1"
+            return await self.composioCall(context) { try await $0.status(refresh: refresh) }
+        }
+        router.put("/v1/composio/key") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.composioCall(context) { try await $0.saveKey(body) }
+        }
+        router.delete("/v1/composio") { [self] _, context in await self.composioCall(context) { try $0.signOut() } }
+        router.post("/v1/composio/apps/:slug/connect") { [self] _, context in
+            let slug = Self.parameter(context, "slug")
+            return await self.composioCall(context) { try await $0.connect(slug) }
+        }
+        router.post("/v1/composio/apps/:slug/disconnect") { [self] _, context in
+            let slug = Self.parameter(context, "slug")
+            return await self.composioCall(context) { try await $0.disconnect(slug) }
+        }
         router.get("/v1/writing-style") { [self] _, context in await self.desktopHost(context) { $0.writingRules() } }
         router.post("/v1/writing-style") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -779,6 +811,13 @@ package final class RemoteServer {
         router.delete("/v1/writing-style/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { try $0.deleteWritingRule(id) }
+        }
+    }
+
+    private func composioCall(_ context: RemoteContext, _ body: @MainActor (RemoteComposio) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do { return Self.json(200, try await body(RemoteComposio(composio: composio, kind: device.kind.rawValue))) } catch {
+            return Self.errorResponse(RemoteFailure(error))
         }
     }
 

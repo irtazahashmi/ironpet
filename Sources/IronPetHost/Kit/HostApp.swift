@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import IronPetCore
 import IronPetKit
 import IronPetServer
@@ -86,6 +89,17 @@ package final class HostApp {
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: FileKeyStorage()), now: now)
         service.hostName = { name }
         server = RemoteServer(api: api, service: service, transport: HostTransport.make())
+        // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
+        let secrets = FileSecretStore()
+        server.secrets = secrets
+        let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: { request in
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        })
+        server.composio = composio
+        ACPBackend.defaultMCPServers = { MainActor.assumeIsolated { composio.mcpServers } }
+        ACPBackend.prepareMCPServers = { _ = await composio.renewIfNeeded() }
+        Task { await composio.loadCredential(); composio.scheduleRenewal() }
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }
