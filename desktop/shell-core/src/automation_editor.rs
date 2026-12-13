@@ -449,12 +449,13 @@ pub struct OpenCommand {
 }
 
 /// The command that opens `path` with the system's default app. `os` is `std::env::consts::OS`. The path is the host's word, so a
-/// path that is not absolute, which a program could read as an option, gets no command.
+/// path that is not absolute, which a program could read as an option, or that does not name `automations.json`, gets no command.
 pub fn open_command(os: &str, path: &str) -> Option<OpenCommand> {
     let absolute = path.starts_with('/')
         || path.starts_with("\\\\")
         || path.as_bytes().get(1..3).is_some_and(|b| b == b":\\" || b == b":/");
-    if !absolute || path.contains(['\0', '\n', '\r']) {
+    let named = path.rsplit(['/', '\\']).next() == Some("automations.json");
+    if !absolute || !named || path.contains(['\0', '\n', '\r']) {
         return None;
     }
     Some(match os {
@@ -735,12 +736,12 @@ mod tests {
         assert_eq!((mac.program, mac.args.len()), ("open", 1));
         let linux = open_command("linux", "/home/me/.ironpet/automations.json").unwrap();
         assert_eq!(linux.program, "xdg-open");
-        assert_eq!(open_command("windows", r"\\pc\share\a.json").unwrap().program, "rundll32");
+        assert_eq!(open_command("windows", r"\\pc\share\automations.json").unwrap().program, "rundll32");
     }
 
     #[test]
     fn a_path_that_could_be_an_option_gets_no_command() {
-        for bad in ["", "-a", "automations.json", "--help", "/x\n/y"] {
+        for bad in ["", "-a", "automations.json", "--help", "/x\n/y", "/Applications/Calculator.app", r"C:\Windows\notepad.exe"] {
             assert_eq!(open_command("macos", bad), None, "{bad:?}");
         }
     }

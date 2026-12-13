@@ -190,7 +190,8 @@ package struct RemoteDesktopHost {
         case .bool:
             guard let n = value as? NSNumber, n.isJSONBoolean else { throw bad("true or false") }
         case .int(let range):
-            guard let n = value as? NSNumber, !n.isJSONBoolean, n.doubleValue == n.doubleValue.rounded(), range.contains(n.intValue) else {
+            guard let n = value as? NSNumber, !n.isJSONBoolean, n.doubleValue == n.doubleValue.rounded(),
+                  n.doubleValue >= Double(range.lowerBound), n.doubleValue <= Double(range.upperBound) else {
                 throw bad("a whole number from \(range.lowerBound) to \(range.upperBound)")
             }
         case .text(let max):
@@ -219,7 +220,11 @@ package struct RemoteDesktopHost {
     package func checkDesktopPatch(_ patch: [String: Any]) throws {
         try requireDesktop()
         for (path, value) in RemotePhoneSettings.leaves(patch) {
-            if RemotePhoneSettings.allowed.contains(path) { continue }
+            if RemotePhoneSettings.allowed.contains(path) {
+                // The phone's own check keeps a sprite to the gallery, and the desktop has `POST /v1/settings/pet` for that.
+                if path == "pet.sprite", !(value is NSNull) { throw RemoteFailure.forbidden("\"pet.sprite\" can only be a pet of the gallery; pick one with POST /v1/settings/pet") }
+                continue
+            }
             guard let rule = Self.desktopKeys[path] else { throw RemoteFailure.forbidden("\"\(path)\" cannot be changed from the desktop app") }
             try Self.check(value, rule, key: path)
         }

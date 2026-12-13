@@ -150,11 +150,12 @@ final class RemoteDesktopHostTests: XCTestCase {
             ["nudges": ["mode": "loud"]],
             ["nudges": ["workHours": ["start": "25:00"]]],
             ["nudges": ["workHours": ["weekdays": ["mon", "mon"]]]],
+            ["memory": ["digestMinutes": 1e30]],
         ] {
             let reply = try await patch(bad, as: desktop)
             XCTAssertEqual(reply.status, 400, "\(bad)")
         }
-        for forbidden: [String: Any] in [["remote": ["port": 2000]], ["integrations": ["trackAgents": false]], ["telegram": ["enabled": true]]] {
+        for forbidden: [String: Any] in [["pet": ["sprite": "../../etc/passwd"]], ["remote": ["port": 2000]], ["integrations": ["trackAgents": false]], ["telegram": ["enabled": true]]] {
             let reply = try await patch(forbidden, as: desktop)
             XCTAssertEqual(reply.status, 403, "\(forbidden)")
         }
