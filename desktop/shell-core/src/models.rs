@@ -92,13 +92,36 @@ pub(crate) struct AssetManifest {
 }
 
 /// One message of the chat. The host may add kinds, so `kind` stays a string.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct ChatItem {
     pub id: String,
     /// `user`, `assistant`, `tool`, `error`, `screenshot` or `form` today.
     pub kind: String,
     pub order: Option<i64>,
     pub text: Option<String>,
+    /// When the host made the message, as an ISO 8601 time.
+    pub date: Option<String>,
+    /// For a tool row: whether the call succeeded. Missing while it runs.
+    pub ok: Option<bool>,
+    /// For a tool row: which tool ran.
+    pub run: Option<ToolRunInfo>,
+}
+
+/// The part of a tool row's `run` the desktop reads.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct ToolRunInfo {
+    /// The agent's own name for the tool, such as `Bash`.
+    pub name: Option<String>,
+}
+
+/// A tool call that waits for the person to allow or deny it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct Approval {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
 }
 
 /// `GET /v1/chat/current`.
@@ -126,6 +149,12 @@ pub struct ChatSnapshot {
     /// Set while the chat waits for the runtime that runs the agent's adapter.
     #[serde(default)]
     pub runtime: Option<RuntimeOffer>,
+    /// The agent the chat uses.
+    #[serde(default)]
+    pub agent: Option<AgentChoice>,
+    /// Tool calls that wait for an answer.
+    #[serde(default)]
+    pub approvals: Vec<Approval>,
 }
 
 /// The one-time download of the runtime that runs the agent's adapter when the machine has no Node new enough: Node.js on a

@@ -18,6 +18,7 @@ pub mod secret;
 pub mod setup;
 pub mod tasks;
 pub mod theme;
+pub mod transcript;
 
 /// The client kind this app sends when it pairs.
 pub const CLIENT_KIND: &str = "windows";

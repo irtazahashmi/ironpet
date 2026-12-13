@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::models::{ChatItem, ChatSnapshot, RuntimeOffer, SendResult};
+use crate::models::{Approval, ChatItem, ChatSnapshot, RuntimeOffer, SendResult};
 
 /// A message the person typed that the host has not yet shown back as a chat item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +30,8 @@ pub struct ChatModel {
     activity: Option<String>,
     notice: Option<String>,
     runtime: Option<RuntimeOffer>,
+    approvals: Vec<Approval>,
+    agent_name: Option<String>,
     cursor: Option<(i64, String)>,
 }
 
@@ -63,6 +65,16 @@ impl ChatModel {
     /// Something only the host can do, such as signing in the agent.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    /// Tool calls that wait for Allow or Deny.
+    pub fn approvals(&self) -> &[Approval] {
+        &self.approvals
+    }
+
+    /// The name of the agent the chat uses, for the header.
+    pub fn agent_name(&self) -> Option<&str> {
+        self.agent_name.as_deref()
     }
 
     /// `after` and `epoch` for the next read, so the host sends only what changed.
@@ -169,6 +181,10 @@ impl ChatModel {
         self.activity = snapshot.activity;
         self.notice = snapshot.notice;
         self.runtime = snapshot.runtime;
+        self.approvals = snapshot.approvals;
+        if let Some(agent) = snapshot.agent {
+            self.agent_name = Some(agent.name);
+        }
         if let (Some(seq), Some(epoch)) = (snapshot.seq, snapshot.epoch) {
             self.cursor = Some((seq, epoch));
         }
@@ -225,6 +241,7 @@ mod tests {
             kind: kind.into(),
             order: Some(order),
             text: Some(text.into()),
+            ..Default::default()
         }
     }
 
@@ -236,6 +253,8 @@ mod tests {
             activity: None,
             notice: None,
             runtime: None,
+            agent: None,
+            approvals: vec![],
             items,
             epoch: Some("e1".into()),
             seq: Some(seq),
@@ -382,5 +401,20 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.len(), 36);
         assert_eq!(a.matches('-').count(), 4);
+    }
+
+    #[test]
+    fn a_snapshot_carries_the_waiting_approvals_and_the_agent_name() {
+        let mut model = ChatModel::new();
+        let mut first = snap(vec![], false, false, 1);
+        first.approvals = vec![Approval { id: "ap1".into(), title: "Run this command?".into(), detail: "ls".into() }];
+        first.agent = Some(crate::models::AgentChoice { id: "cursor".into(), name: "Ghost".into() });
+        model.apply_snapshot(first);
+        assert_eq!(model.approvals()[0].id, "ap1");
+        assert_eq!(model.agent_name(), Some("Ghost"));
+        // Answering clears the card, and a snapshot without an agent keeps the name.
+        model.apply_snapshot(snap(vec![], false, false, 2));
+        assert!(model.approvals().is_empty());
+        assert_eq!(model.agent_name(), Some("Ghost"));
     }
 }

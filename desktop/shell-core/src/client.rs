@@ -349,6 +349,15 @@ impl Client {
         )
     }
 
+    /// `POST /v1/chat/approvals/:id`: allows or denies a tool call that waits.
+    pub fn decide_approval(&self, id: &str, allow: bool) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &format!("/v1/chat/approvals/{}", path_segment(id)),
+            json!({ "allow": allow }),
+        )
+        .map(|_| ())
+    }
+
     pub fn stop_chat(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/chat/current/stop", json!({}))
             .map(|_| ())

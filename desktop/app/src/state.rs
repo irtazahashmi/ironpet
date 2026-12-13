@@ -144,6 +144,14 @@ impl AppState {
         cx.notify();
     }
 
+    /// Allow or Deny on a tool call that waits.
+    pub fn decide(&self, id: &str, allow: bool) {
+        let _ = self.commands.send(Command::Decide {
+            id: id.to_string(),
+            allow,
+        });
+    }
+
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop);
     }

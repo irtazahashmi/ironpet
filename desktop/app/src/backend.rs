@@ -31,6 +31,11 @@ pub enum Command {
     Runtime {
         install: bool,
     },
+    /// The person pressed Allow or Deny on a tool call that waits.
+    Decide {
+        id: String,
+        allow: bool,
+    },
     /// A `chat.item` or `chat.state` event arrived, or the person asked for a refresh.
     RefreshChat,
     /// The host cannot replay events. Read the chat in full.
@@ -72,6 +77,8 @@ pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
         .collect()
 }
 
+// An update is sent once and read once, so the size of its largest variant costs nothing worth a Box.
+#[allow(clippy::large_enum_variant)]
 pub enum Update {
     Pet {
         pet: Pet,
@@ -316,6 +323,16 @@ fn run_worker(
                     if let Err(e) = result {
                         let _ = updates.send(Update::RuntimeFailed(e.to_string()));
                     }
+                    refresh_chat(
+                        &client,
+                        &mut cursor,
+                        &updates,
+                        &mut report,
+                        &mut blocked_until,
+                    );
+                }
+                Command::Decide { id, allow } => {
+                    let _ = client.decide_approval(&id, allow);
                     refresh_chat(
                         &client,
                         &mut cursor,

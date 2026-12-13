@@ -74,6 +74,7 @@ fn item(id: &str, kind: &str, order: i64, text: &str) -> ChatItem {
         kind: kind.into(),
         order: Some(order),
         text: Some(text.into()),
+        ..Default::default()
     }
 }
 
@@ -248,7 +249,7 @@ fn sheet_from_host(base_url: &str, token: &str) -> Result<(Pet, Arc<Sheet>), Str
 }
 
 /// The chat states the previews draw. The text follows the Mac app's sample chat (`ChatSession.loadPreview`), so the two line up.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ChatCase {
     Empty,
     Streaming,
@@ -256,25 +257,48 @@ enum ChatCase {
 }
 
 fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
+    // The Mac sample: a failed command and a read before the first reply, an edit and a passing command before the second.
+    let dated = |mut i: ChatItem| {
+        i.date = Some("2026-12-13T08:00:00Z".into());
+        i
+    };
+    let tool = |id: &str, order: i64, name: &str, ok: bool, text: &str| ChatItem {
+        ok: Some(ok),
+        run: Some(ironpet_shell_core::models::ToolRunInfo {
+            name: Some(name.into()),
+        }),
+        ..item(id, "tool", order, text)
+    };
     let first = [
-        item("1", "user", 1, "why is the login test flaky?"),
-        item("2", "tool", 2, "Ran 1 command, read 1 file"),
-        item("3", "assistant", 3, "`refreshToken()` resolves after the test checks the session, so it fails whenever the mock server is slow. Awaiting it in `login()` fixes it. Want me to make the change?"),
-        item("4", "user", 4, "yes please"),
+        dated(item("1", "user", 1, "why is the login test flaky?")),
+        tool("2", 2, "Bash", false, "npm test -- login: 1 failed"),
+        tool("2b", 3, "Read", true, "src/auth/session.ts"),
+        dated(item("3", "assistant", 4, "`refreshToken()` resolves after the test checks the session, so it fails whenever the mock server is slow. Awaiting it in `login()` fixes it. Want me to make the change?")),
+        dated(item("4", "user", 5, "yes please")),
     ];
     let (items, running, activity) = match case {
         ChatCase::Empty => (vec![], false, None),
-        ChatCase::Streaming => (
-            first.to_vec(),
-            true,
-            Some("Reading src/auth/session.ts".to_string()),
-        ),
+        ChatCase::Streaming => {
+            let mut all = first.to_vec();
+            all.push(tool("5", 6, "Edit", true, "src/auth/login.ts"));
+            (all, true, Some("Ghost is working.".to_string()))
+        }
         ChatCase::Done => {
             let mut all = first.to_vec();
-            all.push(item("5", "tool", 5, "Edited 1 file, ran 1 command"));
-            all.push(item("6", "assistant", 6, "Done! `login()` now waits for the token refresh, and the test passed 20 runs in a row."));
+            all.push(tool("5", 6, "Edit", true, "src/auth/login.ts"));
+            all.push(tool("5b", 7, "Bash", true, "npm test -- login: 20 passed"));
+            all.push(dated(item("6", "assistant", 8, "Done! `login()` now waits for the token refresh, and the test passed 20 runs in a row.")));
             (all, false, None)
         }
+    };
+    let approvals = if case == ChatCase::Streaming {
+        vec![ironpet_shell_core::models::Approval {
+            id: "ap1".into(),
+            title: "Run this command?".into(),
+            detail: "npm test -- login --runInBand".into(),
+        }]
+    } else {
+        vec![]
     };
     ChatSnapshot {
         title: "Chat".into(),
@@ -288,6 +312,11 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         delta: false,
         reset: false,
         runtime: None,
+        agent: Some(AgentChoice {
+            id: "cursor".into(),
+            name: "Ghost".into(),
+        }),
+        approvals,
     }
 }
 
@@ -524,9 +553,11 @@ struct Shot {
     inbox: Option<(GroupBy, Option<&'static str>)>,
     /// The automations whose detail view is open.
     automations_open: &'static [&'static str],
+    /// The tool rows of the chat that are open.
+    open_tools: &'static [&'static str],
 }
 
-const SHOTS: [Shot; 13] = [
+const SHOTS: [Shot; 14] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -535,6 +566,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "main-chat-collapsed",
@@ -544,6 +576,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "main-tasks",
@@ -553,6 +586,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "main-tasks-by-date",
@@ -562,6 +596,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: Some((GroupBy::Date, None)),
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "main-tasks-edit",
@@ -571,6 +606,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: Some((GroupBy::Source, Some("t1"))),
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "main-automations",
@@ -580,6 +616,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "main-automations-detail",
@@ -589,6 +626,17 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &["a4"],
+        open_tools: &[],
+    },
+    Shot {
+        name: "main-chat-tools-open",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &["2"],
     },
     Shot {
         name: "main-settings",
@@ -598,6 +646,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "onboarding-1-agent",
@@ -607,6 +656,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "onboarding-2-sign-in",
@@ -616,6 +666,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "onboarding-3-pet",
@@ -625,6 +676,7 @@ const SHOTS: [Shot; 13] = [
         chat: None,
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "main-chat-streaming",
@@ -634,6 +686,7 @@ const SHOTS: [Shot; 13] = [
         chat: Some(ChatCase::Streaming),
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
     Shot {
         name: "main-chat-empty",
@@ -643,6 +696,7 @@ const SHOTS: [Shot; 13] = [
         chat: Some(ChatCase::Empty),
         inbox: None,
         automations_open: &[],
+        open_tools: &[],
     },
 ];
 
@@ -671,6 +725,7 @@ fn open_shot(
     let state = state.clone();
     let inbox = shot.inbox;
     let automations_open = shot.automations_open;
+    let open_tools = shot.open_tools;
     // Settings is longer than the window, so its preview is taller to show the host section.
     let height = if shot.item == NavItem::Settings && shot.onboarding_step.is_none() {
         940.0
@@ -681,7 +736,7 @@ fn open_shot(
     opts.titlebar = None;
     cx.open_window(opts, move |window, cx| {
         let screens = Screens {
-            chat: cx.new(|cx| ChatView::new(state.clone(), window, cx)),
+            chat: cx.new(|cx| ChatView::for_preview(state.clone(), window, open_tools, cx)),
             tasks: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
                 let (group_by, edit) = inbox.unwrap_or((GroupBy::Source, None));

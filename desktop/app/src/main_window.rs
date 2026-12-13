@@ -10,7 +10,7 @@ use ironpet_shell_core::notify::Target;
 
 use crate::assets::icon_path;
 use crate::automations_view::AutomationsView;
-use crate::chat_view::ChatView;
+use crate::chat_view::{ChatView, OpenSettings};
 use crate::onboarding_view::{OnboardingDone, OnboardingView};
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
@@ -34,6 +34,7 @@ pub struct MainView {
     nav: Nav,
     screens: Screens,
     _done: Subscription,
+    _settings: Subscription,
 }
 
 impl MainView {
@@ -74,11 +75,16 @@ impl MainView {
                 cx.notify();
             },
         );
+        // The chat header's settings button shows Settings.
+        let settings = cx.subscribe_in(&screens.chat, window, |this, _, _: &OpenSettings, window, cx| {
+            this.select(NavItem::Settings, window, cx);
+        });
         let view = Self {
             state,
             nav,
             screens,
             _done: done,
+            _settings: settings,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);
