@@ -177,7 +177,7 @@ public final class SyncLoop {
             again = true
             return
         }
-        let local = local, peer = peer, limit = limit, registration = registration
+        let local = local, peer: any SyncPeer = CancellablePeer(peer), limit = limit, registration = registration
         generation += 1
         let run = generation
         running = Task { [weak self] in
@@ -249,4 +249,22 @@ public final class SyncLoop {
     }
 
     private func ownSequence() -> Int64 { ((try? local.ownSequence()) ?? nil) ?? 0 }
+}
+
+/// Makes a request only while the run that asks is not cancelled. `PeerSync.run` does not check for cancellation between requests, so
+/// a run cancelled by `SyncLoop.stop` would otherwise go on sending the requests of its pull and push after `stop` returned.
+private struct CancellablePeer: SyncPeer {
+    let base: any SyncPeer
+
+    init(_ base: any SyncPeer) { self.base = base }
+
+    func syncChanges(since vector: SyncVector, limit: Int?, stream: SyncStream) async throws -> SyncPage {
+        try Task.checkCancellation()
+        return try await base.syncChanges(since: vector, limit: limit, stream: stream)
+    }
+
+    func pushChanges(_ push: SyncPush) async throws -> SyncPushResult {
+        try Task.checkCancellation()
+        return try await base.pushChanges(push)
+    }
 }
