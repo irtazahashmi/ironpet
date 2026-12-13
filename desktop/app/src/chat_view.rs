@@ -22,6 +22,8 @@ use crate::ui;
 /// The "Settings" link in the chat's options popover was pressed. The main window shows Settings.
 pub struct OpenSettings;
 
+mod voice;
+
 #[cfg(target_os = "macos")]
 pub(crate) const MONO: &str = "Menlo";
 #[cfg(windows)]
@@ -127,13 +129,19 @@ pub struct ChatView {
     attach_error: Option<String>,
     /// The options popover, while it is open.
     popover: Option<OptionsModel>,
+    /// The microphone, the spoken replies and their sockets.
+    voice: voice::VoiceState,
 }
 
 impl EventEmitter<OpenSettings> for ChatView {}
 
 impl ChatView {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe(&state, |this, _, cx| {
+            this.voice_chat_changed(cx);
+            cx.notify();
+        })
+        .detach();
         let input = cx.new(|cx| TextInput::new("Message ironpet", cx));
         window.focus(&input.read(cx).focus_handle(cx), cx);
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
@@ -141,7 +149,7 @@ impl ChatView {
         })
         .detach();
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
-        Self {
+        let mut view = Self {
             state,
             input,
             scroll: ScrollHandle::new(),
@@ -151,7 +159,10 @@ impl ChatView {
             attachments: Attachments::new(),
             attach_error: None,
             popover: None,
-        }
+            voice: voice::VoiceState::new(),
+        };
+        view.load_voice_settings(cx);
+        view
     }
 
     /// A view with two files attached and a third uploading, for previews.
@@ -169,6 +180,16 @@ impl ChatView {
                     self.attachments.finished(key, Ok(format!("up-{key}")));
                 }
             }
+        }
+    }
+
+    /// A recording in progress (`true`) or a host that has no voice, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_voice(&mut self, recording: bool) {
+        if recording {
+            self.voice.preview_recording();
+        } else {
+            self.voice.preview_unavailable();
         }
     }
 
@@ -327,6 +348,7 @@ impl ChatView {
         let files = self.attachments.ready();
         let sent = self.state.update(cx, |state, cx| state.send(&text, files, cx));
         if sent {
+            self.voice_sent(&text, cx);
             self.attachments.take();
             self.attach_error = None;
         } else {
@@ -339,7 +361,11 @@ impl ChatView {
     /// Escape stops the running turn. Everything else a field needs goes through `TextInput`.
     fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
-            self.state.read(cx).stop();
+            if self.voice.dictation_busy() {
+                self.cancel_dictation(cx);
+            } else {
+                self.state.read(cx).stop();
+            }
         }
     }
 
@@ -649,6 +675,8 @@ impl Render for ChatView {
                 .unwrap_or_else(|| "ironpet".into());
             let status: SharedString = if let Some(error) = self.attach_error.clone() {
                 error.into()
+            } else if let Some(voice) = self.voice.status() {
+                voice.into()
             } else if state.unpaired {
                 "Not paired. Start ironpet with a pairing link.".into()
             } else if let Some(notice) = state.connection_notice() {
@@ -849,6 +877,7 @@ impl Render for ChatView {
                             ),
                     )
                     .child(div().flex_1().min_w_0().child(self.input.clone()))
+                    .child(self.voice_button(cx))
                     .child(
                         div()
                             .id("send")

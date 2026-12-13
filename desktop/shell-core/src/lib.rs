@@ -33,6 +33,8 @@ pub mod theme;
 pub mod timeline;
 pub mod transcript;
 pub mod usage;
+pub mod voice;
+pub mod voice_link;
 pub mod writing_style;
 
 /// The client kind this app sends when it pairs.

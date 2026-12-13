@@ -24,6 +24,7 @@ mod tasks_view;
 mod timeline_view;
 mod text_input;
 mod ui;
+mod voice_io;
 mod windows;
 
 use std::cell::RefCell;

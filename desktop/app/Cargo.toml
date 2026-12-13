@@ -21,6 +21,8 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 unicode-segmentation = "1"
 # The local time zone, for the clock under each chat message.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The microphone and the speaker for voice in the chat. No system library on Windows or macOS. Linux needs libasound2-dev to build.
+cpal = "=0.15.3"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

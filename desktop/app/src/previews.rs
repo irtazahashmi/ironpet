@@ -1063,6 +1063,10 @@ enum PanelCase {
     ChatAttach,
     /// The chat's options popover.
     ChatPopover,
+    /// The microphone held down, 7 seconds in.
+    ChatVoiceRecording,
+    /// A host that has no voice, whose words show on the status line.
+    ChatVoiceUnavailable,
     /// The Timeline with today's entry open.
     TimelineDay,
     /// The Timeline of a host whose journal is off.
@@ -1091,7 +1095,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 56] = [
+const SHOTS: [Shot; 58] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1130,6 +1134,32 @@ const SHOTS: [Shot; 56] = [
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::ChatPopover,
+    },
+    Shot {
+        name: "main-chat-voice-recording",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatVoiceRecording,
+    },
+    Shot {
+        name: "main-chat-voice-unavailable",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatVoiceUnavailable,
     },
     Shot {
         name: "main-chat-collapsed",
@@ -1904,6 +1934,8 @@ fn open_shot(
                 match panel {
                     PanelCase::ChatAttach => view.preview_attachments(cx),
                     PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
+                    PanelCase::ChatVoiceRecording => view.preview_voice(true),
+                    PanelCase::ChatVoiceUnavailable => view.preview_voice(false),
                     _ => {}
                 }
                 view
