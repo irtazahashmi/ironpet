@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -42,9 +43,11 @@ package struct Synthesizer {
         apiKey: String? = nil,
         session: URLSession = .shared,
         timeout: TimeInterval = 60,
-        onDevice: OnDeviceSpeech? = nil
+        onDevice: OnDeviceSpeech? = nil,
+        onDeviceModel: SpeechModelID = .kokoro
     ) {
         self.onDevice = onDevice
+        self.onDeviceModel = onDeviceModel
         self.baseURL = baseURL
         self.model = model
         self.voice = voice
@@ -65,19 +68,34 @@ package struct Synthesizer {
     package var timeout: TimeInterval = 60
     /// When set, the models on this Mac speak and nothing is sent anywhere. Nil uses the server.
     package var onDevice: OnDeviceSpeech?
+    /// The on-device model that speaks. Used only with `onDevice`. The user's choice, never picked from the text.
+    package var onDeviceModel = SpeechModelID.kokoro
 
     /// The voices the on-device model offers: the American and British English packs that are downloaded with it.
-    package static let onDeviceVoices = [
+    package static let kokoroVoices = [
         "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river",
         "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx",
         "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable",
         "bm_george", "bm_lewis",
     ]
 
+    /// The voices of Supertonic-3: five female and five male presets (`F1` to `F5`, `M1` to `M5`).
+    package static let supertonicVoices = ["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"]
+
+    /// The voices an on-device model offers. Kokoro's list is the default for any other model.
+    package static func onDeviceVoices(for model: SpeechModelID) -> [String] {
+        model == .supertonic3 ? supertonicVoices : kokoroVoices
+    }
+
+    /// The voice used when the saved one is not one of the model's voices, such as after the user switches models.
+    package static func defaultOnDeviceVoice(for model: SpeechModelID) -> String {
+        model == .supertonic3 ? "M1" : "af_heart"
+    }
+
     package func speak(_ text: String) async throws -> Data {
         if let onDevice {
-            let voice = Self.onDeviceVoices.contains(voice) ? voice : "af_heart"
-            let audio = try await onDevice.requireEngine().synthesize(text, voice: voice, speed: speed)
+            let voice = Self.onDeviceVoices(for: onDeviceModel).contains(voice) ? voice : Self.defaultOnDeviceVoice(for: onDeviceModel)
+            let audio = try await onDevice.requireEngine().synthesize(text, voice: voice, speed: speed, model: onDeviceModel)
             guard audio.count > 44 else { throw SpeechError.noAudio }
             return audio
         }
@@ -96,7 +114,7 @@ package struct Synthesizer {
     /// The model's voice names from mlx-audio's `GET /audio/voices?model=`. Empty when the server has no such
     /// endpoint (OpenAI), so the caller falls back to a text field.
     package func voices() async -> [String] {
-        if onDevice != nil { return Self.onDeviceVoices }
+        if onDevice != nil { return Self.onDeviceVoices(for: onDeviceModel) }
         guard var request = try? makeRequest(path: "/audio/voices"), let url = request.url,
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [] }
         components.queryItems = [URLQueryItem(name: "model", value: model)]
@@ -113,8 +131,11 @@ package struct Synthesizer {
     ]
 
     /// Kokoro names its voices `<accent><gender>_<name>`, such as `am_puck`; those read as "Puck (American, male)".
-    /// Any other name is shown as it is.
+    /// Supertonic's `F1` to `M5` read as "Female 1" to "Male 5". Any other name is shown as it is.
     package static func label(for voice: String) -> String {
+        if supertonicVoices.contains(voice), let number = voice.last {
+            return "\(voice.first == "F" ? "Female" : "Male") \(number)"
+        }
         let parts = voice.split(separator: "_", maxSplits: 1)
         guard parts.count == 2, parts[0].count == 2, !parts[1].isEmpty,
               let accent = accents[parts[0].first!],

@@ -217,4 +217,71 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         for _ in 0..<50 where models.whisperPreparing { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(models.whisperPreparing)
     }
+
+    // MARK: Supertonic-3
+
+    /// S4: the picker offers only downloaded models, and the row describes the model before and after the download.
+    func testSupertonicIsOfferedInThePickerOnlyOnceItIsOnThePhone() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels(present: [.parakeetUltra, .kokoro], steps: 2, delay: .milliseconds(1)))
+        XCTAssertEqual(VoiceSettingsRows.pickableSpeech(models, chosen: .kokoro).map(\.id), [.kokoro])
+        let model = SpeechModelCatalog.model(.supertonic3)
+        XCTAssertFalse(model.detail.isEmpty)
+        XCTAssertEqual(model.rating(for: "en"), .grade(.a))
+        XCTAssertEqual(model.speedLevel, .four)
+        XCTAssertTrue(models.sizeText(.supertonic3).contains("MB"), "the size is shown before the download")
+        models.download(.supertonic3)
+        if case .downloading = models.state(.supertonic3) {} else { XCTFail("the download runs, with progress") }
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.supertonic3), .ready)
+        XCTAssertEqual(VoiceSettingsRows.pickableSpeech(models, chosen: .kokoro).map(\.id), [.kokoro, .supertonic3])
+        XCTAssertTrue(models.sizeText(.supertonic3).contains("MB"), "and after it")
+    }
+
+    /// S7: Remove deletes only Supertonic, and the setup's downloads never fetch it.
+    func testRemovingSupertonicLeavesTheOtherModels() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels(present: [.parakeetUltra, .kokoro, .supertonic3], steps: 1, delay: .milliseconds(1)))
+        await models.remove(.supertonic3)
+        XCTAssertEqual(models.state(.supertonic3), .notDownloaded)
+        XCTAssertEqual(models.state(.kokoro), .ready)
+        XCTAssertEqual(models.state(.parakeetUltra), .ready)
+        let fresh = SpeechModelsModel(provider: FixtureSpeechModels(steps: 1, delay: .milliseconds(1)))
+        XCTAssertEqual(fresh.state(.supertonic3), .notDownloaded, "nothing fetches it until its own row asks")
+    }
+
+    /// S5: only the user's choice changes the model. A missing download leaves it chosen, and Kokoro does not speak instead.
+    func testAMissingSupertonicIsNeverReplacedByKokoro() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels(present: [.parakeetUltra, .kokoro], steps: 1, delay: .milliseconds(1)))
+        XCTAssertEqual(models.speechModel, .kokoro)
+        models.chooseSpeech(.supertonic3)
+        XCTAssertEqual(models.speechModel, .supertonic3)
+        XCTAssertFalse(models.speechReady, "the chosen model is not downloaded, so replies are not read, and Kokoro is not used instead")
+        models.download(.supertonic3)
+        await models.waitForDownloads()
+        XCTAssertTrue(models.speechReady)
+        let agent = agent(models: [.parakeetUltra, .kokoro, .supertonic3])
+        agent.voiceSettings.speechModel = .supertonic3
+        XCTAssertEqual(agent.speech.speechModel, .supertonic3)
+        agent.voiceSettings.dictationLanguage = .german
+        XCTAssertEqual(agent.speech.speechModel, .supertonic3, "the dictation language does not change it")
+        agent.voiceSettings.speechModel = .kokoro
+        XCTAssertEqual(agent.speech.speechModel, .kokoro)
+    }
+
+    /// The chosen spoken replies model cannot be removed while it is in use, as on the Mac. Choosing the other one frees it.
+    func testTheChosenSpokenRepliesModelCannotBeRemoved() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels(present: [.parakeetUltra, .kokoro, .supertonic3], steps: 1, delay: .milliseconds(1)))
+        XCTAssertTrue(models.isInUse(.kokoro), "Kokoro is chosen by default")
+        XCTAssertFalse(models.isInUse(.supertonic3))
+        await models.remove(.kokoro)
+        XCTAssertEqual(models.state(.kokoro), .ready, "Remove did nothing to the model in use")
+        models.chooseSpeech(.supertonic3)
+        XCTAssertTrue(models.isInUse(.supertonic3))
+        XCTAssertFalse(models.isInUse(.kokoro))
+        await models.remove(.supertonic3)
+        XCTAssertEqual(models.state(.supertonic3), .ready, "the chosen Supertonic stays too")
+        await models.remove(.kokoro)
+        XCTAssertEqual(models.state(.kokoro), .notDownloaded, "the model that is not in use can go")
+        XCTAssertEqual(models.state(.supertonic3), .ready)
+        XCTAssertFalse(models.isInUse(.parakeetUltra), "speech to text models are not held by this rule")
+    }
 }
