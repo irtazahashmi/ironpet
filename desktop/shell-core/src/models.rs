@@ -176,7 +176,7 @@ pub struct SendResult {
 }
 
 /// One inbox item, the host's task. `GET /v1/suggestions` answers `{"suggestions": [...]}` with these.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct Task {
     pub id: String,
     pub title: String,
@@ -186,6 +186,23 @@ pub struct Task {
     pub notes: String,
     #[serde(default)]
     pub labels: Vec<String>,
+    /// When the host added the item, as an ISO 8601 time.
+    pub created: Option<String>,
+    pub url: Option<String>,
+    /// Every place the item came from, first the one that created it.
+    #[serde(default)]
+    pub sources: Vec<TaskSourceRef>,
+}
+
+/// One place an inbox item came from. `kind` is `user`, `automation`, `chat`, `meeting`, `capture`, `email`, `pr` and so on.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct TaskSourceRef {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default, rename = "ref")]
+    pub ref_: String,
+    pub url: Option<String>,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

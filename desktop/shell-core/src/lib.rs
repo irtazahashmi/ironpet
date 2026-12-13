@@ -8,6 +8,7 @@ pub mod client;
 pub mod desktop_settings;
 pub mod events;
 pub mod hotkey;
+pub mod inbox;
 pub mod menu;
 pub mod models;
 pub mod nav;

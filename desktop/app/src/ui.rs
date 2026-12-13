@@ -25,6 +25,9 @@ pub struct Palette {
     pub good: u32,
     pub warn: u32,
     pub bad: u32,
+    /// A label chip.
+    pub chip_bg: u32,
+    pub chip_text: u32,
 }
 
 pub const DARK: Palette = Palette {
@@ -41,6 +44,8 @@ pub const DARK: Palette = Palette {
     good: 0x9ece6a,
     warn: 0xe0af68,
     bad: 0xf7768e,
+    chip_bg: 0x23406b,
+    chip_text: 0xb4d1ff,
 };
 
 pub const LIGHT: Palette = Palette {
@@ -57,6 +62,8 @@ pub const LIGHT: Palette = Palette {
     good: 0x26692a,
     warn: 0x8a5200,
     bad: 0xb8233a,
+    chip_bg: 0xbdd3f2,
+    chip_text: 0x12305e,
 };
 
 static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
@@ -209,6 +216,7 @@ mod tests {
                 }
             }
             assert!(contrast(p.on_accent, p.accent) >= 4.5, "{name} accent text");
+            assert!(contrast(p.chip_text, p.chip_bg) >= 4.5, "{name} chip text");
         }
     }
 

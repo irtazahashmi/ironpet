@@ -19,6 +19,7 @@ use ironpet_shell_core::models::{
 };
 use ironpet_shell_core::notify::{request_for_approval, request_for_bubble, NotificationRequest};
 use ironpet_shell_core::tasks::{run_task_command, TaskCommand};
+use ironpet_shell_core::inbox::GroupBy;
 use ironpet_shell_core::theme::ThemeChoice;
 
 use ironpet_shell_core::models::{AgentChoice, AgentOptions, PetChoice};
@@ -84,13 +85,28 @@ struct Lists {
     notifications: Vec<NotificationRequest>,
 }
 
+/// An inbox item with the source and age the Mac's sample has. The previews fix "now" at `PREVIEW_NOW`.
+fn task_from(kind: &str, created: &str, url: bool, mut task: Task) -> Task {
+    task.created = Some(created.into());
+    task.sources = vec![ironpet_shell_core::models::TaskSourceRef {
+        kind: kind.into(),
+        ref_: String::new(),
+        url: url.then(|| "https://github.com/irtazahashmi/ironpet/pull/1".to_string()),
+        label: None,
+    }];
+    task
+}
+
+/// 12:00 UTC on the day of the Mac sample. The relative times in the previews are measured from here.
+pub const PREVIEW_NOW: &str = "2026-12-13T12:00:00Z";
+
 fn task(id: &str, title: &str, due: Option<&str>, labels: &[&str]) -> Task {
     Task {
         id: id.into(),
         title: title.into(),
         due: due.map(str::to_string),
-        notes: String::new(),
         labels: labels.iter().map(|l| l.to_string()).collect(),
+        ..Default::default()
     }
 }
 
@@ -122,45 +138,45 @@ fn sample_lists() -> Lists {
     Lists {
         tasks: ironpet_shell_core::tasks::TasksOutcome {
             tasks: Ok(vec![
-                task(
+                task_from("user", "2026-12-13T11:58:00Z", false, task(
                     "t1",
                     "Register the car",
                     Some("2026-12-12"),
                     &["car", "errands"],
-                ),
-                task(
+                )),
+                task_from("automation", "2026-12-13T11:55:00Z", true, task(
                     "t2",
                     "Reply to Sam about the Q4 budget",
                     Some("2026-12-13"),
                     &[],
-                ),
-                task(
+                )),
+                task_from("chat", "2026-12-13T11:54:00Z", false, task(
                     "t3",
                     "Decide whether to install the new build",
                     Some("2026-12-14"),
                     &[],
-                ),
-                task(
+                )),
+                task_from("chat", "2026-12-13T11:00:00Z", true, task(
                     "t4",
                     "Test the V-Bucks flow, then say ship",
                     Some("2027-01-12"),
                     &[],
-                ),
-                task("t5", "Ask Priya about the staging access", None, &[]),
-                task("t6", "Read the vendor contract before Monday", None, &[]),
-                task(
+                )),
+                task_from("chat", "2026-12-12T12:00:00Z", false, task("t5", "Ask Priya about the staging access", None, &[])),
+                task_from("chat", "2026-12-06T12:00:00Z", false, task("t6", "Read the vendor contract before Monday", None, &[])),
+                task_from("capture", "2026-12-13T11:51:00Z", true, task(
                     "t7",
                     "Write the RFC for moving prompts out of Langfuse",
                     Some("2026-12-16"),
                     &[],
-                ),
-                task("t8", "Share the load test results", None, &["work"]),
-                task(
+                )),
+                task_from("meeting", "2026-12-13T11:45:00Z", false, task("t8", "Share the load test results", None, &["work"])),
+                task_from("meeting", "2026-12-13T11:45:00Z", false, task(
                     "t9",
                     "Send the design review notes to the team",
                     Some("Friday"),
                     &[],
-                ),
+                )),
             ]),
             change_error: None,
         },
@@ -474,15 +490,18 @@ struct Shot {
     onboarding_step: Option<usize>,
     /// The chat this window's own state holds, when it is not the usual finished one.
     chat: Option<ChatCase>,
+    /// The Inbox's grouping and the item shown in its edit form.
+    inbox: Option<(GroupBy, Option<&'static str>)>,
 }
 
-const SHOTS: [Shot; 10] = [
+const SHOTS: [Shot; 12] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
         collapsed: false,
         onboarding_step: None,
         chat: None,
+        inbox: None,
     },
     Shot {
         name: "main-chat-collapsed",
@@ -490,6 +509,7 @@ const SHOTS: [Shot; 10] = [
         collapsed: true,
         onboarding_step: None,
         chat: None,
+        inbox: None,
     },
     Shot {
         name: "main-tasks",
@@ -497,6 +517,23 @@ const SHOTS: [Shot; 10] = [
         collapsed: false,
         onboarding_step: None,
         chat: None,
+        inbox: None,
+    },
+    Shot {
+        name: "main-tasks-by-date",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some((GroupBy::Date, None)),
+    },
+    Shot {
+        name: "main-tasks-edit",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some((GroupBy::Source, Some("t1"))),
     },
     Shot {
         name: "main-automations",
@@ -504,6 +541,7 @@ const SHOTS: [Shot; 10] = [
         collapsed: false,
         onboarding_step: None,
         chat: None,
+        inbox: None,
     },
     Shot {
         name: "main-settings",
@@ -511,6 +549,7 @@ const SHOTS: [Shot; 10] = [
         collapsed: false,
         onboarding_step: None,
         chat: None,
+        inbox: None,
     },
     Shot {
         name: "onboarding-1-agent",
@@ -518,6 +557,7 @@ const SHOTS: [Shot; 10] = [
         collapsed: false,
         onboarding_step: Some(0),
         chat: None,
+        inbox: None,
     },
     Shot {
         name: "onboarding-2-sign-in",
@@ -525,6 +565,7 @@ const SHOTS: [Shot; 10] = [
         collapsed: false,
         onboarding_step: Some(1),
         chat: None,
+        inbox: None,
     },
     Shot {
         name: "onboarding-3-pet",
@@ -532,6 +573,7 @@ const SHOTS: [Shot; 10] = [
         collapsed: false,
         onboarding_step: Some(2),
         chat: None,
+        inbox: None,
     },
     Shot {
         name: "main-chat-streaming",
@@ -539,6 +581,7 @@ const SHOTS: [Shot; 10] = [
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Streaming),
+        inbox: None,
     },
     Shot {
         name: "main-chat-empty",
@@ -546,6 +589,7 @@ const SHOTS: [Shot; 10] = [
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Empty),
+        inbox: None,
     },
 ];
 
@@ -572,6 +616,7 @@ fn open_shot(
         nav
     };
     let state = state.clone();
+    let inbox = shot.inbox;
     // Settings is longer than the window, so its preview is taller to show the host section.
     let height = if shot.item == NavItem::Settings && shot.onboarding_step.is_none() {
         940.0
@@ -583,7 +628,11 @@ fn open_shot(
     cx.open_window(opts, move |window, cx| {
         let screens = Screens {
             chat: cx.new(|cx| ChatView::new(state.clone(), window, cx)),
-            tasks: cx.new(|cx| TasksView::new(state.clone(), window, cx)),
+            tasks: cx.new(|cx| {
+                let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
+                let (group_by, edit) = inbox.unwrap_or((GroupBy::Source, None));
+                TasksView::for_preview(state.clone(), window, now, group_by, edit, cx)
+            }),
             automations: cx.new(|cx| AutomationsView::new(state.clone(), window, cx)),
             settings: cx.new(|cx| SettingsView::with_model(state.clone(), settings, cx)),
             onboarding: cx.new(|_| OnboardingView::with_model(state.clone(), onboarding)),

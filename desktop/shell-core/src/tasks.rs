@@ -9,6 +9,44 @@ pub trait TasksApi {
     fn add_task(&self, title: &str) -> Result<(), ClientError>;
     fn complete_task(&self, id: &str) -> Result<(), ClientError>;
     fn delete_task(&self, id: &str) -> Result<(), ClientError>;
+    fn edit_task(&self, id: &str, edit: &TaskEdit) -> Result<(), ClientError>;
+}
+
+/// The edit form: the item's title, notes, due date and labels. A blank due date clears the date.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskEdit {
+    pub title: String,
+    pub notes: String,
+    pub due: String,
+    pub labels: Vec<String>,
+}
+
+impl TaskEdit {
+    /// The form for an item, filled with what it has now.
+    pub fn from_task(task: &Task) -> Self {
+        Self {
+            title: task.title.clone(),
+            notes: task.notes.clone(),
+            due: task.due.clone().unwrap_or_default(),
+            labels: task.labels.clone(),
+        }
+    }
+
+    /// Splits "car, errands" into labels, dropping blanks and repeats.
+    pub fn parse_labels(text: &str) -> Vec<String> {
+        let mut labels: Vec<String> = Vec::new();
+        for label in text.split(',').map(str::trim).filter(|l| !l.is_empty()) {
+            if !labels.iter().any(|l| l.eq_ignore_ascii_case(label)) {
+                labels.push(label.to_string());
+            }
+        }
+        labels
+    }
+
+    /// The host refuses an empty title.
+    pub fn is_valid(&self) -> bool {
+        !self.title.trim().is_empty()
+    }
 }
 
 impl TasksApi for Client {
@@ -24,6 +62,9 @@ impl TasksApi for Client {
     fn delete_task(&self, id: &str) -> Result<(), ClientError> {
         Client::delete_task(self, id)
     }
+    fn edit_task(&self, id: &str, edit: &TaskEdit) -> Result<(), ClientError> {
+        Client::edit_task(self, id, edit)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +73,7 @@ pub enum TaskCommand {
     Add(String),
     Complete(String),
     Delete(String),
+    Edit(String, TaskEdit),
 }
 
 /// Runs one command and reads the list again, so the screen always shows what the host holds. A failed change still reads the list.
@@ -42,6 +84,7 @@ pub fn run_task_command(api: &dyn TasksApi, command: TaskCommand) -> TasksOutcom
         TaskCommand::Add(title) => api.add_task(&title).err(),
         TaskCommand::Complete(id) => api.complete_task(&id).err(),
         TaskCommand::Delete(id) => api.delete_task(&id).err(),
+        TaskCommand::Edit(id, edit) => api.edit_task(&id, &edit).err(),
     };
     TasksOutcome {
         tasks: api.tasks().map_err(|e| e.to_string()),
@@ -153,8 +196,7 @@ mod tests {
             id: id.into(),
             title: title.into(),
             due: None,
-            notes: String::new(),
-            labels: vec![],
+            ..Default::default()
         }
     }
 
@@ -180,6 +222,14 @@ mod tests {
         fn delete_task(&self, id: &str) -> Result<(), ClientError> {
             self.change(format!("delete {id}"))?;
             self.tasks.borrow_mut().retain(|t| t.id != id);
+            Ok(())
+        }
+        fn edit_task(&self, id: &str, edit: &TaskEdit) -> Result<(), ClientError> {
+            self.change(format!("edit {id} {}", edit.title))?;
+            for t in self.tasks.borrow_mut().iter_mut().filter(|t| t.id == id) {
+                t.title = edit.title.clone();
+                t.labels = edit.labels.clone();
+            }
             Ok(())
         }
     }
@@ -265,5 +315,31 @@ mod tests {
         t.due = Some("Friday".into());
         t.labels = vec!["work".into(), "urgent".into()];
         assert_eq!(TasksModel::detail(&t), "Due Friday · work · urgent");
+    }
+
+    #[test]
+    fn an_edit_is_sent_and_the_list_is_read_again() {
+        let api = FakeApi::new(&["Call Sam"]);
+        let mut model = TasksModel::new();
+        let edit = TaskEdit { title: "Call Samantha".into(), labels: vec!["phone".into()], ..Default::default() };
+        model.apply(run_task_command(&api, TaskCommand::Edit("t0".into(), edit)));
+        assert_eq!(titles(&model), ["Call Samantha"]);
+        assert_eq!(model.tasks()[0].labels, ["phone"]);
+        assert_eq!(*api.calls.borrow(), ["edit t0 Call Samantha", "list"]);
+    }
+
+    #[test]
+    fn the_form_starts_from_the_item_and_needs_a_title() {
+        let task = Task { id: "t".into(), title: "A".into(), due: Some("Friday".into()), labels: vec!["x".into()], ..Default::default() };
+        let form = TaskEdit::from_task(&task);
+        assert_eq!((form.title.as_str(), form.due.as_str()), ("A", "Friday"));
+        assert!(form.is_valid());
+        assert!(!TaskEdit { title: "  ".into(), ..form }.is_valid());
+    }
+
+    #[test]
+    fn labels_are_split_on_commas_without_blanks_or_repeats() {
+        assert_eq!(TaskEdit::parse_labels(" car, errands ,,Car, "), ["car", "errands"]);
+        assert!(TaskEdit::parse_labels("").is_empty());
     }
 }

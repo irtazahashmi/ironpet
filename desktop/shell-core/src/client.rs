@@ -257,6 +257,15 @@ impl Client {
         .map(|_| ())
     }
 
+    /// `POST /v1/suggestions/:id/edit`: replaces the title, notes, due date and labels. A blank due date clears the date.
+    pub fn edit_task(&self, id: &str, edit: &crate::tasks::TaskEdit) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &format!("/v1/suggestions/{}/edit", path_segment(id)),
+            json!({ "title": edit.title.trim(), "notes": edit.notes, "due": edit.due.trim(), "labels": edit.labels }),
+        )
+        .map(|_| ())
+    }
+
     // Automations
 
     pub fn automations(&self) -> Result<Vec<Automation>, ClientError> {

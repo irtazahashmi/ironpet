@@ -9,7 +9,7 @@ use ironpet_shell_core::chat::{new_client_id, ChatModel};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
-use ironpet_shell_core::tasks::{TaskCommand, TasksModel};
+use ironpet_shell_core::tasks::{TaskCommand, TaskEdit, TasksModel};
 use ironpet_shell_core::theme::ThemeChoice;
 
 use crate::backend::{Command, Sheet, Update};
@@ -167,6 +167,12 @@ impl AppState {
         let _ = self
             .commands
             .send(Command::Tasks(TaskCommand::Delete(id.to_string())));
+    }
+
+    pub fn edit_task(&self, id: &str, edit: TaskEdit) {
+        let _ = self
+            .commands
+            .send(Command::Tasks(TaskCommand::Edit(id.to_string(), edit)));
     }
 
     pub fn set_automation_enabled(&self, id: &str, enabled: bool) {
