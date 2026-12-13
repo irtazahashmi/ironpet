@@ -194,6 +194,16 @@ final class ChatModel: SocketModel {
     @ObservationIgnored private var cursor: (epoch: String, seq: Int)?
     /// How many reads took only changed messages. Tests read it.
     @ObservationIgnored private(set) var deltaReads = 0
+    /// Counts the messages an event or a single read put on screen. A read of the newest page compares it with the value it started at.
+    @ObservationIgnored private var changeStamp = 0
+    /// The messages put on screen since a read of the newest page started, with the stamp each got. A read built from the Mac's chat
+    /// as it was when the request arrived, so it can lack a message that an event brought in the meantime. Kept only while a read is in flight.
+    @ObservationIgnored private var appliedDuringRead: [(stamp: Int, item: RemoteChatItem)] = []
+    @ObservationIgnored private var readsInFlight = 0
+    /// Numbers the reads of the newest page in the order they started, and the number of the newest one that was taken. An answer
+    /// from an earlier request that arrives after a later one was taken is older than what is shown, so it is dropped.
+    @ObservationIgnored private var readTicket = 0
+    @ObservationIgnored private var takenTicket = 0
     @ObservationIgnored private var cache: (any ChatCaching)?
     var draft = ""
     var attachments: [PendingAttachment] = []
@@ -398,11 +408,23 @@ final class ChatModel: SocketModel {
     @discardableResult
     private func fetch() async -> Bool {
         if let sessionID { return await fetchSession(sessionID) }
+        readTicket += 1
+        let ticket = readTicket, startedAt = changeStamp
+        readsInFlight += 1
+        defer {
+            readsInFlight -= 1
+            if readsInFlight == 0 { appliedDuringRead = [] }
+        }
         guard let result = await read(retriesTimeouts: false, { try await self.client.chatIfChanged(etag: self.etag, limit: Self.pageSize, after: self.cursor?.seq, epoch: self.cursor?.epoch, agentId: self.agentId) }) else { return false }
+        // The answer to an earlier request came after the answer to a later one: it shows the chat as it was before.
+        guard ticket > takenTicket else { return true }
         // A 304 means the Mac's chat is still the page saved with this ETag: what is shown already is current.
         switch result {
         case .notModified: break
-        case .snapshot(let fresh, let newETag): adopt(fresh, etag: newETag)
+        case .snapshot(let fresh, let newETag):
+            takenTicket = ticket
+            adopt(fresh, etag: newETag)
+            keepMessagesFromEvents(since: startedAt)
         }
         lastRead = ContinuousClock.now
         errorMessage = nil
@@ -472,6 +494,22 @@ final class ChatModel: SocketModel {
         outbox.removeAll { $0.isAttachmentOnly && $0.state == .sent }
         reconcile()
         return true
+    }
+
+    /// After a read of the newest page, puts back the messages an event brought in while the read was in flight, if the page lacks them,
+    /// so a turn the Mac started does not vanish from the end of the transcript. The page may also hold older text of the others, so
+    /// one more read follows, and the next one asks in full.
+    private func keepMessagesFromEvents(since stamp: Int) {
+        guard changeStamp != stamp else { return }
+        var latest: [String: RemoteChatItem] = [:]
+        for entry in appliedDuringRead where entry.stamp > stamp { latest[entry.item.id] = entry.item }
+        let shown = Set(items.map(\.id))
+        for entry in appliedDuringRead where entry.stamp > stamp && !shown.contains(entry.item.id) {
+            guard let item = latest.removeValue(forKey: entry.item.id) else { continue }
+            items.insert(item, at: Self.position(of: item, in: items))
+        }
+        etag = nil
+        scheduleReload()
     }
 
     /// Takes the newest page the Mac answered. It replaces the newest messages, keeps the older pages already loaded, and is saved with
@@ -592,6 +630,8 @@ final class ChatModel: SocketModel {
     private func apply(_ item: RemoteChatItem, from source: Source) {
         // The shown messages no longer match the saved page, so the saved ETag cannot vouch for them. The saved file stays as it was.
         etag = nil
+        changeStamp += 1
+        if readsInFlight > 0 { appliedDuringRead.append((changeStamp, item)) }
         if let index = items.firstIndex(where: { $0.id == item.id }) {
             if items[index] != item { items[index] = item }
         } else {
