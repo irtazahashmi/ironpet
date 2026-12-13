@@ -618,6 +618,12 @@ These routes serve the desktop app on the machine that runs the host. They match
 2. It paired through the loopback listener with no forwarding header, which the host records on the device (`local_pairing`). A device the user approved over the network, or through a TLS front such as `tailscale serve`, never has it.
 3. The request itself arrives from a loopback address with no `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `X-Forwarded-Host` or `X-Forwarded-Proto` header.
 
+The bundled TLS front (`desktop/front`) copies bytes and reads no HTTP, so it cannot add a forwarding header. The Windows host therefore opens a second loopback listener for it on the port after `remote.port`, and every connection on that listener counts as forwarded, whatever its address. The front's upstream is that port. A phone that pairs through the front is never the local desktop app, and neither is the desktop app's own token on that listener. If the second port is taken, the host logs it and phones cannot pair through the front. The Mac app opens no such listener.
+
+The local desktop app also reads the screen text and the journal of its own machine without the `screen` scope (the hourly limit still applies). Any other device needs the scope.
+
+- `GET /v1/devices` answers `{devices: [{id, name, kind, screen, this_device, last_seen?}]}`, the paired devices with the state of each one's Screen text switch. `PUT /v1/devices/:id/screen` with `{enabled: bool}` turns it on or off for that device, like Settings → Devices on the Mac, and answers `{id, screen}`. Both are desktop only. A body without a boolean is `400`, an unknown id `404`.
+
 Any other caller of a desktop-only route gets `403` with the code `desktop_only` (`mac_only` on `POST /v1/chat/runtime`). A desktop app paired before the host recorded `local_pairing` pairs again once. The Mac app's own behaviour does not change.
 
 - `GET /v1/journal/days` answers `{enabled, days}`, newest first. A day is `{day, finalized, updated, screen_recorded, top_apps: [{bundle_id, name}], times: [{name, minutes, label}]}` with no text. `GET /v1/journal/:day` (`yyyy-MM-dd`) adds `body`, the entry's Markdown. A day that is not a date is `400`, a day with no entry `404`. A host that never opened a journal database answers `{enabled: false, days: []}`. The journal summarises screen activity, so both reads need the device's `screen` scope and its hourly screen limit, like `/v1/screen/*`: `403` without the scope, `429` over the limit. Prompts and writing rules stay readable by any paired device.
@@ -677,6 +683,8 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/pair/ask` | none |
 | `POST /v1/pair/:id/reveal` | none |
 | `GET /v1/pair/:id` | none |
+| `GET /v1/devices` | none |
+| `PUT /v1/devices/:id/screen` | none |
 | `GET /v1/devices/me` | none |
 | `DELETE /v1/devices/me` | none |
 | `GET /v1/events` | none |

@@ -144,6 +144,13 @@ package final class RemoteServer {
 
     package var isRunning: Bool { !listeners.isEmpty }
 
+    /// The host (not the Mac app) sets this before `start`: a second loopback listener for the bundled TLS front, on the port after
+    /// `port` (any free port when `port` is 0). The front reads no HTTP, so it adds no forwarding header. Instead, every connection
+    /// on this listener counts as forwarded, and a phone that paired through the front is never the local desktop app.
+    package var serveFront = false
+    /// The port of that listener, nil when it is off or could not bind (then the front has no upstream and phones cannot pair).
+    package private(set) var frontPort: Int?
+
     /// Starts listening on `port` (0 picks a free one, for tests), on 127.0.0.1 and, when `secureAddress` is set, on that address with TLS.
     /// With 127.0.0.1 itself as the secure address, only the HTTPS listener runs there, since two listeners cannot share the address.
     /// Throws when the port or the address is not available. Nothing keeps running after a throw.
@@ -176,6 +183,15 @@ package final class RemoteServer {
                 started.append(local)
                 bound = local.port ?? bound
             }
+            if serveFront {
+                do {
+                    let front = try await listen(host: "127.0.0.1", port: requested == 0 ? 0 : bound + 1, router: router, bind: transport.bind, forwarded: true)
+                    started.append(front)
+                    frontPort = front.port
+                } catch {
+                    NSLog("ironpet: the listener for the TLS front could not start: %@", error.localizedDescription)
+                }
+            }
         } catch {
             for listener in started { await listener.stop() }
             tls?.close()
@@ -195,6 +211,7 @@ package final class RemoteServer {
         let running = listeners
         listeners = []
         port = nil
+        frontPort = nil
         secureAddress = nil
         servedFingerprint = nil
         service.closeAllSockets()
@@ -219,14 +236,14 @@ package final class RemoteServer {
     package nonisolated static let bindTimeout: Duration = .seconds(5)
 
     /// Binds one listener and returns once it listens.
-    private func listen(host: String, port requested: Int, router: Router, bind: @escaping Binder) async throws -> HTTPListener {
+    private func listen(host: String, port requested: Int, router: Router, bind: @escaping Binder, forwarded: Bool = false) async throws -> HTTPListener {
         // Not a task group: a group waits for its children when it returns, and a bind that waits for its address ignores cancellation,
         // so the timeout would never end the wait.
         let (outcome, report) = AsyncStream<Result<HTTPListener, Error>?>.makeStream()
         let abandoned = OneShotFlag()
         Task.detached {
             do {
-                let listener = try await HTTPListener.start(host: host, port: requested, router: router, bind: bind)
+                let listener = try await HTTPListener.start(host: host, port: requested, router: router, bind: bind, forwarded: forwarded)
                 // A listener that waits for its address may still bind after `listen` gave up. Close it then.
                 if abandoned.isSet { await listener.stop() } else { report.yield(.success(listener)) }
             } catch {
@@ -327,6 +344,29 @@ package final class RemoteServer {
             case .gone: return Self.error(410, "gone", "the token was already handed out")
             case .unauthorized: return Self.error(401, "unauthorized", "unauthorized")
             case .limited(let seconds): return Self.limited(seconds)
+            }
+        }
+        // The Mac's Settings → Devices, for the desktop app: the paired devices and each one's Screen text switch.
+        router.get("/v1/devices") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                let me = context.device?.id
+                return ["devices": self.service.store.devices().map { device -> [String: Any] in
+                    var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
+                                              "this_device": device.id == me]
+                    if let seen = device.lastSeen { row["last_seen"] = ISO8601DateFormatter().string(from: seen) }
+                    return row
+                }]
+            }
+        }
+        router.put("/v1/devices/:id/screen") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let enabled = body["enabled"] as? Bool else { throw RemoteFailure.invalid("enabled must be true or false") }
+                guard self.service.setScreenAccess(id, granted: enabled) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
+                return ["id": id, "screen": enabled]
             }
         }
         router.get("/v1/devices/me") { _, context -> Response in
@@ -493,8 +533,9 @@ package final class RemoteServer {
     }
 
     /// The device's `screen` scope (403) and its hourly limit (429). Nil when the call may go on.
-    private func screenGate(_ device: RemoteDevice) -> Response? {
-        switch service.authorizeScreen(device) {
+    private func screenGate(_ device: RemoteDevice, _ context: RemoteContext) -> Response? {
+        // The owner at this PC needs no grant: the local desktop app reads the screen text of its own machine. A phone still needs the scope.
+        switch service.authorizeScreen(device, implicit: RemoteDesktopHost.isLocalDesktop(device, local: context.local)) {
         case .forbidden: return Self.error(403, "forbidden", "This device may not read the screen. Turn on Screen text for it in Settings → Devices on the Mac.")
         case .limited(let seconds): return Self.limited(seconds)
         case .allowed: return nil
@@ -504,14 +545,14 @@ package final class RemoteServer {
     /// A journal read: the same scope and limit as the screen routes, then the call.
     private func journalCall(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if let refused = screenGate(device) { return refused }
+        if let refused = screenGate(device, context) { return refused }
         return await desktopHost(context, body)
     }
 
     /// Checks the device's `screen` scope (403) and its hourly limit (429), then runs the call on the main actor.
     private func screenCall(_ context: RemoteContext, _ body: @MainActor (ScreenAPI) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if let refused = screenGate(device) { return refused }
+        if let refused = screenGate(device, context) { return refused }
         guard let screen = api.screen else { return Self.error(503, "unavailable", "screen capture is not available") }
         do { return Self.json(200, try await body(screen)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }

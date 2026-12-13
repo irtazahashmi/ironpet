@@ -21,6 +21,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         TestMemory.isolate()
         config = ConfigStore(memory: Config())
         h = RemoteServerHarness(config: config)
+        h.controller.server!.serveFront = true
         try await h.start()
         // The controller closes a listener the settings do not ask for, and every settings change makes it look. Ask for this one.
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
@@ -182,9 +183,12 @@ final class RemoteDesktopHostTests: XCTestCase {
         for word in ["apikey", "api_key", "token", "password", "secret"] { XCTAssertFalse(text.contains(word), word) }
     }
 
-    func testTheJournalNeedsTheScreenScope() async throws {
-        let list = try await call("GET", "/v1/journal/days", as: desktop)
-        XCTAssertEqual(list.status, 403)
+    func testTheJournalNeedsTheScreenScopeButTheLocalDesktopHasItImplicitly() async throws {
+        let owner = try await call("GET", "/v1/journal/days", as: desktop)
+        XCTAssertEqual(owner.status, 200)
+        // The implicit scope is for the local desktop only: the same device through a front is a stranger.
+        let forwarded = try await call("GET", "/v1/journal/days", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
+        XCTAssertEqual(forwarded.status, 403)
         let one = try await call("GET", "/v1/journal/2026-12-12", as: phone)
         XCTAssertEqual(one.status, 403)
         h.service.store.setScope(RemoteScope.screen, granted: true, device: phoneID)
@@ -237,6 +241,67 @@ final class RemoteDesktopHostTests: XCTestCase {
         plain.append(HTTPField(name: .userAgent, value: "ironpet-desktop"))
         plain.append(HTTPField(name: .authorization, value: "Bearer x"))
         XCTAssertFalse(Router.forwarded(plain))
+    }
+
+
+    /// A request on the listener the bundled TLS front connects to. Its connections always count as forwarded.
+    private func viaFront(_ method: String, _ path: String, token: String? = nil, _ body: [String: Any]? = nil) async throws -> RemoteReply {
+        let port = try XCTUnwrap(h.controller.server!.frontPort, "the host has no front listener")
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
+        request.httpMethod = method
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, response) = try await h.session.data(for: request)
+        let http = response as! HTTPURLResponse
+        return RemoteReply(status: http.statusCode, data: data, headers: [:])
+    }
+
+    func testAWindowsDevicePairedThroughTheFrontListenerIsNotTheDesktop() async throws {
+        let code = h.service.newPairingCode().code
+        let reply = try await viaFront("POST", "/v1/pair", ["code": code, "device_name": "Phone as PC", "device_kind": "windows"])
+        XCTAssertEqual(reply.status, 202)
+        let id = reply.json["pairing_id"] as! String, secret = reply.json["secret"] as! String
+        try h.pressBubble(id, "Allow")
+        let poll = try await h.request("GET", "/v1/pair/\(id)", headers: ["X-Pairing-Secret": secret])
+        let token = try XCTUnwrap(poll.json["token"] as? String)
+        // On the front listener and on the direct one: it never paired locally.
+        assertDesktopOnly(try await viaFront("PUT", "/v1/prompts/memory-instructions", token: token, ["text": "x"]))
+        assertDesktopOnly(try await call("PUT", "/v1/prompts/memory-instructions", as: token, ["text": "x"]))
+        assertDesktopOnly(try await call("GET", "/v1/devices", as: token))
+        // The local desktop's own token on the front listener is refused too, since every connection there is forwarded.
+        assertDesktopOnly(try await viaFront("PUT", "/v1/prompts/memory-instructions", token: desktop, ["text": "x"]))
+    }
+
+    func testTheDesktopTurnsScreenTextOnAndOffPerDevice() async throws {
+        let list = try await call("GET", "/v1/devices", as: desktop)
+        XCTAssertEqual(list.status, 200)
+        let devices = try XCTUnwrap(list.json["devices"] as? [[String: Any]])
+        let phoneRow = try XCTUnwrap(devices.first { $0["id"] as? String == phoneID })
+        XCTAssertEqual(phoneRow["screen"] as? Bool, false)
+        XCTAssertEqual(devices.first { $0["id"] as? String == desktopID }?["this_device"] as? Bool, true)
+        XCTAssertNil(phoneRow["token"], "no secret in the list")
+        let on = try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": true])
+        XCTAssertEqual(on.status, 200)
+        let read = try await call("GET", "/v1/journal/days", as: phone)
+        XCTAssertEqual(read.status, 200)
+        let off = try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": false])
+        XCTAssertEqual(off.json["screen"] as? Bool, false)
+        let readAgain = try await call("GET", "/v1/journal/days", as: phone)
+        XCTAssertEqual(readAgain.status, 403)
+        let bad = try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": "yes"])
+        XCTAssertEqual(bad.status, 400)
+        let unknown = try await call("PUT", "/v1/devices/nope/screen", as: desktop, ["enabled": true])
+        XCTAssertEqual(unknown.status, 404)
+    }
+
+    func testOnlyTheLocalDesktopListsDevicesAndChangesScreenText() async throws {
+        assertDesktopOnly(try await call("GET", "/v1/devices", as: phone))
+        assertDesktopOnly(try await call("PUT", "/v1/devices/\(phoneID)/screen", as: phone, ["enabled": true]))
+        assertDesktopOnly(try await call("GET", "/v1/devices", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"]))
+        assertDesktopOnly(try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": true], headers: ["Forwarded": "for=1.2.3.4"]))
     }
 
     func testTheLoopbackTestAcceptsTheAddressesOfThisMachineOnly() {

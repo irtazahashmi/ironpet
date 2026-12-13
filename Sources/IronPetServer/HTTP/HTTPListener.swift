@@ -13,15 +13,21 @@ typealias Binder = @Sendable (_ host: String, _ port: Int, _ initializer: @escap
 /// One listening socket that speaks HTTP/1.1 and upgrades the socket routes to WebSocket.
 final class HTTPListener: @unchecked Sendable {
     private let router: Router
+    /// Every connection here counts as forwarded, whatever its address: the bundled TLS front connects to this listener, and the front
+    /// reads no HTTP, so it cannot add a forwarding header. See `RemoteServer.frontPort`.
+    private let forwarded: Bool
     private let lock = NSLock()
     private var children: [ObjectIdentifier: Channel] = [:]
     private var channel: Channel?
 
-    private init(router: Router) { self.router = router }
+    private init(router: Router, forwarded: Bool) {
+        self.router = router
+        self.forwarded = forwarded
+    }
 
     /// Binds and returns once the socket listens.
-    static func start(host: String, port: Int, router: Router, bind: Binder) async throws -> HTTPListener {
-        let listener = HTTPListener(router: router)
+    static func start(host: String, port: Int, router: Router, bind: Binder, forwarded: Bool = false) async throws -> HTTPListener {
+        let listener = HTTPListener(router: router, forwarded: forwarded)
         let bound = try await bind(host, port) { [listener] channel in listener.configure(channel) }.get()
         listener.channel = bound
         return listener
@@ -38,7 +44,7 @@ final class HTTPListener: @unchecked Sendable {
 
     private func configure(_ channel: Channel) -> EventLoopFuture<Void> {
         let router = router
-        let connection = HTTPConnection(router: router)
+        let connection = HTTPConnection(router: router, forwarded: forwarded)
         let upgrader = NIOWebSocketServerUpgrader(
             maxFrameSize: 1 << 14,
             automaticErrorHandling: true,
@@ -101,7 +107,12 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
     private var traceBytes = 0
     private static let trace = ProcessInfo.processInfo.environment["IRONPET_HTTP_TRACE"] != nil
 
-    init(router: Router) { self.router = router }
+    private let forwarded: Bool
+
+    init(router: Router, forwarded: Bool = false) {
+        self.router = router
+        self.forwarded = forwarded
+    }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         switch unwrapInboundIn(data) {
@@ -157,7 +168,7 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
         // An oversize body is read and dropped, and the connection closes at its end.
         let isHead = head.method == .HEAD
         let router = router
-        let loopback = Self.isLoopback(context.channel.remoteAddress)
+        let loopback = !forwarded && Self.isLoopback(context.channel.remoteAddress)
         let loop = context.eventLoop
         let bound = NIOLoopBound(context, eventLoop: loop)
         let version = head.version

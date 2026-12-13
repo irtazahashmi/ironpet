@@ -717,8 +717,9 @@ package final class RemoteService: @unchecked Sendable {
     // MARK: Screen scope
 
     /// Checks the scope first, then counts the request against the hourly limit. A refused request does not count.
-    package func authorizeScreen(_ device: RemoteDevice) -> RemoteScreenGate {
-        guard device.has(RemoteScope.screen) else { return .forbidden }
+    /// `implicit` is true for the local desktop app (`RemoteDesktopHost.isLocalDesktop`), which needs no grant. The hourly limit still applies.
+    package func authorizeScreen(_ device: RemoteDevice, implicit: Bool = false) -> RemoteScreenGate {
+        guard implicit || device.has(RemoteScope.screen) else { return .forbidden }
         let at = now()
         lock.lock()
         defer { lock.unlock() }
