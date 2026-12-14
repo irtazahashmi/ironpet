@@ -313,6 +313,11 @@ impl Client {
         self.get("/v1/today")
     }
 
+    /// `GET /v1/today?kind=recap`: the recap of the day instead of the morning brief.
+    pub fn today_recap(&self) -> Result<crate::browse::Today, ClientError> {
+        self.get("/v1/today?kind=recap")
+    }
+
     pub fn memory(&self) -> Result<Vec<crate::browse::MemoryPage>, ClientError> {
         Ok(self.get::<crate::browse::MemoryList>("/v1/memory")?.pages)
     }

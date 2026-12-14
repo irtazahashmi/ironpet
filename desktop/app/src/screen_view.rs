@@ -382,13 +382,7 @@ impl ScreenView {
 }
 
 fn group_title(text: String) -> gpui::Div {
-    div()
-        .flex_none()
-        .pt_1()
-        .text_xs()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(ui::palette().muted))
-        .child(SharedString::from(text))
+    ui::group_title(text)
 }
 
 impl Render for ScreenView {

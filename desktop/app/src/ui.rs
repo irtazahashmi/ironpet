@@ -102,6 +102,19 @@ pub fn divider() -> gpui::Rgba {
 }
 
 /// The bar at the top of a view: the title at 17 px bold, then whatever the caller adds, on a bar with a divider below it.
+/// A group heading in a list: small, medium weight and dim, in capitals. Every view uses it.
+pub fn group_title(text: impl Into<SharedString>) -> Div {
+    let text: SharedString = text.into();
+    div()
+        .flex_none()
+        .pt_2()
+        .px_1()
+        .text_size(px(10.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(gpui::rgba((palette().muted << 8) | 0xcc))
+        .child(SharedString::from(text.to_uppercase()))
+}
+
 pub fn view_header(title: impl Into<SharedString>) -> Div {
     div()
         .flex_none()

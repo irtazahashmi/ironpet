@@ -427,14 +427,19 @@ fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::
             now,
         ),
         BrowseKind::Today => today_rows(&Today {
-            lines: vec!["Two things need you before the standup.".into()],
+            lines: vec!["Morning brief · Monday, 14. December".into()],
             sections: vec![
-                TodaySection { title: "Needs you".into(), items: vec![
-                    TodayItem { id: "t1".into(), title: "Codex waits to run the migration".into(), subtitle: Some("api".into()) },
-                    TodayItem { id: "t2".into(), title: "CI failed on main".into(), subtitle: Some("ironpet".into()) },
+                TodaySection { title: "Alerts".into(), items: vec![
+                    TodayItem { id: "t1".into(), title: "Add rate limiting to public endpoints".into(), subtitle: Some("Review requested · you/api-server #17".into()), symbol: Some("eye.fill".into()) },
+                    TodayItem { id: "t2".into(), title: "Make the settings page responsive".into(), subtitle: Some("CI failed · you/web-app #42 · build".into()), symbol: Some("xmark.circle.fill".into()) },
                 ] },
-                TodaySection { title: "Meetings".into(), items: vec![
-                    TodayItem { id: "t3".into(), title: "Design review at 14:00".into(), subtitle: None },
+                TodaySection { title: "From recent meetings".into(), items: vec![
+                    TodayItem { id: "t3".into(), title: "Send the design review notes to the team".into(), subtitle: Some("Meeting Fri 15:00".into()), symbol: Some("waveform".into()) },
+                    TodayItem { id: "t4".into(), title: "Book the room for the launch review".into(), subtitle: Some("Meeting Fri 15:00".into()), symbol: Some("waveform".into()) },
+                ] },
+                TodaySection { title: "Agents waiting".into(), items: vec![
+                    TodayItem { id: "t5".into(), title: "api-server".into(), subtitle: Some("Claude Code needs input".into()), symbol: Some("hand.raised.fill".into()) },
+                    TodayItem { id: "t6".into(), title: "docs-site".into(), subtitle: Some("Cursor failed · The build fails because the theme needs Node 20.".into()), symbol: Some("xmark.circle.fill".into()) },
                 ] },
             ],
         }),

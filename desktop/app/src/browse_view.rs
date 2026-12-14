@@ -22,6 +22,8 @@ pub struct BrowseView {
     focus: FocusHandle,
     /// The transcript the person opened: the meeting's title and its text, or why it could not be read.
     detail: Option<(String, Option<Result<String, String>>)>,
+    /// Today shows the recap of the day instead of the morning brief.
+    recap: bool,
     /// Seconds since 1970 for "5 min. ago". The previews fix it.
     now: Option<i64>,
 }
@@ -43,6 +45,7 @@ impl BrowseView {
             search,
             focus: cx.focus_handle(),
             detail: None,
+            recap: false,
             now: None,
         };
         view.reload(cx);
@@ -92,9 +95,16 @@ impl BrowseView {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let kind = self.kind;
         let now = self.now();
+        let recap = self.recap;
         self.on_host(
             cx,
-            move |client| browse::load(client, kind, now),
+            move |client| {
+                if kind == Kind::Today && recap {
+                    client.today_recap().map(|t| browse::today_rows(&t)).map_err(|e| e.to_string())
+                } else {
+                    browse::load(client, kind, now)
+                }
+            },
             |this, rows, _| this.rows = Some(rows),
         );
     }
@@ -113,6 +123,41 @@ impl BrowseView {
                 }
             },
         );
+    }
+
+    /// The Brief and Recap buttons beside the search field.
+    fn brief_switch(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let p = ui::palette();
+        let part = |id: &'static str, label: &'static str, on: bool, recap: bool, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px_2()
+                .h(px(20.0))
+                .flex()
+                .items_center()
+                .rounded(px(5.0))
+                .text_size(px(12.0))
+                .font_weight(if on { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
+                .when(on, |d| d.bg(gpui::rgba((p.field_hover << 8) | 0xff)))
+                .cursor_pointer()
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.recap != recap {
+                        this.recap = recap;
+                        this.rows = None;
+                        this.reload(cx);
+                    }
+                }))
+        };
+        div()
+            .flex_none()
+            .flex()
+            .p_0p5()
+            .gap_0p5()
+            .rounded(px(7.0))
+            .bg(rgb(p.field_bg))
+            .child(part("brief", "Brief", !self.recap, false, cx))
+            .child(part("recap", "Recap", self.recap, true, cx))
     }
 
     fn dismiss_all(&mut self, cx: &mut Context<Self>) {
@@ -378,6 +423,27 @@ fn agent_card(row: &Row, card: browse::AgentCard) -> impl IntoElement {
         )
 }
 
+/// An item's icon: the host names an SF Symbol, and the nearest of the app's own icons is drawn in the colour the Mac uses for it.
+fn symbol_icon(symbol: &str) -> gpui::Svg {
+    let p = ui::palette();
+    let (path, colour) = if symbol.starts_with("xmark") {
+        ("icons/alert-x.svg", p.bad)
+    } else if symbol.starts_with("eye") {
+        ("icons/alert-eye.svg", p.accent)
+    } else if symbol.starts_with("waveform") {
+        ("icons/transcripts.svg", p.accent)
+    } else if symbol.starts_with("hand.raised") {
+        ("icons/agent-hand.svg", p.warn)
+    } else if symbol.starts_with("checkmark") {
+        ("icons/agent-check.svg", p.good)
+    } else if symbol.starts_with("hand.thumbsup") {
+        ("icons/alert-thumb.svg", p.accent)
+    } else {
+        ("icons/bubble.svg", p.muted)
+    };
+    gpui::svg().path(path).size(px(16.0)).flex_none().text_color(rgb(colour))
+}
+
 fn tone_colour(tone: Tone) -> u32 {
     let p = ui::palette();
     match tone {
@@ -428,21 +494,16 @@ impl Render for BrowseView {
             if row.heading {
                 let finished = row.id == "group-finished";
                 list = list.child(
-                    div()
-                        .flex_none()
-                        .pt_1()
-                        .px_1()
+                    ui::group_title(row.title.clone())
                         .flex()
                         .items_center()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(p.muted))
-                        .child(div().flex_1().child(SharedString::from(row.title.to_uppercase())))
+                        .child(div().flex_1())
                         .when(finished, |h| {
                             h.child(
                                 div()
                                     .id("clear-finished")
-                                    .font_weight(gpui::FontWeight::NORMAL)
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(p.muted))
                                     .cursor_pointer()
                                     .hover(|s| s.text_color(rgb(p.text)))
                                     .child("Clear finished")
@@ -450,6 +511,10 @@ impl Render for BrowseView {
                             )
                         }),
                 );
+                continue;
+            }
+            if row.id.starts_with("line-") {
+                list = list.child(div().flex_none().px_1().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(row.title.clone())));
                 continue;
             }
             if let Some(card) = row.agent.clone() {
@@ -463,6 +528,7 @@ impl Render for BrowseView {
             let id = row.id.clone();
             let title = row.title.clone();
             let action = row.action;
+            let symbol = row.symbol.clone();
             let mut line = div()
                 .id(("row", ix))
                 .flex_none()
@@ -473,17 +539,19 @@ impl Render for BrowseView {
                 .py_2()
                 .rounded(px(8.0))
                 .bg(rgb(p.card_bg))
+                .when_some(symbol, |l, symbol| l.child(symbol_icon(&symbol)))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(row.title)))
+                        .child(div().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(row.title)))
                         .when(!row.subtitle.is_empty(), |col| {
                             col.child(
                                 div()
                                     .text_size(px(11.0))
+                                    .line_height(px(14.0))
                                     .text_color(rgb(p.muted))
                                     .whitespace_normal()
                                     .child(SharedString::from(row.subtitle.clone())),
@@ -570,6 +638,7 @@ impl Render for BrowseView {
             .child(
                 ui::view_header(self.kind.title())
                     .child(div().flex_1())
+                    .when(self.kind == Kind::Today, |h| h.child(self.brief_switch(cx)))
                     .when(self.kind == Kind::Agents, |h| h.child(count_dots(self.rows.as_ref().and_then(|r| r.as_ref().ok()))))
                     .when(self.kind == Kind::Alerts, |h| {
                         h.child(

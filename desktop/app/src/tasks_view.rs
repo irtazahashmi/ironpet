@@ -442,9 +442,9 @@ impl Render for TasksView {
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .text_size(px(11.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(p.muted))
+                        .text_size(px(10.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(gpui::rgba((p.muted << 8) | 0xcc))
                         .when_some(icon, |d, icon| {
                             d.child(gpui::svg().path(icon).size(px(12.0)).text_color(rgb(p.muted)))
                         })

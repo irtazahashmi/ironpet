@@ -405,11 +405,6 @@ impl Render for TimelineView {
 }
 
 fn group_title(text: &'static str) -> gpui::Div {
-    div()
-        .pt_2()
-        .text_xs()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(ui::palette().muted))
-        .child(text.to_uppercase())
+    ui::group_title(text)
 }
 

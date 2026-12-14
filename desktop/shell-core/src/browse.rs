@@ -41,7 +41,7 @@ impl Kind {
 
     /// Alerts, memory and transcripts have a search field. Today and Agents are short.
     pub fn searchable(self) -> bool {
-        matches!(self, Self::Memory | Self::Transcripts | Self::Alerts)
+        matches!(self, Self::Memory | Self::Transcripts | Self::Alerts | Self::Agents | Self::Today)
     }
 }
 
@@ -70,6 +70,8 @@ pub struct Row {
     pub alert: Option<AlertCard>,
     /// An agent session's own parts, which its card draws.
     pub agent: Option<AgentCard>,
+    /// The host's SF Symbol name, drawn as the row's icon.
+    pub symbol: Option<String>,
 }
 
 /// The group a session belongs to, as the Mac lists them.
@@ -128,6 +130,7 @@ impl Row {
             action: None,
             alert: None,
             agent: None,
+            symbol: None,
         }
     }
 }
@@ -177,6 +180,8 @@ pub struct TodayItem {
     #[serde(default)]
     pub title: String,
     pub subtitle: Option<String>,
+    /// The host's SF Symbol name for the item's icon.
+    pub symbol: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -396,6 +401,7 @@ pub fn today_rows(brief: &Today) -> Vec<Row> {
         rows.push(Row { heading: true, ..Row::new(&format!("section-{}", section.title), &section.title) });
         rows.extend(section.items.iter().map(|i| Row {
             subtitle: i.subtitle.clone().unwrap_or_default(),
+            symbol: i.symbol.clone(),
             ..Row::new(&i.id, &i.title)
         }));
     }
@@ -538,7 +544,7 @@ mod tests {
         let brief = Today {
             lines: vec!["Good morning".into()],
             sections: vec![
-                TodaySection { title: "Needs you".into(), items: vec![TodayItem { id: "i1".into(), title: "Review PR".into(), subtitle: Some("ironpet".into()) }] },
+                TodaySection { title: "Needs you".into(), items: vec![TodayItem { id: "i1".into(), title: "Review PR".into(), subtitle: Some("ironpet".into()), symbol: None }] },
                 TodaySection { title: "Done".into(), items: vec![] },
             ],
         };
