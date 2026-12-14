@@ -302,7 +302,8 @@ impl SettingsView {
         let known: Vec<String> = self.thumbs.keys().cloned().collect();
         let task = cx.background_spawn(async move {
             let assets = setup.client.asset_manifest().unwrap_or_default();
-            let mut found: Vec<(String, Option<(String, Arc<gpui::RenderImage>)>)> = Vec::new();
+            type Thumb = Option<(String, Arc<gpui::RenderImage>)>;
+            let mut found: Vec<(String, Thumb)> = Vec::new();
             for (id, pet) in wanted {
                 let Some(asset) = ironpet_shell_core::pet_records::sheet_asset(pet.as_deref(), &assets) else {
                     found.push((id, None));

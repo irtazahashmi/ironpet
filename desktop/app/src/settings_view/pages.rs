@@ -494,6 +494,7 @@ impl SettingsView {
     }
 
     /// One integration: a header with its title, a short status and a switch, and the settings under it when it is open.
+    #[allow(clippy::too_many_arguments)]
     fn accordion(&self, key: &'static str, title: &str, status: (String, u32), open: bool, switch: Stateful<Div>, body: Vec<Div>, toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> Div {
         let p = ui::palette();
         let chevron = if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" };
