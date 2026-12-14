@@ -363,6 +363,14 @@ impl TextInput {
     }
 
     /// A field that wraps long lines, takes Enter as a new line and grows with its text. It never emits `InputEvent::Submit`.
+    pub fn set_placeholder(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        if self.placeholder != text {
+            self.placeholder = text;
+            cx.notify();
+        }
+    }
+
     pub fn multiline(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         let mut input = Self::new(placeholder, cx);
         input.multiline = true;

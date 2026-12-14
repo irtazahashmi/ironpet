@@ -4,11 +4,10 @@
 use std::collections::HashSet;
 
 use gpui::{
-    div, img, prelude::*, px, rgb, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
+    div, prelude::*, px, rgb, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
     FontWeight, Hsla, KeyDownEvent, PathPromptOptions, ScrollHandle, SharedString, StyledText,
     TextRun, Window,
 };
-use ironpet_shell_core::atlas::AtlasRow;
 use ironpet_shell_core::chat::{Attachments, Chip, FileState};
 use ironpet_shell_core::chat_options::OptionsModel;
 use ironpet_shell_core::client::{host_message, Client};
@@ -70,7 +69,7 @@ fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool) -> Styled
 fn time_label(time: Option<String>) -> Option<gpui::Div> {
     time.map(|t| {
         div()
-            .text_xs()
+            .text_size(px(10.0))
             .text_color(rgb(ui::palette().muted))
             .child(SharedString::from(t))
     })
@@ -84,7 +83,7 @@ pub(crate) fn blocks_view(blocks: &[Block], window: &Window) -> gpui::Div {
     for block in blocks {
         col = match block {
             Block::Paragraph(spans) => col.child(
-                div().text_sm().whitespace_normal().child(styled(spans, &base, colour, false)),
+                div().text_size(px(13.0)).whitespace_normal().child(styled(spans, &base, colour, false)),
             ),
             Block::Heading(spans) => col.child(
                 div().text_base().whitespace_normal().child(styled(spans, &base, colour, true)),
@@ -92,7 +91,7 @@ pub(crate) fn blocks_view(blocks: &[Block], window: &Window) -> gpui::Div {
             Block::Bullet(spans) => {
                 let mut with_dot = vec![Span { text: "\u{2022} ".into(), style: Style::Plain }];
                 with_dot.extend(spans.iter().cloned());
-                col.child(div().text_sm().pl_2().whitespace_normal().child(styled(&with_dot, &base, colour, false)))
+                col.child(div().text_size(px(13.0)).pl_2().whitespace_normal().child(styled(&with_dot, &base, colour, false)))
             }
             Block::Code(code) => {
                 let spans = [Span { text: code.clone(), style: Style::Plain }];
@@ -142,7 +141,7 @@ impl ChatView {
             cx.notify();
         })
         .detach();
-        let input = cx.new(|cx| TextInput::new("Message ironpet", cx));
+        let input = cx.new(|cx| TextInput::new("Ask Ghost...", cx));
         window.focus(&input.read(cx).focus_handle(cx), cx);
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Submit => this.submit(cx),
@@ -369,46 +368,54 @@ impl ChatView {
         }
     }
 
-    fn avatar(&self, cx: &Context<Self>, size: f32) -> gpui::Div {
-        let frame = self.state.read(cx).sheet.as_ref().and_then(|sheet| {
-            sheet
-                .frames(&AtlasRow::idle())
-                .and_then(|f| f.first().cloned())
-        });
-        let slot = div().flex_none().size(px(size));
-        match frame {
-            Some(frame) => slot.child(img(frame).size(px(size))),
-            None => slot.rounded_full().bg(rgb(ui::palette().field_bg)),
-        }
+    /// The pet's icon in a circle, as the Mac draws it in the header and beside each reply.
+    fn avatar(&self, _cx: &Context<Self>, size: f32) -> gpui::Div {
+        let p = ui::palette();
+        div()
+            .flex_none()
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(gpui::rgba((p.field_bg << 8) | 0xc0))
+            .child(
+                gpui::svg()
+                    .path("icons/paw.svg")
+                    .size(px(size * 0.58))
+                    .text_color(rgb(p.text)),
+            )
     }
 
     fn tool_row(&self, ix: usize, id: &str, summary: &str, status: ToolStatus, lines: &[String], cx: &mut Context<Self>) -> gpui::Div {
         let p = ui::palette();
         let open = self.open_tools.contains(id);
         let (glyph, colour) = match status {
-            ToolStatus::Done => ("\u{2713}", p.good),
-            ToolStatus::Failed => ("!", p.warn),
+            ToolStatus::Done => ("\u{2713}", p.muted),
+            ToolStatus::Failed => ("", 0xf0932b),
             ToolStatus::Running => ("\u{2026}", p.muted),
         };
         let toggle_id = id.to_string();
-        let mut col = div().flex().flex_col().gap_1().child(
+        let filled = glyph.is_empty();
+        let mut col = div().flex().flex_col().gap_1().pl(px(32.0)).child(
             div()
                 .id(("tools", ix))
                 .flex()
                 .items_center()
                 .gap_2()
                 .cursor_pointer()
-                .text_xs()
+                .text_size(px(11.0))
                 .text_color(rgb(p.muted))
                 .child(
                     div()
-                        .size(px(14.0))
+                        .size(px(if filled { 9.0 } else { 12.0 }))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .border_1()
-                        .border_color(rgb(colour))
+                        .text_size(px(8.0))
+                        .when(filled, |d| d.bg(rgb(colour)))
+                        .when(!filled, |d| d.border_1().border_color(rgb(colour)))
                         .text_color(rgb(colour))
                         .child(glyph),
                 )
@@ -733,7 +740,7 @@ impl Render for ChatView {
                             .py_1p5()
                             .rounded(px(16.0))
                             .bg(rgb(p.accent))
-                            .text_sm()
+                            .text_size(px(13.0))
                             .text_color(rgb(p.on_accent))
                             .whitespace_normal()
                             .child(SharedString::from(text.clone())),
@@ -749,6 +756,7 @@ impl Render for ChatView {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .max_w(gpui::relative(0.7))
                             .flex()
                             .flex_col()
                             .gap_0p5()
@@ -766,6 +774,8 @@ impl Render for ChatView {
             });
         }
 
+        let ask = format!("Ask {}...", self.state.read(cx).chrome.pet_name);
+        self.input.update(cx, |input, cx| input.set_placeholder(ask, cx));
         div()
             .id("chat")
             .relative()
@@ -839,13 +849,40 @@ impl Render for ChatView {
             })
             .child(
                 div()
-                    .id("composer")
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .m_3()
                     .mt_0()
+                    .child(
+                        div()
+                            .id("attach")
+                            .flex_none()
+                            .size(px(36.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(p.field_bg))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(p.field_hover)))
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
+                            .child(
+                                gpui::svg()
+                                    .path("icons/paperclip.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(p.muted)),
+                            ),
+                    )
+                    .child(
+                div()
+                    .id("composer")
+                    .flex_1()
                     .pl_3()
                     .pr_1p5()
-                    .py_1p5()
-                    .rounded(px(20.0))
+                    .h(px(36.0))
+                    .rounded(px(18.0))
                     .bg(rgb(p.field_bg))
                     .text_sm()
                     .text_color(rgb(p.text))
@@ -856,25 +893,6 @@ impl Render for ChatView {
                     .on_click(cx.listener(|this, _, window, cx| {
                         window.focus(&this.input.read(cx).focus_handle(cx), cx);
                     }))
-                    .child(
-                        div()
-                            .id("attach")
-                            .flex_none()
-                            .size(px(28.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(p.field_hover)))
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
-                            .child(
-                                gpui::svg()
-                                    .path("icons/paperclip.svg")
-                                    .size(px(16.0))
-                                    .text_color(rgb(p.muted)),
-                            ),
-                    )
                     .child(div().flex_1().min_w_0().child(self.input.clone()))
                     .child(self.voice_button(cx))
                     .child(
@@ -892,6 +910,7 @@ impl Render for ChatView {
                             .child("\u{2191}")
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),
+            ),
             )
             .children(popover.map(|model| self.popover_panel(&model, cx)))
     }
