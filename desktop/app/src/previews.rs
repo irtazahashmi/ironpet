@@ -1259,7 +1259,45 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), voice: Default::default(), models: Default::default() }
+    }, telegram: Default::default(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case) }
+}
+
+/// The Meetings page's speakers, stored voices and Keep recordings. A host without recording lists none and keeps the choice.
+fn sample_meetings(case: PagesCase) -> ironpet_shell_core::meeting_page::MeetingModel {
+    use ironpet_shell_core::meeting_page::{KeepOption, MeetingModel, MeetingState, Speaker, StoredVoice};
+    let recording = !matches!(case, PagesCase::NoCapture);
+    let speaker = |id: i64, seconds: f64, line: &str, suggestion: Option<&str>| Speaker {
+        id,
+        name: format!("Speaker {id}"),
+        seconds,
+        line: Some(line.into()),
+        suggestion: suggestion.map(String::from),
+        has_clip: true,
+    };
+    let voice = |id: &str, name: &str, seconds: f64| StoredVoice { id: id.into(), name: name.into(), seconds };
+    let keep = |id: &str, label: &str| KeepOption { id: id.into(), label: label.into() };
+    MeetingModel {
+        state: Some(MeetingState {
+            recording_supported: recording,
+            speakers: if recording {
+                vec![
+                    speaker(2, 74.0, "I can have the draft ready by Thursday.", Some("Sam Lee")),
+                    speaker(3, 31.0, "Could we move the review to the afternoon?", None),
+                ]
+            } else {
+                Vec::new()
+            },
+            names: vec!["Sam Lee".into(), "Samira Khan".into(), "Pat Doyle".into()],
+            voices: if recording { vec![voice("v1", "Sam Lee", 1260.0), voice("v2", "Pat Doyle", 420.0)] } else { Vec::new() },
+            voices_locked: false,
+            has_voice_file: recording,
+            can_regenerate_summary: recording,
+            regenerating_summary: false,
+            keep_recordings: "30".into(),
+            keep_options: vec![keep("7", "7 days"), keep("30", "30 days"), keep("90", "90 days"), keep("forever", "Forever")],
+        }),
+        error: None,
+    }
 }
 
 /// The setup screens read their data through the same models the app uses. With a host they read it from the host.

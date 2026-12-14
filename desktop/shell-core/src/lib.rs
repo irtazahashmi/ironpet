@@ -21,6 +21,7 @@ pub mod inbox;
 pub mod job_updates;
 pub mod memory;
 pub mod login_item;
+pub mod meeting_page;
 pub mod menu;
 pub mod models;
 pub mod nav;

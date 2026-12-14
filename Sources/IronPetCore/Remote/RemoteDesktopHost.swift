@@ -566,6 +566,120 @@ package struct RemoteDesktopHost {
         return ["rules": api.settings.config.review.projectRules.map { ["pattern": $0.pattern, "project": $0.project] }]
     }
 
+    // MARK: Meeting speakers, stored voices and Keep recordings
+
+    private func recordingMeetings() throws -> MeetingsAPI {
+        guard api.meetings.recordingSupported else { throw Self.unavailable("Meeting recording") }
+        return api.meetings
+    }
+
+    /// `GET /v1/settings/meetings`: what the Mac's Meetings page shows besides the switches. `speakers` are the voices of the last meeting
+    /// that have no name (`id`, `name` as the transcript shows it, `seconds`, `line` as a quote, `suggestion`, `has_clip`), `names` are the
+    /// names to offer while typing, `voices` are the stored voices (`id`, `name`, `seconds`), and `keep_recordings` is one of `keep_options`.
+    /// A host that cannot record answers an empty list and `recording_supported: false`, and Keep recordings still works.
+    package func meetingSettingsState() throws -> [String: Any] {
+        try requireDesktop()
+        let meetings = api.meetings
+        let speakers: [[String: Any]] = meetings.speakersToName.map { speaker in
+            var row: [String: Any] = ["id": speaker.id, "name": speaker.displayName, "seconds": speaker.seconds, "has_clip": speaker.clip != nil]
+            if let line = meetings.sampleLine(for: speaker.id) { row["line"] = line }
+            if let suggestion = speaker.suggestion { row["suggestion"] = suggestion }
+            return row
+        }
+        let voices = meetings.voiceprints().map { ["id": $0.id, "name": $0.name, "seconds": $0.seconds] as [String: Any] }
+        return [
+            "recording_supported": meetings.recordingSupported, "speakers": speakers,
+            "names": meetings.knownNames(stored: meetings.storedNames), "voices": voices,
+            "voices_locked": meetings.voicesLocked, "has_voice_file": meetings.hasVoiceFile,
+            "can_regenerate_summary": meetings.canRegenerateSummary, "regenerating_summary": meetings.regeneratingSummary,
+            "keep_recordings": meetings.keepRecordings.rawValue,
+            "keep_options": KeepRecordings.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+        ]
+    }
+
+    /// `PUT /v1/settings/meetings/keep-recordings` with `{value}`, one of the ids in `keep_options`.
+    package func meetingKeepRecordings(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let text = body["value"] as? String, let keep = KeepRecordings(rawValue: text) else {
+            throw RemoteFailure.invalid("value must be one of " + KeepRecordings.allCases.map(\.rawValue).joined(separator: ", "))
+        }
+        guard api.meetings.settingsDatabase != nil else { throw Self.unavailable("Keep recordings") }
+        api.meetings.keepRecordings = keep
+        return try meetingSettingsState()
+    }
+
+    private func speakerID(_ text: String) throws -> Int {
+        guard let id = Int(text) else { throw RemoteFailure.invalid("a speaker id is a number") }
+        return id
+    }
+
+    /// `POST /v1/settings/meetings/speakers/:id` with `{name}` names the voice, or with `{dismiss: true, mixed}` stops asking about it
+    /// (`mixed` says two people share the voice).
+    package func meetingSpeakerAnswer(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let meetings = try recordingMeetings()
+        let speaker = try speakerID(id)
+        if body["dismiss"] as? Bool == true {
+            try failing { try meetings.dismissSpeaker(DismissSpeakerRequest(speaker: speaker, mixed: body["mixed"] as? Bool ?? false)) }
+        } else if let name = body["name"] as? String {
+            try failing { try meetings.nameSpeaker(NameSpeakerRequest(speaker: speaker, name: name)) }
+        } else {
+            throw RemoteFailure.invalid("send name, or dismiss: true")
+        }
+        return try meetingSettingsState()
+    }
+
+    /// `GET /v1/settings/meetings/speakers/:id/clip`: the 3 to 5 seconds of the voice the Mac plays beside "Who is this?", as `{wav}` in
+    /// base64 for the desktop app to play. The host plays nothing.
+    package func meetingSpeakerClip(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        let meetings = try recordingMeetings()
+        let wanted = try speakerID(id)
+        guard let clip = meetings.speakersToName.first(where: { $0.id == wanted })?.clip, let file = try? Data(contentsOf: clip.url) else {
+            throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no clip for speaker \(wanted)")
+        }
+        let samples = WAV.samples(of: file)
+        let part = clip.playable
+        let first = min(samples.count, max(0, Int(part.start * Double(WAV.sampleRate))))
+        let last = min(samples.count, first + Int(part.length * Double(WAV.sampleRate)))
+        guard last > first else { throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no clip for speaker \(wanted)") }
+        return ["wav": WAV.encode(Array(samples[first..<last])).base64EncodedString(), "seconds": Double(last - first) / Double(WAV.sampleRate)]
+    }
+
+    /// `POST /v1/settings/meetings/regenerate-summary`: summarises the last meeting again with the names given, as the Mac's button does.
+    package func meetingRegenerateSummary() throws -> [String: Any] {
+        try requireDesktop()
+        let meetings = try recordingMeetings()
+        guard meetings.canRegenerateSummary else { throw RemoteFailure(status: 409, code: APIError.Code.conflict.rawValue, message: "there is no summary to write again") }
+        meetings.regenerateSummary()
+        return try meetingSettingsState()
+    }
+
+    /// `PATCH /v1/settings/meetings/voices/:id` with `{name}`: renames a stored voice and the speaker in its past meetings.
+    package func meetingVoiceRename(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let meetings = try recordingMeetings()
+        guard let name = body["name"] as? String else { throw RemoteFailure.invalid("name is required") }
+        try failing { try meetings.renameVoice(id, to: name) }
+        return try meetingSettingsState()
+    }
+
+    /// `DELETE /v1/settings/meetings/voices/:id`: forgets one stored voice.
+    package func meetingVoiceForget(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        let meetings = try recordingMeetings()
+        try failing { try meetings.forgetVoice(id) }
+        return try meetingSettingsState()
+    }
+
+    /// `POST /v1/settings/meetings/voices/forget-all` with `{confirm: true}`.
+    package func meetingVoicesForgetAll(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        try Self.requireConfirm(body)
+        try recordingMeetings().forgetAllVoices()
+        return try meetingSettingsState()
+    }
+
     // MARK: Background jobs host and Mac pairing
 
     private func jobHostAPI() throws -> JobHostAPI {

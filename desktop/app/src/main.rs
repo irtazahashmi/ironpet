@@ -161,6 +161,18 @@ fn main() {
                                 &poll_windows,
                                 ironpet_shell_core::notify::Target::Chat,
                             ),
+                            hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::Meeting => {
+                                // Start or stop stops the recording meeting. It reads the host off the main thread.
+                                if press.down {
+                                    if let Some(setup) = poll_state.read(cx).setup.clone() {
+                                        std::thread::spawn(move || {
+                                            if let ironpet_shell_core::meeting_page::Pressed::Failed(e) = ironpet_shell_core::meeting_page::press(&*setup.client) {
+                                                eprintln!("ironpet: Start or stop: {e}");
+                                            }
+                                        });
+                                    }
+                                }
+                            }
                             hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::Dictation => {
                                 dictator.update(cx, |d, cx| d.press(press, cx));
                             }

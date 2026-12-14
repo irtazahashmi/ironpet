@@ -105,6 +105,8 @@ package final class HostApp {
         jobs = jobService
         let name = settings.name ?? ProcessInfo.processInfo.hostName
         api.attach(jobHost: database, thisName: { name })
+        // Keep recordings is a logged setting, so it needs the database even where nothing records yet.
+        api.meetings.settingsDatabase = database
         clients.registerLocal(name: name, kind: Self.kind, capabilities: [])
 
         self.registry = registry

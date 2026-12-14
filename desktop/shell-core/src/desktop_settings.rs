@@ -39,6 +39,9 @@ pub struct DesktopSettings {
     pub dictation_hotkey: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken_hotkey: Option<String>,
+    /// The Meetings page's Start or stop. None and an empty text are both off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting_hotkey: Option<String>,
 }
 
 /// One JSON file next to the pairing file.

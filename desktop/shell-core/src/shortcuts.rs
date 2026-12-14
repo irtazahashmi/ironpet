@@ -1,4 +1,5 @@
-//! The global shortcuts of the Voice page: the voice note, dictation into any app, and the spoken message. Each is a combination the
+//! The global shortcuts of the Voice and Meetings pages: the voice note, dictation into any app, the spoken message and the meeting's
+//! Start or stop. Each is a combination the
 //! person types, kept in the desktop app's own settings because a shortcut belongs to the computer that registers it. This module
 //! decides the defaults, which settings field holds which shortcut, and refuses a combination another action already uses, as the
 //! Mac does.
@@ -15,16 +16,19 @@ pub enum Shortcut {
     Dictation,
     /// Records one spoken message and sends it to the chat.
     Spoken,
+    /// The Meetings page's Start or stop. Off until the person sets one.
+    Meeting,
 }
 
 impl Shortcut {
-    pub const ALL: [Shortcut; 3] = [Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken];
+    pub const ALL: [Shortcut; 4] = [Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
 
     pub fn title(self) -> &'static str {
         match self {
             Shortcut::Voice => "Voice shortcut",
             Shortcut::Dictation => "Dictation shortcut",
             Shortcut::Spoken => "Spoken message shortcut",
+            Shortcut::Meeting => "Start or stop",
         }
     }
 
@@ -34,6 +38,8 @@ impl Shortcut {
             Shortcut::Voice => "Ctrl+Alt+V",
             Shortcut::Dictation => "Ctrl+Shift+Space",
             Shortcut::Spoken => "Ctrl+Alt+M",
+            // The Mac sets none, so a combination is never taken from another app until the person picks one.
+            Shortcut::Meeting => "",
         }
     }
 
@@ -43,6 +49,7 @@ impl Shortcut {
             Shortcut::Voice => settings.voice_hotkey.as_deref(),
             Shortcut::Dictation => settings.dictation_hotkey.as_deref(),
             Shortcut::Spoken => settings.spoken_hotkey.as_deref(),
+            Shortcut::Meeting => settings.meeting_hotkey.as_deref(),
         }
     }
 
@@ -51,6 +58,7 @@ impl Shortcut {
             Shortcut::Voice => &mut settings.voice_hotkey,
             Shortcut::Dictation => &mut settings.dictation_hotkey,
             Shortcut::Spoken => &mut settings.spoken_hotkey,
+            Shortcut::Meeting => &mut settings.meeting_hotkey,
         }
     }
 
@@ -122,7 +130,7 @@ mod tests {
     fn the_defaults_parse_and_differ_from_each_other_and_from_the_chat_hotkey() {
         let settings = DesktopSettings::default();
         let mut seen = vec![Hotkey::parse(DEFAULT_HOTKEY).unwrap()];
-        for shortcut in Shortcut::ALL {
+        for shortcut in Shortcut::ALL.into_iter().filter(|s| *s != Shortcut::Meeting) {
             let hotkey = shortcut.hotkey(&settings).expect("a default that parses");
             assert!(!seen.contains(&hotkey), "{shortcut:?} repeats a combination");
             seen.push(hotkey);
@@ -149,6 +157,20 @@ mod tests {
         assert_eq!(settings.voice_hotkey, None);
         // The shortcut's own combination is not a conflict with itself.
         assert!(set(&mut settings, Shortcut::Voice, "Ctrl+Alt+V").is_ok());
+    }
+
+    #[test]
+    fn start_or_stop_is_off_until_set_and_then_refuses_a_combination_in_use() {
+        let mut settings = DesktopSettings::default();
+        assert_eq!(Shortcut::Meeting.hotkey(&settings), None);
+        assert_eq!(Shortcut::Meeting.text(&settings), "");
+        assert_eq!(set(&mut settings, Shortcut::Meeting, "Ctrl+Alt+V"), Err("Ctrl+Alt+V is already used for Voice shortcut.".into()));
+        set(&mut settings, Shortcut::Meeting, "Ctrl+Alt+R").unwrap();
+        assert_eq!(settings.meeting_hotkey.as_deref(), Some("Ctrl+Alt+R"));
+        assert!(Shortcut::Meeting.hotkey(&settings).is_some());
+        assert_eq!(set(&mut settings, Shortcut::Voice, "Ctrl+Alt+R"), Err("Ctrl+Alt+R is already used for Start or stop.".into()));
+        reset(&mut settings, Shortcut::Meeting);
+        assert_eq!(Shortcut::Meeting.hotkey(&settings), None);
     }
 
     #[test]

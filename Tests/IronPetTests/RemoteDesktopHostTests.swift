@@ -329,6 +329,81 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(gone.status, 401)
     }
 
+    func testMeetingSettingsRoutesKeepRecordingsSavesAndSpeakersAndVoicesAnswerFromTheRecorder() async throws {
+        let state = try await call("GET", "/v1/settings/meetings", as: desktop)
+        XCTAssertEqual(state.status, 200)
+        XCTAssertEqual(state.json["recording_supported"] as? Bool, true)
+        XCTAssertEqual((state.json["speakers"] as? [Any])?.count, 0)
+        XCTAssertEqual((state.json["voices"] as? [Any])?.count, 0)
+        XCTAssertEqual(state.json["keep_recordings"] as? String, "30")
+        let options = try XCTUnwrap(state.json["keep_options"] as? [[String: String]])
+        XCTAssertEqual(options.map { $0["id"] }, ["7", "30", "90", "forever"])
+        XCTAssertEqual(options.last?["label"], "Forever")
+        let phoneRead = try await call("GET", "/v1/settings/meetings", as: phone)
+        XCTAssertEqual(phoneRead.status, 403)
+
+        let noDatabase = try await call("PUT", "/v1/settings/meetings/keep-recordings", as: desktop, ["value": "7"])
+        XCTAssertEqual(noDatabase.status, 503, "a host that logs no settings cannot keep the choice")
+        h.api.meetings.settingsDatabase = h.database
+        let saved = try await call("PUT", "/v1/settings/meetings/keep-recordings", as: desktop, ["value": "7"])
+        XCTAssertEqual(saved.status, 200)
+        XCTAssertEqual(saved.json["keep_recordings"] as? String, "7")
+        let bad = try await call("PUT", "/v1/settings/meetings/keep-recordings", as: desktop, ["value": "365"])
+        XCTAssertEqual(bad.status, 400)
+        let phoneWrite = try await call("PUT", "/v1/settings/meetings/keep-recordings", as: phone, ["value": "90"])
+        XCTAssertEqual(phoneWrite.status, 403)
+        let again = try await call("GET", "/v1/settings/meetings", as: desktop)
+        XCTAssertEqual(again.json["keep_recordings"] as? String, "7")
+
+        let unknownSpeaker = try await call("POST", "/v1/settings/meetings/speakers/1", as: desktop, ["name": "Sam"])
+        XCTAssertEqual(unknownSpeaker.status, 404)
+        let notANumber = try await call("POST", "/v1/settings/meetings/speakers/x", as: desktop, ["name": "Sam"])
+        XCTAssertEqual(notANumber.status, 400)
+        let noClip = try await call("GET", "/v1/settings/meetings/speakers/1/clip", as: desktop)
+        XCTAssertEqual(noClip.status, 404)
+        let nothingToSummarise = try await call("POST", "/v1/settings/meetings/regenerate-summary", as: desktop, [:])
+        XCTAssertEqual(nothingToSummarise.status, 409)
+        let unknownVoice = try await call("PATCH", "/v1/settings/meetings/voices/v1", as: desktop, ["name": "Sam"])
+        XCTAssertEqual(unknownVoice.status, 404)
+        let forgetUnknown = try await call("DELETE", "/v1/settings/meetings/voices/v1", as: desktop)
+        XCTAssertEqual(forgetUnknown.status, 404)
+        let unconfirmed = try await call("POST", "/v1/settings/meetings/voices/forget-all", as: desktop, [:])
+        XCTAssertEqual(unconfirmed.status, 400)
+        let forgotten = try await call("POST", "/v1/settings/meetings/voices/forget-all", as: desktop, ["confirm": true])
+        XCTAssertEqual(forgotten.status, 200)
+        for (method, path, body) in [("POST", "/v1/settings/meetings/speakers/1", ["name": "Sam"] as [String: Any]),
+                                     ("GET", "/v1/settings/meetings/speakers/1/clip", [:]),
+                                     ("POST", "/v1/settings/meetings/regenerate-summary", [:]),
+                                     ("PATCH", "/v1/settings/meetings/voices/v1", ["name": "Sam"]),
+                                     ("DELETE", "/v1/settings/meetings/voices/v1", [:]),
+                                     ("POST", "/v1/settings/meetings/voices/forget-all", ["confirm": true])] {
+            let denied = try await call(method, path, as: phone, body.isEmpty ? nil : body)
+            XCTAssertEqual(denied.status, 403, "\(method) \(path)")
+        }
+    }
+
+    func testAHostThatCannotRecordSaysSoForSpeakersAndVoicesButStillKeepsTheRecordingsChoice() throws {
+        let api = APITestSupport.makeAPI(meeting: UnsupportedMeetingRecorder())
+        api.meetings.settingsDatabase = h.database
+        let host = RemoteDesktopHost(api: api, desktop: true)
+        let state = try host.meetingSettingsState()
+        XCTAssertEqual(state["recording_supported"] as? Bool, false)
+        XCTAssertEqual(try host.meetingKeepRecordings(["value": "forever"])["keep_recordings"] as? String, "forever")
+        func refused(_ body: () throws -> [String: Any]) {
+            XCTAssertThrowsError(try body()) { error in
+                let failure = error as? RemoteFailure
+                XCTAssertEqual(failure?.status, 503)
+                XCTAssertTrue(failure?.message.contains("Meeting recording is not available on this host") ?? false)
+            }
+        }
+        refused { try host.meetingSpeakerAnswer("1", ["name": "Sam"]) }
+        refused { try host.meetingSpeakerClip("1") }
+        refused { try host.meetingRegenerateSummary() }
+        refused { try host.meetingVoiceRename("v1", ["name": "Sam"]) }
+        refused { try host.meetingVoiceForget("v1") }
+        refused { try host.meetingVoicesForgetAll(["confirm": true]) }
+    }
+
     func testShortCodeJobHostAndMacPairingRoutes() async throws {
         let denied = try await call("POST", "/v1/devices/short-code", as: phone, ["code": "123456"])
         XCTAssertEqual(denied.status, 403)

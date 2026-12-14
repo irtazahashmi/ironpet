@@ -553,6 +553,46 @@ impl Client {
         self.put("/v1/settings/job-host", json!({ "node": node }))
     }
 
+    /// `GET /v1/settings/meetings`: the speakers to name, the stored voices and Keep recordings.
+    pub fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, ClientError> {
+        self.get("/v1/settings/meetings")
+    }
+
+    /// One write of the Meetings page. Every route answers the new state.
+    pub fn meeting_action(&self, action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, ClientError> {
+        use crate::meeting_page::MeetingAction as A;
+        match action {
+            A::KeepRecordings(value) => self.put("/v1/settings/meetings/keep-recordings", json!({ "value": value })),
+            A::Name { speaker, name } => self.post(&format!("/v1/settings/meetings/speakers/{speaker}"), json!({ "name": name })),
+            A::Dismiss { speaker, mixed } => {
+                self.post(&format!("/v1/settings/meetings/speakers/{speaker}"), json!({ "dismiss": true, "mixed": mixed }))
+            }
+            A::RegenerateSummary => self.post("/v1/settings/meetings/regenerate-summary", json!({})),
+            A::RenameVoice { id, name } => self.patch(&format!("/v1/settings/meetings/voices/{}", path_segment(id)), json!({ "name": name })),
+            A::ForgetVoice(id) => self.delete(&format!("/v1/settings/meetings/voices/{}", path_segment(id))),
+            A::ForgetAllVoices => self.post("/v1/settings/meetings/voices/forget-all", json!({ "confirm": true })),
+        }
+    }
+
+    /// `GET /v1/settings/meetings/speakers/:id/clip`: the WAV of a few seconds of the voice.
+    pub fn meeting_clip(&self, speaker: i64) -> Result<Vec<u8>, ClientError> {
+        use base64::Engine;
+        let answer: serde_json::Value = self.get(&format!("/v1/settings/meetings/speakers/{speaker}/clip"))?;
+        let text = answer.get("wav").and_then(|w| w.as_str()).unwrap_or_default();
+        base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| ClientError::Decode(format!("the clip is not valid audio: {e}")))
+    }
+
+    /// Whether a meeting is recording, from `GET /v1/meetings/state`.
+    pub fn meeting_recording(&self) -> Result<bool, ClientError> {
+        let state: serde_json::Value = self.get("/v1/meetings/state")?;
+        Ok(state.get("phase").and_then(|p| p.as_str()) == Some("recording"))
+    }
+
+    /// `POST /v1/meetings/stop`.
+    pub fn stop_meeting(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/meetings/stop", json!({})).map(|_| ())
+    }
+
     /// `GET /v1/settings/speech-models`.
     pub fn speech_models(&self) -> Result<crate::speech_models::ModelsState, ClientError> {
         self.get("/v1/settings/speech-models")
@@ -1540,6 +1580,56 @@ mod tests {
         assert_eq!(seen[1].body, "abcdef");
         assert_eq!(seen[2].line, "POST /v1/meeting-uploads/u1/complete HTTP/1.1");
         assert_eq!(seen[5].line, "POST /v1/meetings/m/regenerate?mode=summary HTTP/1.1");
+    }
+
+    #[test]
+    fn the_meeting_page_routes_send_each_action_to_its_route_and_decode_the_clip() {
+        use crate::meeting_page::MeetingAction as A;
+        let state = r#"{"recording_supported":true,"keep_recordings":"7"}"#;
+        let fake = serve(vec![
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, r#"{"wav":"AQID","seconds":1.0}"#),
+            (503, r#"{"error":{"code":"unavailable","message":"Meeting recording is not available on this host"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        for action in [
+            A::KeepRecordings("7".into()),
+            A::Name { speaker: 2, name: "Sam".into() },
+            A::Dismiss { speaker: 3, mixed: true },
+            A::RegenerateSummary,
+            A::RenameVoice { id: "v 1".into(), name: "Sam Lee".into() },
+            A::ForgetVoice("v 1".into()),
+            A::ForgetAllVoices,
+        ] {
+            assert_eq!(client.meeting_action(&action).unwrap().keep_recordings, "7");
+        }
+        assert_eq!(client.meeting_clip(2).unwrap(), vec![1, 2, 3]);
+        assert_eq!(host_message(&client.meeting_state().unwrap_err()), "Meeting recording is not available on this host");
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "PUT /v1/settings/meetings/keep-recordings HTTP/1.1",
+                "POST /v1/settings/meetings/speakers/2 HTTP/1.1",
+                "POST /v1/settings/meetings/speakers/3 HTTP/1.1",
+                "POST /v1/settings/meetings/regenerate-summary HTTP/1.1",
+                "PATCH /v1/settings/meetings/voices/v%201 HTTP/1.1",
+                "DELETE /v1/settings/meetings/voices/v%201 HTTP/1.1",
+                "POST /v1/settings/meetings/voices/forget-all HTTP/1.1",
+                "GET /v1/settings/meetings/speakers/2/clip HTTP/1.1",
+                "GET /v1/settings/meetings HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[0].body, r#"{"value":"7"}"#);
+        assert_eq!(seen[2].body, r#"{"dismiss":true,"mixed":true}"#);
+        assert_eq!(seen[6].body, r#"{"confirm":true}"#);
     }
 
     #[test]

@@ -65,6 +65,8 @@ enum Effect {
     PairDone,
     /// The pairing code is new: make the link a phone scans from it.
     MakeLink,
+    /// A stored voice could not be renamed: keep its field open.
+    KeepRenaming(String),
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +149,11 @@ pub struct SettingsView {
     shortcut_editing: Option<ironpet_shell_core::shortcuts::Shortcut>,
     pair_mac_open: bool,
     pair_code_open: bool,
+    /// The stored voice whose name is being typed, and whether Forget all voices was pressed once.
+    voice_renaming: Option<String>,
+    voices_confirm: bool,
+    /// The speaker of the last meeting whose clip plays or was asked for.
+    clip_speaker: Option<i64>,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
     speaker: Option<crate::voice_io::Speaker>,
     /// Turning on MCP sign-in sharing waits for the person's go.
@@ -200,6 +207,10 @@ struct PageInputs {
     shortcut_voice: Synced,
     shortcut_dictation: Synced,
     shortcut_spoken: Synced,
+    shortcut_meeting: Synced,
+    /// The name typed for each unnamed speaker of the last meeting, by the speaker's id, and the new name of a stored voice.
+    speaker_names: HashMap<i64, Entity<TextInput>>,
+    voice_rename: Entity<TextInput>,
     rule_project: Entity<TextInput>,
     pair_link: Entity<TextInput>,
     new_word: Entity<TextInput>,
@@ -249,6 +260,9 @@ impl SettingsView {
             shortcut_editing: None,
             pair_mac_open: false,
             pair_code_open: false,
+            voice_renaming: None,
+            voices_confirm: false,
+            clip_speaker: None,
             speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
@@ -306,6 +320,9 @@ impl SettingsView {
             shortcut_editing: None,
             pair_mac_open: false,
             pair_code_open: false,
+            voice_renaming: None,
+            voices_confirm: false,
+            clip_speaker: None,
             speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
@@ -621,6 +638,7 @@ impl SettingsView {
                     Effect::OpenPath(path) => open_path(&path),
                     Effect::Play(wavs) => this.play_preview(wavs),
                     Effect::MakeLink => this.make_phone_link(cx),
+                    Effect::KeepRenaming(id) => this.voice_renaming = Some(id),
                     Effect::ClearRule => {
                         this.inputs.rule_pattern.update(cx, |i, cx| i.set_text("", cx));
                         this.inputs.rule_project.update(cx, |i, cx| i.set_text("", cx));

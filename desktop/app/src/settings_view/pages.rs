@@ -10,6 +10,7 @@ use ironpet_shell_core::connections::{Account, ABOUT as COMPOSIO_ABOUT};
 use ironpet_shell_core::data_actions::{self, Action, ExportFile, Note};
 use ironpet_shell_core::devices::{NO_DEVICES, SCREEN_TEXT_HELP};
 use ironpet_shell_core::host_parts::Control;
+use ironpet_shell_core::meeting_page::{self, MeetingAction};
 use ironpet_shell_core::pages::PagesHost;
 use ironpet_shell_core::prompts::PromptState;
 use ironpet_shell_core::settings_form::{self, stepper_label};
@@ -246,7 +247,8 @@ impl SettingsView {
         let machine_name = plain("This PC", cx);
         let remote_custom = cx.new(|cx| TextInput::new("https://pc.tailnet.ts.net or 192.168.1.5", cx));
         let shortcut_input = |cx: &mut Context<Self>| cx.new(|cx| TextInput::new("Off", cx));
-        let (sc_voice, sc_dictation, sc_spoken) = (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
+        let (sc_voice, sc_dictation, sc_spoken, sc_meeting) = (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
+        let voice_rename = cx.new(|cx| TextInput::new("Name", cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
         for input in [&rule_pattern, &rule_project, &exclude_app] {
@@ -281,6 +283,8 @@ impl SettingsView {
         on_enter(cx, &sc_voice, |t, cx| t.save_shortcut(Shortcut::Voice, cx));
         on_enter(cx, &sc_dictation, |t, cx| t.save_shortcut(Shortcut::Dictation, cx));
         on_enter(cx, &sc_spoken, |t, cx| t.save_shortcut(Shortcut::Spoken, cx));
+        on_enter(cx, &sc_meeting, |t, cx| t.save_shortcut(Shortcut::Meeting, cx));
+        on_enter(cx, &voice_rename, |t, cx| t.commit_voice_rename(cx));
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
         on_enter(cx, &pair_link, |t, cx| t.submit_pair_link(cx));
@@ -332,6 +336,9 @@ impl SettingsView {
             shortcut_voice: Synced::new(sc_voice),
             shortcut_dictation: Synced::new(sc_dictation),
             shortcut_spoken: Synced::new(sc_spoken),
+            shortcut_meeting: Synced::new(sc_meeting),
+            speaker_names: Default::default(),
+            voice_rename,
             rule_project,
             pair_link,
             new_word,
@@ -356,6 +363,7 @@ impl SettingsView {
         self.inputs.shortcut_voice.sync(&Shortcut::Voice.text(&saved), false, cx);
         self.inputs.shortcut_dictation.sync(&Shortcut::Dictation.text(&saved), false, cx);
         self.inputs.shortcut_spoken.sync(&Shortcut::Spoken.text(&saved), false, cx);
+        self.inputs.shortcut_meeting.sync(&Shortcut::Meeting.text(&saved), false, cx);
         self.inputs.voice_url.sync(&url, force, cx);
         self.inputs.voice_model.sync(&model, force, cx);
         let speech_model = text("speech.model");
@@ -402,6 +410,17 @@ impl SettingsView {
             if let Some((term, forms)) = self.inputs.words.get_mut(&word.id) {
                 term.sync(&word.term, false, cx);
                 forms.sync(&word.misheard.join(", "), false, cx);
+            }
+        }
+        // One name field for each unnamed speaker of the last meeting. The typed name is kept while the list changes under it.
+        let speakers: Vec<i64> = self.pages.meetings.state.as_ref().map(|s| s.speakers.iter().map(|x| x.id).collect()).unwrap_or_default();
+        self.inputs.speaker_names.retain(|id, _| speakers.contains(id));
+        for id in speakers {
+            if !self.inputs.speaker_names.contains_key(&id) {
+                let input = cx.new(|cx| TextInput::new("Name", cx));
+                cx.observe(&input, |_, _, cx| cx.notify()).detach();
+                cx.subscribe(&input, move |this, _, _: &InputEvent, cx| this.name_speaker(id, cx)).detach();
+                self.inputs.speaker_names.insert(id, input);
             }
         }
         // One field for each rule, so an edit in progress stays when another rule changes.
@@ -596,6 +615,7 @@ impl SettingsView {
             Shortcut::Voice => self.inputs.shortcut_voice.input.read(cx).text().to_string(),
             Shortcut::Dictation => self.inputs.shortcut_dictation.input.read(cx).text().to_string(),
             Shortcut::Spoken => self.inputs.shortcut_spoken.input.read(cx).text().to_string(),
+            Shortcut::Meeting => self.inputs.shortcut_meeting.input.read(cx).text().to_string(),
         };
         let mut settings = setup.settings.load();
         match ironpet_shell_core::shortcuts::set(&mut settings, shortcut, &typed) {
@@ -617,6 +637,7 @@ impl SettingsView {
             Shortcut::Voice => (&self.inputs.shortcut_voice, self.inputs.shortcut_voice.last.clone()),
             Shortcut::Dictation => (&self.inputs.shortcut_dictation, self.inputs.shortcut_dictation.last.clone()),
             Shortcut::Spoken => (&self.inputs.shortcut_spoken, self.inputs.shortcut_spoken.last.clone()),
+            Shortcut::Meeting => (&self.inputs.shortcut_meeting, self.inputs.shortcut_meeting.last.clone()),
         };
         let p = ui::palette();
         let editing = self.shortcut_editing == Some(shortcut);
@@ -660,6 +681,7 @@ impl SettingsView {
                                 Shortcut::Voice => this.inputs.shortcut_voice.input.update(cx, |i, cx| i.set_text("", cx)),
                                 Shortcut::Dictation => this.inputs.shortcut_dictation.input.update(cx, |i, cx| i.set_text("", cx)),
                                 Shortcut::Spoken => this.inputs.shortcut_spoken.input.update(cx, |i, cx| i.set_text("", cx)),
+                                Shortcut::Meeting => this.inputs.shortcut_meeting.input.update(cx, |i, cx| i.set_text("", cx)),
                             }
                             this.save_shortcut(shortcut, cx);
                         })),
@@ -2063,9 +2085,14 @@ impl SettingsView {
             .find(|(value, _)| value == chosen)
             .map(|(_, label)| label.clone())
             .unwrap_or_else(|| chosen.to_string());
-        let open = self.menu.as_ref() == Some(&key);
+        let trigger = self.menu_trigger(&key, enabled, cx).child(label).child(glyph("icons/chevron-updown.svg", 11.0, p.muted));
+        self.popup(key, trigger, chosen, options, cx, pick)
+    }
+
+    /// The pressable part of a pop-up menu: it opens and closes the list of `key`.
+    fn menu_trigger(&self, key: &SharedString, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let toggle_key = key.clone();
-        let trigger = div()
+        div()
             .id(key.clone())
             .flex()
             .items_center()
@@ -2080,8 +2107,34 @@ impl SettingsView {
                     cx.notify();
                 }))
             })
-            .child(label)
-            .child(glyph("icons/chevron-updown.svg", 11.0, p.muted));
+    }
+
+    /// A menu behind an icon, as the Mac's ellipsis button: the entries open under it and none is marked as chosen.
+    fn icon_menu(
+        &self,
+        key: SharedString,
+        icon: &'static str,
+        options: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+        pick: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+    ) -> Div {
+        let p = ui::palette();
+        let trigger = self.menu_trigger(&key, true, cx).px_1().child(glyph(icon, 14.0, p.muted));
+        self.popup(key, trigger, "", options, cx, pick)
+    }
+
+    /// The trigger with the list of entries under it while its menu is open.
+    fn popup(
+        &self,
+        key: SharedString,
+        trigger: Stateful<Div>,
+        chosen: &str,
+        options: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+        pick: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+    ) -> Div {
+        let p = ui::palette();
+        let open = self.menu.as_ref() == Some(&key);
         let pick = std::rc::Rc::new(pick);
         let mut wrapper = div().relative().flex().justify_end().child(trigger);
         if open {
@@ -3535,18 +3588,279 @@ impl SettingsView {
         group(Some("Word list"), rows, Some(ironpet_shell_core::voice_page::WORDS_NOTE.to_string()))
     }
 
+    // Meetings: speakers, stored voices and Keep recordings
+
+    fn meeting_act(&mut self, action: MeetingAction, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.meetings.act(client, &action);
+            Effect::None
+        });
+    }
+
+    /// Names a speaker of the last meeting with what was typed in its field.
+    fn name_speaker(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(input) = self.inputs.speaker_names.get(&id) else { return };
+        let name = input.read(cx).text().trim().to_string();
+        if !name.is_empty() {
+            self.meeting_act(MeetingAction::Name { speaker: id, name }, cx);
+        }
+    }
+
+    /// Plays or stops the clip of a speaker. The host cuts the clip and this computer plays it.
+    fn play_clip(&mut self, id: i64, cx: &mut Context<Self>) {
+        let playing = self.speaker.as_ref().is_some_and(crate::voice_io::Speaker::playing);
+        self.speaker = None;
+        if playing && self.clip_speaker == Some(id) {
+            self.clip_speaker = None;
+            cx.notify();
+            return;
+        }
+        self.clip_speaker = Some(id);
+        self.run_pages(cx, move |pages, client| match PagesHost::meeting_clip(client, id) {
+            Ok(wav) => {
+                pages.meetings.error = None;
+                Effect::Play(vec![wav])
+            }
+            Err(e) => {
+                pages.meetings.error = Some(e);
+                Effect::None
+            }
+        });
+    }
+
+    fn begin_voice_rename(&mut self, id: String, name: &str, cx: &mut Context<Self>) {
+        self.inputs.voice_rename.update(cx, |i, cx| i.set_text(name, cx));
+        self.voice_renaming = Some(id);
+        self.pages.meetings.error = None;
+        cx.notify();
+    }
+
+    fn commit_voice_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.voice_renaming.clone() else { return };
+        let name = self.inputs.voice_rename.read(cx).text().trim().to_string();
+        self.run_pages(cx, move |pages, client| {
+            // A refusal (an empty name, a name another voice has) stays open for another try.
+            let done = pages.meetings.act(client, &MeetingAction::RenameVoice { id: id.clone(), name });
+            if done { Effect::None } else { Effect::KeepRenaming(id) }
+        });
+        self.voice_renaming = None;
+    }
+
+    fn press_forget_all_voices(&mut self, cx: &mut Context<Self>) {
+        if !self.voices_confirm {
+            self.voices_confirm = true;
+            cx.notify();
+            return;
+        }
+        self.voices_confirm = false;
+        self.meeting_act(MeetingAction::ForgetAllVoices, cx);
+    }
+
+    /// The Mac's "Who is this?" section: each unnamed voice of the last meeting with a clip, a line it said and a field for its name.
+    fn speaker_list_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let state = self.pages.meetings.state.as_ref().filter(|s| !s.speakers.is_empty())?;
+        let p = ui::palette();
+        let mut rows = vec![div().py_2().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Who is this?")];
+        for speaker in &state.speakers {
+            let sid = speaker.id;
+            let playing = self.clip_speaker == Some(sid) && self.speaker.as_ref().is_some_and(crate::voice_io::Speaker::playing);
+            let mut play = div()
+                .id(id("play-speaker", &sid.to_string()))
+                .px_1()
+                .opacity(if speaker.has_clip { 1.0 } else { 0.4 })
+                .child(glyph(if playing { "icons/pause.svg" } else { "icons/play.svg" }, 12.0, p.text));
+            if speaker.has_clip {
+                play = play.cursor_pointer().tooltip(ui::tooltip("Play a few seconds of this voice")).on_click(cx.listener(move |this, _, _, cx| this.play_clip(sid, cx)));
+            }
+            let mut card = div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .p_2()
+                .my_1()
+                .rounded_md()
+                .bg(rgb(p.field_bg))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(play)
+                        .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::MEDIUM).child(speaker.title())),
+                );
+            if let Some(line) = &speaker.line {
+                card = card.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(format!("\u{201C}{line}\u{201D}")));
+            }
+            if let Some(suggestion) = &speaker.suggestion {
+                let named = suggestion.clone();
+                card = card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_size(px(12.0)).child(format!("Is this {suggestion}?")))
+                        .child(
+                            button(id("speaker-yes", &sid.to_string()), "Yes", p.text)
+                                .on_click(cx.listener(move |this, _, _, cx| this.meeting_act(MeetingAction::Name { speaker: sid, name: named.clone() }, cx))),
+                        ),
+                );
+            }
+            let Some(input) = self.inputs.speaker_names.get(&sid) else { continue };
+            let typed = input.read(cx).text().to_string();
+            let mut save = button(id("speaker-save", &sid.to_string()), "Save", if typed.trim().is_empty() { p.muted } else { p.text });
+            if !typed.trim().is_empty() {
+                save = save.on_click(cx.listener(move |this, _, _, cx| this.name_speaker(sid, cx)));
+            }
+            let menu = self.icon_menu(
+                SharedString::from(format!("menu-speaker-{sid}")),
+                "icons/ellipsis.svg",
+                vec![("ignore".into(), "Ignore".into()), ("mixed".into(), "Two people mixed".into())],
+                cx,
+                move |this, value, cx| this.meeting_act(MeetingAction::Dismiss { speaker: sid, mixed: value == "mixed" }, cx),
+            );
+            card = card.child(div().flex().items_center().gap_2().child(div().flex_1().child(framed(input.clone()))).child(save).child(menu));
+            let matches = state.matches(&typed);
+            if !matches.is_empty() {
+                let mut chips = div().flex().flex_wrap().gap_1();
+                for (ix, person) in matches.into_iter().enumerate() {
+                    let named = person.clone();
+                    chips = chips.child(
+                        button(SharedString::from(format!("speaker-name-{sid}-{ix}")), person, p.text)
+                            .on_click(cx.listener(move |this, _, _, cx| this.meeting_act(MeetingAction::Name { speaker: sid, name: named.clone() }, cx))),
+                    );
+                }
+                card = card.child(chips);
+            }
+            rows.push(card);
+        }
+        if state.can_regenerate_summary {
+            let mut again = button("regenerate-summary", "Regenerate summary", if state.regenerating_summary { p.muted } else { p.text })
+                .tooltip(ui::tooltip(meeting_page::REGENERATE_HELP));
+            if !state.regenerating_summary {
+                again = again.on_click(cx.listener(|this, _, _, cx| this.meeting_act(MeetingAction::RegenerateSummary, cx)));
+            }
+            rows.push(
+                div()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().flex_1().child(muted(meeting_page::NO_SUMMARY_NAMES)))
+                    .child(again),
+            );
+        }
+        Some(group(None, rows, Some(meeting_page::SPEAKER_LIST_NOTE.to_string())))
+    }
+
+    /// Recognise speakers: the switch, then the stored voices with Rename and Forget, and Forget all voices.
+    fn recognise_speakers_group(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let mut rows = vec![self.toggle_row("meetings.recogniseSpeakers", cx)];
+        let model = &self.pages.meetings;
+        if let Some(state) = &model.state {
+            if state.voices_locked {
+                rows.push(
+                    div()
+                        .py_2()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(div().flex_1().child(muted(meeting_page::LOCKED_NOTE)))
+                        .child(button("voices-retry", "Try again", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            this.run_pages(cx, |pages, client| {
+                                pages.meetings.load(client);
+                                Effect::None
+                            });
+                            cx.notify();
+                        }))),
+                );
+            }
+            for voice in &state.voices {
+                let (rename_id, forget_id, name) = (voice.id.clone(), voice.id.clone(), voice.name.clone());
+                let renaming = self.voice_renaming.as_deref() == Some(voice.id.as_str());
+                let mut row = div().py_2().flex().items_center().gap_2();
+                if renaming {
+                    row = row
+                        .child(div().flex_1().child(framed(self.inputs.voice_rename.clone())))
+                        .child(button(id("voice-save", &voice.id), "Save", p.text).on_click(cx.listener(|this, _, _, cx| this.commit_voice_rename(cx))))
+                        .child(button(id("voice-cancel", &voice.id), "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            this.voice_renaming = None;
+                            this.pages.meetings.error = None;
+                            cx.notify();
+                        })));
+                } else {
+                    row = row
+                        .child(div().flex_1().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).child(voice.name.clone()))
+                        .child(muted(voice.detail()))
+                        .child(
+                            button(id("voice-rename", &voice.id), "Rename", p.text)
+                                .on_click(cx.listener(move |this, _, _, cx| this.begin_voice_rename(rename_id.clone(), &name, cx))),
+                        );
+                }
+                row = row.child(
+                    button(id("voice-forget", &voice.id), "Forget this voice", p.text)
+                        .on_click(cx.listener(move |this, _, _, cx| this.meeting_act(MeetingAction::ForgetVoice(forget_id.clone()), cx))),
+                );
+                rows.push(row);
+            }
+            if let Some(error) = &model.error {
+                rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(p.bad)).child(error.clone()));
+            }
+            let any = !state.voices.is_empty() || state.has_voice_file;
+            let mut forget = button("forget-all-voices", "Forget all voices", if any { p.bad } else { p.muted });
+            if any {
+                forget = forget.on_click(cx.listener(|this, _, _, cx| this.press_forget_all_voices(cx)));
+            }
+            rows.push(div().py_2().flex().child(forget));
+            if self.voices_confirm {
+                rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .py_2()
+                        .child(div().flex_1().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_page::FORGET_ALL_TITLE))
+                        .child(button("forget-all-go", "Forget all voices", p.bad).on_click(cx.listener(|this, _, _, cx| this.press_forget_all_voices(cx))))
+                        .child(button("forget-all-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            this.voices_confirm = false;
+                            cx.notify();
+                        }))),
+                );
+            }
+        } else if let Some(error) = &model.error {
+            rows.push(muted(error.clone()).py_2());
+        }
+        group(None, rows, Some(SPEAKERS_NOTE.to_string()))
+    }
+
+    /// Keep recordings: how long a device keeps the audio of a meeting.
+    fn keep_recordings_group(&self, cx: &mut Context<Self>) -> Div {
+        let model = &self.pages.meetings;
+        let row = match &model.state {
+            Some(state) if !state.keep_options.is_empty() => {
+                let options: Vec<(String, String)> = state.keep_options.iter().map(|o| (o.id.clone(), o.label.clone())).collect();
+                let menu = self.select(SharedString::from("select-keep-recordings"), &state.keep_recordings, options, true, cx, |this, value, cx| {
+                    this.meeting_act(MeetingAction::KeepRecordings(value), cx)
+                });
+                line("Keep recordings", None, menu)
+            }
+            _ => muted(model.error.clone().unwrap_or_else(|| "Keep recordings is not available on this host.".into())).py_2(),
+        };
+        group(None, vec![row], Some(meeting_page::KEEP_NOTE.to_string()))
+    }
+
     fn meetings_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
         if let Some(wait) = self.waiting() {
             return wait;
         }
         let name = self.pet_name();
         let model = self.text_row("meetings.summaryModel", &self.inputs.summary_model.input, true, cx);
-        // The switches below still save. What needs recording on the host (its status, the speaker list, kept recordings) has no
-        // controls here, and a host without recording says so where the Mac shows them.
+        // The switches below save on any host. A host without recording says so where the Mac shows its status.
         let status = self.pages.form.host_parts().reason(Control::MeetingStatus).map(|reason| {
             group(Some("Recording"), vec![muted(reason).py_2()], None)
         });
         let mut sections: Vec<Div> = status.into_iter().collect();
+        sections.extend(self.speaker_list_group(cx));
         let p = ui::palette();
         let ignored = self.pages.form.list("meetings.ignoredMicApps");
         let mut ignore_rows: Vec<Div> = Vec::new();
@@ -3593,7 +3907,8 @@ impl SettingsView {
                 Some(ROOM_NOTE.replace("PET", &name)),
             ),
             group(Some("Never treat as a call"), ignore_rows, Some(MIC_IGNORE_NOTE.to_string())),
-            group(None, vec![self.toggle_row("meetings.recogniseSpeakers", cx)], Some(SPEAKERS_NOTE.to_string())),
+            self.recognise_speakers_group(cx),
+            self.keep_recordings_group(cx),
             group(
                 Some("Summary"),
                 vec![
@@ -3609,6 +3924,7 @@ impl SettingsView {
                 vec![self.toggle_row("tasks.meetingSuggestionBubbles", cx)],
                 Some("Whether the action items marked as yours reach the Inbox is set in Settings, Inbox, under Add from meetings.".to_string()),
             ),
+            group(None, vec![self.shortcut_row(Shortcut::Meeting, &[], cx)], Some(meeting_page::SHORTCUT_NOTE.to_string())),
             muted(SUMMARY_NOTE),
         ]);
         sections

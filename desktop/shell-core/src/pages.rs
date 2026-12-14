@@ -164,6 +164,18 @@ pub trait PagesHost {
     fn settings_file(&self) -> Result<String, String> {
         Err("config.json is not available on this host.".into())
     }
+    /// The Meetings page's speaker list, stored voices and Keep recordings.
+    fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, String> {
+        Err(NO_MEETINGS.into())
+    }
+    /// Names or dismisses a speaker, renames or forgets a voice, or sets Keep recordings. The answer is the new state.
+    fn meeting_action(&self, _action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, String> {
+        Err(NO_MEETINGS.into())
+    }
+    /// The WAV clip of a speaker to play here.
+    fn meeting_clip(&self, _speaker: i64) -> Result<Vec<u8>, String> {
+        Err(NO_MEETINGS.into())
+    }
 }
 
 impl PagesHost for Client {
@@ -360,11 +372,21 @@ impl PagesHost for Client {
     fn settings_file(&self) -> Result<String, String> {
         Client::settings_file(self).map_err(|e| host_message(&e))
     }
+    fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, String> {
+        Client::meeting_state(self).map_err(|e| host_message(&e))
+    }
+    fn meeting_action(&self, action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, String> {
+        Client::meeting_action(self, action).map_err(|e| host_message(&e))
+    }
+    fn meeting_clip(&self, speaker: i64) -> Result<Vec<u8>, String> {
+        Client::meeting_clip(self, speaker).map_err(|e| host_message(&e))
+    }
 }
 
 const NO_MODELS: &str = "On-device speech models are not available on this host.";
 const NO_VOICE: &str = "Voice is not available on this host.";
 const NO_TELEGRAM: &str = "Telegram is not available on this host.";
+const NO_MEETINGS: &str = "Meeting recording is not available on this host.";
 
 /// What the Data section of Memory says: "6 facts on 4 pages".
 pub fn memory_summary(facts: usize, pages: usize) -> String {
@@ -386,6 +408,8 @@ pub struct PagesModel {
     /// "6 facts on 4 pages", once the Memory tab has read it.
     pub memory_summary: Option<String>,
     pub telegram: crate::telegram::TelegramModel,
+    /// The Meetings tab's speakers, stored voices and Keep recordings.
+    pub meetings: crate::meeting_page::MeetingModel,
     pub voice: crate::voice_page::VoiceModel,
     pub models: crate::speech_models::ModelsModel,
     /// The capture status of the Screen tab, or the host's refusal.
@@ -431,6 +455,9 @@ impl PagesModel {
             | SettingsTab::Meetings
             | SettingsTab::Screen => {
                 self.form.load(host);
+                if tab == SettingsTab::Meetings {
+                    self.meetings.load(host);
+                }
                 if tab == SettingsTab::Screen {
                     self.screen = Some(host.screen_status());
                     self.screen_apps = host.screen_apps().unwrap_or_default();
@@ -506,6 +533,7 @@ pub(crate) mod fake {
         pub fail_call: RefCell<Option<(String, String)>>,
         pub devices: RefCell<Vec<Device>>,
         pub pet_records: RefCell<Vec<PetRecord>>,
+        pub meeting: RefCell<crate::meeting_page::MeetingState>,
     }
 
     impl FakePages {
@@ -526,6 +554,7 @@ pub(crate) mod fake {
                 fail_call: RefCell::new(None),
                 devices: RefCell::new(Vec::new()),
                 pet_records: RefCell::new(Vec::new()),
+                meeting: RefCell::new(crate::meeting_page::MeetingState::default()),
             }
         }
 
@@ -559,6 +588,28 @@ pub(crate) mod fake {
     }
 
     impl PagesHost for FakePages {
+        fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, String> {
+            self.check("meeting_state".into())?;
+            Ok(self.meeting.borrow().clone())
+        }
+        fn meeting_action(&self, action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, String> {
+            use crate::meeting_page::MeetingAction as A;
+            self.check(format!("meeting_action {action:?}"))?;
+            let mut state = self.meeting.borrow_mut();
+            match action {
+                A::KeepRecordings(id) => state.keep_recordings = id.clone(),
+                A::Name { speaker, .. } | A::Dismiss { speaker, .. } => state.speakers.retain(|s| s.id != *speaker),
+                A::RegenerateSummary => state.regenerating_summary = true,
+                A::RenameVoice { id, name } => state.voices.iter_mut().filter(|v| v.id == *id).for_each(|v| v.name = name.clone()),
+                A::ForgetVoice(id) => state.voices.retain(|v| v.id != *id),
+                A::ForgetAllVoices => state.voices.clear(),
+            }
+            Ok(state.clone())
+        }
+        fn meeting_clip(&self, speaker: i64) -> Result<Vec<u8>, String> {
+            self.check(format!("meeting_clip {speaker}"))?;
+            Ok(vec![1, 2, 3])
+        }
         fn settings(&self) -> Result<Value, String> {
             self.fails()?;
             Ok(self.settings.borrow().clone())

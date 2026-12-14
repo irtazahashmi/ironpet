@@ -402,6 +402,34 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.setProjectRules(body) }
         }
+        router.get("/v1/settings/meetings") { [self] _, context in await self.desktopHost(context) { try $0.meetingSettingsState() } }
+        router.put("/v1/settings/meetings/keep-recordings") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingKeepRecordings(body) }
+        }
+        router.post("/v1/settings/meetings/speakers/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingSpeakerAnswer(id, body) }
+        }
+        router.get("/v1/settings/meetings/speakers/:id/clip") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.meetingSpeakerClip(id) }
+        }
+        router.post("/v1/settings/meetings/regenerate-summary") { [self] _, context in await self.desktopHost(context) { try $0.meetingRegenerateSummary() } }
+        router.patch("/v1/settings/meetings/voices/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingVoiceRename(id, body) }
+        }
+        router.delete("/v1/settings/meetings/voices/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.meetingVoiceForget(id) }
+        }
+        router.post("/v1/settings/meetings/voices/forget-all") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingVoicesForgetAll(body) }
+        }
         router.get("/v1/settings/job-host") { [self] _, context in await self.desktopHost(context) { try $0.jobHostState() } }
         router.put("/v1/settings/job-host") { [self] request, context in
             let body = try await Self.object(request, context)
