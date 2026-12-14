@@ -22,13 +22,26 @@ struct Word {
     end: usize,
 }
 
+/// What whisper.cpp also writes for "hi" and a clipped "hey": measured on spoken fixtures ("High-ghost, open my tasks"). The Mac's
+/// speech model does not write them, so only `matches_whisper` accepts them.
+const WHISPER_GREETINGS: [&str; 2] = ["high", "he"];
+
 pub fn matches(heard: &str, pet_name: &str) -> Option<Match> {
+    matches_in(heard, pet_name, &[])
+}
+
+/// `matches` for text from whisper.cpp.
+pub fn matches_whisper(heard: &str, pet_name: &str) -> Option<Match> {
+    matches_in(heard, pet_name, &WHISPER_GREETINGS)
+}
+
+fn matches_in(heard: &str, pet_name: &str, extra: &[&str]) -> Option<Match> {
     let name: Vec<String> = words(pet_name).into_iter().map(|w| w.text).collect();
     if name.is_empty() {
         return None;
     }
     let spoken = words(heard);
-    if spoken.len() < 1 + name.len() || !GREETINGS.contains(&spoken[0].text.as_str()) {
+    if spoken.len() < 1 + name.len() || !(GREETINGS.contains(&spoken[0].text.as_str()) || extra.contains(&spoken[0].text.as_str())) {
         return None;
     }
     for (i, expected) in name.iter().enumerate() {
@@ -175,6 +188,14 @@ mod tests {
             assert!(matches(&format!("{greeting} Ghost open the tasks"), "Ghost").is_some(), "{greeting}");
         }
         assert_eq!(rest("Hello Ghost", "Ghost"), None);
+    }
+
+    #[test]
+    fn whisper_spellings_of_hi_wake_only_through_the_whisper_matcher() {
+        assert!(matches_whisper("High-ghost, open my tasks.", "Ghost").is_some());
+        assert!(matches_whisper("He ghost remind me", "Ghost").is_some());
+        assert_eq!(matches("High-ghost, open my tasks.", "Ghost"), None);
+        assert_eq!(matches_whisper("The high ghost of the tower", "Ghost"), None, "the phrase must open the utterance");
     }
 
     #[test]

@@ -14,6 +14,8 @@ mod dictator;
 #[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
 mod paste;
+mod wake;
+mod whisper;
 #[cfg(any(windows, target_os = "macos"))]
 mod pill;
 mod main_window;
@@ -116,6 +118,11 @@ fn main() {
             );
             #[cfg(any(windows, target_os = "macos"))]
             let dictator = dictator::make(&state, cx);
+            let mut wake_controller = wake::Controller::new();
+            wake_controller.start(
+                poll_settings_of(&state).wake_word,
+                &state.read(cx).pet.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+            );
             #[cfg(any(windows, target_os = "macos"))]
             let pill_window = Rc::new(RefCell::new(pill::Slot::default()));
 
@@ -170,6 +177,16 @@ fn main() {
                                     cx.notify();
                                 });
                             }
+                        }
+                    }
+                    {
+                        let name = poll_state.read(cx).pet.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+                        wake_controller.set_pet_name(&name);
+                        wake_controller.tick();
+                        if wake::wake_pending() {
+                            // The phrase was heard: the chat opens and starts the spoken conversation.
+                            open_target(cx, &poll_state, &poll_windows, ironpet_shell_core::notify::Target::Chat);
+                            poll_state.update(cx, |_, cx| cx.notify());
                         }
                     }
                     #[cfg(any(windows, target_os = "macos"))]

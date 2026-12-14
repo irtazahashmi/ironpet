@@ -131,6 +131,9 @@ impl ChatView {
     /// The voice note shortcut went down or up while the window was open or opening. It does what the microphone button does. The
     /// spoken message shortcut starts the same recording until the conversation loop is in.
     pub(super) fn take_voice_presses(&mut self, cx: &mut Context<Self>) {
+        if let Some(rest) = crate::wake::take_wake() {
+            self.start_conversation_with(Some(rest), cx);
+        }
         let presses = self.state.update(cx, |s, _| std::mem::take(&mut s.voice_presses));
         for press in presses {
             self.take_press(press, cx);
@@ -154,6 +157,12 @@ impl ChatView {
 
     /// Reads when a message ends and when listening stops, from the host, and starts the first turn.
     fn start_conversation(&mut self, cx: &mut Context<Self>) {
+        self.start_conversation_with(None, cx);
+    }
+
+    /// Starts the conversation. With `first` (what came after "Hey <pet name>" in the same breath) that text is the first message;
+    /// without it the microphone opens for one.
+    fn start_conversation_with(&mut self, first: Option<String>, cx: &mut Context<Self>) {
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
         let settings = setup.client.settings().ok();
         let number = |key: &str, default: f64| settings.as_ref().and_then(|s| s.get("voiceMode")?.get(key)?.as_f64()).unwrap_or(default);
@@ -166,7 +175,20 @@ impl ChatView {
             end_pause: number("endPauseSeconds", turn_detector::DEFAULT_END_PAUSE),
             silence: number("silenceSeconds", turn_detector::DEFAULT_SILENCE),
         });
-        self.listen(cx);
+        match first.filter(|t| !t.trim().is_empty()) {
+            Some(text) => {
+                self.input.update(cx, |input, cx| input.set_text(&text, cx));
+                self.conversation_transcript(cx);
+            }
+            None => self.listen(cx),
+        }
+        self.sync_conversation_flag();
+        self.ensure_pump(cx);
+    }
+
+    /// Tells the "Hey <pet name>" listener whether a conversation holds the microphone.
+    pub(super) fn sync_conversation_flag(&self) {
+        crate::wake::set_conversation(self.voice.conversation.is_some());
     }
 
     /// Opens the microphone for the next message of the conversation.
@@ -531,6 +553,7 @@ impl ChatView {
             self.drop_link();
         }
         self.conversation_tick(cx);
+        self.sync_conversation_flag();
         // A transcript the host could not make ends the conversation instead of listening again for ever.
         if matches!(self.voice.dictation.phase(), Phase::Error(_)) && self.voice.conversation.is_some() {
             self.voice.conversation = None;

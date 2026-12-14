@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// The model the app uses. `tiny.en` is the smaller of the two: on the fixtures in `docs/wake-word-model.md` it woke on the phrase as
-/// reliably as `base.en` and never on the sentences that merely contain the pet's name. See that file for the numbers.
+/// The model the app uses. `tiny.en` and `base.en` had the same false-wake count on the fixtures in `docs/wake-word-model.md`, and
+/// `tiny.en` is half the size and twice as fast. See that file for the numbers.
 pub const MODEL: Model = Model {
     name: "tiny.en",
     file: "ggml-tiny.en.bin",

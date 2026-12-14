@@ -25,6 +25,10 @@ pub struct DesktopSettings {
     /// Phones may pair and connect through this app's TLS front. Off until the person turns it on, as on the Mac.
     #[serde(default)]
     pub remote_enabled: bool,
+    /// "Hey <pet name>" listens with the microphone. Off until the person turns it on, as on the Mac. It is kept here and not on the
+    /// host, because the microphone and the speech model belong to this computer.
+    #[serde(default)]
+    pub wake_word: bool,
     /// The address phones are told to use, when the person picked one. None uses the address found on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_address: Option<String>,

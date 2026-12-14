@@ -238,7 +238,7 @@ impl Listener {
             return vec![];
         }
         self.last_heard = Some(text.to_string());
-        let Some(found) = wake_phrase::matches(text, pet_name) else {
+        let Some(found) = wake_phrase::matches_whisper(text, pet_name) else {
             return self.next();
         };
         // A call may have started since the last check. Nothing wakes then, and the next check closes the microphone.

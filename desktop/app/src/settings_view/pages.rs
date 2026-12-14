@@ -3,6 +3,7 @@
 //! of each tab. This file draws them and wires the clicks.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{div, prelude::*, px, rgb, Context, Div, Entity, SharedString, Stateful};
 use ironpet_shell_core::connections::{Account, ABOUT as COMPOSIO_ABOUT};
@@ -50,6 +51,7 @@ const JOB_HOST_NOTE: &str = "The inbox scan, inbox review, memory digest and wri
 const WEEKLY_REVIEW_NOTE: &str = "Once a week your agent reads the time ledger and what screen capture saw, finds the routines that cost the most time, and posts one report to the chat with a way to make each one faster. The agent can only read: it cannot change files, tasks or automations, or send anything. The report stays on the host.";
 const PROJECT_RULES_NOTE: &str = "The first matching rule files the time under that project. An address pattern such as github.com/acme/* counts every page under it as the project. An app name or bundle id counts everything in that app. Agents read the result with time_report and group_by project.";
 const SPOKEN_NOTE: &str = "Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after the pet has read it aloud, it listens again until you press Esc. The microphone is off while the reply is written and read. It needs voice notes on, since the same server transcribes it. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.";
+const WAKE_NOTE: &str = "Off by default. While it is on, the microphone is open and each stretch of speech is read by the model on this computer, which only checks whether it opens with the phrase. Nothing is kept or sent. The microphone closes during a spoken conversation and listens again when it ends. Turning it off closes the microphone at once.";
 const QR_NOTE: &str = "Scan this with the ironpet app on your phone. The code works once and expires in five minutes.";
 const CUSTOM_ADDRESS_NOTE: &str = "An IPv4 address of this computer makes phones connect to it over HTTPS. Use the address your phone can reach, such as a Tailscale one.";
 const NUDGES_NOTE: &str = "Quiet holds back the welcome-back summary and new task suggestions. Outside work hours, reminders and those bubbles also wait. Approvals, failures and automations you scheduled still come through.";
@@ -598,6 +600,81 @@ impl SettingsView {
             pages.form.set(client, "voiceMode.endPauseSeconds", serde_json::json!(next));
             Effect::None
         });
+    }
+
+    fn toggle_wake(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        let mut saved = setup.settings.load();
+        saved.wake_word = !saved.wake_word;
+        let _ = setup.settings.save(&saved);
+        crate::wake::request(crate::wake::Command::SetEnabled(saved.wake_word));
+        self.watch_wake(cx);
+        cx.notify();
+    }
+
+    /// Redraws twice a second while the listener or the download changes, and stops when nothing moves any more.
+    fn watch_wake(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            for _ in 0..7200 {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let snapshot = crate::wake::snapshot();
+                let moving = matches!(snapshot.model, crate::wake::ModelState::Downloading { .. })
+                    || matches!(snapshot.status, ironpet_shell_core::wake_word::Status::Starting);
+                if this.update(cx, |_, cx| cx.notify()).is_err() || !moving {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// "Hey <pet name>": the switch, what the listener is doing, and the speech model it needs, which is downloaded only after the
+    /// person presses the button that shows its size.
+    fn wake_group(&self, cx: &mut Context<Self>) -> Div {
+        use crate::wake::{Command, ModelState};
+        use ironpet_shell_core::wake_model::{size_text, MODEL};
+        let p = ui::palette();
+        let pet = self.pet_name();
+        let on = self.state.read(cx).setup.as_ref().is_some_and(|s| s.settings.load().wake_word);
+        let snapshot = crate::wake::snapshot();
+        let switch = ui::switch("switch-wake", on, true).on_click(cx.listener(|this, _, _, cx| this.toggle_wake(cx)));
+        let mut rows = vec![line(format!("Start by saying \"Hey {pet}\""), None, switch)];
+        if on {
+            if let Some(summary) = snapshot.status.summary(&pet) {
+                rows.push(muted(summary).py_2());
+            }
+            let size = size_text(MODEL.bytes);
+            let action = |id: &'static str, label: String, command: Command| {
+                button(id, label, p.text).on_click(move |_, _, _| crate::wake::request(command.clone()))
+            };
+            let model_row = match &snapshot.model {
+                ModelState::Missing => div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .py_2()
+                    .child(muted(format!(
+                        "Listening needs a speech model of {size} ({}). It runs on this computer, so the room's audio is never sent anywhere. Nothing is downloaded until you press the button. The file comes from huggingface.co and is checked against a fixed SHA-256 before it is used.",
+                        MODEL.name
+                    )))
+                    .child(div().flex().child(action("wake-download", format!("Download {size}"), Command::Download))),
+                ModelState::Downloading { done } => line(
+                    format!("Downloading the speech model, {} of {size}", size_text(*done).trim_end_matches(" MB")),
+                    None,
+                    action("wake-cancel", "Cancel".into(), Command::CancelDownload),
+                ),
+                ModelState::Ready => line(format!("Speech model {} is on this computer ({size})", MODEL.name), None, action("wake-delete", "Delete".into(), Command::DeleteModel)),
+                ModelState::Failed(why) => div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .py_2()
+                    .child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(why.clone()))
+                    .child(div().flex().child(action("wake-retry", format!("Download {size} again"), Command::Download))),
+            };
+            rows.push(model_row);
+        }
+        group_with(Some(format!("Hey {pet}").into()), rows, Some(WAKE_NOTE.to_string()))
     }
 
     /// "Talk to the chat": the spoken message shortcut, when a message is sent, when listening stops and the job updates.
@@ -2933,6 +3010,7 @@ impl SettingsView {
                 Some(VOICE_NOTE.to_string()),
             ),
             self.spoken_group(cx),
+            self.wake_group(cx),
         ];
         sections.push(self.speech_group(cx));
         sections.push(self.words_group(cx));
