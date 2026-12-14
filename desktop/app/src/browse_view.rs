@@ -126,6 +126,26 @@ impl BrowseView {
         );
     }
 
+    fn clear_finished(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = match &self.rows {
+            Some(Ok(rows)) => rows.iter().filter(|r| r.agent.as_ref().is_some_and(|a| a.group.finished())).map(|r| r.id.clone()).collect(),
+            _ => return,
+        };
+        self.on_host(
+            cx,
+            move |client| {
+                for id in &ids {
+                    client.acknowledge_agent(id).map_err(|e| e.to_string())?;
+                }
+                Ok::<(), String>(())
+            },
+            |this, result, cx| match result {
+                Err(e) => this.rows = Some(Err(e)),
+                Ok(()) => this.reload(cx),
+            },
+        );
+    }
+
     fn ask_about(&mut self, id: String, cx: &mut Context<Self>) {
         self.on_host(
             cx,
@@ -171,7 +191,7 @@ impl BrowseView {
                 .when(with_icon, |b| b.child(gpui::svg().path("icons/sparkle.svg").size(px(11.0)).text_color(rgb(p.text))))
                 .child(SharedString::from(label))
         };
-        let (open_id, ask_id) = (card.url.clone(), row.id.clone());
+        let (open_id, ask_id, dismiss_id) = (card.url.clone(), row.id.clone(), row.id.clone());
         div()
             .flex_none()
             .flex()
@@ -198,10 +218,12 @@ impl BrowseView {
                             .gap_1p5()
                             .pt_0p5()
                             .when_some(card.url.clone(), |r, _| {
-                                r.child(button("alert-open", "Open".to_string(), false).on_click(cx.listener(move |_, _, _, _| {
+                                r.child(button("alert-open", "Open".to_string(), false).on_click(cx.listener(move |this, _, _, cx| {
+                                    // As on the Mac, opening an alert also dismisses it.
                                     if let Some(url) = &open_id {
                                         crate::tasks_view::open_in_browser(url);
                                     }
+                                    this.dismiss(dismiss_id.clone(), cx);
                                 })))
                             })
                             .when(card.can_ask, |r| {
@@ -241,6 +263,119 @@ impl Focusable for BrowseView {
     fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// The little numbers in the Agents header: how many sessions need you, work, failed and are done.
+fn count_dots(rows: Option<&Vec<Row>>) -> gpui::Div {
+    let p = ui::palette();
+    let count = |g: browse::AgentGroup| rows.map_or(0, |r| r.iter().filter(|r| r.agent.as_ref().is_some_and(|a| a.group == g)).count());
+    let mut out = div().flex().items_center().gap_1();
+    for (group, colour) in [
+        (browse::AgentGroup::NeedsYou, p.warn),
+        (browse::AgentGroup::Working, p.accent),
+        (browse::AgentGroup::Failed, p.bad),
+        (browse::AgentGroup::Done, p.good),
+    ] {
+        let n = count(group);
+        if n > 0 {
+            out = out.child(
+                div()
+                    .px_1p5()
+                    .h(px(16.0))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(gpui::rgba((colour << 8) | 0x33))
+                    .text_size(px(10.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(colour))
+                    .child(SharedString::from(n.to_string())),
+            );
+        }
+    }
+    out
+}
+
+/// One session as the Mac draws it: a status icon, the folder name and prompt, the step it is on, the agent's name and the time.
+fn agent_card(row: &Row, card: browse::AgentCard) -> impl IntoElement {
+    use browse::AgentGroup::*;
+    let p = ui::palette();
+    let (icon, colour) = match card.group {
+        NeedsYou => ("icons/agent-hand.svg", p.warn),
+        Working => ("icons/agent-spinner.svg", p.text),
+        Failed => ("icons/alert-x.svg", p.bad),
+        Done => ("icons/agent-check.svg", p.good),
+    };
+    let time_colour = match card.group {
+        NeedsYou => p.warn,
+        Working => p.accent,
+        _ => p.muted,
+    };
+    let chip = card.detail.clone().map(|d| {
+        let (glyph, text) = if card.group == NeedsYou {
+            ("icons/bubble.svg", p.warn)
+        } else if d.starts_with("Edit") {
+            ("icons/pencil.svg", p.muted)
+        } else {
+            ("icons/settings.svg", p.muted)
+        };
+        div()
+            .flex_none()
+            .max_w_full()
+            .h(px(20.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .rounded_md()
+            .bg(gpui::rgba((p.field_hover << 8) | 0x88))
+            .text_size(px(11.0))
+            .text_color(rgb(text))
+            .child(gpui::svg().path(glyph).size(px(11.0)).flex_none().text_color(rgb(text)))
+            .child(div().min_w_0().text_ellipsis().overflow_hidden().whitespace_nowrap().child(SharedString::from(d)))
+    });
+    div()
+        .flex_none()
+        .flex()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded(px(8.0))
+        .bg(rgb(p.card_bg))
+        .child(div().pt_0p5().child(gpui::svg().path(icon).size(px(16.0)).flex_none().text_color(rgb(colour))))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(div().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
+                .when(!row.subtitle.is_empty(), |c| {
+                    c.child(div().text_size(px(11.0)).line_height(px(14.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone())))
+                })
+                .children(chip.map(|c| div().flex().pt_1().child(c))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_start()
+                .gap_2()
+                .text_size(px(11.0))
+                .child(
+                    div()
+                        .px_2()
+                        .h(px(18.0))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .bg(rgb(p.field_bg))
+                        .text_color(rgb(p.muted))
+                        .child(SharedString::from(card.source.clone())),
+                )
+                .child(div().h(px(18.0)).flex().items_center().text_color(rgb(time_colour)).child(SharedString::from(card.duration.clone()))),
+        )
 }
 
 fn tone_colour(tone: Tone) -> u32 {
@@ -291,15 +426,34 @@ impl Render for BrowseView {
         }
         for (ix, row) in rows.into_iter().enumerate() {
             if row.heading {
+                let finished = row.id == "group-finished";
                 list = list.child(
                     div()
                         .flex_none()
                         .pt_1()
+                        .px_1()
+                        .flex()
+                        .items_center()
                         .text_xs()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(p.muted))
-                        .child(SharedString::from(row.title.to_uppercase())),
+                        .child(div().flex_1().child(SharedString::from(row.title.to_uppercase())))
+                        .when(finished, |h| {
+                            h.child(
+                                div()
+                                    .id("clear-finished")
+                                    .font_weight(gpui::FontWeight::NORMAL)
+                                    .cursor_pointer()
+                                    .hover(|s| s.text_color(rgb(p.text)))
+                                    .child("Clear finished")
+                                    .on_click(cx.listener(|this, _, _, cx| this.clear_finished(cx))),
+                            )
+                        }),
                 );
+                continue;
+            }
+            if let Some(card) = row.agent.clone() {
+                list = list.child(agent_card(&row, card));
                 continue;
             }
             if let Some(card) = row.alert.clone() {
@@ -416,6 +570,7 @@ impl Render for BrowseView {
             .child(
                 ui::view_header(self.kind.title())
                     .child(div().flex_1())
+                    .when(self.kind == Kind::Agents, |h| h.child(count_dots(self.rows.as_ref().and_then(|r| r.as_ref().ok()))))
                     .when(self.kind == Kind::Alerts, |h| {
                         h.child(
                             div()

@@ -418,9 +418,11 @@ fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::
         ),
         BrowseKind::Agents => agent_rows(
             &[
-                AgentSession { id: "s1".into(), source_name: "Claude Code".into(), status: "running".into(), status_label: "Running".into(), workspace: "/Users/me/ironpet".into(), prompt: Some("why is the login test flaky?".into()), updated: "2026-12-14T09:42:00Z".into(), ..Default::default() },
-                AgentSession { id: "s2".into(), source_name: "Codex".into(), status: "waiting".into(), status_label: "Needs you".into(), workspace: "/Users/me/api".into(), prompt: Some("run the migration".into()), updated: "2026-12-14T09:23:00Z".into(), ..Default::default() },
-                AgentSession { id: "s3".into(), source_name: "Cursor".into(), status: "done".into(), status_label: "Done".into(), workspace: "/Users/me/web".into(), summary: Some("Fixed the sidebar overflow".into()), updated: "2026-12-14T07:58:00Z".into(), ..Default::default() },
+                AgentSession { id: "s1".into(), source_name: "Claude Code".into(), status: "needsInput".into(), workspace: "/Users/me/api-server".into(), prompt: Some("Add rate limiting to the public endpoints".into()), detail: Some("Run `npm install express-rate-limit`?".into()), updated: "2026-12-14T09:40:08Z".into(), ..Default::default() },
+                AgentSession { id: "s2".into(), source_name: "Cursor".into(), status: "running".into(), workspace: "/Users/me/web-app".into(), prompt: Some("Make the settings page work on mobile".into()), detail: Some("Editing SettingsPage.tsx".into()), updated: "2026-12-14T09:41:08Z".into(), ..Default::default() },
+                AgentSession { id: "s3".into(), source_name: "Background job".into(), status: "running".into(), workspace: "/Users/me/ironpet".into(), prompt: Some("Write up last week's merged PRs".into()), detail: Some("Run gh pr list --state merged".into()), updated: "2026-12-14T09:39:08Z".into(), ..Default::default() },
+                AgentSession { id: "s4".into(), source_name: "Cursor".into(), status: "failed".into(), workspace: "/Users/me/docs-site".into(), prompt: Some("Upgrade to the new docs theme".into()), updated: "2026-12-14T09:32:08Z".into(), ..Default::default() },
+                AgentSession { id: "s5".into(), source_name: "Claude Code".into(), status: "done".into(), workspace: "/Users/me/demo-app".into(), prompt: Some("Why is the login test flaky?".into()), updated: "2026-12-14T09:37:08Z".into(), ..Default::default() },
             ],
             now,
         ),

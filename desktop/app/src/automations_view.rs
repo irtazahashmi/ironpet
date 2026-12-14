@@ -584,8 +584,8 @@ impl AutomationsView {
         if self.problems_only {
             entries.retain(|(_, e)| e.outcome == "failed");
         }
-        entries.sort_by(|a, b| b.1.date.cmp(&a.1.date).then(b.1.id.cmp(&a.1.id)));
-        let picked = self.log_pick.and_then(|id| entries.iter().position(|(_, e)| e.id == id)).unwrap_or(0);
+        entries.sort_by(|a, b| a.1.date.cmp(&b.1.date).then(a.1.id.cmp(&b.1.id)));
+        let picked = self.log_pick.and_then(|id| entries.iter().position(|(_, e)| e.id == id)).unwrap_or(entries.len().saturating_sub(1));
         let which = match &self.log_only {
             Some(id) => self.state.read(cx).automations.rows().into_iter().find(|r| &r.id == id).map(|r| r.name).unwrap_or_default(),
             None => "All automations".to_string(),
@@ -613,7 +613,7 @@ impl AutomationsView {
                             .gap_2()
                             .child(div().size(px(8.0)).flex_none().rounded_full().bg(rgb(outcome_colour(&e.outcome))))
                             .child(div().flex_1().min_w_0().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.clone())))
-                            .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(inbox::long_time(&e.date, offset, true)))),
+                            .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(inbox::list_time(&e.date, offset)))),
                     )
                     .child(div().pl(px(16.0)).text_size(px(11.0)).text_color(rgb(p.muted)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(e.summary.clone()))),
             );
@@ -731,6 +731,10 @@ impl AutomationsView {
                                 })),
                         )
                         .child(div().flex_1())
+                        .child(small_button("logs-refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            let only = this.log_only.clone();
+                            this.open_logs(only, cx);
+                        })))
                         .child(small_button("logs-clear", "Clear", p.text).on_click(cx.listener(|this, _, _, cx| {
                             let only = this.log_only.clone();
                             this.on_host(
@@ -742,10 +746,6 @@ impl AutomationsView {
                                     this.open_logs(only, cx);
                                 },
                             );
-                        })))
-                        .child(small_button("logs-refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| {
-                            let only = this.log_only.clone();
-                            this.open_logs(only, cx);
                         }))),
                     )
                     .child(

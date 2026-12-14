@@ -169,6 +169,15 @@ pub fn long_time(iso: &str, offset_secs: i32, seconds: bool) -> String {
     format!("{}. {month} {y} at {clock}", d.trim_start_matches('0'))
 }
 
+/// "14. Dec at 09:39:44": the time of a log list line, without the year.
+pub fn list_time(iso: &str, offset_secs: i32) -> String {
+    let long = long_time(iso, offset_secs, true);
+    let Some((date, clock)) = long.split_once(" at ") else { return long };
+    let date = date.rsplit_once(' ').map_or(date, |(day_month, _year)| day_month);
+    let (h, rest) = clock.split_once(':').unwrap_or((clock, ""));
+    format!("{date} at {:0>2}:{rest}", h)
+}
+
 /// Seconds since 1970 for an ISO 8601 time such as `2026-12-13T09:00:00Z` or `2026-12-13T09:00:00.5+01:00`.
 pub fn epoch(iso: &str) -> Option<i64> {
     let (date, time) = iso.split_once('T')?;
@@ -210,6 +219,12 @@ pub fn now() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_list_time_has_no_year_and_a_two_digit_hour() {
+        assert_eq!(super::list_time("2026-12-14T09:39:44Z", 0), "14. Dec at 09:39:44");
+        assert_eq!(super::list_time("2026-12-14T19:39:44Z", 0), "14. Dec at 19:39:44");
+    }
+
     #[test]
     fn a_long_time_reads_as_the_mac_writes_it() {
         assert_eq!(super::long_time("2026-12-14T09:39:44Z", 0, true), "14. Dec 2026 at 9:39:44");

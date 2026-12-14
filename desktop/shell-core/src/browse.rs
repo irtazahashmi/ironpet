@@ -68,6 +68,34 @@ pub struct Row {
     pub action: Option<RowAction>,
     /// An alert's own parts, which its card draws instead of the plain row.
     pub alert: Option<AlertCard>,
+    /// An agent session's own parts, which its card draws.
+    pub agent: Option<AgentCard>,
+}
+
+/// The group a session belongs to, as the Mac lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentGroup {
+    NeedsYou,
+    Working,
+    Failed,
+    Done,
+}
+
+impl AgentGroup {
+    /// Failed and done sessions are both listed under Finished.
+    pub fn finished(self) -> bool {
+        matches!(self, Self::Failed | Self::Done)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCard {
+    pub group: AgentGroup,
+    pub source: String,
+    /// "3m 52s", and "11m 52s ago" once the session is finished.
+    pub duration: String,
+    /// The step the agent is on, or the question it asks.
+    pub detail: Option<String>,
 }
 
 /// What an alert card shows beyond the title and subtitle.
@@ -99,6 +127,7 @@ impl Row {
             heading: false,
             action: None,
             alert: None,
+            agent: None,
         }
     }
 }
@@ -137,6 +166,7 @@ pub struct AgentSession {
     pub workspace: String,
     pub prompt: Option<String>,
     pub summary: Option<String>,
+    pub detail: Option<String>,
     #[serde(default)]
     pub updated: String,
 }
@@ -249,15 +279,6 @@ impl BrowseApi for Client {
     }
 }
 
-fn status_tone(status: &str) -> Tone {
-    match status {
-        "done" => Tone::Good,
-        "failed" | "error" => Tone::Bad,
-        "waiting" | "needsInput" | "attention" => Tone::Warn,
-        _ => Tone::Neutral,
-    }
-}
-
 fn mood_tone(mood: &str) -> Tone {
     match mood {
         "failed" | "error" => Tone::Bad,
@@ -307,28 +328,60 @@ fn folder_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// Sessions that wait for you come first, then the running ones, then the finished ones. The host's order holds within each.
+/// "3m 52s", "52s" or "1h 5m": a session's running time.
+pub fn duration(iso: &str, now: i64) -> String {
+    let Some(then) = crate::inbox::epoch(iso) else { return String::new() };
+    let seconds = (now - then).max(0);
+    match seconds {
+        0..=59 => format!("{seconds}s"),
+        60..=3599 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {}m", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+fn agent_group(status: &str) -> AgentGroup {
+    match status {
+        "waiting" | "needsInput" | "attention" => AgentGroup::NeedsYou,
+        "running" => AgentGroup::Working,
+        "failed" | "error" => AgentGroup::Failed,
+        _ => AgentGroup::Done,
+    }
+}
+
+/// Needs you, Working, then Finished, each under a heading and in the host's order. A group with no sessions has no heading.
 pub fn agent_rows(agents: &[AgentSession], now: i64) -> Vec<Row> {
-    let rank = |status: &str| match status {
-        "waiting" | "needsInput" | "attention" | "failed" => 0,
-        "running" => 1,
-        _ => 2,
-    };
-    let mut sorted: Vec<&AgentSession> = agents.iter().collect();
-    sorted.sort_by_key(|a| rank(&a.status));
-    sorted
-        .into_iter()
-        .map(|a| {
-            let detail = a.summary.as_deref().or(a.prompt.as_deref()).unwrap_or_default();
-            let label = if a.status_label.is_empty() { a.status.clone() } else { a.status_label.clone() };
-            Row {
-                subtitle: format!("{} · {}", a.source_name, detail).trim_end_matches(" · ").to_string(),
-                badge: Some((label, status_tone(&a.status))),
-                when: ago(&a.updated, now),
+    let groups = [("Needs you", "needs"), ("Working", "working"), ("Finished", "finished")];
+    let mut rows = Vec::new();
+    for (title, key) in groups {
+        let members: Vec<&AgentSession> = agents
+            .iter()
+            .filter(|a| match key {
+                "needs" => agent_group(&a.status) == AgentGroup::NeedsYou,
+                "working" => agent_group(&a.status) == AgentGroup::Working,
+                _ => agent_group(&a.status).finished(),
+            })
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        rows.push(Row { heading: true, ..Row::new(&format!("group-{key}"), title) });
+        for a in members {
+            let group = agent_group(&a.status);
+            let subtitle = a.prompt.as_deref().or(a.summary.as_deref()).unwrap_or_default().to_string();
+            let time = duration(&a.updated, now);
+            rows.push(Row {
+                subtitle,
+                agent: Some(AgentCard {
+                    group,
+                    source: a.source_name.clone(),
+                    duration: if group.finished() && !time.is_empty() { format!("{time} ago") } else { time },
+                    detail: a.detail.clone().filter(|d| !d.is_empty()),
+                }),
                 ..Row::new(&a.id, folder_name(&a.workspace))
-            }
-        })
-        .collect()
+            });
+        }
+    }
+    rows
 }
 
 /// The brief's lines first, then each section as a heading followed by its items. A section with no items is left out.
@@ -453,25 +506,31 @@ mod tests {
     }
 
     #[test]
-    fn agent_rows_put_waiting_first_and_name_the_workspace_folder() {
+    fn agent_rows_group_by_need_and_name_the_workspace_folder() {
         let session = |id: &str, status: &str, workspace: &str| AgentSession {
             id: id.into(),
             source_name: "Claude Code".into(),
             status: status.into(),
-            status_label: status.to_uppercase(),
             workspace: workspace.into(),
             prompt: Some("fix the test".into()),
+            detail: Some("Editing a.rs".into()),
+            updated: "2026-12-13T11:56:53Z".into(),
             ..Default::default()
         };
         let rows = agent_rows(
-            &[session("1", "done", "/Users/me/ironpet"), session("2", "running", "C:\\work\\api\\"), session("3", "waiting", "/x/web")],
+            &[session("1", "done", "/Users/me/ironpet"), session("2", "running", "C:\\work\\api\\"), session("3", "waiting", "/x/web"), session("4", "failed", "/x/old")],
             now(),
         );
-        let titles: Vec<_> = rows.iter().map(|r| r.title.as_str()).collect();
-        assert_eq!(titles, ["web", "api", "ironpet"]);
-        assert_eq!(rows[0].badge.as_ref().unwrap().1, Tone::Warn);
-        assert_eq!(rows[2].badge.as_ref().unwrap().1, Tone::Good);
-        assert_eq!(rows[1].subtitle, "Claude Code · fix the test");
+        let titles: Vec<_> = rows.iter().map(|r| (r.heading, r.title.as_str())).collect();
+        assert_eq!(
+            titles,
+            [(true, "Needs you"), (false, "web"), (true, "Working"), (false, "api"), (true, "Finished"), (false, "ironpet"), (false, "old")]
+        );
+        let card = rows[1].agent.as_ref().unwrap();
+        assert_eq!(card.duration, "3m 7s");
+        assert_eq!(rows[6].agent.as_ref().unwrap().group, AgentGroup::Failed);
+        assert_eq!(rows[5].agent.as_ref().unwrap().duration, "3m 7s ago");
+        assert_eq!(rows[3].subtitle, "fix the test");
     }
 
     #[test]

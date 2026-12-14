@@ -300,6 +300,11 @@ impl Client {
         self.post::<serde_json::Value>(&format!("/v1/alerts/{}/ask", path_segment(id)), json!({})).map(|_| ())
     }
 
+    /// `POST /v1/agents/:id/acknowledge`: takes a finished session off the list.
+    pub fn acknowledge_agent(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/agents/{}/acknowledge", path_segment(id)), json!({})).map(|_| ())
+    }
+
     pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
         Ok(self.get::<crate::browse::AgentList>("/v1/agents")?.agents)
     }
