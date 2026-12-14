@@ -1109,7 +1109,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 58] = [
+const SHOTS: [Shot; 59] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1657,6 +1657,19 @@ const SHOTS: [Shot; 58] = [
         panel: PanelCase::DashboardApproval,
     },
     Shot {
+        name: "main-actions",
+        item: NavItem::Actions,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-screen",
         item: NavItem::Screen,
         collapsed: false,
@@ -1938,8 +1951,13 @@ fn open_shot(
     let settings_tab = shot.settings_tab;
     let pages = sample_pages(shot.pages);
     let case_pages = shot.pages;
-    let height = 680.0;
-    let mut opts = options(1000.0, height, false);
+    let journal_on = shot.item == NavItem::Timeline;
+    state.update(cx, |s, _| {
+        s.chrome.journal_on = journal_on;
+        s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0 };
+    });
+    let height = 560.0;
+    let mut opts = options(780.0, height, false);
     opts.titlebar = None;
     cx.open_window(opts, move |window, cx| {
         let screens = Screens {
@@ -1988,6 +2006,7 @@ fn open_shot(
                 };
                 DashboardsView::for_preview(state.clone(), list, open, cx)
             }),
+            actions: cx.new(|cx| crate::actions_view::ActionsView::new(state.clone(), cx)),
             captures: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
                 let (loaded, capture) = sample_screen();

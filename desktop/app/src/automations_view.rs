@@ -155,7 +155,6 @@ impl Render for AutomationsView {
                 .flex_col()
                 .gap_2()
                 .pt_3()
-                .bg(rgb(p.content_bg))
                 .text_color(rgb(p.text))
                 .child(panel);
         }
@@ -361,32 +360,11 @@ impl Render for AutomationsView {
             .flex()
             .flex_col()
             .gap_2()
-            .bg(rgb(p.content_bg))
             .text_color(rgb(p.text))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .pt_3()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Automations"),
-                    )
+                ui::view_header("Automations")
                     .child(div().flex_1())
-                    .child(
-                        div()
-                            .w(px(180.0))
-                            .px_3()
-                            .py_1p5()
-                            .rounded_md()
-                            .bg(rgb(p.field_bg))
-                            .text_sm()
-                            .child(self.search.clone()),
-                    ),
+                    .child(ui::search_box(self.search.clone())),
             )
             .child(
                 div()

@@ -6,7 +6,7 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: [(&str, &str); 16] = [
+const ICONS: [(&str, &str); 32] = [
     ("icons/chat.svg", include_str!("../assets/icons/chat.svg")),
     ("icons/tasks.svg", include_str!("../assets/icons/tasks.svg")),
     (
@@ -47,6 +47,22 @@ const ICONS: [(&str, &str); 16] = [
         "icons/microphone.svg",
         include_str!("../assets/icons/microphone.svg"),
     ),
+    ("icons/sliders.svg", include_str!("../assets/icons/sliders.svg")),
+    ("icons/search.svg", include_str!("../assets/icons/search.svg")),
+    ("icons/chevron-down.svg", include_str!("../assets/icons/chevron-down.svg")),
+    ("icons/actions.svg", include_str!("../assets/icons/actions.svg")),
+    ("icons/paw.svg", include_str!("../assets/icons/paw.svg")),
+    ("icons/trick-wave.svg", include_str!("../assets/icons/trick-wave.svg")),
+    ("icons/trick-jump.svg", include_str!("../assets/icons/trick-jump.svg")),
+    ("icons/trick-dance.svg", include_str!("../assets/icons/trick-dance.svg")),
+    ("icons/trick-zoomies.svg", include_str!("../assets/icons/trick-zoomies.svg")),
+    ("icons/trick-stretch.svg", include_str!("../assets/icons/trick-stretch.svg")),
+    ("icons/trick-drink.svg", include_str!("../assets/icons/trick-drink.svg")),
+    ("icons/trick-code.svg", include_str!("../assets/icons/trick-code.svg")),
+    ("icons/trick-curious.svg", include_str!("../assets/icons/trick-curious.svg")),
+    ("icons/trick-sulk.svg", include_str!("../assets/icons/trick-sulk.svg")),
+    ("icons/trick-nap.svg", include_str!("../assets/icons/trick-nap.svg")),
+    ("icons/trick-speak.svg", include_str!("../assets/icons/trick-speak.svg")),
 ];
 
 impl AssetSource for Assets {
@@ -77,6 +93,7 @@ pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
         NavItem::Today => "icons/today.svg",
         NavItem::Memory => "icons/memory.svg",
         NavItem::Screen => "icons/screen.svg",
+        NavItem::Actions => "icons/actions.svg",
         NavItem::Timeline => "icons/timeline.svg",
         NavItem::Dashboards => "icons/dashboards.svg",
         NavItem::Tasks => "icons/tasks.svg",

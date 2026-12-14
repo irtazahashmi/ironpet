@@ -1,7 +1,9 @@
 //! ironpet desktop shell. It shows a tray icon, the pet window and one main window, and talks to the host only through the API in
 //! `docs/protocol.md`. Run it once with `--pair <link>` (or `IRONPET_PAIR_LINK`); later starts use the stored pairing.
 
+mod actions_view;
 mod assets;
+mod backdrop;
 mod automations_view;
 mod browse_view;
 mod backend;

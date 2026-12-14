@@ -508,7 +508,6 @@ impl Render for SettingsView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .bg(rgb(ui::palette().content_bg))
             .text_color(rgb(ui::palette().text))
             .child(
                 div()

@@ -984,29 +984,7 @@ impl DashboardsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .pt_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Dashboards"))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(rgb(p.muted))
-                                    .child(SharedString::from(self.model.dashboards().len().to_string())),
-                            ),
-                    )
-                    .child(div().flex_1())
-                    .child(ui::button("refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| this.reload(cx)))),
-            )
+            .child(ui::view_header("Dashboards").child(div().flex_1()))
             .child(list)
             .into_any_element()
     }
@@ -1221,7 +1199,6 @@ impl Render for DashboardsView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(p.content_bg))
             .text_color(rgb(p.text))
             .child(body)
             .when(self.model.open_id().is_none(), |c| {

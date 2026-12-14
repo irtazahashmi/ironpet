@@ -420,7 +420,6 @@ impl Render for TasksView {
             .flex()
             .flex_col()
             .gap_2()
-            .bg(rgb(p.content_bg))
             .text_color(rgb(p.text))
             .child(
                 div()
@@ -436,15 +435,9 @@ impl Render for TasksView {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_lg()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_size(px(17.0))
+                                    .font_weight(gpui::FontWeight::BOLD)
                                     .child("Inbox"),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(rgb(p.muted))
-                                    .child(format!("{open} open")),
                             ),
                     )
                     .child(

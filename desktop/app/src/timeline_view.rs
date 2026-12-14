@@ -338,7 +338,7 @@ impl Render for TimelineView {
                 .into_any_element()
         } else {
             let cards = self.model.cards(&today);
-            let count = cards.len();
+            let _count = cards.len();
             let mut list = div()
                 .id("timeline-list")
                 .flex_1()
@@ -378,22 +378,8 @@ impl Render for TimelineView {
                 .flex_col()
                 .gap_2()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .pt_3()
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap_2()
-                                .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Timeline"))
-                                .child(div().text_sm().text_color(rgb(p.muted)).child(SharedString::from(count.to_string()))),
-                        )
+                    ui::view_header("Timeline")
                         .child(div().flex_1())
-                        .child(ui::button("refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
                         .child(self.summarise_menu(None, cx)),
                 )
                 .child(list)
@@ -405,7 +391,6 @@ impl Render for TimelineView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(p.content_bg))
             .text_color(rgb(p.text))
             .child(body)
             .child(

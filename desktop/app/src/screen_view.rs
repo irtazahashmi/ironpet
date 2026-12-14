@@ -410,25 +410,9 @@ impl Render for ScreenView {
                 .flex_col()
                 .gap_2()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .pt_3()
-                        .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Screen"))
+                    ui::view_header("Screen")
                         .child(div().flex_1())
-                        .child(ui::button("refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
-                        .child(
-                            div()
-                                .w(px(190.0))
-                                .px_3()
-                                .py_1p5()
-                                .rounded_md()
-                                .bg(rgb(p.field_bg))
-                                .text_sm()
-                                .child(self.search.clone()),
-                        ),
+                        .child(ui::search_box(self.search.clone())),
                 )
                 .children(self.status_card(cx))
                 .child(self.list_page(cx))
@@ -439,7 +423,6 @@ impl Render for ScreenView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(p.content_bg))
             .text_color(rgb(p.text))
             .child(body)
             .child(

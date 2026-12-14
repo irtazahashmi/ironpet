@@ -18,6 +18,7 @@ pub enum NavItem {
     Today,
     Memory,
     Screen,
+    Actions,
     Timeline,
     Dashboards,
     Automations,
@@ -32,6 +33,8 @@ pub enum Screen {
     Automations,
     Timeline,
     Dashboards,
+    /// The pet's tricks.
+    Actions,
     /// What screen capture stored on the host.
     Captures,
     /// One of the read-only lists: Alerts, Agents, Today, Memory or Transcripts.
@@ -42,7 +45,8 @@ pub enum Screen {
 }
 
 impl NavItem {
-    /// The entries above the divider, in order. Settings sits alone at the bottom.
+    /// The entries above the divider, in the Mac's order. Timeline joins them when the journal is on (see `items`). Settings sits alone
+    /// at the bottom.
     pub const MAIN: [NavItem; 11] = [
         NavItem::Chat,
         NavItem::Agents,
@@ -50,12 +54,24 @@ impl NavItem {
         NavItem::Tasks,
         NavItem::Transcripts,
         NavItem::Screen,
+        NavItem::Actions,
         NavItem::Automations,
         NavItem::Memory,
-        NavItem::Timeline,
         NavItem::Today,
         NavItem::Dashboards,
     ];
+
+    /// The entries to list now: `MAIN`, with Timeline after Today only while the journal is on, as the Mac lists it.
+    pub fn items(journal: bool) -> Vec<NavItem> {
+        let mut items = Vec::with_capacity(Self::MAIN.len() + 1);
+        for item in Self::MAIN {
+            items.push(item);
+            if item == NavItem::Today && journal {
+                items.push(NavItem::Timeline);
+            }
+        }
+        items
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -66,9 +82,10 @@ impl NavItem {
             Self::Today => "Today",
             Self::Memory => "Memory",
             Self::Screen => "Screen",
+            Self::Actions => "Actions",
             Self::Timeline => "Timeline",
             Self::Dashboards => "Dashboards",
-            Self::Tasks => "Tasks",
+            Self::Tasks => "Inbox",
             Self::Automations => "Automations",
             Self::Settings => "Settings",
         }
@@ -85,6 +102,7 @@ impl NavItem {
             Self::Tasks => Screen::Tasks,
             Self::Automations => Screen::Automations,
             Self::Screen => Screen::Captures,
+            Self::Actions => Screen::Actions,
             Self::Timeline => Screen::Timeline,
             Self::Dashboards => Screen::Dashboards,
             Self::Settings => Screen::Settings,
@@ -184,10 +202,24 @@ impl Nav {
         }
     }
 
-    /// The count badge of an item. Only Tasks has one, and zero shows none.
-    pub fn badge(item: NavItem, open_tasks: usize) -> Option<usize> {
-        (item == NavItem::Tasks && open_tasks > 0).then_some(open_tasks)
+    /// The count badge of an item. Agents, Alerts and Inbox have one, and zero shows none.
+    pub fn badge(item: NavItem, counts: &Badges) -> Option<usize> {
+        let n = match item {
+            NavItem::Agents => counts.agents,
+            NavItem::Alerts => counts.alerts,
+            NavItem::Tasks => counts.inbox,
+            _ => 0,
+        };
+        (n > 0).then_some(n)
     }
+}
+
+/// The numbers the sidebar shows beside Agents, Alerts and Inbox.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Badges {
+    pub agents: usize,
+    pub alerts: usize,
+    pub inbox: usize,
 }
 
 #[cfg(test)]
@@ -232,7 +264,7 @@ mod tests {
         let labels: Vec<_> = NavItem::MAIN.iter().map(|i| i.label()).collect();
         assert_eq!(
             labels,
-            ["Chat", "Agents", "Alerts", "Tasks", "Transcripts", "Screen", "Automations", "Memory", "Timeline", "Today", "Dashboards"]
+            ["Chat", "Agents", "Alerts", "Inbox", "Transcripts", "Screen", "Actions", "Automations", "Memory", "Today", "Dashboards"]
         );
         assert_eq!(NavItem::Settings.label(), "Settings");
         assert!(!NavItem::MAIN.contains(&NavItem::Settings));
@@ -293,11 +325,22 @@ mod tests {
     }
 
     #[test]
-    fn only_tasks_has_a_badge_and_zero_hides_it() {
-        assert_eq!(Nav::badge(NavItem::Tasks, 44), Some(44));
-        assert_eq!(Nav::badge(NavItem::Tasks, 0), None);
-        assert_eq!(Nav::badge(NavItem::Chat, 5), None);
-        assert_eq!(Nav::badge(NavItem::Automations, 5), None);
+    fn agents_alerts_and_inbox_have_a_badge_and_zero_hides_it() {
+        let counts = Badges { agents: 5, alerts: 3, inbox: 9 };
+        assert_eq!(Nav::badge(NavItem::Agents, &counts), Some(5));
+        assert_eq!(Nav::badge(NavItem::Alerts, &counts), Some(3));
+        assert_eq!(Nav::badge(NavItem::Tasks, &counts), Some(9));
+        assert_eq!(Nav::badge(NavItem::Tasks, &Badges::default()), None);
+        assert_eq!(Nav::badge(NavItem::Chat, &counts), None);
+        assert_eq!(Nav::badge(NavItem::Automations, &counts), None);
+    }
+
+    #[test]
+    fn timeline_is_listed_only_while_the_journal_is_on() {
+        assert!(!NavItem::items(false).contains(&NavItem::Timeline));
+        let on = NavItem::items(true);
+        let today = on.iter().position(|i| *i == NavItem::Today).unwrap();
+        assert_eq!(on[today + 1], NavItem::Timeline);
     }
 
     #[test]
@@ -310,6 +353,7 @@ mod tests {
         assert_eq!(NavItem::Timeline.screen(), Screen::Timeline);
         assert_eq!(NavItem::Dashboards.screen(), Screen::Dashboards);
         assert_eq!(NavItem::Screen.screen(), Screen::Captures);
+        assert_eq!(NavItem::Actions.screen(), Screen::Actions);
         // Every sidebar item has a screen of its own.
         let mut screens: Vec<_> = NavItem::MAIN.iter().map(|i| format!("{:?}", i.screen())).collect();
         screens.sort();

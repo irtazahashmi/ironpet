@@ -162,7 +162,7 @@ impl Render for BrowseView {
             Some(Err(e)) => (vec![], Some(e.clone())),
             None => (vec![], None),
         };
-        let count = rows.iter().filter(|r| !r.heading).count();
+        let _count = rows.iter().filter(|r| !r.heading).count();
 
         let mut list = div()
             .id("browse-list")
@@ -299,50 +299,11 @@ impl Render for BrowseView {
             .flex()
             .flex_col()
             .gap_2()
-            .bg(rgb(p.content_bg))
             .text_color(rgb(p.text))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .pt_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(self.kind.title()),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(rgb(p.muted))
-                                    .child(SharedString::from(count.to_string())),
-                            ),
-                    )
+                ui::view_header(self.kind.title())
                     .child(div().flex_1())
-                    .child(
-                        ui::button("refresh", "Refresh", p.text)
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                    )
-                    .when(self.kind.searchable(), |h| {
-                        h.child(
-                            div()
-                                .w(px(170.0))
-                                .px_3()
-                                .py_1p5()
-                                .rounded_md()
-                                .bg(rgb(p.field_bg))
-                                .text_sm()
-                                .child(self.search.clone()),
-                        )
-                    }),
+                    .when(self.kind.searchable(), |h| h.child(ui::search_box(self.search.clone()))),
             )
             .child(list)
             .children(detail)

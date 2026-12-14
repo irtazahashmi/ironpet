@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use gpui::Context;
 use ironpet_shell_core::automations::{AutomationCommand, AutomationsModel};
+use ironpet_shell_core::background::Chrome;
+use ironpet_shell_core::nav::Badges;
 use ironpet_shell_core::chat::{new_client_id, Attached, ChatModel};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
@@ -41,6 +43,10 @@ pub struct AppState {
     pub pending_hotkey: Option<String>,
     /// What the person chose in Settings. The main window resolves it against the system appearance.
     pub theme: ThemeChoice,
+    /// The background, the pet's name and the journal switch, read from the host's settings.
+    pub chrome: Chrome,
+    /// The counts the sidebar shows beside Agents and Alerts. Inbox is counted from the task list.
+    pub counts: Badges,
     commands: Sender<Command>,
 }
 
@@ -60,6 +66,8 @@ impl AppState {
             setup: None,
             pending_hotkey: None,
             theme: ThemeChoice::System,
+            chrome: Chrome::default(),
+            counts: Badges::default(),
             commands,
         }
     }
@@ -138,6 +146,11 @@ impl AppState {
     /// The count the Tasks badge shows.
     pub fn open_tasks(&self) -> usize {
         self.tasks.tasks().len()
+    }
+
+    /// The numbers beside Agents, Alerts and Inbox.
+    pub fn badges(&self) -> Badges {
+        Badges { inbox: self.open_tasks(), ..self.counts }
     }
 
     /// The person pressed Install on the runtime card. The host downloads it and sends the waiting message again.

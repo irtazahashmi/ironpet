@@ -6,11 +6,15 @@ use gpui::{
     WindowAppearance,
 };
 use ironpet_shell_core::browse::Kind;
+use ironpet_shell_core::background::Chrome;
 use ironpet_shell_core::nav::{Nav, NavItem, Screen};
 use ironpet_shell_core::notify::Target;
+use ironpet_shell_core::theme::Mode;
 
 use crate::assets::icon_path;
+use crate::actions_view::ActionsView;
 use crate::automations_view::AutomationsView;
+use crate::backdrop;
 use crate::browse_view::BrowseView;
 use crate::chat_view::{ChatView, OpenSettings};
 use crate::dashboards_view::DashboardsView;
@@ -22,8 +26,8 @@ use crate::tasks_view::TasksView;
 use crate::timeline_view::{OpenChat, TimelineView};
 use crate::ui;
 
-pub const EXPANDED_WIDTH: f32 = 220.0;
-pub const COLLAPSED_WIDTH: f32 = 64.0;
+pub const EXPANDED_WIDTH: f32 = 160.0;
+pub const COLLAPSED_WIDTH: f32 = 78.0;
 
 /// The screens the content area switches between.
 pub struct Screens {
@@ -34,6 +38,7 @@ pub struct Screens {
     pub timeline: Entity<TimelineView>,
     pub dashboards: Entity<DashboardsView>,
     pub captures: Entity<ScreenView>,
+    pub actions: Entity<ActionsView>,
     /// The read-only lists, one view each.
     pub browse: Vec<(Kind, Entity<BrowseView>)>,
     pub onboarding: Entity<OnboardingView>,
@@ -64,13 +69,56 @@ impl MainView {
             timeline: cx.new(|cx| TimelineView::new(state.clone(), cx)),
             dashboards: cx.new(|cx| DashboardsView::new(state.clone(), cx)),
             captures: cx.new(|cx| ScreenView::new(state.clone(), window, cx)),
+            actions: cx.new(|cx| ActionsView::new(state.clone(), cx)),
             browse: [Kind::Alerts, Kind::Agents, Kind::Today, Kind::Memory, Kind::Transcripts]
                 .into_iter()
                 .map(|kind| (kind, cx.new(|cx| BrowseView::new(state.clone(), kind, window, cx))))
                 .collect(),
             onboarding: cx.new(|cx| OnboardingView::new(state.clone(), cx)),
         };
-        Self::from_screens(state, nav, screens, window, cx)
+        let view = Self::from_screens(state, nav, screens, window, cx);
+        view.watch_chrome(cx);
+        view
+    }
+
+    /// Reads the background, the pet's name, the journal switch and the Agents and Alerts counts now and every half minute.
+    fn watch_chrome(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let Ok(setup) = this.update(cx, |this, cx| this.state.read(cx).setup.clone()) else {
+                return;
+            };
+            if let Some(setup) = setup {
+                let client = setup.client.clone();
+                let read = cx
+                    .background_spawn(async move {
+                        (
+                            client.settings().ok().map(|s| Chrome::from_settings(&s)),
+                            client.agent_sessions().ok().map(|a| a.len()),
+                            client.alerts().ok().map(|a| a.len()),
+                        )
+                    })
+                    .await;
+                let ok = this.update(cx, |this, cx| {
+                    this.state.update(cx, |state, cx| {
+                        if let Some(chrome) = read.0 {
+                            state.chrome = chrome;
+                        }
+                        if let Some(n) = read.1 {
+                            state.counts.agents = n;
+                        }
+                        if let Some(n) = read.2 {
+                            state.counts.alerts = n;
+                        }
+                        cx.notify();
+                    });
+                });
+                if ok.is_err() {
+                    return;
+                }
+            }
+            cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+        })
+        .detach();
     }
 
     /// A window around screens the caller built, for the previews.
@@ -167,6 +215,7 @@ impl MainView {
             Screen::Timeline => self.screens.timeline.focus_handle(cx),
             Screen::Dashboards => self.screens.dashboards.focus_handle(cx),
             Screen::Captures => self.screens.captures.focus_handle(cx),
+            Screen::Actions => self.screens.actions.focus_handle(cx),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.focus_handle(cx),
                 None => return,
@@ -178,47 +227,51 @@ impl MainView {
     }
 
     fn item_row(&self, item: NavItem, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
         let collapsed = self.nav.collapsed();
         let selected = self.nav.selected() == item && self.nav.screen() != Screen::Onboarding;
-        let badge = Nav::badge(item, self.state.read(cx).open_tasks());
-        let (fg, bg) = if selected {
-            (ui::palette().on_accent, ui::palette().accent)
+        let badge = Nav::badge(item, &self.state.read(cx).badges());
+        let light = ui::mode() == Mode::Light;
+        // The selected row is a translucent grey fill. In the rail it is a square tinted with the accent.
+        let fill = if !selected {
+            gpui::rgba(0x00000000)
+        } else if collapsed {
+            gpui::rgba((p.accent << 8) | 0x40)
+        } else if light {
+            gpui::rgba(0x00000018)
         } else {
-            (ui::palette().text, ui::palette().sidebar_bg)
+            gpui::rgba(0xffffff26)
         };
+        let icon_colour = if collapsed && selected { p.accent } else { p.text };
         div()
             .id(("nav", ix))
             .relative()
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2p5()
             .h(px(32.0))
-            .px_3()
-            .rounded_md()
-            .bg(rgb(bg))
-            .text_color(rgb(fg))
+            .px_2p5()
+            .rounded_lg()
+            .bg(fill)
+            .text_color(rgb(p.text))
             .cursor_pointer()
-            .when(collapsed, |row| row.justify_center().px_0().h(px(40.0)))
-            .when(!selected, |row| {
-                row.hover(|s| s.bg(rgb(ui::palette().hover_bg)))
-            })
+            .when(collapsed, |row| row.justify_center().px_0().mx_auto().size(px(40.0)))
+            .when(!selected, |row| row.hover(|s| s.bg(rgb(p.hover_bg))))
             .on_click(cx.listener(move |this, _, window, cx| this.select(item, window, cx)))
             .child(
                 svg()
                     .path(icon_path(item))
-                    .size(px(if collapsed { 22.0 } else { 16.0 }))
-                    .text_color(rgb(fg)),
+                    .size(px(if collapsed { 24.0 } else { 18.0 }))
+                    .flex_none()
+                    .text_color(rgb(icon_colour)),
             )
             .when(!collapsed, |row| {
-                row.child(div().flex_1().text_sm().child(item.label()))
+                row.child(div().flex_1().text_size(px(14.0)).child(item.label()))
                     .when_some(badge, |row, count| {
                         row.child(
                             div()
-                                .px_1p5()
-                                .rounded_full()
-                                .bg(rgb(ui::palette().field_bg))
-                                .text_xs()
-                                .text_color(rgb(ui::palette().muted))
+                                .text_size(px(12.0))
+                                .text_color(rgb(p.muted))
                                 .child(count.to_string()),
                         )
                     })
@@ -228,8 +281,8 @@ impl MainView {
                     row.child(
                         div()
                             .absolute()
-                            .top(px(0.0))
-                            .right(px(6.0))
+                            .top(px(-2.0))
+                            .right(px(-2.0))
                             .min_w(px(16.0))
                             .h(px(16.0))
                             .px_1()
@@ -237,9 +290,10 @@ impl MainView {
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .bg(rgb(ui::palette().accent))
-                            .text_xs()
-                            .text_color(rgb(ui::palette().on_accent))
+                            .bg(rgb(p.accent))
+                            .text_size(px(10.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(p.on_accent))
                             .child(count.to_string()),
                     )
                 })
@@ -247,48 +301,21 @@ impl MainView {
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
         let collapsed = self.nav.collapsed();
-        let toggle = div()
-            .id("collapse")
-            .flex()
-            .items_center()
-            .h(px(32.0))
-            .mb_2()
-            .px_2()
-            .when(collapsed, |row| row.justify_center())
-            .when(!collapsed, |row| row.justify_end())
-            .child(
-                div()
-                    .id("collapse-button")
-                    .p_1p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(ui::palette().hover_bg)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.nav.toggle_collapsed();
-                        cx.notify();
-                    }))
-                    .child(
-                        svg()
-                            .path("icons/sidebar.svg")
-                            .size(px(16.0))
-                            .text_color(rgb(ui::palette().muted)),
-                    ),
-            );
         let column = div()
-            .w(px(if collapsed {
-                COLLAPSED_WIDTH
-            } else {
-                EXPANDED_WIDTH
-            }))
+            .w(px(if collapsed { COLLAPSED_WIDTH } else { EXPANDED_WIDTH }))
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
             .gap_1()
-            .p_2()
-            .bg(rgb(ui::palette().sidebar_bg))
-            .child(toggle);
+            .px_2p5()
+            .pt_4()
+            .pb_3()
+            .bg(gpui::rgba(backdrop::veil(ui::mode())))
+            .border_r_1()
+            .border_color(ui::divider());
         // The items scroll when the window is too short for them, and Settings stays at the bottom.
         let mut items = div()
             .id("nav-items")
@@ -298,12 +325,32 @@ impl MainView {
             .flex()
             .flex_col()
             .gap_1();
-        for (ix, item) in NavItem::MAIN.into_iter().enumerate() {
-            items = items.child(self.item_row(item, ix, cx));
+        let journal = self.state.read(cx).chrome.journal_on;
+        let list = NavItem::items(journal);
+        for (ix, item) in list.iter().enumerate() {
+            items = items.child(self.item_row(*item, ix, cx));
         }
-        column
-            .child(items)
-            .child(self.item_row(NavItem::Settings, NavItem::MAIN.len(), cx))
+        // The sidebar folds to the rail with the small button next to Settings.
+        let footer = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(collapsed, |f| f.flex_col().items_center())
+            .child(div().when(!collapsed, |d| d.flex_1()).child(self.item_row(NavItem::Settings, list.len(), cx)))
+            .child(
+                div()
+                    .id("collapse-button")
+                    .p_1p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(p.hover_bg)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.nav.toggle_collapsed();
+                        cx.notify();
+                    }))
+                    .child(svg().path("icons/sidebar.svg").size(px(16.0)).text_color(rgb(p.muted))),
+            );
+        column.child(items).child(footer)
     }
 }
 
@@ -315,11 +362,14 @@ impl Render for MainView {
             WindowAppearance::Light | WindowAppearance::VibrantLight
         );
         ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
+        let background = self.state.read(cx).chrome.background.clone();
         let root = div()
+            .relative()
             .size_full()
             .flex()
             .bg(rgb(ui::palette().content_bg))
-            .text_color(rgb(ui::palette().text));
+            .text_color(rgb(ui::palette().text))
+            .child(backdrop::backdrop(&background, ui::mode()));
         let screen = self.nav.screen();
         if screen == Screen::Onboarding {
             return root.child(self.screens.onboarding.clone());
@@ -332,6 +382,7 @@ impl Render for MainView {
             Screen::Timeline => self.screens.timeline.clone().into_any_element(),
             Screen::Dashboards => self.screens.dashboards.clone().into_any_element(),
             Screen::Captures => self.screens.captures.clone().into_any_element(),
+            Screen::Actions => self.screens.actions.clone().into_any_element(),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.clone().into_any_element(),
                 None => div().into_any_element(),

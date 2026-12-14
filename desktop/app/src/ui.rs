@@ -93,6 +93,58 @@ pub fn palette_for(mode: Mode) -> Palette {
     }
 }
 
+/// The divider colour under a view's header and between panels: a faint line over the backdrop.
+pub fn divider() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff1a),
+        Mode::Light => gpui::rgba(0x00000018),
+    }
+}
+
+/// The bar at the top of a view: the title at 17 px bold, then whatever the caller adds, on a bar with a divider below it.
+pub fn view_header(title: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_3()
+        .h(px(52.0))
+        .px_4()
+        .border_b_1()
+        .border_color(divider())
+        .child(
+            div()
+                .text_size(px(17.0))
+                .font_weight(gpui::FontWeight::BOLD)
+                .child(title.into()),
+        )
+}
+
+/// The search field of a header: a magnifier and the input, 210 px wide.
+pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
+    let p = palette();
+    div()
+        .flex_none()
+        .w(px(210.0))
+        .h(px(30.0))
+        .px_2p5()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded_lg()
+        .bg(gpui::rgba((p.field_bg << 8) | 0xb0))
+        .text_size(px(14.0))
+        .text_color(rgb(p.text))
+        .child(
+            gpui::svg()
+                .path("icons/search.svg")
+                .size(px(14.0))
+                .flex_none()
+                .text_color(rgb(p.muted)),
+        )
+        .child(div().flex_1().min_w(px(0.0)).child(input))
+}
+
 pub fn heading(text: &'static str) -> Div {
     div()
         .text_sm()

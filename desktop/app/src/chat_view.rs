@@ -773,7 +773,6 @@ impl Render for ChatView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(p.content_bg))
             .text_color(rgb(p.text))
             .child(
                 div()
@@ -782,14 +781,14 @@ impl Render for ChatView {
                     .items_center()
                     .gap_2()
                     .px_3()
-                    .h(px(44.0))
+                    .h(px(52.0))
                     .border_b_1()
-                    .border_color(rgb(p.field_bg))
+                    .border_color(crate::ui::divider())
                     .child(self.avatar(cx, 24.0))
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(17.0))
+                            .font_weight(FontWeight::BOLD)
                             .child(SharedString::from(title)),
                     )
                     .child(div().flex_1())
@@ -804,8 +803,8 @@ impl Render for ChatView {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(cx)))
                             .child(
                                 gpui::svg()
-                                    .path("icons/settings.svg")
-                                    .size(px(16.0))
+                                    .path("icons/sliders.svg")
+                                    .size(px(18.0))
                                     .text_color(rgb(p.muted)),
                             ),
                     ),
