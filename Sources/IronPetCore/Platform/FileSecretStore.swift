@@ -36,8 +36,10 @@ package struct FileSecretStore: SecretStore {
     package func set(_ value: Data, service: String, account: String) throws {
         guard let sealed = seal(value) else { throw CocoaError(.fileWriteUnknown) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // A folder that already existed keeps its old mode through the call above, so the private mode is set again.
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         let url = file(service, account)
-        // Created with the final mode, so the file is never readable by others even for an instant.
+        // Only the owner can open the 0700 folder, so the file is not readable by others while it is written.
         guard FileManager.default.createFile(atPath: url.path, contents: sealed, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown)
         }

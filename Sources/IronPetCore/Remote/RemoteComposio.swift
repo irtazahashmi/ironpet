@@ -1,9 +1,6 @@
 import Foundation
 import IronPetKit
 
-/// The Composio account the Mac's Settings → Connections page shows, for the desktop app. Every route here, reads too, is for the desktop
-/// app on this machine: the list of apps is account data. The API key goes to the host's secret store and is never answered or logged.
-@MainActor
 /// The half of Composio's browser sign-in that waits for the redirect. Composio sends the browser back to a loopback address, and
 /// the host that signs in owns that address. The Mac app listens itself (`ComposioBrowserSignIn`), and the Windows and Linux host
 /// supplies one for `POST /v1/composio/sign-in`.
@@ -14,6 +11,8 @@ package protocol ComposioRedirectListener: Sendable {
     func result() async throws -> URL
 }
 
+/// The Composio account the Mac's Settings → Connections page shows, for the desktop app. Every route here, reads too, is for the desktop
+/// app on this machine: the list of apps is account data. The API key goes to the host's secret store and is never answered or logged.
 @MainActor
 package struct RemoteComposio {
     /// `desktop` is the answer of `RemoteDesktopHost.isLocalDesktop(_:local:)` for the calling device and connection. `redirect`

@@ -649,7 +649,6 @@ package final class RemoteServer {
         return await desktopHost(context, body)
     }
 
-    /// The PNG of an app the journal names, behind the same gate as the journal's reads.
     /// The audio of one meeting for the desktop app, as `audio/mp4`.
     @MainActor private func meetingAudio(_ id: String, _ context: RemoteContext) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
@@ -661,9 +660,11 @@ package final class RemoteServer {
         }
     }
 
+    /// The PNG of an app the journal names, behind the same scope as the journal's reads. The local desktop's icon reads are not
+    /// counted against the hourly limit, because one Timeline page asks for an icon for every app on it.
     @MainActor private func journalIcon(_ id: String, _ context: RemoteContext) -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if let refused = screenGate(device, context) { return refused }
+        if !RemoteDesktopHost.isLocalDesktop(device, local: context.local), let refused = screenGate(device, context) { return refused }
         do {
             let png = try RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)).journalAppIcon(id)
             return Response(status: .ok, headers: [.cacheControl: "private, max-age=3600", .contentType: "image/png"], body: .init(byteBuffer: ByteBuffer(bytes: png)))
