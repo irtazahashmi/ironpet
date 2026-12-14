@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Two tiers decide what goes. Tokens that are not a real word in any language (a drawn-out "eee", "ööö", "эээ", "hmm") go in every
 /// language, including `.automatic`. A token that is a real word somewhere else (German "um" means "at", Portuguese "um" means "a")
-/// goes only when `DictationLanguage` names a language where it is a filler. Words that are real discourse words, such as "like",
+/// goes only when the transcript is in a language where it is a filler (`TranscriptLanguage` finds it). Words that are real discourse words, such as "like",
 /// "also", "ovaj" or "cioè", are never removed. That needs a model.
 public enum TranscriptCleanup {
     /// The text with fillers and stutters removed, or `text` unchanged when `enabled` is false. This is the entry point for callers
@@ -25,6 +25,36 @@ public enum TranscriptCleanup {
         guard enabled else { return segments }
         return segments.compactMap { segment in
             var cleaned = segment
+            cleaned.text = clean(segment.text, language: language)
+            return cleaned.text.isEmpty ? nil : cleaned
+        }
+    }
+
+    /// The text cleaned in the language it is written in, found by `TranscriptLanguage`. `reported` is the language the engine detected,
+    /// when it did. Nothing reads a user setting. This is the entry point for a final transcript.
+    public static func cleanAutomatically(_ text: String, reported: DictationLanguage? = nil, enabled: Bool) -> String {
+        let text = TranscriptLanguage.latinIfSerbian(text)
+        guard enabled else { return text }
+        return clean(text, language: TranscriptLanguage.resolve(reported: reported, text: text))
+    }
+
+    /// The same for timed segments. A segment the engine gave a language is cleaned in it. The others are cleaned in the language of
+    /// the text of all of them together, because a few words are too short to detect reliably. Chunks are cleaned one call each, so a
+    /// meeting that changes language between chunks is handled by chunk.
+    public static func cleanAutomatically(_ segments: [TimedSegment], enabled: Bool) -> [TimedSegment] {
+        var segments = segments
+        // The script is decided for the whole chunk, because a segment without a Serbian letter is still Serbian.
+        let joined = segments.map(\.text).joined(separator: " ")
+        if TranscriptLanguage.latinIfSerbian(joined) != joined {
+            for index in segments.indices { segments[index].text = SerbianScript.latin(segments[index].text) }
+        }
+        guard enabled else { return segments }
+        let unreported = segments.filter { $0.reportedLanguage.map { $0 == .automatic } ?? true }
+        let chunkLanguage = unreported.isEmpty ? DictationLanguage.automatic
+            : TranscriptLanguage.detect(unreported.map(\.text).joined(separator: " "))
+        return segments.compactMap { segment in
+            var cleaned = segment
+            let language = segment.reportedLanguage.flatMap { $0 == .automatic ? nil : $0 } ?? chunkLanguage
             cleaned.text = clean(segment.text, language: language)
             return cleaned.text.isEmpty ? nil : cleaned
         }

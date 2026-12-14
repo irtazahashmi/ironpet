@@ -101,7 +101,7 @@ struct OnDeviceVoiceSection: View {
                 Text(kind.title)
                 Text(kind.modelName).font(.caption).foregroundStyle(.secondary)
                 Text(kind.model.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                ModelRatingsView(model: kind.model, focus: RatingFocus.codes(dictation: kind.model.kind == .transcription ? store.config.voice.dictationLanguage : .automatic),
+                ModelRatingsView(model: kind.model, focus: RatingFocus.codes(),
                                  sizeText: Self.sizeText(models.state(kind) == .ready ? models.bytesOnDisk(kind) : OnDeviceVoiceModels.estimatedBytes(kind)))
                     .padding(.top, 2)
             }
@@ -155,12 +155,6 @@ struct OnDeviceVoiceSection: View {
             ForEach(Self.availableEngines(whisperReady: whisperReady, largeV3Ready: largeV3Ready)) { Text(Self.engineName($0)).tag($0) }
         }
         .accessibilityIdentifier("voice-engine-picker")
-        Picker("Dictation language", selection: Binding(
-            get: { store.config.voice.dictationLanguage },
-            set: { value in store.update { $0.voice.dictationLanguage = value } })) {
-            ForEach(DictationLanguage.allCases) { Text($0.title).tag($0) }
-        }
-        .accessibilityIdentifier("voice-language-picker")
         Picker("Spoken replies model", selection: Binding(
             get: { store.config.speech.onDeviceModel },
             set: { value in

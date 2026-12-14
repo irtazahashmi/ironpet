@@ -111,11 +111,8 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         let first = agent()
         XCTAssertEqual(first.voiceSettings, PhoneVoiceSettings())
         first.voiceSettings.spokenReplies = false
-        first.voiceSettings.dictationLanguage = .serbian
         let second = agent()
         XCTAssertFalse(second.voiceSettings.spokenReplies, "a new model reads what the old one saved")
-        XCTAssertEqual(second.voiceSettings.dictationLanguage, .serbian)
-        XCTAssertEqual(second.settings.voice.dictationLanguage, .serbian, "the voice channel reads the same stored value")
         XCTAssertTrue(first.voiceSettings.removeFillerWords, "Remove filler words defaults to on")
         first.voiceSettings.removeFillerWords = false
         XCTAssertFalse(agent().voiceSettings.removeFillerWords)
@@ -280,8 +277,6 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         let agent = agent(models: [.parakeetUltra, .kokoro, .supertonic3])
         agent.voiceSettings.speechModel = .supertonic3
         XCTAssertEqual(agent.speech.speechModel, .supertonic3)
-        agent.voiceSettings.dictationLanguage = .german
-        XCTAssertEqual(agent.speech.speechModel, .supertonic3, "the dictation language does not change it")
         agent.voiceSettings.speechModel = .kokoro
         XCTAssertEqual(agent.speech.speechModel, .kokoro)
     }

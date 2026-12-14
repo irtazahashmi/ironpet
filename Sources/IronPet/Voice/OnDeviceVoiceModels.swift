@@ -290,7 +290,7 @@ final class OnDeviceVoiceModels: ObservableObject {
         let start = ContinuousClock.now
         do {
             try await engine.warmUp(model: model)
-            _ = try? await engine.transcribe(samples: [Float](repeating: 0, count: 16_000), model: model, language: .automatic)
+            _ = try? await engine.transcribe(samples: [Float](repeating: 0, count: 16_000), model: model)
             NSLog("ironpet: voice model %@ ready in %d ms", model.rawValue, Int(start.duration(to: .now) / .milliseconds(1)))
         } catch {
             NSLog("ironpet: voice model %@ did not warm up: %@", model.rawValue, error.localizedDescription)

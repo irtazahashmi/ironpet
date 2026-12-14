@@ -70,7 +70,7 @@ final class StandaloneUITests: XCTestCase {
         attachScreenshot(app, "2 Settings")
         scrollUntilHittable(element(app, "voice-model-picker"), in: app)
         XCTAssertTrue(element(app, "voice-spoken-replies").exists)
-        XCTAssertTrue(element(app, "voice-language").exists)
+        XCTAssertFalse(element(app, "voice-language").exists, "the language is detected, so there is no picker")
         scrollUntilHittable(element(app, "pet-mochi"), in: app)
         element(app, "pet-mochi").tap()
         let name = app.textFields["pet-name"]

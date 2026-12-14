@@ -34,12 +34,12 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     /// Drops the loaded transcription models, so Remove can delete their files.
     func unloadTranscribers() async { await transcribers.unload() }
 
-    func transcribe(samples: [Float], model: SpeechModelID, language: DictationLanguage) async throws -> [TimedSegment] {
-        try await transcribers.transcribe(samples: samples, language: language, using: Self.usable(model))
+    func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] {
+        try await transcribers.transcribe(samples: samples, using: Self.usable(model))
     }
 
     func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
-        try await parakeet.transcribe(samples: samples, language: .automatic)
+        try await parakeet.transcribe(samples: samples)
     }
 
     func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: Self.usable(model)) }
@@ -94,7 +94,7 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
 actor ParakeetV3Transcriber: SpeechTranscribing {
     private var asr: AsrManager?
 
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         let manager = try await loadedASR()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         // Parakeet rejects audio shorter than one second, which a short dictation or the last meeting chunk can be. Silence pads it.
