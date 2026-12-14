@@ -493,8 +493,11 @@ final class RemoteDesktopActionTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try "## Summary\nShip the layout.\n".write(to: folder.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
         try "# Meeting\n[09:30:00] Speaker 1: hi\n".write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
-        try Data("not really audio".utf8).write(to: folder.appendingPathComponent("audio.m4a"))
+        try Data((0..<4096).map { UInt8($0 % 251) }).write(to: folder.appendingPathComponent("audio.m4a"))
+        // The marker gives the meeting its public id, which is how the host finds the audio file for it.
+        try "meeting_aaaaaaaaaaaa\n".write(to: folder.appendingPathComponent(MeetingIdentity.markerName), atomically: true, encoding: .utf8)
         h = RemoteServerHarness(meetingLibrary: MeetingLibrary(root: meetingRoot), config: config)
+        h.api.meetings.records = RecordRefs(database: h.database)
         secrets = InMemorySecretStore()
         memory = EntityMemoryStore(database: APITestSupport.memoryDatabase())
         EntityMemoryStore.shared = memory
@@ -576,10 +579,13 @@ final class RemoteDesktopActionTests: XCTestCase {
         XCTAssertEqual((meeting["audio"] as? [String: Any])?["state"] as? String, "ready")
         XCTAssertNotNil(list.json["import_extensions"] as? [String])
         let audio = try await call("GET", "/v1/meetings/\(id)/audio", as: desktop)
-        // This library has no change log, so the meeting has no public id and `audioFile` finds no audio for it. The route passes the
-        // host's answer through; the file itself is tested with `MeetingsAPI.audioFile`.
-        XCTAssertEqual(audio.status, 404)
-        XCTAssertEqual((audio.json["error"] as? [String: Any])?["code"] as? String, "not_found")
+        XCTAssertEqual(audio.status, 200)
+        XCTAssertEqual(audio.headers.first { $0.key.lowercased() == "content-type" }?.value, "audio/mp4")
+        XCTAssertEqual(audio.data, try Data(contentsOf: meetingRoot.appendingPathComponent("2026-11-16-0930/audio.m4a")))
+        // The route has no Range support: the player decodes the whole file, so a Range header still gets the whole file.
+        let ranged = try await h.request("GET", "/v1/meetings/\(id)/audio", token: desktop, headers: ["Range": "bytes=0-99"])
+        XCTAssertEqual(ranged.status, 200)
+        XCTAssertEqual(ranged.data.count, 4096)
         let missing = try await call("GET", "/v1/meetings/nope/audio", as: desktop)
         XCTAssertEqual(missing.status, 404)
         let titled = try await call("POST", "/v1/meetings/\(id)/title", as: desktop, ["title": "Launch planning"])
