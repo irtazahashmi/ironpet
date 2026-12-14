@@ -400,7 +400,7 @@ final class VoiceModeTests: XCTestCase {
     }
 
     // S5
-    func testTheSocketClosingWhileTheReplyIsPendingEndsVoiceMode() async throws {
+    func testTheSocketClosingWhileTheReplyIsPendingKeepsVoiceModeOnAndListening() async throws {
         let (voice, mic, channel, _) = rig()
         var ended = 0
         voice.onVoiceModeChange = { if !$0 { ended += 1 } }
@@ -413,11 +413,10 @@ final class VoiceModeTests: XCTestCase {
         XCTAssertEqual(voice.state, .idle)
         XCTAssertTrue(voice.voiceModeOn, "waiting for the reply")
         channel.close()
-        await poll { !voice.voiceModeOn }
-        XCTAssertFalse(voice.voiceModeOn)
-        XCTAssertEqual(voice.state, .idle)
-        XCTAssertEqual(ended, 1, "the Live Activity is told once")
-        XCTAssertNotNil(voice.errorMessage)
+        await poll { voice.state == .recording }
+        XCTAssertTrue(voice.voiceModeOn, "only the user ends voice mode")
+        XCTAssertEqual(voice.state, .recording)
+        XCTAssertEqual(ended, 0, "the Live Activity stays on")
     }
 
     // S1, S2
