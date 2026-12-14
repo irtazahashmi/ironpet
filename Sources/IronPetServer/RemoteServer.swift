@@ -881,6 +881,15 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.addFact(body) }
         }
+        router.post("/v1/memory/cleanup") { [self] _, context in await self.desktopHost(context) { try await $0.memoryCleanup() } }
+        router.post("/v1/memory/cleanup/apply") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.memoryCleanup(id: body, apply: true) }
+        }
+        router.post("/v1/memory/cleanup/skip") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.memoryCleanup(id: body, apply: false) }
+        }
         router.get("/v1/memory/export") { [self] _, context in await self.desktopHost(context) { try $0.exportMemory() } }
         router.post("/v1/memory/forget-all") { [self] request, context in
             let body = try await Self.object(request, context)

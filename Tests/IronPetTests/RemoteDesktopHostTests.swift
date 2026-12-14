@@ -509,7 +509,7 @@ final class RemoteDesktopActionTests: XCTestCase {
     }
 
     func testEveryActionRefusesOtherDevices() async throws {
-        for (method, path) in [("POST", "/v1/memory/facts"), ("GET", "/v1/memory/export"), ("POST", "/v1/memory/forget-all"), ("POST", "/v1/journal/clear"),
+        for (method, path) in [("POST", "/v1/memory/facts"), ("GET", "/v1/memory/export"), ("POST", "/v1/memory/forget-all"), ("POST", "/v1/journal/clear"), ("POST", "/v1/memory/cleanup"), ("POST", "/v1/memory/cleanup/apply"), ("POST", "/v1/memory/cleanup/skip"),
                                ("POST", "/v1/screen/captures/delete"), ("POST", "/v1/screen/resume"), ("POST", "/v1/inbox/review"), ("POST", "/v1/settings/voice-test")] {
             let reply = try await call(method, path, as: phone, method == "POST" ? ["confirm": true, "page": "me", "text": "x"] : nil)
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
@@ -526,6 +526,26 @@ final class RemoteDesktopActionTests: XCTestCase {
         let export = try await call("GET", "/v1/memory/export", as: desktop)
         let files = try XCTUnwrap(export.json["files"] as? [[String: Any]])
         XCTAssertTrue(files.contains { ($0["name"] as? String) == "me.md" && ($0["content"] as? String)?.contains("weekdays, 9 to 6") == true }, "\(files)")
+    }
+
+    func testTheCleanupProposesAndOnlyTheDesktopApprovesWhatItFound() async throws {
+        let run = try await call("POST", "/v1/memory/cleanup", as: desktop, [:])
+        XCTAssertEqual(run.status, 200, String(decoding: run.data, as: UTF8.self))
+        let proposals = try XCTUnwrap(run.json["proposals"] as? [[String: Any]])
+        XCTAssertNotNil(run.json["model_failed"] as? Bool)
+        for proposal in proposals { XCTAssertNotNil(proposal["id"] as? String); XCTAssertNotNil(proposal["title"] as? String) }
+        let none = try await call("POST", "/v1/memory/cleanup/apply", as: desktop, ["id": "no-such-proposal"])
+        XCTAssertEqual(none.status, 404)
+        let missing = try await call("POST", "/v1/memory/cleanup/skip", as: desktop, ["id": "no-such-proposal"])
+        XCTAssertEqual(missing.status, 404)
+        let blank = try await call("POST", "/v1/memory/cleanup/apply", as: desktop, [:])
+        XCTAssertEqual(blank.status, 400)
+        if let first = proposals.first, let id = first["id"] as? String {
+            let skipped = try await call("POST", "/v1/memory/cleanup/skip", as: desktop, ["id": id])
+            XCTAssertEqual(skipped.status, 200)
+            let again = try await call("POST", "/v1/memory/cleanup/skip", as: desktop, ["id": id])
+            XCTAssertEqual(again.status, 404, "a proposal is gone once it was skipped")
+        }
     }
 
     func testForgettingNeedsAnExplicitConfirm() async throws {

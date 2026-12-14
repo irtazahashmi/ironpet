@@ -356,6 +356,31 @@ package struct RemoteDesktopHost {
         }
     }
 
+    /// `POST /v1/memory/cleanup`: the Mac's "Clean up". Looks for notes on the wrong page and duplicate pages and answers what it would change:
+    /// `{proposals: [{id, title, detail}], model_failed}`. Nothing changes until `/apply`. Desktop only, because it spends the host's agent quota.
+    package func memoryCleanup() async throws -> [String: Any] {
+        try requireDesktop()
+        let run = await (try memory()).proposeCleanup()
+        return ["proposals": run.proposals.map { ["id": $0.id, "title": $0.title, "detail": $0.detail] }, "model_failed": run.modelFailed]
+    }
+
+    /// `POST /v1/memory/cleanup/apply` or `/skip` with `{id}`: approves or refuses one proposal of the last run. `apply` answers `{message}`.
+    package func memoryCleanup(id body: [String: Any], apply: Bool) throws -> [String: Any] {
+        try requireDesktop()
+        guard let id = body["id"] as? String, !id.isEmpty else { throw RemoteFailure.invalid("id is required") }
+        let memory = try memory()
+        let missing = RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no cleanup proposal \"\(id)\"; run the cleanup again")
+        if apply {
+            switch memory.approveCleanup(id: id) {
+            case nil: throw missing
+            case .success(let text)?: return ["message": text]
+            case .failure(let failure)?: throw RemoteFailure.invalid(failure.message)
+            }
+        }
+        guard memory.skipCleanup(id: id) else { throw missing }
+        return ["skipped": id]
+    }
+
     /// `GET /v1/memory/export`: the Markdown of each page, as `{files: [{name, content}]}`. The host writes its own export folder as the
     /// Mac does and reads it back; the desktop app saves the files wherever the person chooses.
     package func exportMemory() throws -> [String: Any] {
