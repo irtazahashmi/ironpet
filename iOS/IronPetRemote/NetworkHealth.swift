@@ -87,6 +87,23 @@ final class NetworkHealth {
         if announce { announceReconnect() }
     }
 
+    /// What the phone's syncs with its Macs say, for the tabs that read the phone's own data: the time of the last success, kept in
+    /// `sync_peers` across launches, and whether any paired Mac answered its latest run. Nil `reachable` means no run ended yet.
+    /// A Mac that answers clears the strip. When every Mac failed, the strip counts down as for a failed read.
+    func reportSync(lastSuccess: Date?, reachable: Bool?) {
+        if let lastSuccess, lastSuccess > lastSync ?? .distantPast { lastSync = lastSuccess }
+        switch reachable {
+        case true?:
+            guard failingSince != nil else { return }
+            failingSince = nil
+            stripVisible = false
+            timer?.cancel()
+            timer = nil
+        case false?: reportUnreachable()
+        case nil: break
+        }
+    }
+
     /// A request ended in `error`. Only a failure to reach the Mac counts as down; an answer from the Mac does not.
     func report(_ error: Error) {
         if RequestRetry.isTransient(error) { reportUnreachable() } else { reportAnswered() }

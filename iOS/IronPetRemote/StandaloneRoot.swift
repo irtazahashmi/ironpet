@@ -13,7 +13,11 @@ struct StandaloneContent: View {
     var macChat: PhoneMacChatLink?
 
     var body: some View {
-        if let session = agent.syncedSession {
+        if let target = sync.macChats.open {
+            // The Mac's own chat or one of its agents, opened from the Chats list.
+            MacOwnChatView(agent: agent, sync: sync, macChat: macChat, target: target)
+                .id("\(target.key)-\(target.pairing.token.hashValue)")
+        } else if let session = agent.syncedSession {
             let devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current)
             if case .online(let pairing) = devices.access(owner: session.owner) {
                 MacSessionChatView(agent: agent, sync: sync, macChat: macChat, session: session, pairing: pairing, device: devices.device(session.owner).label)
@@ -172,5 +176,32 @@ struct MacSessionChatView: View {
             .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync, macChat: macChat) }
             .onDisappear { agent.sessionChats.release(session: sessionID) }
             .accessibilityIdentifier("mac-session-chat")
+    }
+}
+
+/// The Mac's own chat, or one of its agents, as the Chats list opens it (`MacChats`): the remote chat screen with no session id, so it
+/// follows the chat the Mac has open. The menu's Chats opens the phone's own Chats list.
+struct MacOwnChatView: View {
+    let agent: StandaloneAgentModel
+    let sync: StandaloneSync
+    var macChat: PhoneMacChatLink?
+    private let target: MacChatTarget
+    @State private var model: ChatModel
+    @State private var showsChats = false
+
+    init(agent: StandaloneAgentModel, sync: StandaloneSync, macChat: PhoneMacChatLink? = nil, target: MacChatTarget) {
+        self.agent = agent
+        self.sync = sync
+        self.macChat = macChat
+        self.target = target
+        let device = RemoteDeviceLabel(name: target.pairing.displayName, symbol: SharedSymbols.sourceMac)
+        _model = State(initialValue: agent.sessionChats.model(pairing: target.pairing, agentID: target.agentID, device: device))
+    }
+
+    var body: some View {
+        ChatView(model: model, petName: agent.pet.name, showChats: { showsChats = true })
+            .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync, macChat: macChat) }
+            .onDisappear { agent.sessionChats.release(session: target.key) }
+            .accessibilityIdentifier("mac-own-chat")
     }
 }
