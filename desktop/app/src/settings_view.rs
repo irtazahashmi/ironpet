@@ -109,6 +109,9 @@ pub struct SettingsView {
     busy: bool,
     inputs: PageInputs,
     add_scope: AddScope,
+    /// The filter pop-up of Writing style, and whether the Add Rule card is open.
+    rule_filter: ironpet_shell_core::writing_style::Filter,
+    adding_rule: bool,
     /// The rule whose Delete was pressed once.
     confirm_delete: Option<String>,
     scroll: gpui::ScrollHandle,
@@ -155,6 +158,7 @@ struct PageInputs {
     prompt: Entity<TextInput>,
     prompt_shown: Option<(String, String)>,
     rule_text: Entity<TextInput>,
+    rule_query: Entity<TextInput>,
     rule_site: Entity<TextInput>,
     rules: HashMap<String, Synced>,
     voice_url: Synced,
@@ -209,6 +213,8 @@ impl SettingsView {
             busy: false,
             inputs: Self::page_inputs(cx),
             add_scope: AddScope::All,
+            rule_filter: Default::default(),
+            adding_rule: false,
             confirm_delete: None,
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
@@ -260,6 +266,8 @@ impl SettingsView {
             busy: false,
             inputs: Self::page_inputs(cx),
             add_scope: AddScope::All,
+            rule_filter: Default::default(),
+            adding_rule: false,
             confirm_delete: None,
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
@@ -319,6 +327,14 @@ impl SettingsView {
     #[cfg(feature = "previews")]
     pub fn preview_scroll(&mut self, pixels: f32) {
         self.scroll.set_offset(gpui::point(px(0.0), px(-pixels)));
+    }
+
+    /// Writing style filtered to one scope and the Add Rule card open or closed, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_writing(&mut self, filter: Option<&str>, adding: bool) {
+        use ironpet_shell_core::writing_style::Filter;
+        self.rule_filter = filter.map_or(Filter::Every, |scope| Filter::Scope(scope.to_string()));
+        self.adding_rule = adding;
     }
 
     /// Opens the question of a destructive button, for previews.

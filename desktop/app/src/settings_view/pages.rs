@@ -29,7 +29,7 @@ const INBOX_SCAN_NOTE: &str = "Chats and the screen are off by default, since ea
 const INBOX_REVIEW_NOTE: &str = "An agent looks at each item's pull request, ticket, mail thread or calendar event with the same tools as the chat: your MCP servers and command-line tools such as gh, acli, gws and hc. It runs in the permission mode you picked for the agent in the chat, and a request that mode still asks about is refused. It resolves an item only with evidence it read, adds a dated note with the current state, and merges items about the same thing. The prompt tells it to only read, never to comment, reply, merge or change anything outside ironpet. Items added in the last hour and items labelled keep are skipped. Each run sends item titles and notes to your chat's agent. Off by default.";
 const MEMORY_DATA_NOTE: &str = "Stored on the host in ironpet.db. Export saves a Markdown copy of each page to the folder you pick; ironpet does not read it back.";
 const PROMPTS_NOTE: &str = "What PET tells the pet on its own. Changes apply to the next run. Words in braces, such as {name}, are filled in on each run.";
-const WRITING_NOTE: &str = "Reply drafts and rewrites follow the rules for the app or website you are in and the rules for all apps. ironpet adds rules from messages you send and from how you change its drafts. A rule you edit stays as you wrote it, and a rule you delete is not learned again. Press Enter in a rule to save an edit.";
+const WRITING_NOTE: &str = "Reply drafts and rewrites follow the rules for the app or website you are in and the rules for all apps. ironpet adds rules from messages you send and from how you change its drafts. A rule you edit stays as you wrote it, and a rule you delete is not learned again.";
 const VOICE_NOTE: &str = "Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box. With Hold to talk off, press once to start and again to stop. Esc cancels.";
 const SERVER_NOTE: &str = "One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. While voice notes are off, nothing is sent except a reply you read with its speaker button; with a remote server, recordings and reply text leave the host. The key is kept on the host and is never shown again.";
 const MEETINGS_NOTE: &str = "Off by default. Turning it on needs a voice server under Voice. When on, \"Start meeting transcript\" appears in the pet's menu. It records your microphone as Me and one app's audio as Them, sends both to that server in chunks, and keeps the audio and transcript in ~/.ironpet/meetings on the host. \"Record meeting in the room\" in the same menu records only your microphone, like a voice recorder, and tells the speakers apart by voice. Tell everyone on the call or in the room.";
@@ -206,6 +206,8 @@ impl SettingsView {
         }
         let prompt = cx.new(|cx| TextInput::multiline("The prompt", cx));
         let rule_text = plain("Short and casual, no greeting", cx);
+        let rule_query = cx.new(|cx| TextInput::new("Search rules", cx));
+        cx.observe(&rule_query, |_, _, cx| cx.notify()).detach();
         let rule_site = plain("mail.example.com", cx);
         let voice_url = plain("http://localhost:8000/v1", cx);
         let voice_model = plain("whisper-1", cx);
@@ -277,6 +279,7 @@ impl SettingsView {
             prompt,
             prompt_shown: None,
             rule_text,
+            rule_query,
             rule_site,
             rules: Default::default(),
             voice_url: Synced::new(voice_url),
@@ -410,6 +413,10 @@ impl SettingsView {
             Field::TelegramUser => &self.inputs.tg_user,
         };
         input.update(cx, |i, cx| i.set_text("", cx));
+        if matches!(field, Field::RuleText) {
+            self.adding_rule = false;
+            cx.notify();
+        }
     }
 
     /// The problem the open tab shows at its top.
@@ -1910,16 +1917,16 @@ impl SettingsView {
         if enabled {
             switch = switch.on_click(cx.listener(move |this, _, _, cx| this.toggle(key, cx)));
         }
-        line(field.label, field.inline_help(), switch)
+        // The Mac shows this help as a tooltip, never as a line under the row.
+        line(field.label, None, switch)
     }
 
     fn stepper_row(&self, key: &'static str, cx: &mut Context<Self>) -> Div {
-        let field = settings_form::find(key).expect("a key of the table");
         let enabled = self.pages.form.is_enabled(key);
         let value = self.pages.form.int(key).unwrap_or(0);
         let up = cx.listener(move |this, _, _, cx| this.step(key, true, cx));
         let down = cx.listener(move |this, _, _, cx| this.step(key, false, cx));
-        line(stepper_label(key, value), field.inline_help(), stepper(id("stepper", key), enabled, up, down))
+        line(stepper_label(key, value), None, stepper(id("stepper", key), enabled, up, down))
     }
 
     /// A text field of a setting. It saves on Enter and when the field loses focus, with no button.
@@ -2341,6 +2348,18 @@ impl SettingsView {
         }
     }
 
+    /// The Mac's plain button row: the button at the left edge with no text beside it, and what pressing it ended with under it.
+    fn data_button_row(&self, action: Action, colour: u32, cx: &mut Context<Self>) -> Vec<Div> {
+        match self.data_button(action, colour, cx) {
+            Err(reason) => vec![muted(reason).py_2()],
+            Ok(press) => {
+                let mut rows = vec![div().py_2().flex().child(press)];
+                rows.extend(self.data_followups(action, cx));
+                rows
+            }
+        }
+    }
+
     /// The button of a data action, or the reason this host cannot do it.
     fn data_button(&self, action: Action, colour: u32, cx: &mut Context<Self>) -> Result<Stateful<Div>, String> {
         let parts = self.pages.form.host_parts();
@@ -2669,12 +2688,7 @@ impl SettingsView {
             self.toggle_row("tasks.inboxReview", cx),
             self.stepper_row("tasks.inboxReviewMinutes", cx),
         ];
-        review.extend(self.data_rows(
-            Action::ReviewInbox,
-            "Checks every open item now, except items added in the last hour and items labelled keep.",
-            ui::palette().text,
-            cx,
-        ));
+        review.extend(self.data_button_row(Action::ReviewInbox, ui::palette().text, cx));
         vec![
             group(
                 None,
@@ -2697,40 +2711,29 @@ impl SettingsView {
         if !prompts.loaded() {
             return vec![muted("Loading\u{2026}")];
         }
-        let picker = flow(
-            prompts
-                .prompts()
-                .iter()
-                .enumerate()
-                .map(|(ix, prompt)| {
-                    let prompt_id = prompt.id.clone();
-                    choice(
-                        SharedString::from(format!("prompt-{ix}")),
-                        match prompt.state.badge() {
-                            Some(badge) => format!("{} \u{b7} {badge}", prompt.title),
-                            None => prompt.title.clone(),
-                        },
-                        prompts.selected() == Some(prompt.id.as_str()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_prompt(prompt_id.clone(), cx)
-                    }))
-                })
-                .collect(),
+        // The Mac's first card: the note and a pop-up menu of the prompts, titles only.
+        let options: Vec<(String, String)> =
+            prompts.prompts().iter().map(|prompt| (prompt.id.clone(), prompt.title.clone())).collect();
+        let picker = self.select(
+            SharedString::from("select-prompt"),
+            prompts.selected().unwrap_or(""),
+            options,
+            true,
+            cx,
+            |this, prompt_id, cx| this.select_prompt(prompt_id, cx),
         );
-        let mut sections = vec![div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(muted(PROMPTS_NOTE.replace("PET", &self.pet_name())))
-            .child(
-                // Twenty prompts would push the editor off the screen, so the list scrolls.
+        let mut sections = vec![group(
+            None,
+            vec![
                 div()
-                    .id("prompt-list")
-                    .max_h(px(132.0))
-                    .overflow_y_scroll()
-                    .child(picker),
-            )];
+                    .py_2()
+                    .text_size(px(12.0))
+                    .text_color(rgb(p.muted))
+                    .child(PROMPTS_NOTE.replace("PET", &self.pet_name())),
+                line("Prompt", None, picker),
+            ],
+            None,
+        )];
         let Some(prompt) = prompts.current() else {
             return sections;
         };
@@ -2758,10 +2761,11 @@ impl SettingsView {
                             "{}'s default for this prompt changed in an update. Your text is kept until you choose.",
                             self.pet_name()
                         )))
-                        .child(div().flex().flex_col().children(lines))
+                        .child(div().flex().flex_col().gap_0p5().font_family(crate::chat_view::MONO).children(lines))
                         .child(
                             div()
                                 .flex()
+                                .justify_end()
                                 .gap_2()
                                 .child(
                                     button("keep-mine", "Keep mine", p.text)
@@ -2791,9 +2795,11 @@ impl SettingsView {
         let mut editor = div().flex().flex_col().gap_2().py_2().child(
             div()
                 .p_3()
+                .min_h(px(180.0))
                 .rounded_md()
                 .bg(rgb(p.field_bg))
                 .text_size(px(12.0))
+                .font_family(crate::chat_view::MONO)
                 .text_color(rgb(p.text))
                 .child(self.inputs.prompt.clone()),
         );
@@ -2816,27 +2822,84 @@ impl SettingsView {
                 .child(reset)
                 .child(save),
         );
-        sections.push(group(None, vec![editor], None));
+        sections.push(group_with(Some(SharedString::from(prompt.title.clone())), vec![editor], None));
         sections
     }
 
     fn writing_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        use ironpet_shell_core::writing_style::{empty_text_for, filter_choices, listed, Filter};
         let p = ui::palette();
         let writing = &self.pages.writing;
         if !writing.loaded() {
             return vec![muted("Loading\u{2026}")];
         }
-        let mut rows: Vec<Div> = Vec::new();
-        if writing.rules().is_empty() {
-            rows.push(text_line(writing.empty_text()));
+        let query = self.inputs.rule_query.read(cx).text().to_string();
+        let shown = listed(writing.rules(), &self.rule_filter, &query);
+        // The first card: the note, the search field and the filter pop-up.
+        let mut options: Vec<(String, String)> =
+            vec![("every".into(), "Every app and website".into()), ("all".into(), "All apps only".into())];
+        options.extend(filter_choices(writing.rules(), &self.rule_filter).into_iter().map(|o| (o.scope, o.name)));
+        let chosen = match &self.rule_filter {
+            Filter::Every => "every".to_string(),
+            Filter::AllApps => "all".to_string(),
+            Filter::Scope(scope) => scope.clone(),
+        };
+        let filter = self.select(SharedString::from("select-rule-filter"), &chosen, options, true, cx, |this, value, cx| {
+            this.rule_filter = match value.as_str() {
+                "every" => Filter::Every,
+                "all" => Filter::AllApps,
+                scope => Filter::Scope(scope.to_string()),
+            };
+            cx.notify();
+        });
+        let mut sections = vec![group(
+            None,
+            vec![
+                div().py_2().text_size(px(12.0)).text_color(rgb(p.muted)).child(WRITING_NOTE),
+                div().py_2().flex().items_center().gap_2().child(framed(self.inputs.rule_query.clone())).child(filter),
+            ],
+            None,
+        )];
+        if self.adding_rule {
+            sections.push(self.add_rule_card(cx));
         }
-        for (ix, rule) in writing.rules().iter().enumerate() {
+        // The count and Add Rule... above the list.
+        let count = if shown.len() == 1 { "1 rule".to_string() } else { format!("{} rules", shown.len()) };
+        sections.push(
+            div()
+                .flex()
+                .items_center()
+                .child(div().flex_1().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(count))
+                .child(button("add-rule-open", "Add Rule\u{2026}", p.text).on_click(cx.listener(|this, _, _, cx| {
+                    this.adding_rule = true;
+                    this.add_scope = match this.rule_filter.scope() {
+                        scope if scope == "all" => AddScope::All,
+                        scope => AddScope::Existing(scope),
+                    };
+                    cx.notify();
+                }))),
+        );
+        let mut rows: Vec<Div> = Vec::new();
+        if shown.is_empty() {
+            rows.push(div().py_2().text_size(px(12.0)).text_color(rgb(p.muted)).child(empty_text_for(writing.rules(), &query)));
+        }
+        for (ix, rule) in shown.iter().enumerate() {
             let Some(synced) = self.inputs.rules.get(&rule.id) else {
                 continue;
             };
             let (toggle_id, delete_id) = (rule.id.clone(), rule.id.clone());
             let on = rule.enabled;
             let asked = self.confirm_delete.as_deref() == Some(rule.id.as_str());
+            let delete = if asked {
+                button(SharedString::from(format!("rule-delete-{ix}")), "Delete rule", p.bad)
+            } else {
+                // The Mac's trash icon, in the dim colour.
+                div()
+                    .id(SharedString::from(format!("rule-delete-{ix}")))
+                    .px_1()
+                    .cursor_pointer()
+                    .child(glyph("icons/trash.svg", 13.0, p.muted))
+            };
             rows.push(
                 div()
                     .flex()
@@ -2852,7 +2915,7 @@ impl SettingsView {
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(rgb(if on { p.text } else { p.muted }))
                                     .child(synced.input.clone()),
                             )
@@ -2864,78 +2927,56 @@ impl SettingsView {
                                 this.set_rule_enabled(toggle_id.clone(), !on, cx)
                             })),
                     )
-                    .child(
-                        button(
-                            SharedString::from(format!("rule-delete-{ix}")),
-                            if asked { "Delete rule" } else { "Delete" },
-                            if asked { p.bad } else { p.muted },
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.delete_rule(delete_id.clone(), cx)
-                        })),
-                    ),
+                    .child(delete.on_click(cx.listener(move |this, _, _, cx| this.delete_rule(delete_id.clone(), cx)))),
             );
         }
-        // Add rule
-        let mut scopes = vec![{
-            let b = choice("scope-all", "All apps", self.add_scope == AddScope::All);
-            b.on_click(cx.listener(|this, _, _, cx| {
-                this.add_scope = AddScope::All;
-                cx.notify();
-            }))
-        }];
-        for (ix, option) in writing.options().into_iter().enumerate() {
-            let scope = option.scope.clone();
-            scopes.push(
-                choice(
-                    SharedString::from(format!("scope-{ix}")),
-                    option.name,
-                    self.add_scope == AddScope::Existing(option.scope),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.add_scope = AddScope::Existing(scope.clone());
-                    cx.notify();
-                })),
-            );
-        }
-        scopes.push(
-            choice("scope-site", "Another website\u{2026}", self.add_scope == AddScope::Website)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.add_scope = AddScope::Website;
-                    cx.notify();
-                })),
-        );
-        let mut add = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .py_2()
-            .child(div().text_size(px(12.0)).child("Add rule"))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(framed(self.inputs.rule_text.clone()))
-                    .child(
-                        button("add-rule", "Add", p.text)
-                            .on_click(cx.listener(|this, _, _, cx| this.add_rule(cx))),
-                    ),
-            )
-            .child(muted("For"))
-            .child(flow(scopes));
+        sections.push(group(None, rows, None));
+        sections
+    }
+
+    /// The Mac's Add Rule sheet, drawn as a card above the list: the text, where it applies, Cancel and Add.
+    fn add_rule_card(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let writing = &self.pages.writing;
+        let mut options: Vec<(String, String)> = vec![("all".into(), "All apps".into())];
+        options.extend(writing.options().into_iter().map(|o| (o.scope, o.name)));
+        options.push(("typed".into(), "Another website\u{2026}".into()));
+        let chosen = match &self.add_scope {
+            AddScope::All => "all".to_string(),
+            AddScope::Existing(scope) => scope.clone(),
+            AddScope::Website => "typed".to_string(),
+        };
+        let scope = self.select(SharedString::from("select-add-scope"), &chosen, options, true, cx, |this, value, cx| {
+            this.add_scope = match value.as_str() {
+                "all" => AddScope::All,
+                "typed" => AddScope::Website,
+                scope => AddScope::Existing(scope.to_string()),
+            };
+            cx.notify();
+        });
+        let mut rows = vec![
+            stacked("Rule", None, div().flex().child(framed(self.inputs.rule_text.clone()))),
+            line("For", None, scope),
+        ];
         if self.add_scope == AddScope::Website {
-            add = add.child(div().flex().child(framed(self.inputs.rule_site.clone())));
+            rows.push(stacked("Website", None, div().flex().child(framed(self.inputs.rule_site.clone()))));
         }
-        vec![
-            muted(WRITING_NOTE),
-            group(None, vec![add], None),
+        if let Some(message) = writing.message() {
+            rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(message.to_string()));
+        }
+        rows.push(
             div()
+                .py_2()
                 .flex()
-                .flex_col()
+                .justify_end()
                 .gap_2()
-                .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(writing.count_text()))
-                .child(group(None, rows, None)),
-        ]
+                .child(button("add-rule-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
+                    this.adding_rule = false;
+                    cx.notify();
+                })))
+                .child(button("add-rule", "Add", p.text).on_click(cx.listener(|this, _, _, cx| this.add_rule(cx)))),
+        );
+        group(Some("Add Rule"), rows, None)
     }
 
     fn connections_page(&self, cx: &mut Context<Self>) -> Vec<Div> {

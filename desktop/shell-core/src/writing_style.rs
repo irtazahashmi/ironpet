@@ -116,6 +116,72 @@ pub fn website_scope(typed: &str) -> Option<String> {
         .then(|| format!("site:{host}"))
 }
 
+/// Which rules the filter pop-up of Settings, Writing style shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Filter {
+    /// "Every app and website".
+    #[default]
+    Every,
+    /// "All apps only".
+    AllApps,
+    /// One app or website: its own rules and then the all-apps rules, as a draft there follows them.
+    Scope(String),
+}
+
+impl Filter {
+    /// The scope a new rule starts with in the Add Rule sheet.
+    pub fn scope(&self) -> String {
+        match self {
+            Filter::Scope(scope) => scope.clone(),
+            _ => "all".into(),
+        }
+    }
+}
+
+/// The rules the search and the filter leave, in the order the list shows them. Without a scope the all-apps rules come first and the
+/// others by the name of their app or website. The host lists rules in the order they were added, which each group keeps. `query` matches
+/// the text or the scope's name, ignoring case, and every word of it has to match.
+pub fn listed(rules: &[Rule], filter: &Filter, query: &str) -> Vec<Rule> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let matches = |rule: &Rule| {
+        let haystack = format!("{} {}", rule.text, rule.scope_name()).to_lowercase();
+        words.iter().all(|w| haystack.contains(w))
+    };
+    let all: Vec<&Rule> = rules.iter().filter(|r| r.scope == "all").collect();
+    let picked: Vec<&Rule> = match filter {
+        Filter::Every => {
+            let mut others: Vec<&Rule> = rules.iter().filter(|r| r.scope != "all").collect();
+            others.sort_by_key(|r| (r.scope_name().to_lowercase(), r.scope.clone()));
+            all.into_iter().chain(others).collect()
+        }
+        Filter::AllApps => all,
+        Filter::Scope(scope) => rules.iter().filter(|r| &r.scope == scope).chain(all).collect(),
+    };
+    picked.into_iter().filter(|r| matches(r)).cloned().collect()
+}
+
+/// The apps and websites the filter lists: those with a rule, and the filtered one until the person picks another.
+pub fn filter_choices(rules: &[Rule], filter: &Filter) -> Vec<ScopeOption> {
+    let mut options = scope_options(rules);
+    if let Filter::Scope(scope) = filter {
+        if !options.iter().any(|o| &o.scope == scope) {
+            options.push(ScopeOption { scope: scope.clone(), name: scope_name(scope, None) });
+        }
+    }
+    options
+}
+
+/// The text the list shows when no rule is left.
+pub fn empty_text_for(rules: &[Rule], query: &str) -> String {
+    if !query.trim().is_empty() {
+        return format!("No rule matches \"{}\".", query);
+    }
+    if rules.is_empty() {
+        return "No rules yet. Add one, or turn on screen capture and ironpet learns them from the messages you send.".into();
+    }
+    "No rules for this app or website.".into()
+}
+
 /// The rules the host lists and the last refusal.
 #[derive(Debug, Clone, Default)]
 pub struct WritingModel {
@@ -299,6 +365,30 @@ mod tests {
                 ("app:zed".to_string(), "zed".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn the_filter_and_the_search_choose_and_order_the_rules() {
+        let mut slack = rule("r1", "Short and casual", "app:slack", "sent");
+        slack.scope_name = Some("Slack".into());
+        let rules = vec![
+            rule("r0", "Write in English", "all", "user"),
+            slack,
+            rule("r2", "Open with Hi", "site:mail.example.com", "sent"),
+            rule("r3", "No em dashes", "all", "user"),
+        ];
+        let ids = |filter: Filter, query: &str| listed(&rules, &filter, query).into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(Filter::Every, ""), ["r0", "r3", "r2", "r1"]);
+        assert_eq!(ids(Filter::AllApps, ""), ["r0", "r3"]);
+        assert_eq!(ids(Filter::Scope("app:slack".into()), ""), ["r1", "r0", "r3"]);
+        assert_eq!(ids(Filter::Every, "slack casual"), ["r1"]);
+        assert_eq!(ids(Filter::Every, "MAIL"), ["r2"]);
+        assert_eq!(empty_text_for(&rules, "zzz"), "No rule matches \"zzz\".");
+        assert_eq!(empty_text_for(&rules, ""), "No rules for this app or website.");
+        // The filtered app stays in the pop-up after its last rule goes.
+        let choices = filter_choices(&rules[..1], &Filter::Scope("app:zed".into()));
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].name, "zed");
     }
 
     #[test]
