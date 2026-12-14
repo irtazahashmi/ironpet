@@ -92,6 +92,23 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertEqual(try agent().database.changes().count, logged, "the lines keep their ids, so saving again logs nothing")
     }
 
+    // S9, S10 (#929)
+    /// A phone that was never paired, set to transcribe on the phone, with no speech model: the audio of a recording stays in the
+    /// queue and the model asks for a model instead of failing. That the recorder starts without the pairing, setting or models is
+    /// covered by `RoomRecordingIntentTests`.
+    func testARecordingOnAnUnpairedPhoneWithNoSpeechModelKeepsItsAudioForLater() async throws {
+        let model = agent()
+        model.meetingProcessing = .thisPhone
+        XCTAssertFalse(model.speech.transcriptionReady)
+        let recording = try model.recordings.begin()
+        try model.recordings.append(recording.id, wav: MeetingRecordingFormat.wav(pcm: Data(count: 640)))
+        model.recordings.stop(recording.id)
+        model.meetingsModel.process()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.recordings.pending.map(\.id), [recording.id], "the audio waits for a model")
+        XCTAssertTrue(model.meetingsModel.needsModel)
+    }
+
     /// Erasing the standalone data removes the database with its log, so the next launch starts empty as a new node.
     func testRemovingTheFilesRemovesTheDatabaseAndItsLog() throws {
         var model: StandaloneAgentModel? = agent()
