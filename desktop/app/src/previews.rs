@@ -883,6 +883,8 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30,
                           "excludedApps": ["com.1password.1password", "com.apple.keychainaccess"]},
         "desktopControl": {"enabled": false},
+        "review": {"enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": []},
+        "voiceMode": {"silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false},
         "chat": {"background": "paws", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60},
         "journal": {"enabled": true, "retentionDays": 365},
         "meetings": {"enabled": true, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,

@@ -268,6 +268,7 @@ pub fn stepped(key: &str, current: i64, up: bool) -> i64 {
             }
         }
         "journal.retentionDays" => 30,
+        "voiceMode.silenceSeconds" => 5,
         "reminders.idleResetMinutes" | "reminders.snoozeMinutes" => 5,
         _ => 1,
     };

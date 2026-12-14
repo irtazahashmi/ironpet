@@ -5,6 +5,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{div, prelude::*, px, rgb, Context, MouseButton, SharedString};
+use ironpet_shell_core::shortcuts::{Press, Shortcut};
+use ironpet_shell_core::turn_detector::{self, Turn, TurnDetector};
 use ironpet_shell_core::voice::{Action, Dictation, Phase, Speech, SpeechAction, SpokenReplies, VoiceSettings};
 use ironpet_shell_core::voice_link::{Incoming, Outgoing, VoiceLink};
 
@@ -15,7 +17,19 @@ use crate::voice_io::{Mic, MicEvent, Speaker};
 /// How long the host may take to answer a finished recording.
 const TRANSCRIBE_LIMIT: Duration = Duration::from_secs(120);
 
+/// A spoken conversation: the shortcut records one message, sends it, and after the reply is read it listens again, until the
+/// person presses the shortcut, nothing is said for the silence limit, or the host cannot transcribe.
+struct Conversation {
+    /// Present while the microphone listens for the next message.
+    detector: Option<TurnDetector>,
+    /// When the last message was sent, while the reply is written and read.
+    waiting_since: Option<Instant>,
+    end_pause: f64,
+    silence: f64,
+}
+
 pub(super) struct VoiceState {
+    conversation: Option<Conversation>,
     settings: VoiceSettings,
     dictation: Dictation,
     speech: Speech,
@@ -37,6 +51,7 @@ pub(super) struct VoiceState {
 impl VoiceState {
     pub(super) fn new() -> Self {
         Self {
+            conversation: None,
             settings: VoiceSettings { enabled: None, hold_to_talk: true, speech: false },
             dictation: Dictation::new(true),
             speech: Speech::new(),
@@ -51,6 +66,10 @@ impl VoiceState {
             transcribing_since: None,
             speech_note: None,
         }
+    }
+
+    pub(super) fn in_conversation(&self) -> bool {
+        self.conversation.is_some()
     }
 
     pub(super) fn dictation_busy(&self) -> bool {
@@ -107,11 +126,92 @@ impl ChatView {
     pub(super) fn take_voice_presses(&mut self, cx: &mut Context<Self>) {
         let presses = self.state.update(cx, |s, _| std::mem::take(&mut s.voice_presses));
         for press in presses {
-            if press.down {
-                self.mic_down(cx);
-            } else {
-                self.mic_up(cx);
+            self.take_press(press, cx);
+        }
+    }
+
+    fn take_press(&mut self, press: Press, cx: &mut Context<Self>) {
+        match (press.shortcut, press.down) {
+            (Shortcut::Voice, true) => self.mic_down(cx),
+            (Shortcut::Voice, false) => self.mic_up(cx),
+            (Shortcut::Spoken, true) => {
+                if self.voice.conversation.is_some() {
+                    self.end_conversation(cx);
+                } else {
+                    self.start_conversation(cx);
+                }
             }
+            _ => {}
+        }
+    }
+
+    /// Reads when a message ends and when listening stops, from the host, and starts the first turn.
+    fn start_conversation(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        let settings = setup.client.settings().ok();
+        let number = |key: &str, default: f64| settings.as_ref().and_then(|s| s.get("voiceMode")?.get(key)?.as_f64()).unwrap_or(default);
+        self.voice.dictation.set_hold_to_talk(false);
+        self.voice.conversation = Some(Conversation {
+            detector: None,
+            waiting_since: None,
+            end_pause: number("endPauseSeconds", turn_detector::DEFAULT_END_PAUSE),
+            silence: number("silenceSeconds", turn_detector::DEFAULT_SILENCE),
+        });
+        self.listen(cx);
+    }
+
+    /// Opens the microphone for the next message of the conversation.
+    fn listen(&mut self, cx: &mut Context<Self>) {
+        let Some(conversation) = &mut self.voice.conversation else { return };
+        conversation.detector = Some(TurnDetector::new(conversation.end_pause, conversation.silence));
+        conversation.waiting_since = None;
+        self.mic_down(cx);
+        // The press was refused (voice is off, or the microphone failed): there is no conversation to keep.
+        if !self.voice.dictation.busy() {
+            self.voice.conversation = None;
+        }
+        self.ensure_pump(cx);
+    }
+
+    pub(super) fn end_conversation(&mut self, cx: &mut Context<Self>) {
+        if self.voice.conversation.take().is_some() {
+            self.cancel_dictation(cx);
+            self.stop_reading(cx);
+        }
+    }
+
+    /// Feeds the microphone's samples to the detector. The end of a message stops the recording, and the transcript is sent when it
+    /// arrives. Returns true when listening gave up.
+    fn conversation_samples(&mut self, samples: &[i16], cx: &mut Context<Self>) {
+        let Some(detector) = self.voice.conversation.as_mut().and_then(|c| c.detector.as_mut()) else { return };
+        let turn = detector.feed(turn_detector::level(samples), samples.len() as f64 / f64::from(ironpet_shell_core::voice::SAMPLE_RATE));
+        match turn {
+            Some(Turn::EndMessage) => {
+                if let Some(c) = &mut self.voice.conversation {
+                    c.detector = None;
+                }
+                // A second press stops a recording that is not hold to talk, and the host then transcribes it.
+                self.mic_down(cx);
+            }
+            Some(Turn::GiveUp) => self.end_conversation(cx),
+            None => {}
+        }
+    }
+
+    /// A transcript arrived during a conversation: it goes to the chat as a message and the reply is awaited.
+    fn conversation_transcript(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = &mut self.voice.conversation {
+            c.waiting_since = Some(Instant::now());
+        }
+        self.submit(cx);
+    }
+
+    /// Checked on every tick: when the reply is written and read, the next turn starts.
+    fn conversation_tick(&mut self, cx: &mut Context<Self>) {
+        let Some(since) = self.voice.conversation.as_ref().and_then(|c| c.waiting_since) else { return };
+        let busy = self.state.read(cx).chat.running() || self.voice.reading() || self.voice.dictation.busy();
+        if !busy && since.elapsed() > Duration::from_millis(800) {
+            self.listen(cx);
         }
     }
 
@@ -144,7 +244,6 @@ impl ChatView {
     }
 
     /// Esc while recording.
-    #[allow(dead_code)]
     pub(super) fn cancel_dictation(&mut self, cx: &mut Context<Self>) {
         let actions = self.voice.dictation.cancel();
         self.run_actions(actions, cx);
@@ -199,7 +298,12 @@ impl ChatView {
                 }
                 Action::Send(text) => self.send_out(Outgoing::Text(text)),
                 Action::SendBinary(bytes) => self.send_out(Outgoing::Binary(bytes)),
-                Action::Insert(text) => self.insert_transcript(&text, cx),
+                Action::Insert(text) => {
+                    self.insert_transcript(&text, cx);
+                    if self.voice.conversation.is_some() {
+                        self.conversation_transcript(cx);
+                    }
+                }
             }
         }
         self.ensure_pump(cx);
@@ -311,7 +415,10 @@ impl ChatView {
         }
         for event in mic_events {
             let actions = match event {
-                MicEvent::Samples(samples) => self.voice.dictation.audio(&samples),
+                MicEvent::Samples(samples) => {
+                    self.conversation_samples(&samples, cx);
+                    self.voice.dictation.audio(&samples)
+                }
                 MicEvent::Failed(message) => self.voice.dictation.mic_failed(message),
             };
             self.run_actions(actions, cx);
@@ -382,7 +489,12 @@ impl ChatView {
         if self.voice.link.is_some() && !self.voice.dictation.busy() && !self.voice.speech.speaking() && self.voice.outbox.is_empty() {
             self.drop_link();
         }
-        self.voice.mic.is_some() || self.voice.link.is_some() || self.voice.dictation.busy() || self.voice.reading()
+        self.conversation_tick(cx);
+        // A transcript the host could not make ends the conversation instead of listening again for ever.
+        if matches!(self.voice.dictation.phase(), Phase::Error(_)) && self.voice.conversation.is_some() {
+            self.voice.conversation = None;
+        }
+        self.voice.mic.is_some() || self.voice.link.is_some() || self.voice.dictation.busy() || self.voice.reading() || self.voice.conversation.is_some()
     }
 
     /// The microphone button, or the stop button while a reply is read aloud.

@@ -20,6 +20,7 @@ use ironpet_shell_core::writing_style::website_scope;
 use super::{AddScope, Effect, Field, OpenMemory, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui::{self, button, framed, heading, muted, pill};
+use ironpet_shell_core::shortcuts::{self, Shortcut};
 
 /// What the Memory page's source switches do, as the Mac words it.
 const MEMORY_NOTE: &str = "Chats covers your chats and automation answers, meetings the meeting summaries, and the screen the text of screen captures. Once an hour, PET sends what is new from each source that is on to the pet that already had it, which names the facts worth keeping. Each pass uses that pet's quota and shows as Memory in the Usage tab.";
@@ -48,6 +49,7 @@ const PAIR_MAC_NOTE: &str = "On the other Mac, open Settings, Devices, press Cop
 const JOB_HOST_NOTE: &str = "The inbox scan, inbox review, memory digest and writing style learning run on one machine. The others take the choice with their next sync.";
 const WEEKLY_REVIEW_NOTE: &str = "Once a week your agent reads the time ledger and what screen capture saw, finds the routines that cost the most time, and posts one report to the chat with a way to make each one faster. The agent can only read: it cannot change files, tasks or automations, or send anything. The report stays on the host.";
 const PROJECT_RULES_NOTE: &str = "The first matching rule files the time under that project. An address pattern such as github.com/acme/* counts every page under it as the project. An app name or bundle id counts everything in that app. Agents read the result with time_report and group_by project.";
+const SPOKEN_NOTE: &str = "Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after the pet has read it aloud, it listens again until you press Esc. The microphone is off while the reply is written and read. It needs voice notes on, since the same server transcribes it. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.";
 const QR_NOTE: &str = "Scan this with the ironpet app on your phone. The code works once and expires in five minutes.";
 const CUSTOM_ADDRESS_NOTE: &str = "An IPv4 address of this computer makes phones connect to it over HTTPS. Use the address your phone can reach, such as a Tailscale one.";
 const NUDGES_NOTE: &str = "Quiet holds back the welcome-back summary and new task suggestions. Outside work hours, reminders and those bubbles also wait. Approvals, failures and automations you scheduled still come through.";
@@ -215,6 +217,8 @@ impl SettingsView {
         let tg_user = cx.new(|cx| TextInput::new("Add a Telegram user id", cx));
         let machine_name = plain("This PC", cx);
         let remote_custom = cx.new(|cx| TextInput::new("https://pc.tailnet.ts.net or 192.168.1.5", cx));
+        let shortcut_input = |cx: &mut Context<Self>| cx.new(|cx| TextInput::new("Off", cx));
+        let (sc_voice, sc_dictation, sc_spoken) = (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
         let pair_code = cx.new(|cx| TextInput::new("123456 or the link on the phone", cx));
@@ -242,6 +246,9 @@ impl SettingsView {
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
+        on_enter(cx, &sc_voice, |t, cx| t.save_shortcut(Shortcut::Voice, cx));
+        on_enter(cx, &sc_dictation, |t, cx| t.save_shortcut(Shortcut::Dictation, cx));
+        on_enter(cx, &sc_spoken, |t, cx| t.save_shortcut(Shortcut::Spoken, cx));
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
         on_enter(cx, &pair_link, |t, cx| t.submit_pair_link(cx));
@@ -288,6 +295,9 @@ impl SettingsView {
             remote_custom,
             pair_code,
             rule_pattern,
+            shortcut_voice: Synced::new(sc_voice),
+            shortcut_dictation: Synced::new(sc_dictation),
+            shortcut_spoken: Synced::new(sc_spoken),
             rule_project,
             pair_link,
             new_word,
@@ -308,6 +318,10 @@ impl SettingsView {
             text("memory.reflectModel"),
             text("meetings.summaryModel"),
         );
+        let saved = self.state.read(cx).setup.as_ref().map(|s| s.settings.load()).unwrap_or_default();
+        self.inputs.shortcut_voice.sync(&Shortcut::Voice.text(&saved), false, cx);
+        self.inputs.shortcut_dictation.sync(&Shortcut::Dictation.text(&saved), false, cx);
+        self.inputs.shortcut_spoken.sync(&Shortcut::Spoken.text(&saved), false, cx);
         self.inputs.voice_url.sync(&url, force, cx);
         self.inputs.voice_model.sync(&model, force, cx);
         let speech_model = text("speech.model");
@@ -525,6 +539,80 @@ impl SettingsView {
         self.pages.devices.pairing_error = None;
         self.phone_link = None;
         self.ensure_pairing(cx);
+    }
+
+    /// Saves a typed shortcut: a combination that does not parse or that another action uses is refused with its reason, empty turns
+    /// it off. The loop that owns the OS registrations registers them again.
+    fn save_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        let typed = match shortcut {
+            Shortcut::Voice => self.inputs.shortcut_voice.input.read(cx).text().to_string(),
+            Shortcut::Dictation => self.inputs.shortcut_dictation.input.read(cx).text().to_string(),
+            Shortcut::Spoken => self.inputs.shortcut_spoken.input.read(cx).text().to_string(),
+        };
+        let mut settings = setup.settings.load();
+        match ironpet_shell_core::shortcuts::set(&mut settings, shortcut, &typed) {
+            Ok(()) => {
+                let _ = setup.settings.save(&settings);
+                self.shortcut_error = None;
+                self.state.update(cx, |s, _| s.shortcuts_changed = true);
+            }
+            Err(e) => self.shortcut_error = Some((shortcut, e)),
+        }
+        cx.notify();
+    }
+
+    /// One shortcut: its title, the field the person types the combination in, and the refusal under it.
+    fn shortcut_row(&self, shortcut: Shortcut, note: Option<&'static str>) -> Div {
+        let input = match shortcut {
+            Shortcut::Voice => self.inputs.shortcut_voice.input.clone(),
+            Shortcut::Dictation => self.inputs.shortcut_dictation.input.clone(),
+            Shortcut::Spoken => self.inputs.shortcut_spoken.input.clone(),
+        };
+        let p = ui::palette();
+        let mut row = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .py_2()
+            .child(line(shortcut.title(), None, div().w(px(180.0)).flex().child(framed(input))));
+        if let Some(note) = note {
+            row = row.child(muted(note));
+        }
+        if let Some((which, message)) = &self.shortcut_error {
+            if *which == shortcut {
+                row = row.child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(message.clone()));
+            }
+        }
+        row
+    }
+
+    fn step_end_pause(&mut self, up: bool, cx: &mut Context<Self>) {
+        let current = self.pages.form.float("voiceMode.endPauseSeconds").unwrap_or(2.5);
+        let next = (current + if up { 0.5 } else { -0.5 }).clamp(1.0, 10.0);
+        self.run_pages(cx, move |pages, client| {
+            pages.form.set(client, "voiceMode.endPauseSeconds", serde_json::json!(next));
+            Effect::None
+        });
+    }
+
+    /// "Talk to the chat": the spoken message shortcut, when a message is sent, when listening stops and the job updates.
+    fn spoken_group(&self, cx: &mut Context<Self>) -> Div {
+        let form = &self.pages.form;
+        let pause = form.float("voiceMode.endPauseSeconds").unwrap_or(2.5);
+        let up = cx.listener(|this, _, _, cx| this.step_end_pause(true, cx));
+        let down = cx.listener(|this, _, _, cx| this.step_end_pause(false, cx));
+        let pause_row = line(
+            format!("Send the message after {pause:.1} s of silence"),
+            None,
+            stepper(SharedString::from("stepper-end-pause"), true, up, down),
+        );
+        let silence_row = self.value_stepper_row("voiceMode.silenceSeconds", "s", cx);
+        group(
+            Some("Talk to the chat"),
+            vec![self.shortcut_row(Shortcut::Spoken, None), pause_row, silence_row, self.toggle_row("voiceMode.speakJobUpdates", cx)],
+            Some(SPOKEN_NOTE.to_string()),
+        )
     }
 
     fn add_project_rule(&mut self, cx: &mut Context<Self>) {
@@ -2827,9 +2915,15 @@ impl SettingsView {
         let mut sections = vec![
             group(
                 Some("Talk to the pet"),
-                vec![self.toggle_row("voice.enabled", cx), self.toggle_row("voice.holdToTalk", cx)],
+                vec![
+                    self.toggle_row("voice.enabled", cx),
+                    self.shortcut_row(Shortcut::Voice, None),
+                    self.shortcut_row(Shortcut::Dictation, (!shortcuts::has_fn_key_event()).then_some(shortcuts::FN_NOTE)),
+                    self.toggle_row("voice.holdToTalk", cx),
+                ],
                 Some(VOICE_NOTE.to_string()),
             ),
+            self.spoken_group(cx),
         ];
         sections.push(self.speech_group(cx));
         sections.push(self.words_group(cx));

@@ -377,7 +377,9 @@ impl ChatView {
     /// Escape stops the running turn. Everything else a field needs goes through `TextInput`.
     fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
-            if self.voice.dictation_busy() {
+            if self.voice.in_conversation() {
+                self.end_conversation(cx);
+            } else if self.voice.dictation_busy() {
                 self.cancel_dictation(cx);
             } else {
                 self.state.read(cx).stop();
