@@ -112,11 +112,11 @@ Host tests are in `Tests/IronPetTests/RemoteDesktopHostTests.swift` and `Tests/I
 
 - Screen text and the journal need the `screen` scope for every device except the local desktop. A paired phone or another Mac reads them only after the user turns Screen text on for it in Devices.
 - The PC host has no screen capture and no meeting audio adapters. Their routes answer `503` ("... is not available on this host") and the Screen view, the Screen and Meetings settings tabs and the Screen onboarding step say so.
-- Meetings settings has the transcript, call and recording switches but not the Mac's speaker list or the recordings.
+- Meetings settings has the Mac's speaker list, stored voices and Keep recordings. A host without a recorder (Windows and Linux today) shows its own "not available on this host" line for the speakers and voices, and the Start or stop shortcut can only stop a meeting, because the recorder belongs to the machine that records.
 - The chat options popover has project, agent, model and mode. The Mac's Voice model row, Send voice notes automatically and the New chat, Previous chats and Memory folder buttons are not in it.
-- Settings, Voice has the host's voice server and key. The Mac's on-device Whisper model rows are not in it.
+- Settings, Voice has the host's voice server and key, plus Hey Ghost with its own on-device Whisper model (tiny.en) download. The Mac's other on-device model rows (dictation and speech recognition engines) are not in it.
 - Dashboards draws the node kinds the host sends in a simpler form. A web node and a terminal node point to the Mac, a slider is a bar with minus and plus buttons, an SF Symbol is shown as a letter or not at all, and a right-click menu is a small button on the row.
-- Timeline has no jump to a day and no Write again.
+- Timeline has the day jump and Write again. The Mac's sub-headings under No due date are not drawn.
 - About you reads free text only for the working hours. Other free text (80 characters at most) goes to the host's memory with the answer and changes no setting.
 - The microphone and speaker paths (`cpal`) are checked only by unit tests of the audio logic, not on a real device.
 - The Windows branch of the secret store (DPAPI, in Swift for the host and in `desktop/shell-core/src/secret.rs` for the desktop's own token) is compiled only by the Windows CI job.
