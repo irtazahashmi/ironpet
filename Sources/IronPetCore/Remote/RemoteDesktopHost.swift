@@ -356,6 +356,28 @@ package struct RemoteDesktopHost {
         }
     }
 
+    // MARK: Screen
+
+    /// `GET /v1/screen/recent?limit=`: the Mac's Screen list, the newest captures one by one. `{captures: [{id, app, window, url, text, time}],
+    /// count, last_capture, enabled, retention_days}`. `text` is the first line of the stored text, which was redacted when it was stored.
+    package func screenRecent(limit: Int) async throws -> [String: Any] {
+        try requireDesktop()
+        guard let screen = api.screen else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "screen capture is not available on this host") }
+        screen.refreshStatus()
+        let recent = await screen.recent(limit: min(max(limit, 1), 100))
+        let c = api.settings.config.screenCapture
+        var out: [String: Any] = [
+            "captures": recent.map { capture -> [String: Any] in
+                var row: [String: Any] = ["id": capture.id, "app": capture.appName, "window": capture.window, "time": Self.iso(capture.at),
+                                          "text": capture.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""]
+                if let url = capture.url { row["url"] = url }
+                return row
+            },
+            "count": screen.status.captureCount, "enabled": c.enabled, "retention_days": c.retentionDays]
+        if let last = screen.status.lastCapture { out["last_capture"] = Self.iso(last) }
+        return out
+    }
+
     // MARK: Meetings
 
     private func transcriptRecord(_ id: String) throws -> MeetingRecord {

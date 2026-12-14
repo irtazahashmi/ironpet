@@ -527,6 +527,10 @@ package final class RemoteServer {
             let query = Self.query(request)
             return await self.screenCall(context) { try RemoteScreen(screen: $0).search(query: query) }
         }
+        router.get("/v1/screen/recent") { [self] request, context in
+            let limit = Self.query(request)["limit"]?.first.flatMap { Int($0) } ?? 50
+            return await self.journalCall(context) { try await $0.screenRecent(limit: limit) }
+        }
         router.post("/v1/screen/pause") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.screenCall(context) { try await RemoteScreen(screen: $0).pause(body) }

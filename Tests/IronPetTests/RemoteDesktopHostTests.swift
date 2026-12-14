@@ -473,6 +473,26 @@ final class RemoteComposioRouteTests: XCTestCase {
     }
 }
 
+/// A capture store with two captures, for the Screen list.
+private final class TwoCaptures: CaptureControl, @unchecked Sendable { // Touched from one test at a time.
+    @MainActor let model = CaptureStatusModel()
+    func refreshModel() {}
+    func pause(for seconds: TimeInterval) throws {}
+    func pauseUntilTomorrow() throws {}
+    func resume() throws {}
+    func clearCaptures() throws {}
+    func recentCaptures(limit: Int) -> [StoredCapture] {
+        [StoredCapture(id: 2, at: Date(timeIntervalSince1970: 1_800_000_100), app: "com.tinyspeck.slackmacgap", appName: "Slack", window: "ana (DM) - Acme",
+                       trigger: "focus", text: "Can you review PR 4649 before lunch?\nThe deploy waits for it."),
+         StoredCapture(id: 1, at: Date(timeIntervalSince1970: 1_800_000_000), app: "com.apple.Safari", appName: "Safari", window: "", url: "https://example.com/x",
+                       trigger: "focus", text: "Add screen capture")].prefix(limit).map { $0 }
+    }
+    func searchCaptures(_ query: String, app: String?, since: Date?, until: Date?, limit: Int) -> [CaptureHit] { [] }
+    func captureText(_ id: Int64) -> String? { nil }
+    func seenApps() -> [(bundleId: String, name: String, captures: Int)] { [] }
+    func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure> { .success("ok") }
+}
+
 /// Memory, journal, screen, inbox and voice actions of the desktop app, and what a host without those parts answers.
 @MainActor
 final class RemoteDesktopActionTests: XCTestCase {
@@ -559,6 +579,20 @@ final class RemoteDesktopActionTests: XCTestCase {
             let again = try await call("POST", "/v1/memory/cleanup/skip", as: desktop, ["id": id])
             XCTAssertEqual(again.status, 404, "a proposal is gone once it was skipped")
         }
+    }
+
+    func testTheScreenListGivesTheNewestCapturesOneByOneToTheDesktopAndNobodyElse() async throws {
+        h.api.attach(capture: TwoCaptures())
+        let denied = try await call("GET", "/v1/screen/recent", as: phone)
+        XCTAssertEqual(denied.status, 403)
+        let list = try await call("GET", "/v1/screen/recent?limit=1", as: desktop)
+        XCTAssertEqual(list.status, 200, String(decoding: list.data, as: UTF8.self))
+        let captures = try XCTUnwrap(list.json["captures"] as? [[String: Any]])
+        XCTAssertEqual(captures.count, 1)
+        XCTAssertEqual(captures[0]["app"] as? String, "Slack")
+        XCTAssertEqual(captures[0]["text"] as? String, "Can you review PR 4649 before lunch?", "the first line only")
+        XCTAssertNotNil(list.json["enabled"] as? Bool)
+        XCTAssertNotNil(list.json["retention_days"] as? Int)
     }
 
     func testMeetingActionsRefuseOtherDevices() async throws {
