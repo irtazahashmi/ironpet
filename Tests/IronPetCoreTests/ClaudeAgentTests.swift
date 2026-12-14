@@ -213,6 +213,15 @@ final class ClaudeAgentTests: XCTestCase {
 
     // MARK: Executable Precedence
 
+    /// Windows paths ignore case, and PATHEXT lists `.EXE` in capitals, so the lookup may return `claude.EXE`.
+    private func foldCase(_ path: String?) -> String? {
+        #if os(Windows)
+        return path?.lowercased()
+        #else
+        return path
+        #endif
+    }
+
     func testExecutablePrecedencePrefersConfiguredThenPathThenManaged() throws {
         let managed = ClaudeAgent.executable
         try FileManager.default.createDirectory(at: ClaudeAgent.directory, withIntermediateDirectories: true)
@@ -229,18 +238,23 @@ final class ClaudeAgentTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: onPath.path)
         #endif
 
+        #if os(Windows)
+        // Windows runs a program by its extension, so a configured program needs one.
+        let custom = dir.appendingPathComponent("custom-claude.exe")
+        #else
         let custom = dir.appendingPathComponent("custom-claude")
+        #endif
         try fakeBinary(marker: "custom").write(to: custom)
         #if !os(Windows)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: custom.path)
         #endif
 
         // Managed binary is found when PATH has no claude.
-        XCTAssertEqual(ClaudeAgent.resolvedExecutable(programs: [:], path: "/nonexistent")?.path, managed.path)
+        XCTAssertEqual(foldCase(ClaudeAgent.resolvedExecutable(programs: [:], path: "/nonexistent")?.path), foldCase(managed.path))
         // PATH claude wins over managed binary.
-        XCTAssertEqual(ClaudeAgent.resolvedExecutable(programs: [:], path: pathDir.path)?.path, onPath.path)
+        XCTAssertEqual(foldCase(ClaudeAgent.resolvedExecutable(programs: [:], path: pathDir.path)?.path), foldCase(onPath.path))
         // Explicit agentPrograms entry wins over both.
-        XCTAssertEqual(ClaudeAgent.resolvedExecutable(programs: ["claude": custom.path], path: pathDir.path)?.path, custom.path)
+        XCTAssertEqual(foldCase(ClaudeAgent.resolvedExecutable(programs: ["claude": custom.path], path: pathDir.path)?.path), foldCase(custom.path))
         // Invalid explicit agentPrograms never falls back to managed or PATH.
         XCTAssertNil(ClaudeAgent.resolvedExecutable(programs: ["claude": "/does/not/exist"], path: pathDir.path))
     }
