@@ -21,7 +21,7 @@ pub fn windows_run_value(exe: &Path) -> String {
 /// The autostart file of the XDG spec.
 pub fn linux_autostart_path(xdg_config_home: Option<&str>, home: &Path) -> PathBuf {
     let base = match xdg_config_home {
-        Some(dir) if Path::new(dir).is_absolute() => PathBuf::from(dir),
+        Some(dir) if dir.starts_with('/') || Path::new(dir).is_absolute() => PathBuf::from(dir),
         _ => home.join(".config"),
     };
     base.join("autostart").join("ironpet.desktop")
