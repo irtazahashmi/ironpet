@@ -27,7 +27,6 @@ private struct StubSetupFetcher: ReleaseFetcher {
     }
 }
 
-@MainActor
 final class ClaudeAgentSetupTests: XCTestCase {
     private var dir: URL!
     private let spawner = POSIXProcessSpawner()
@@ -66,6 +65,7 @@ final class ClaudeAgentSetupTests: XCTestCase {
         ])
     }
 
+    @MainActor
     func testLoadOfferComputesTotalBytesWithAndWithoutRuntime() async {
         let binary = Data("#!/bin/sh\necho ok\n".utf8)
         let fetcher = makeFetcher(binary: binary)
@@ -98,6 +98,7 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertEqual(noBun.offer?.needsRuntime, false)
     }
 
+    @MainActor
     func testInstallDownloadsClaudeAndChecksAuth() async {
         let binary = Data("#!/bin/sh\necho ok\n".utf8)
         let fetcher = makeFetcher(binary: binary)
@@ -121,6 +122,7 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertEqual(setup.source, .managed("2.1.332"))
     }
 
+    @MainActor
     func testSignInAndSignOutTransitions() async {
         let fakeExe = dir.appendingPathComponent("claude")
         let setup = ClaudeAgentSetup(
@@ -143,6 +145,7 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertEqual(setup.authState, .signedOut)
     }
 
+    @MainActor
     func testFailedSignInReportsErrorAndCanRetry() async {
         let fakeExe = dir.appendingPathComponent("claude")
         var attempts = 0
@@ -170,6 +173,7 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertTrue(setup.authState.isSignedIn)
     }
 
+    @MainActor
     func testUpdateIfDueUpgradesManagedCopyQuietly() async throws {
         let v1 = Data("#!/bin/sh\necho v1\n".utf8)
         let rel1 = ClaudeAgentRelease(version: "2.1.1", platform: "darwin-arm64", binaryURL: URL(string: "https://example.test/claude")!, checksum: sha(v1), size: Int64(v1.count))
@@ -191,6 +195,7 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertEqual(setup.state, .ready("2.1.2"))
     }
 
+    @MainActor
     func testCancelSignInFollowedByImmediateRestartDoesNotLetCancelledAttemptClobberNewSignIn() async {
         let fakeExe = dir.appendingPathComponent("claude")
         let gate = SignInRaceGate()
@@ -235,6 +240,7 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertEqual(setup.authState, .signedIn(.subscription(label: "Claude Max", email: "alex@example.com")))
     }
 
+    @MainActor
     func testRefreshPopulatesUserInstalledSourceAndNeedsCLIInstallOffMainThread() async {
         let fakeExe = dir.appendingPathComponent("claude")
         let setup = ClaudeAgentSetup(
