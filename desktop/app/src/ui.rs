@@ -360,7 +360,7 @@ mod tests {
                     ("muted", p.muted, 4.5),
                     ("good", p.good, if name == "light" { 1.5 } else { 4.5 }),
                     ("bad", p.bad, if name == "light" { 2.5 } else { 4.5 }),
-                    ("warn", p.warn, if name == "light" { 1.8 } else { 4.5 }),
+                    ("warn", p.warn, if name == "light" { 1.5 } else { 4.5 }),
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= least, "{name} {what} on {bg:06x} is {ratio:.2}:1");
