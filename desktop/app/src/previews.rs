@@ -954,6 +954,94 @@ fn sample_speech(kind: SampleSpeech) -> ironpet_shell_core::speech_models::Model
     }
 }
 
+/// The usage the Mac's Usage page shows in its previews: Today by the hour, and 7 and 30 days by the day.
+fn sample_usage(case: PagesCase) -> UsageModel {
+    use ironpet_shell_core::usage::Bucket;
+    let row = |feature: &str, model: &str, requests: i64, seconds: f64, cost: f64, input: i64, output: i64| UsageRow {
+        feature: feature.into(),
+        model: model.into(),
+        requests,
+        total_tokens: Some(input + output),
+        cost: Some(cost),
+        seconds: Some(seconds),
+        input_tokens: Some(input),
+        output_tokens: Some(output),
+        ..Default::default()
+    };
+    let bucket = |time: &str, costs: &[(&str, f64)]| Bucket {
+        time: time.into(),
+        requests: costs.iter().map(|(f, c)| (f.to_string(), (c * 1.5).ceil() as i64)).collect(),
+        tokens: costs.iter().map(|(f, c)| (f.to_string(), (c * 20_000.0) as i64)).collect(),
+        cost: costs.iter().map(|(f, c)| (f.to_string(), *c)).collect(),
+    };
+    if matches!(case, PagesCase::UsageToday) {
+        let hour = |h: u32, costs: &[(&str, f64)]| bucket(&format!("2026-12-14T{h:02}:00:00Z"), costs);
+        let buckets = (0..24)
+            .map(|h| match h {
+                3 => hour(h, &[("chat", 0.1), ("automations", 0.1)]),
+                4 => hour(h, &[("journal", 0.2)]),
+                7 => hour(h, &[("chat", 0.9), ("memory", 0.5)]),
+                9 => hour(h, &[("chat", 0.9), ("automations", 0.6), ("jobs", 0.15), ("voiceMode", 0.2), ("meetingSummary", 1.1), ("voiceTranscription", 0.3), ("memory", 0.7), ("taskScan", 0.7), ("journal", 0.3), ("inboxReview", 1.85)]),
+                h => hour(h, &[]),
+            })
+            .collect();
+        return UsageModel::with_usage(
+            Range::Today,
+            Usage {
+                days: 1,
+                rows: vec![
+                    row("chat", "claude-opus", 1, 20.0, 0.9, 4_000, 600),
+                    row("automations", "claude-sonnet", 2, 40.0, 0.6, 8_000, 1_200),
+                    row("jobs", "demo-model", 1, 5.0, 0.15, 500, 100),
+                    row("voiceMode", "demo-model", 1, 5.0, 0.2, 500, 100),
+                ],
+                today_cost: 6.8,
+                range_cost: 6.8,
+                has_cost: true,
+                buckets,
+                hourly: true,
+                uncosted_events: 1,
+            },
+        );
+    }
+    let days: [(&str, &[(&str, f64)]); 7] = [
+        ("2026-12-08", &[("chat", 0.9), ("automations", 0.6), ("meetingSummary", 2.1)]),
+        ("2026-12-09", &[("chat", 5.2), ("automations", 2.5), ("meetingSummary", 3.3)]),
+        ("2026-12-10", &[("chat", 4.5), ("automations", 1.2), ("meetingSummary", 2.8)]),
+        ("2026-12-11", &[("automations", 0.8), ("meetingSummary", 2.7)]),
+        ("2026-12-12", &[("chat", 5.5), ("automations", 1.5), ("meetingSummary", 3.5)]),
+        ("2026-12-13", &[("chat", 4.5), ("automations", 1.2), ("meetingSummary", 2.8)]),
+        ("2026-12-14", &[("chat", 0.9), ("automations", 0.6), ("jobs", 0.15), ("voiceMode", 0.2), ("meetingSummary", 1.1), ("voiceTranscription", 0.3), ("memory", 0.7), ("taskScan", 0.7), ("journal", 0.3), ("inboxReview", 1.85)]),
+    ];
+    let month = matches!(case, PagesCase::Standard | PagesCase::InboxOff | PagesCase::NoCapture);
+    let mut buckets: Vec<Bucket> = Vec::new();
+    if month {
+        // 23 quiet days before the week, as the Mac's 30 day chart shows.
+        buckets.extend((15..=30).map(|d| bucket(&format!("2026-11-{d:02}T00:00:00Z"), &[])));
+        buckets.extend((1..=7).map(|d| bucket(&format!("2026-12-{d:02}T00:00:00Z"), &[])));
+    }
+    buckets.extend(days.iter().map(|(day, costs)| bucket(&format!("{day}T00:00:00Z"), costs)));
+    UsageModel::with_usage(
+        if month { Range::Month } else { Range::Week },
+        Usage {
+            days: if month { 30 } else { 7 },
+            rows: vec![
+                row("chat", "claude-opus", 13, 260.0, 22.5, 52_000, 7_800),
+                row("automations", "claude-sonnet", 20, 400.0, 7.8, 80_000, 12_000),
+                row("jobs", "demo-model", 1, 5.0, 0.15, 500, 100),
+                row("voiceMode", "demo-model", 1, 5.0, 0.2, 500, 100),
+                row("meetingSummary", "claude-sonnet", 27, 540.0, 21.75, 64_000, 9_000),
+            ],
+            today_cost: 6.8,
+            range_cost: 52.4,
+            has_cost: true,
+            buckets,
+            hourly: false,
+            uncosted_events: 1,
+        },
+    )
+}
+
 /// The settings the Mac's own pages show by default, with a few switches turned on so each page has something to read.
 fn sample_pages(case: PagesCase) -> PagesModel {
     let form = SettingsForm::with_json(
@@ -1097,31 +1185,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         },
     });
 
-    let row = |feature: &str, model: &str, requests: i64, tokens: Option<i64>, cost: Option<f64>| UsageRow {
-        feature: feature.into(),
-        model: model.into(),
-        currency: None,
-        requests,
-        total_tokens: tokens,
-        cost,
-    };
-    let usage = UsageModel::with_usage(
-        Range::Month,
-        Usage {
-            days: 30,
-            rows: vec![
-                row("chat", "claude-sonnet", 148, Some(412_000), Some(3.12)),
-                row("chat", "gpt-5", 12, Some(38_500), Some(0.41)),
-                row("automations", "claude-haiku", 64, Some(96_000), Some(0.18)),
-                row("meetingSummary", "claude-sonnet", 9, Some(54_000), Some(0.57)),
-                row("voiceTranscription", "whisper-1", 31, None, None),
-                row("memory", "claude-haiku", 120, Some(210_000), Some(0.33)),
-            ],
-            today_cost: 0.42,
-            range_cost: 4.61,
-            has_cost: true,
-        },
-    );
+    let usage = sample_usage(case);
     let data = DataModel::with_notes(match case {
         PagesCase::Standard => vec![(Action::TestVoice, Note::Done("Connected. The server accepted the test clip.".into()))],
         _ => Vec::new(),
@@ -1353,6 +1417,12 @@ enum PagesCase {
     WritingSlack,
     /// Writing style with the Add Rule card open.
     WritingAdd,
+    /// Usage for Today by the hour, charted as cost.
+    UsageToday,
+    /// Usage for 7 days, charted as cost.
+    UsageWeek,
+    /// The same with the pointer over the first column.
+    UsageWeekHover,
 }
 
 /// A first-run window in one of the states `open_shot` knows by number: 0 to 8 are the steps in order, 9 is the About you summary,
@@ -1375,7 +1445,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 84] = [
+const SHOTS: [Shot; 87] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1751,6 +1821,45 @@ const SHOTS: [Shot; 84] = [
         open_tools: &[],
         settings_tab: SettingsTab::Usage,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-usage-today",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Usage,
+        pages: PagesCase::UsageToday,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-usage-week-cost",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Usage,
+        pages: PagesCase::UsageWeek,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-usage-week-hover",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Usage,
+        pages: PagesCase::UsageWeekHover,
         panel: PanelCase::None,
     },
     Shot {
@@ -2452,6 +2561,8 @@ fn open_shot(
                     PagesCase::NoCapture => view.preview_scroll(if settings_tab == SettingsTab::Screen { 560.0 } else { 0.0 }),
                     PagesCase::WritingSlack => view.preview_writing(Some("app:com.tinyspeck.slackmacgap"), false),
                     PagesCase::WritingAdd => view.preview_writing(None, true),
+                    PagesCase::UsageToday | PagesCase::UsageWeek => view.preview_usage(ironpet_shell_core::usage::Metric::Cost, None),
+                    PagesCase::UsageWeekHover => view.preview_usage(ironpet_shell_core::usage::Metric::Cost, Some(0)),
                     _ => {}
                 }
                 view

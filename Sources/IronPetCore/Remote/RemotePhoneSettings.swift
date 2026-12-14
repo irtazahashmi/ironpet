@@ -145,17 +145,38 @@ package struct RemotePhoneSettings {
 
     // MARK: Usage
 
-    /// `range` is a number of days, as `7` or `7d`.
-    package func usage(range: String?) throws -> [String: Any] {
+    /// `range` is a number of days, as `7` or `7d`. `hourly` cuts the chart into the hours of today, as the Mac's Today range does,
+    /// and only means something for one day.
+    package func usage(range: String?, hourly: Bool = false) throws -> [String: Any] {
         guard let usage = api.usage else { throw RemoteFailure(status: 503, code: "unavailable", message: "usage is not recorded on this Mac") }
         let text = (range ?? "7d").trimmingCharacters(in: CharacterSet(charactersIn: "dD"))
         guard let days = Int(text), (1...400).contains(days) else { throw RemoteFailure.invalid("range must be 1 to 400 days, such as 7d") }
-        let summary = try usage.summary(UsageRequest(days: days))
-        return RemoteWire.object(RemoteUsage(
+        let summary = try usage.summary(UsageRequest(days: days, hourly: hourly && days == 1))
+        var object = RemoteWire.object(RemoteUsage(
             days: days,
             rows: summary.rows.map { RemoteUsage.Row(feature: $0.feature.rawValue, model: $0.model, currency: $0.currency, requests: $0.requests,
                                                       totalTokens: $0.totalTokens, cost: $0.cost) },
             todayCost: summary.todayCost, rangeCost: summary.rangeCost, hasCost: summary.hasCost))
+        // The detail of the Mac's Usage page: each row's turn length and token split, the chart's buckets and the count of requests
+        // that reported no cost. A phone ignores keys it does not know.
+        let detail: [[String: Any]] = summary.rows.map { row in
+            var item: [String: Any] = [:]
+            if let value = row.duration ?? row.audioSeconds { item["seconds"] = value }
+            if let value = row.inputTokens { item["input_tokens"] = value }
+            if let value = row.outputTokens { item["output_tokens"] = value }
+            if let value = row.cacheReadTokens { item["cache_read_tokens"] = value }
+            if let value = row.cacheWriteTokens { item["cache_write_tokens"] = value }
+            return item
+        }
+        object["rows"] = zip(object["rows"] as? [[String: Any]] ?? [], detail).map { $0.merging($1) { _, new in new } }
+        let formatter = ISO8601DateFormatter()
+        func named<T>(_ values: [UsageFeature: T]) -> [String: T] { Dictionary(uniqueKeysWithValues: values.map { ($0.key.rawValue, $0.value) }) }
+        object["buckets"] = summary.days.map { day -> [String: Any] in
+            ["time": formatter.string(from: day.day), "requests": named(day.requests), "tokens": named(day.tokens), "cost": named(day.cost)]
+        }
+        object["hourly"] = summary.hourly
+        object["uncosted_events"] = summary.uncostedEvents
+        return object
     }
 }
 

@@ -3,6 +3,7 @@
 
 use serde::Deserialize;
 
+use crate::inbox::epoch;
 use crate::pages::PagesHost;
 
 /// The ranges of the Mac's picker.
@@ -37,7 +38,7 @@ impl Range {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Row {
     pub feature: String,
     pub model: String,
@@ -46,6 +47,51 @@ pub struct Row {
     pub requests: i64,
     pub total_tokens: Option<i64>,
     pub cost: Option<f64>,
+    /// The turn length of an agent, or the audio length a transcription provider reported.
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    #[serde(default)]
+    pub input_tokens: Option<i64>,
+    #[serde(default)]
+    pub output_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_read_tokens: Option<i64>,
+    #[serde(default)]
+    pub cache_write_tokens: Option<i64>,
+}
+
+/// One column of the chart: a day, or an hour of today. Each map goes from a feature to its number in the column.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Bucket {
+    /// ISO time of the start of the day or hour, in UTC.
+    pub time: String,
+    #[serde(default)]
+    pub requests: std::collections::BTreeMap<String, i64>,
+    #[serde(default)]
+    pub tokens: std::collections::BTreeMap<String, i64>,
+    #[serde(default)]
+    pub cost: std::collections::BTreeMap<String, f64>,
+}
+
+/// What the chart plots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Metric {
+    #[default]
+    Requests,
+    Tokens,
+    Cost,
+}
+
+impl Metric {
+    pub const ALL: [Metric; 3] = [Self::Requests, Self::Tokens, Self::Cost];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Requests => "Requests",
+            Self::Tokens => "Tokens",
+            Self::Cost => "Cost",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -60,6 +106,15 @@ pub struct Usage {
     pub range_cost: f64,
     #[serde(default)]
     pub has_cost: bool,
+    /// The chart's columns, oldest first. Empty from a host that sends no detail.
+    #[serde(default)]
+    pub buckets: Vec<Bucket>,
+    /// The columns are the hours of today.
+    #[serde(default)]
+    pub hourly: bool,
+    /// Requests in the range that reported no cost. The cost chart counts them as 0.
+    #[serde(default)]
+    pub uncosted_events: i64,
 }
 
 /// What the Mac prints for a number the harness or provider did not report.
@@ -80,6 +135,121 @@ const FEATURES: [(&str, &str); 12] = [
     ("journal", "Journal"),
     ("inboxReview", "Inbox review"),
 ];
+
+/// The raw names of the features in the Mac's order, for the chart's stacks and legend.
+pub fn feature_ids() -> impl Iterator<Item = &'static str> {
+    FEATURES.iter().map(|(raw, _)| *raw)
+}
+
+/// One column of the chart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Column {
+    /// The label under the column when the axis names it, else empty.
+    pub label: String,
+    /// The tooltip's title: "Tue 8. Dec", or "Dec 14, 06:00" for an hour.
+    pub title: String,
+    /// The features with a number in this column, in the Mac's order, as `(feature, value)`.
+    pub parts: Vec<(&'static str, f64)>,
+    pub total: f64,
+}
+
+/// What the chart draws: its columns and the values of the axis on the right, lowest first.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Chart {
+    pub columns: Vec<Column>,
+    /// The axis ticks, from 0 up to the top of the plot.
+    pub ticks: Vec<f64>,
+}
+
+impl Chart {
+    /// The top of the plot, which is the last tick.
+    pub fn top(&self) -> f64 {
+        self.ticks.last().copied().unwrap_or(1.0)
+    }
+}
+
+/// A step of 1, 2 or 5 times a power of ten that puts about four intervals under `max`.
+fn tick_step(max: f64) -> f64 {
+    let raw = max / 4.0;
+    let power = 10f64.powf(raw.log10().floor());
+    [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * power).find(|step| *step >= raw).unwrap_or(10.0 * power)
+}
+
+const SHORT_MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// The chart of `metric`, with the labels in the zone `offset_secs` east of UTC names. The axis names every column of a week or
+/// less, every 5th of a month, every 15th of a quarter and every 3rd hour of today.
+pub fn chart(usage: &Usage, metric: Metric, offset_secs: i32) -> Chart {
+    let stride = if usage.hourly {
+        3
+    } else {
+        match usage.buckets.len() {
+            0..=7 => 1,
+            8..=30 => 5,
+            _ => 15,
+        }
+    };
+    let mut columns = Vec::new();
+    for (index, bucket) in usage.buckets.iter().enumerate() {
+        let parts: Vec<(&'static str, f64)> = FEATURES
+            .iter()
+            .filter_map(|(raw, _)| {
+                let value = match metric {
+                    Metric::Requests => bucket.requests.get(*raw).copied().map(|n| n as f64),
+                    Metric::Tokens => bucket.tokens.get(*raw).copied().map(|n| n as f64),
+                    Metric::Cost => bucket.cost.get(*raw).copied(),
+                }?;
+                (value > 0.0).then_some((*raw, value))
+            })
+            .collect();
+        let at = epoch(&bucket.time).unwrap_or(0);
+        let key = crate::timeline::day_key(at, offset_secs);
+        let month = key.get(5..7).and_then(|m| m.parse::<usize>().ok()).and_then(|m| SHORT_MONTHS.get(m.wrapping_sub(1))).copied().unwrap_or("");
+        let day = key.get(8..10).unwrap_or("").trim_start_matches('0');
+        let hour = (at + i64::from(offset_secs)).rem_euclid(86_400) / 3600;
+        let (label, title) = if usage.hourly {
+            (
+                if index % stride == 0 { format!("{hour:02}") } else { String::new() },
+                format!("{month} {day}, {hour:02}:00"),
+            )
+        } else {
+            let weekday: String = crate::timeline::weekday(&key).chars().take(3).collect();
+            (
+                if index % stride == 0 { format!("{day}. {month}") } else { String::new() },
+                format!("{weekday} {day}. {month}"),
+            )
+        };
+        let total = parts.iter().map(|(_, v)| v).sum();
+        columns.push(Column { label, title, parts, total });
+    }
+    let max = columns.iter().map(|c| c.total).fold(0.0, f64::max);
+    let step = tick_step(if max > 0.0 { max } else { 1.0 });
+    let top = ((max / step).ceil().max(1.0)) * step;
+    let mut ticks = Vec::new();
+    let mut value = 0.0;
+    while value <= top + step / 2.0 {
+        ticks.push(value);
+        value += step;
+    }
+    Chart { columns, ticks }
+}
+
+/// An axis label: "$6.00" or "$0" for cost, a plain or compact count otherwise.
+pub fn axis_label(metric: Metric, value: f64) -> String {
+    match metric {
+        Metric::Cost if value == 0.0 => "$0".into(),
+        Metric::Cost => cost(Some(value), None),
+        _ => count(Some(value as i64)),
+    }
+}
+
+/// The text of a tooltip row for `value` of `metric`.
+pub fn value_label(metric: Metric, value: f64) -> String {
+    match metric {
+        Metric::Cost => cost(Some(value), None),
+        _ => count(Some(value as i64)),
+    }
+}
 
 pub fn feature_title(feature: &str) -> String {
     FEATURES
@@ -150,6 +320,35 @@ pub fn cost(value: Option<f64>, currency: Option<&str>) -> String {
     format!("{symbol}{value:.places$}")
 }
 
+/// The token counts of one row on a line. A count that was not reported is a dash, and a row with none says so.
+pub fn token_line(row: &Row) -> String {
+    let parts = [
+        ("Input", row.input_tokens),
+        ("Output", row.output_tokens),
+        ("Cache read", row.cache_read_tokens),
+        ("Cache write", row.cache_write_tokens),
+    ];
+    if parts.iter().any(|(_, n)| n.is_some()) {
+        return parts.iter().map(|(name, n)| format!("{name} {}", count(*n))).collect::<Vec<_>>().join("  ");
+    }
+    row.total_tokens.map_or_else(|| "Tokens not reported".to_string(), |t| format!("Total {} tokens", count(Some(t))))
+}
+
+/// A turn length: "5.0 s", "20 s", "4 min 20 s", "1 h 5 min", or a dash.
+pub fn time(seconds: Option<f64>) -> String {
+    let Some(seconds) = seconds else {
+        return NOT_REPORTED.into();
+    };
+    if seconds < 60.0 {
+        return if seconds < 10.0 { format!("{seconds:.1} s") } else { format!("{seconds:.0} s") };
+    }
+    let minutes = (seconds / 60.0) as i64;
+    if minutes < 60 {
+        return format!("{minutes} min {} s", seconds as i64 % 60);
+    }
+    format!("{} h {} min", minutes / 60, minutes % 60)
+}
+
 /// The line above the table. Today is always there, whatever range is chosen.
 pub fn summary_line(today: f64, range: f64) -> String {
     format!(
@@ -165,8 +364,11 @@ pub struct RowText {
     pub model: String,
     /// "148 turns" or "12 requests".
     pub requests: String,
-    /// "Total 412K tokens", or "Tokens not reported".
+    /// "Input 52K  Output 7,800  Cache read \u{2013}  Cache write \u{2013}", "Total 412K tokens" when only the total is known, or
+    /// "Tokens not reported".
     pub tokens: String,
+    /// "20 s", "4 min 20 s", or a dash.
+    pub time: String,
     /// Empty when no row of the range has a cost.
     pub cost: Option<String>,
 }
@@ -200,10 +402,8 @@ impl Usage {
                             r.requests,
                             if is_transcription(feature) { "requests" } else { "turns" }
                         ),
-                        tokens: r.total_tokens.map_or_else(
-                            || "Tokens not reported".to_string(),
-                            |t| format!("Total {} tokens", count(Some(t))),
-                        ),
+                        tokens: token_line(r),
+                        time: time(r.seconds),
                         cost: self
                             .has_cost
                             .then(|| cost(r.cost, r.currency.as_deref())),
@@ -292,7 +492,7 @@ mod tests {
     use crate::pages::fake::FakePages;
 
     fn row(feature: &str, model: &str, requests: i64, tokens: Option<i64>, cost: Option<f64>) -> Row {
-        Row { feature: feature.into(), model: model.into(), currency: None, requests, total_tokens: tokens, cost }
+        Row { feature: feature.into(), model: model.into(), requests, total_tokens: tokens, cost, ..Default::default() }
     }
 
     #[test]
@@ -328,6 +528,7 @@ mod tests {
             today_cost: 0.0,
             range_cost: 3.32,
             has_cost: true,
+            ..Default::default()
         };
         let groups = usage.groups();
         let titles: Vec<_> = groups.iter().map(|g| g.title.as_str()).collect();
@@ -341,6 +542,49 @@ mod tests {
         assert_eq!(groups[1].rows[0].requests, "12 requests");
         let no_cost = Usage { has_cost: false, ..usage };
         assert!(no_cost.groups()[0].rows[0].cost.is_none());
+    }
+
+    #[test]
+    fn a_row_says_its_token_split_and_its_turn_length() {
+        let mut r = row("chat", "claude-opus", 13, Some(60_000), Some(22.5));
+        assert_eq!(token_line(&r), "Total 60K tokens");
+        r.input_tokens = Some(52_000);
+        r.output_tokens = Some(7_800);
+        assert_eq!(token_line(&r), "Input 52K  Output 7,800  Cache read \u{2013}  Cache write \u{2013}");
+        assert_eq!(time(None), "\u{2013}");
+        assert_eq!(time(Some(5.0)), "5.0 s");
+        assert_eq!(time(Some(20.0)), "20 s");
+        assert_eq!(time(Some(260.0)), "4 min 20 s");
+        assert_eq!(time(Some(3900.0)), "1 h 5 min");
+        let mut usage = Usage { rows: vec![r], has_cost: true, ..Default::default() };
+        usage.rows[0].seconds = Some(260.0);
+        assert_eq!(usage.groups()[0].rows[0].time, "4 min 20 s");
+    }
+
+    #[test]
+    fn the_chart_stacks_features_in_the_macs_order_and_rounds_its_axis() {
+        let bucket = |time: &str, chat: f64, auto: f64| Bucket {
+            time: time.into(),
+            cost: [("chat".to_string(), chat), ("automations".to_string(), auto)].into_iter().collect(),
+            ..Default::default()
+        };
+        let usage = Usage {
+            buckets: vec![bucket("2026-12-08T00:00:00Z", 0.9, 0.6), bucket("2026-12-09T00:00:00Z", 5.5, 5.0)],
+            ..Default::default()
+        };
+        let chart = chart(&usage, Metric::Cost, 0);
+        assert_eq!(chart.columns[0].label, "8. Dec");
+        assert_eq!(chart.columns[0].title, "Tue 8. Dec");
+        assert_eq!(chart.columns[0].parts, [("chat", 0.9), ("automations", 0.6)]);
+        assert_eq!(chart.ticks, [0.0, 5.0, 10.0, 15.0]);
+        assert_eq!(axis_label(Metric::Cost, 0.0), "$0");
+        assert_eq!(axis_label(Metric::Cost, 15.0), "$15.00");
+        assert_eq!(axis_label(Metric::Requests, 5.0), "5");
+        // Hours of today are named every third hour.
+        let hours = Usage { hourly: true, buckets: (0..4).map(|h| bucket(&format!("2026-12-14T0{h}:00:00Z"), 1.0, 0.0)).collect(), ..Default::default() };
+        let labels: Vec<_> = super::chart(&hours, Metric::Cost, 0).columns.into_iter().map(|c| c.label).collect();
+        assert_eq!(labels, ["00", "", "", "03"]);
+        assert_eq!(super::chart(&Usage::default(), Metric::Requests, 0).ticks, [0.0, 0.5]);
     }
 
     #[test]

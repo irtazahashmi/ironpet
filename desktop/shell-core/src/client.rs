@@ -1065,9 +1065,9 @@ impl Client {
         self.get(&format!("/v1/journal/{}", path_segment(day)))
     }
 
-    /// `GET /v1/usage?range=<days>d`.
+    /// `GET /v1/usage?range=<days>d`. One day is asked for by the hour, as the Mac's Today range is charted.
     pub fn usage(&self, days: u32) -> Result<crate::usage::Usage, ClientError> {
-        self.get(&format!("/v1/usage?range={days}d"))
+        self.get(&format!("/v1/usage?range={days}d{}", if days == 1 { "&hourly=true" } else { "" }))
     }
 }
 

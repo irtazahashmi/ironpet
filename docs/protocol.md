@@ -574,7 +574,7 @@ The remote event socket does not serve it, because a device's `screen` scope all
 
 `UsageAPI.summary(_:)` takes `UsageRequest` (`days`, `hourly`) and returns `UsageSummary`. It exists only when the host created a `UsageStore`.
 
-Not yet on the wire. Served by `GET /v1/usage`.
+Not yet on the wire. Served by `GET /v1/usage?range=7d`, which answers `{days, rows, today_cost, range_cost, has_cost}`. Each row also carries `seconds` (the turn length, or the audio length a transcription provider reported), `input_tokens`, `output_tokens`, `cache_read_tokens` and `cache_write_tokens` when they were reported. The answer also has `buckets` (`[{time, requests, tokens, cost}]`, one per day, each a map from feature to number, which the desktop app draws as the chart), `hourly` and `uncosted_events` (requests in the range that reported no cost). `hourly=true` with `range=1d` cuts `buckets` into the hours of today, as the Mac's Today range does. A phone ignores the keys it does not know.
 
 ### `sync`
 

@@ -12,6 +12,7 @@ import NIOCore
 final class RemoteDesktopHostTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var config: ConfigStore!
+    private var usageStore: UsageStore!
     private var desktop = ""
     private var phone = ""
     private var desktopID = ""
@@ -20,7 +21,8 @@ final class RemoteDesktopHostTests: XCTestCase {
     override func setUp() async throws {
         TestMemory.isolate()
         config = ConfigStore(memory: Config())
-        h = RemoteServerHarness(config: config)
+        usageStore = UsageStore(database: APITestSupport.memoryDatabase())
+        h = RemoteServerHarness(config: config, usage: usageStore)
         h.controller.server!.serveFront = true
         try await h.start()
         // The controller closes a listener the settings do not ask for, and every settings change makes it look. Ask for this one.
@@ -38,6 +40,29 @@ final class RemoteDesktopHostTests: XCTestCase {
 
     private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil, headers: [String: String] = [:]) async throws -> RemoteReply {
         try await h.request(method, path, token: token, body: body, headers: headers)
+    }
+
+    func testUsageCarriesTheTurnLengthTheTokenSplitTheBucketsAndTheUncostedCount() async throws {
+        usageStore.record(UsageEvent(at: Date(), feature: .chat, model: "claude-opus", duration: 20, inputTokens: 4000, outputTokens: 600, cost: 0.9))
+        usageStore.record(UsageEvent(at: Date(), feature: .automations, model: "claude-sonnet", duration: 40, inputTokens: 8000, outputTokens: 1200))
+        let week = try await call("GET", "/v1/usage?range=7d", as: desktop)
+        XCTAssertEqual(week.status, 200)
+        let rows = try XCTUnwrap(week.json["rows"] as? [[String: Any]])
+        let chat = try XCTUnwrap(rows.first { $0["feature"] as? String == "chat" })
+        XCTAssertEqual(chat["seconds"] as? Double, 20)
+        XCTAssertEqual(chat["input_tokens"] as? Int, 4000)
+        XCTAssertEqual(chat["output_tokens"] as? Int, 600)
+        XCTAssertNil(chat["cache_read_tokens"])
+        XCTAssertEqual(week.json["uncosted_events"] as? Int, 1)
+        XCTAssertEqual(week.json["hourly"] as? Bool, false)
+        let days = try XCTUnwrap(week.json["buckets"] as? [[String: Any]])
+        XCTAssertEqual(days.count, 7)
+        let today = try XCTUnwrap(days.last)
+        XCTAssertEqual((today["requests"] as? [String: Int])?["chat"], 1)
+        XCTAssertEqual((today["cost"] as? [String: Double])?["chat"], 0.9)
+        let hours = try await call("GET", "/v1/usage?range=1d&hourly=true", as: desktop)
+        XCTAssertEqual(hours.json["hourly"] as? Bool, true)
+        XCTAssertEqual((try XCTUnwrap(hours.json["buckets"] as? [[String: Any]])).count, 24)
     }
 
     func testAPhoneCannotWriteAPrompt() async throws {

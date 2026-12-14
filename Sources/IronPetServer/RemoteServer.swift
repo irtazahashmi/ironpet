@@ -935,7 +935,8 @@ package final class RemoteServer {
         }
         router.get("/v1/usage") { [self] request, context in
             let range = Self.query(request)["range"]?.first
-            return await self.phoneFour(context) { api, _ in try RemotePhoneSettings(api: api).usage(range: range) }
+            let hourly = Self.query(request)["hourly"]?.first == "true"
+            return await self.phoneFour(context) { api, _ in try RemotePhoneSettings(api: api).usage(range: range, hourly: hourly) }
         }
     }
 

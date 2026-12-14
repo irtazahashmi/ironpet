@@ -112,6 +112,9 @@ pub struct SettingsView {
     /// The filter pop-up of Writing style, and whether the Add Rule card is open.
     rule_filter: ironpet_shell_core::writing_style::Filter,
     adding_rule: bool,
+    /// What the Usage chart plots, and the column the pointer is over.
+    usage_metric: ironpet_shell_core::usage::Metric,
+    usage_hover: Option<usize>,
     /// The rule whose Delete was pressed once.
     confirm_delete: Option<String>,
     scroll: gpui::ScrollHandle,
@@ -214,6 +217,8 @@ impl SettingsView {
             inputs: Self::page_inputs(cx),
             add_scope: AddScope::All,
             rule_filter: Default::default(),
+            usage_metric: Default::default(),
+            usage_hover: None,
             adding_rule: false,
             confirm_delete: None,
             confirm: Pending::default(),
@@ -267,6 +272,8 @@ impl SettingsView {
             inputs: Self::page_inputs(cx),
             add_scope: AddScope::All,
             rule_filter: Default::default(),
+            usage_metric: Default::default(),
+            usage_hover: None,
             adding_rule: false,
             confirm_delete: None,
             confirm: Pending::default(),
@@ -335,6 +342,13 @@ impl SettingsView {
         use ironpet_shell_core::writing_style::Filter;
         self.rule_filter = filter.map_or(Filter::Every, |scope| Filter::Scope(scope.to_string()));
         self.adding_rule = adding;
+    }
+
+    /// The Usage chart's metric and a hovered column, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_usage(&mut self, metric: ironpet_shell_core::usage::Metric, hover: Option<usize>) {
+        self.usage_metric = metric;
+        self.usage_hover = hover;
     }
 
     /// Opens the question of a destructive button, for previews.
