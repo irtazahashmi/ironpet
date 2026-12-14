@@ -567,7 +567,7 @@ impl SettingsView {
     }
 
     /// One shortcut: its title, the field the person types the combination in, and the refusal under it.
-    fn shortcut_row(&self, shortcut: Shortcut, note: Option<&'static str>) -> Div {
+    fn shortcut_row(&self, shortcut: Shortcut, notes: &[&'static str]) -> Div {
         let input = match shortcut {
             Shortcut::Voice => self.inputs.shortcut_voice.input.clone(),
             Shortcut::Dictation => self.inputs.shortcut_dictation.input.clone(),
@@ -580,8 +580,8 @@ impl SettingsView {
             .gap_1()
             .py_2()
             .child(line(shortcut.title(), None, div().w(px(180.0)).flex().child(framed(input))));
-        if let Some(note) = note {
-            row = row.child(muted(note));
+        for note in notes {
+            row = row.child(muted(*note));
         }
         if let Some((which, message)) = &self.shortcut_error {
             if *which == shortcut {
@@ -614,7 +614,7 @@ impl SettingsView {
         let silence_row = self.value_stepper_row("voiceMode.silenceSeconds", "s", cx);
         group(
             Some("Talk to the chat"),
-            vec![self.shortcut_row(Shortcut::Spoken, None), pause_row, silence_row, self.toggle_row("voiceMode.speakJobUpdates", cx)],
+            vec![self.shortcut_row(Shortcut::Spoken, &[]), pause_row, silence_row, self.toggle_row("voiceMode.speakJobUpdates", cx)],
             Some(SPOKEN_NOTE.to_string()),
         )
     }
@@ -2923,8 +2923,11 @@ impl SettingsView {
                 Some("Talk to the pet"),
                 vec![
                     self.toggle_row("voice.enabled", cx),
-                    self.shortcut_row(Shortcut::Voice, None),
-                    self.shortcut_row(Shortcut::Dictation, (!shortcuts::has_fn_key_event()).then_some(shortcuts::FN_NOTE)),
+                    self.shortcut_row(Shortcut::Voice, &[]),
+                    self.shortcut_row(
+                        Shortcut::Dictation,
+                        &[(!shortcuts::has_fn_key_event()).then_some(shortcuts::FN_NOTE), crate::paste::row_note()].into_iter().flatten().collect::<Vec<_>>(),
+                    ),
                     self.toggle_row("voice.holdToTalk", cx),
                 ],
                 Some(VOICE_NOTE.to_string()),

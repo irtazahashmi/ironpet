@@ -13,8 +13,9 @@ mod dashboards_view;
 mod dictator;
 #[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
-#[cfg(any(windows, target_os = "macos"))]
 mod paste;
+#[cfg(any(windows, target_os = "macos"))]
+mod pill;
 mod main_window;
 mod notifications_view;
 mod notifier;
@@ -115,6 +116,8 @@ fn main() {
             );
             #[cfg(any(windows, target_os = "macos"))]
             let dictator = dictator::make(&state, cx);
+            #[cfg(any(windows, target_os = "macos"))]
+            let pill_window = Rc::new(RefCell::new(pill::Slot::default()));
 
             let poll_state = state.clone();
             let poll_windows = windows.clone();
@@ -167,6 +170,19 @@ fn main() {
                                     cx.notify();
                                 });
                             }
+                        }
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    {
+                        // The dictation bar is open while there is something to show, and it never takes the focus.
+                        let show = dictator.read(cx).bar() != dictator::Bar::Hidden;
+                        let current = std::mem::take(&mut *pill_window.borrow_mut());
+                        match (show, current) {
+                            (true, pill::Slot::Closed) => pill::open(cx, &dictator, &pill_window),
+                            (false, pill::Slot::Open(handle)) => {
+                                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                            }
+                            (_, other) => *pill_window.borrow_mut() = other,
                         }
                     }
                     #[cfg(any(windows, target_os = "macos"))]

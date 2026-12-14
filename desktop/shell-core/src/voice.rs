@@ -367,6 +367,8 @@ pub struct VoiceSettings {
     pub hold_to_talk: bool,
     /// `speech.enabled`: the host can read replies aloud (a speech model is set).
     pub speech: bool,
+    /// `voiceMode.speakJobUpdates`.
+    pub speak_job_updates: bool,
 }
 
 impl VoiceSettings {
@@ -376,6 +378,7 @@ impl VoiceSettings {
             enabled: flag("voice", "enabled"),
             hold_to_talk: flag("voice", "holdToTalk").unwrap_or(true),
             speech: flag("speech", "enabled").unwrap_or(false),
+            speak_job_updates: flag("voiceMode", "speakJobUpdates").unwrap_or(true),
         }
     }
 
@@ -1048,7 +1051,7 @@ mod tests {
     #[test]
     fn the_settings_say_hold_or_toggle_and_whether_voice_is_off() {
         let on = VoiceSettings::from_json(&json!({"voice":{"enabled":true,"holdToTalk":false},"speech":{"enabled":true,"voice":"x"}}));
-        assert_eq!(on, VoiceSettings { enabled: Some(true), hold_to_talk: false, speech: true });
+        assert_eq!(on, VoiceSettings { enabled: Some(true), hold_to_talk: false, speech: true, speak_job_updates: true });
         assert_eq!(on.hint(), "Press to talk");
         assert_eq!(on.unavailable_reason(), None);
         let off = VoiceSettings::from_json(&json!({"voice":{"enabled":false,"holdToTalk":true}}));

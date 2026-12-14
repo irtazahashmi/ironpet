@@ -5,6 +5,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{div, prelude::*, px, rgb, Context, MouseButton, SharedString};
+use ironpet_shell_core::job_updates::JobUpdates;
 use ironpet_shell_core::shortcuts::{Press, Shortcut};
 use ironpet_shell_core::turn_detector::{self, Turn, TurnDetector};
 use ironpet_shell_core::voice::{Action, Dictation, Phase, Speech, SpeechAction, SpokenReplies, VoiceSettings};
@@ -20,6 +21,10 @@ const TRANSCRIBE_LIMIT: Duration = Duration::from_secs(120);
 /// A spoken conversation: the shortcut records one message, sends it, and after the reply is read it listens again, until the
 /// person presses the shortcut, nothing is said for the silence limit, or the host cannot transcribe.
 struct Conversation {
+    /// When the agent sessions were last looked at for job results.
+    jobs_checked: Option<Instant>,
+    /// Lines about jobs that wait until nothing is being read aloud.
+    to_say: std::collections::VecDeque<String>,
     /// Present while the microphone listens for the next message.
     detector: Option<TurnDetector>,
     /// When the last message was sent, while the reply is written and read.
@@ -29,6 +34,7 @@ struct Conversation {
 }
 
 pub(super) struct VoiceState {
+    jobs: JobUpdates,
     conversation: Option<Conversation>,
     settings: VoiceSettings,
     dictation: Dictation,
@@ -52,7 +58,8 @@ impl VoiceState {
     pub(super) fn new() -> Self {
         Self {
             conversation: None,
-            settings: VoiceSettings { enabled: None, hold_to_talk: true, speech: false },
+        jobs: JobUpdates::new(),
+            settings: VoiceSettings { enabled: None, hold_to_talk: true, speech: false, speak_job_updates: true },
             dictation: Dictation::new(true),
             speech: Speech::new(),
             replies: SpokenReplies::new(),
@@ -152,6 +159,8 @@ impl ChatView {
         let number = |key: &str, default: f64| settings.as_ref().and_then(|s| s.get("voiceMode")?.get(key)?.as_f64()).unwrap_or(default);
         self.voice.dictation.set_hold_to_talk(false);
         self.voice.conversation = Some(Conversation {
+            jobs_checked: None,
+            to_say: Default::default(),
             detector: None,
             waiting_since: None,
             end_pause: number("endPauseSeconds", turn_detector::DEFAULT_END_PAUSE),
@@ -206,8 +215,40 @@ impl ChatView {
         self.submit(cx);
     }
 
+    /// Every few seconds while a spoken message waits for its reply, looks at the jobs. A line about one is read aloud once nothing
+    /// else is being read, so it never cuts the reply off.
+    fn job_updates_tick(&mut self, cx: &mut Context<Self>) {
+        let Some(conversation) = self.voice.conversation.as_mut() else { return };
+        let due = conversation.jobs_checked.is_none_or(|at| at.elapsed() > Duration::from_secs(3));
+        if due {
+            conversation.jobs_checked = Some(Instant::now());
+            if self.voice.settings.speak_job_updates && self.voice.settings.speech {
+                self.on_host(
+                    cx,
+                    |client| client.agent_sessions().ok(),
+                    move |this, sessions, cx| {
+                        let Some(sessions) = sessions else { return };
+                        let running = this.voice.conversation.as_ref().is_some_and(|c| c.waiting_since.is_some());
+                        let lines = this.voice.jobs.changed(&sessions, running, true);
+                        if let Some(c) = this.voice.conversation.as_mut() {
+                            c.to_say.extend(lines);
+                        }
+                        cx.notify();
+                    },
+                );
+            }
+        }
+        if !self.voice.reading() && !self.state.read(cx).chat.running() {
+            if let Some(line) = self.voice.conversation.as_mut().and_then(|c| c.to_say.pop_front()) {
+                let actions = self.voice.speech.speak(&line);
+                self.run_speech(actions, cx);
+            }
+        }
+    }
+
     /// Checked on every tick: when the reply is written and read, the next turn starts.
     fn conversation_tick(&mut self, cx: &mut Context<Self>) {
+        self.job_updates_tick(cx);
         let Some(since) = self.voice.conversation.as_ref().and_then(|c| c.waiting_since) else { return };
         let busy = self.state.read(cx).chat.running() || self.voice.reading() || self.voice.dictation.busy();
         if !busy && since.elapsed() > Duration::from_millis(800) {

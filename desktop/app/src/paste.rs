@@ -1,5 +1,5 @@
-//! Types text into the app that has the cursor: the text goes on the clipboard, Ctrl+V is sent, and the clipboard is put back. Only
-//! Windows lets another program send keys this way without extra permissions. Elsewhere the text stays on the clipboard.
+//! Types text into the app that has the cursor: the text goes on the clipboard, Ctrl+V (Command+V on a Mac) is sent, and the
+//! clipboard is put back. Where the system does not allow it, the text stays on the clipboard.
 
 use gpui::{App, ClipboardItem};
 
@@ -43,7 +43,90 @@ fn send_paste() -> bool {
     sent == inputs.len() as u32
 }
 
-#[cfg(not(windows))]
+/// macOS sends Command+V with CGEvent. A program may post keys only after the person allows it under Privacy & Security,
+/// Accessibility, so without that the text stays on the clipboard.
+#[cfg(target_os = "macos")]
+fn send_paste() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventCreateKeyboardEvent(source: *const c_void, key: u16, down: bool) -> *mut c_void;
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
+        fn CGEventPost(tap: u32, event: *mut c_void);
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(object: *const c_void);
+    }
+    const KEY_V: u16 = 9;
+    const COMMAND: u64 = 0x0010_0000;
+    const HID_EVENT_TAP: u32 = 0;
+    // SAFETY: the calls are the documented CoreGraphics and ApplicationServices functions with valid arguments. Each event made by
+    // `CGEventCreateKeyboardEvent` is checked for null, posted and released once.
+    unsafe {
+        if !AXIsProcessTrusted() {
+            return false;
+        }
+        for down in [true, false] {
+            let event = CGEventCreateKeyboardEvent(std::ptr::null(), KEY_V, down);
+            if event.is_null() {
+                return false;
+            }
+            CGEventSetFlags(event, COMMAND);
+            CGEventPost(HID_EVENT_TAP, event);
+            CFRelease(event);
+        }
+    }
+    true
+}
+
+/// X11 sends Ctrl+V with `xdotool`, which uses the XTest extension. Wayland lets no program send keys to another, so the text stays
+/// on the clipboard there, and so it does without `xdotool`.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn send_paste() -> bool {
+    if wayland() {
+        return false;
+    }
+    std::process::Command::new("xdotool")
+        .args(["key", "--clearmodifiers", "ctrl+v"])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn wayland() -> bool {
+    std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland") || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty())
+}
+
+#[cfg(not(any(windows, unix)))]
 fn send_paste() -> bool {
     false
+}
+
+/// What the Dictation row of Settings says about pasting on this system, or `None` where it needs no remark.
+pub fn row_note() -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Some("The text is pasted with Command+V. That needs ironpet under System Settings, Privacy & Security, Accessibility. Without it the text stays on the clipboard.")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Some(if wayland() {
+            "On Wayland no program can type into another, so the dictated text stays on the clipboard. Paste it where you want it."
+        } else {
+            "The text is pasted with Ctrl+V through xdotool. Without xdotool it stays on the clipboard."
+        })
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        None
+    }
 }

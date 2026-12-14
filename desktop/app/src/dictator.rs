@@ -14,7 +14,20 @@ use crate::voice_io::{Mic, MicEvent};
 
 const TRANSCRIBE_LIMIT: Duration = Duration::from_secs(120);
 
+/// What the bar shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Bar {
+    Hidden,
+    /// Recording, with the loudness of the last moments, newest last.
+    Listening(Vec<f32>),
+    Transcribing,
+    /// A refusal or a note, such as "The text is on the clipboard".
+    Note(String),
+}
+
 pub struct Dictator {
+    levels: std::collections::VecDeque<f32>,
+    note_until: Option<Instant>,
     state: Entity<AppState>,
     dictation: Dictation,
     link: Option<VoiceLink>,
@@ -29,7 +42,28 @@ pub struct Dictator {
 
 impl Dictator {
     pub fn new(state: Entity<AppState>) -> Self {
-        Self { state, dictation: Dictation::new(true), link: None, connected: false, outbox: Vec::new(), mic: None, pumping: false, since: None, note: None }
+        Self { levels: Default::default(), note_until: None, state, dictation: Dictation::new(true), link: None, connected: false, outbox: Vec::new(), mic: None, pumping: false, since: None, note: None }
+    }
+
+    /// What the bar shows now.
+    pub fn bar(&self) -> Bar {
+        match self.dictation.phase() {
+            Phase::Connecting | Phase::Recording => Bar::Listening(self.levels.iter().copied().collect()),
+            Phase::Transcribing => Bar::Transcribing,
+            _ => match &self.note {
+                Some(note) if self.note_until.is_some_and(|t| t > Instant::now()) => Bar::Note(note.clone()),
+                _ => Bar::Hidden,
+            },
+        }
+    }
+
+    /// The close button: drops the recording and sends nothing to transcribe.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        let actions = self.dictation.cancel();
+        self.note = None;
+        self.note_until = None;
+        self.run(actions, cx);
+        cx.notify();
     }
 
     /// The shortcut went down or up. Hold to talk records between them, and without it a second press stops.
@@ -47,6 +81,7 @@ impl Dictator {
                 self.dictation.set_hold_to_talk(settings.hold_to_talk);
                 if let Some(reason) = settings.unavailable_reason() {
                     self.note = Some(reason.to_string());
+                    self.note_until = Some(Instant::now() + Duration::from_secs(5));
                     cx.notify();
                     return;
                 }
@@ -84,6 +119,7 @@ impl Dictator {
                     let typed = type_text(&text, cx);
                     if typed == Typed::OnClipboard {
                         self.note = Some("The text is on the clipboard. Paste it where you want it.".into());
+                        self.note_until = Some(Instant::now() + Duration::from_secs(5));
                     }
                 }
             }
@@ -96,6 +132,7 @@ impl Dictator {
     fn sync_note(&mut self) {
         if let Phase::Error(message) = self.dictation.phase() {
             self.note = Some(message.clone());
+            self.note_until = Some(Instant::now() + Duration::from_secs(5));
         }
     }
 
@@ -153,7 +190,13 @@ impl Dictator {
         }
         for event in mic_events {
             let actions = match event {
-                MicEvent::Samples(samples) => self.dictation.audio(&samples),
+                MicEvent::Samples(samples) => {
+                    self.levels.push_back(ironpet_shell_core::turn_detector::level(&samples));
+                    while self.levels.len() > crate::pill::DOTS {
+                        self.levels.pop_front();
+                    }
+                    self.dictation.audio(&samples)
+                }
                 MicEvent::Failed(message) => self.dictation.mic_failed(message),
             };
             self.run(actions, cx);
