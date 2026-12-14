@@ -29,6 +29,7 @@ pub mod pages;
 pub mod pet_records;
 pub mod pairing;
 pub mod prompts;
+pub mod qr;
 pub mod screen;
 pub mod secret;
 pub mod settings_form;

@@ -22,6 +22,12 @@ pub struct DesktopSettings {
     /// System, Light or Dark. System follows the operating system.
     #[serde(default)]
     pub theme: ThemeChoice,
+    /// Phones may pair and connect through this app's TLS front. Off until the person turns it on, as on the Mac.
+    #[serde(default)]
+    pub remote_enabled: bool,
+    /// The address phones are told to use, when the person picked one. None uses the address found on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_address: Option<String>,
 }
 
 /// One JSON file next to the pairing file.

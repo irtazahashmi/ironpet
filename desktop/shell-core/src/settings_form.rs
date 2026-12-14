@@ -185,6 +185,7 @@ pub const FIELDS: &[Field] = &[
     field("pet.name", "Name", "", Rule::Text { max: 80 }),
     field("chat.background", "Chat background", "", Rule::Text { max: 64 }),
     field("welcomeBack.enabled", "Welcome back summary", "", Rule::Bool),
+    field("remote.machineName", "Name", "", Rule::OptionalText { max: 80 }),
     // Integrations
     field("integrations.shareMCPSignIns", "MCP sign-ins", "", Rule::Bool),
     field("telegram.enabled", "Telegram", "", Rule::Bool),
@@ -582,7 +583,7 @@ mod tests {
             "welcomeBack": {"enabled": true},
             "pet": {"name": "Ghost"},
             "reminders": {"idleResetMinutes": 5, "snoozeMinutes": 10},
-            "integrations": {"shareMCPSignIns": false}, "telegram": {"enabled": false},
+            "remote": {"machineName": ""}, "integrations": {"shareMCPSignIns": false}, "telegram": {"enabled": false},
             "automations": {"autoApprove": false, "autoApproveBubbles": true, "autoFix": true, "logRetentionDays": 14},
             "nudges": {"mode": "quiet", "workHours": {"enabled": false, "start": "09:00", "end": "17:00",
                                                        "weekdays": ["mon", "tue", "wed", "thu", "fri"]}},

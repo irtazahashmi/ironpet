@@ -31,6 +31,9 @@ pub struct Device {
     /// When the device last called the host, ISO 8601. Absent for a device that never did.
     #[serde(default)]
     pub last_seen: Option<String>,
+    /// Where the device paired from, as the host noted it.
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,6 +73,10 @@ impl Device {
             "" => seen,
             kind => format!("{kind}, {seen}"),
         };
+        let detail = match self.origin.as_deref().filter(|o| !o.is_empty()) {
+            Some(origin) => format!("{detail}, from {origin}"),
+            None => detail,
+        };
         DeviceRow {
             id: self.id.clone(),
             title: if self.this_device { "This PC".to_string() } else { self.name.clone() },
@@ -85,6 +92,9 @@ pub struct DevicesModel {
     devices: Vec<Device>,
     message: Option<String>,
     loaded: bool,
+    /// The loopback link of the current pairing code, which the app turns into the link a phone scans.
+    pub loopback: Option<String>,
+    pub pairing_error: Option<String>,
 }
 
 impl DevicesModel {
@@ -94,7 +104,7 @@ impl DevicesModel {
 
     /// A model filled with devices, for previews.
     pub fn with_devices(devices: Vec<Device>) -> Self {
-        let mut model = Self { devices: Vec::new(), message: None, loaded: true };
+        let mut model = Self { devices: Vec::new(), message: None, loaded: true, ..Self::default() };
         model.devices = devices;
         model.sort();
         model
@@ -162,6 +172,60 @@ impl DevicesModel {
         }
     }
 
+    /// Asks the host for a new pairing code. The old one stops working.
+    pub fn make_pairing(&mut self, host: &dyn PagesHost) -> bool {
+        match host.devices_pairing() {
+            Ok(link) => {
+                self.loopback = Some(link);
+                self.pairing_error = None;
+                true
+            }
+            Err(e) => {
+                self.loopback = None;
+                self.pairing_error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Whether the list holds a device other than this app's own.
+    pub fn has_others(&self) -> bool {
+        self.devices.iter().any(|d| !d.this_device)
+    }
+
+    /// Whether a device is this app's own, which has no Revoke.
+    pub fn is_own(&self, id: &str) -> bool {
+        self.devices.iter().any(|d| d.id == id && d.this_device)
+    }
+
+    /// Revokes a device. The list is read again on success.
+    pub fn revoke(&mut self, host: &dyn PagesHost, id: &str) -> bool {
+        match host.device_revoke(id) {
+            Ok(()) => {
+                self.load(host);
+                true
+            }
+            Err(e) => {
+                self.message = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Revokes every other device and makes a new certificate. Returns false when the host refused.
+    pub fn revoke_others(&mut self, host: &dyn PagesHost) -> bool {
+        match host.devices_revoke_others() {
+            Ok(()) => {
+                self.load(host);
+                true
+            }
+            Err(e) => {
+                self.message = Some(e);
+                false
+            }
+        }
+    }
+
     /// Moves a switch and sends the change in one go. Returns whether the host accepted it.
     pub fn set_screen(&mut self, host: &dyn PagesHost, id: &str, on: bool) -> bool {
         let Some(previous) = self.begin_screen(id, on) else {
@@ -189,6 +253,7 @@ mod tests {
             screen,
             this_device: this,
             last_seen: None,
+            origin: None,
         }
     }
 
@@ -298,5 +363,19 @@ mod tests {
         model.load(&host);
         assert_eq!(model.rows(NOW).len(), 3);
         assert_eq!(model.message(), Some("The host is not reachable."));
+    }
+
+    #[test]
+    fn a_host_without_pairing_or_revoke_says_so_and_the_list_stays() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        assert!(!model.make_pairing(&host));
+        assert_eq!(model.pairing_error.as_deref(), Some("Pairing is not available on this host."));
+        assert!(model.loopback.is_none());
+        assert!(!model.revoke(&host, "d2"));
+        assert_eq!(model.message(), Some("Devices cannot be revoked on this host."));
+        assert!(model.has_others() && model.is_own("d1") && !model.is_own("d2"));
+        assert_eq!(model.rows(NOW).len(), 3);
     }
 }

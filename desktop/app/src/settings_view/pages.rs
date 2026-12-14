@@ -42,6 +42,9 @@ const DESKTOP_NOTE: &str = "Off by default. When on, your pets can read and oper
 const USAGE_NOTE: &str = "Only what ironpet runs itself: chat (Telegram included), automation prompts, meeting summaries and transcription. Band sessions and Claude Code or Codex sessions started elsewhere are not counted. Numbers come from the harness or provider, never estimated, and stay on the host.";
 const AUTO_APPROVE_NOTE: &str = "Scripts a pet writes can run shell commands without review. A command, script or prompt a pet writes waits for your Approve first, unless auto-approve is on.";
 const AUTO_FIX_NOTE: &str = "When a poll, script, shell command or prompt fails, ironpet sends the error to the current chat and asks your pet to fix it with the automation tools. Changes to a command, script or prompt still wait for your Approve. At most one request per automation every 6 hours, and only after it has run fine since the last one.";
+const REMOTE_NOTE: &str = "Off by default. When on, this app listens on the address you pick below over HTTPS, so a phone can pair with the host. A paired device with its own token can read and change your Inbox, and anything else that reaches the port is refused without one. On a public Wi-Fi, others on that network can reach the pairing endpoint, so keep it off there. Turning it off closes the port and every open connection, and paired devices stay paired. Phones can reach the host only while this app runs.";
+const QR_NOTE: &str = "Scan this with the ironpet app on your phone. The code works once and expires in five minutes.";
+const CUSTOM_ADDRESS_NOTE: &str = "An IPv4 address of this computer makes phones connect to it over HTTPS. Use the address your phone can reach, such as a Tailscale one.";
 const NUDGES_NOTE: &str = "Quiet holds back the welcome-back summary and new task suggestions. Outside work hours, reminders and those bubbles also wait. Approvals, failures and automations you scheduled still come through.";
 const PASTE_NOTE: &str = "Pasting more than either limit adds the text to the chat as a pasted-text.txt attachment. The pet still reads all of it. Characters: 500 to 100,000. Lines: 10 to 2,000.";
 const BACKGROUND_NOTE: &str = "Shown behind the messages. A custom image is copied into ~/.ironpet/backgrounds on the host and scaled to fill the panel.";
@@ -205,6 +208,8 @@ impl SettingsView {
         let paste_lines = plain("60", cx);
         let tg_token = cx.new(|cx| TextInput::masked("Bot token from BotFather", cx));
         let tg_user = cx.new(|cx| TextInput::new("Add a Telegram user id", cx));
+        let machine_name = plain("This PC", cx);
+        let remote_custom = cx.new(|cx| TextInput::new("https://pc.tailnet.ts.net or 192.168.1.5", cx));
         let speech_model = plain("mlx-community/Kokoro-82M-bf16", cx);
         let speech_voice = plain("am_puck", cx);
         let new_word = cx.new(|cx| TextInput::new("New term", cx));
@@ -228,6 +233,8 @@ impl SettingsView {
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
+        on_enter(cx, &machine_name, |t, cx| t.save_text("remote.machineName", cx));
+        on_enter(cx, &remote_custom, |t, cx| t.save_custom_address(cx));
         on_enter(cx, &speech_voice, |t, cx| t.save_text("speech.voice", cx));
         on_enter(cx, &speech_model, |t, cx| t.save_text("speech.model", cx));
         on_enter(cx, &new_word, |t, cx| t.add_word(cx));
@@ -265,6 +272,8 @@ impl SettingsView {
             tg_user,
             speech_model: Synced::new(speech_model),
             speech_voice: Synced::new(speech_voice),
+            machine_name: Synced::new(machine_name),
+            remote_custom,
             new_word,
             new_misheard,
             words: Default::default(),
@@ -289,6 +298,8 @@ impl SettingsView {
         self.inputs.speech_model.sync(&speech_model, force, cx);
         let speech_voice = text("speech.voice");
         self.inputs.speech_voice.sync(&speech_voice, force, cx);
+        let machine_name = text("remote.machineName");
+        self.inputs.machine_name.sync(&machine_name, force, cx);
         self.inputs.reflect_model.sync(&reflect, force, cx);
         self.inputs.summary_model.sync(&summary, force, cx);
         let number = |key: &str| form.int(key).map(|n| n.to_string()).unwrap_or_default();
@@ -411,10 +422,88 @@ impl SettingsView {
     }
 
     /// The paired devices, each with its Screen text switch, like the Mac's Settings > Devices.
+    fn toggle_remote(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        let mut saved = setup.settings.load();
+        saved.remote_enabled = !saved.remote_enabled;
+        let _ = setup.settings.save(&saved);
+        crate::phone::apply(saved.remote_enabled);
+        self.pages.devices.loopback = None;
+        self.pages.devices.pairing_error = None;
+        self.phone_link = None;
+        cx.notify();
+        self.ensure_pairing(cx);
+    }
+
+    fn save_custom_address(&mut self, cx: &mut Context<Self>) {
+        let text = self.inputs.remote_custom.read(cx).text().trim().to_string();
+        self.set_address((!text.is_empty()).then_some(text), cx);
+    }
+
+    fn set_address(&mut self, address: Option<String>, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        let mut saved = setup.settings.load();
+        saved.remote_address = address;
+        let _ = setup.settings.save(&saved);
+        self.make_phone_link(cx);
+        cx.notify();
+    }
+
+    fn regenerate_pairing(&mut self, cx: &mut Context<Self>) {
+        self.pages.devices.loopback = None;
+        self.pages.devices.pairing_error = None;
+        self.phone_link = None;
+        self.ensure_pairing(cx);
+    }
+
+    fn revoke_device(&mut self, id: String, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.devices.revoke(client, &id);
+            Effect::None
+        });
+    }
+
+    /// Revokes every other device and makes a new certificate. The front reads the new one when it starts again.
+    fn revoke_others(&mut self, cx: &mut Context<Self>) {
+        self.rotate_confirm = false;
+        self.pages.devices.loopback = None;
+        self.phone_link = None;
+        self.run_pages(cx, |pages, client| {
+            if pages.devices.revoke_others(client) {
+                let enabled = crate::phone::status() != crate::phone::Status::Off;
+                crate::phone::apply(enabled);
+            }
+            Effect::None
+        });
+    }
+
     pub(super) fn devices_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = ui::palette();
         let devices = &self.pages.devices;
         if !devices.loaded() {
             return if devices.message().is_some() { Vec::new() } else { vec![muted("Loading\u{2026}")] };
+        }
+        let saved = self.state.read(cx).setup.as_ref().map(|s| s.settings.load()).unwrap_or_default();
+        let status = crate::phone::status();
+        let mut sections: Vec<Div> = Vec::new();
+        if crate::phone::available() {
+            let status_text = match &status {
+                crate::phone::Status::Off => div().text_sm().text_color(rgb(p.muted)).child("Off"),
+                crate::phone::Status::Listening { address, port } => {
+                    div().text_sm().text_color(rgb(p.good)).child(format!("Listening on {address}:{port} (HTTPS)"))
+                }
+                crate::phone::Status::Failed(message) => div().text_xs().text_color(rgb(p.warn)).child(message.clone()),
+            };
+            let switch = ui::switch("switch-remote", saved.remote_enabled, true)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_remote(cx)));
+            sections.push(group(
+                None,
+                vec![line("Remote API", None, switch), line("Status", None, status_text)],
+                Some(REMOTE_NOTE.to_string()),
+            ));
+            if let crate::phone::Status::Listening { .. } = status {
+                sections.push(self.pair_group(&saved, cx));
+            }
         }
         let now = self.now.unwrap_or_else(ironpet_shell_core::inbox::now);
         let mut rows: Vec<Div> = Vec::new();
@@ -423,6 +512,20 @@ impl SettingsView {
             let on = row.screen;
             let switch = ui::switch(id("device-screen", &row.id), on, true)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_screen(device_id.clone(), !on, cx)));
+            let mut controls = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_sm().child("Screen text"))
+                .child(switch);
+            if !devices.is_own(&row.id) {
+                let revoke_id = row.id.clone();
+                controls = controls.child(
+                    button(id("revoke-device", &row.id), "Revoke", p.bad)
+                        .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(revoke_id.clone(), cx))),
+                );
+            }
             rows.push(
                 div()
                     .flex()
@@ -439,21 +542,131 @@ impl SettingsView {
                             .child(div().text_sm().child(row.title))
                             .child(muted(row.detail)),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().text_sm().child("Screen text"))
-                            .child(switch),
-                    ),
+                    .child(controls),
             );
         }
         if rows.is_empty() {
             rows.push(muted(NO_DEVICES).py_2());
         }
-        vec![group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string()))]
+        if devices.has_others() {
+            if self.rotate_confirm {
+                rows.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .py_2()
+                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Revoke every device and make a new certificate?"))
+                        .child(muted("Every other device must pair again, and QR codes made earlier stop working. This app stays paired."))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(button("revoke-others-go", "Revoke all", p.bad).on_click(cx.listener(|this, _, _, cx| this.revoke_others(cx))))
+                                .child(button("revoke-others-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
+                                    this.rotate_confirm = false;
+                                    cx.notify();
+                                }))),
+                        ),
+                );
+            } else {
+                rows.push(
+                    div().py_2().child(button("revoke-others", "Revoke all and rotate", p.bad).on_click(cx.listener(|this, _, _, cx| {
+                        this.rotate_confirm = true;
+                        cx.notify();
+                    }))),
+                );
+            }
+        }
+        sections.push(group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string())));
+        sections
+    }
+
+    /// Pair this PC: the name, the address phones use, and the QR code with its buttons.
+    fn pair_group(&self, saved: &ironpet_shell_core::desktop_settings::DesktopSettings, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let detected = crate::phone::detected_address();
+        let mut options: Vec<(String, String)> = Vec::new();
+        if let Some(ip) = &detected {
+            options.push((String::new(), ip.clone()));
+        }
+        let chosen = saved.remote_address.clone().unwrap_or_default();
+        if !chosen.is_empty() {
+            options.push((chosen.clone(), chosen.clone()));
+        }
+        options.push(("__custom__".into(), "Add custom address\u{2026}".into()));
+        let shown = if self.custom_address { "__custom__".to_string() } else { chosen.clone() };
+        let network = self.select(SharedString::from("select-network"), &shown, options, true, cx, |this, value, cx| {
+            if value == "__custom__" {
+                this.custom_address = true;
+                cx.notify();
+            } else {
+                this.custom_address = false;
+                this.set_address((!value.is_empty()).then_some(value), cx);
+            }
+        });
+        let refresh = button("refresh-network", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx)));
+        let mut rows = vec![
+            self.text_row("remote.machineName", &self.inputs.machine_name.input, true, cx),
+            line("Network", None, div().flex().items_center().gap_2().child(network).child(refresh)),
+        ];
+        if self.custom_address {
+            rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .py_2()
+                    .child(framed(self.inputs.remote_custom.clone()))
+                    .child(button("use-address", "Use this address", p.text).on_click(cx.listener(|this, _, _, cx| {
+                        this.save_custom_address(cx);
+                        this.custom_address = false;
+                        cx.notify();
+                    })))
+                    .child(muted(CUSTOM_ADDRESS_NOTE)),
+            );
+        }
+        match &self.phone_link {
+            Some(Ok(link)) => {
+                let copy_link = link.clone();
+                let copied = self.link_copied;
+                rows.push(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .py_2()
+                        .child(qr_block(link))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap_2()
+                                .child(div().text_xs().child(QR_NOTE))
+                                .child(button("regenerate-code", "Regenerate code", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx))))
+                                .child(
+                                    button("copy-link", if copied { "Copied" } else { "Copy pairing link" }, p.text).on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_link.clone()));
+                                        this.link_copied = true;
+                                        cx.notify();
+                                    })),
+                                ),
+                        ),
+                );
+            }
+            Some(Err(reason)) => rows.push(div().py_2().text_xs().text_color(rgb(p.warn)).child(reason.clone())),
+            None => {
+                if let Some(e) = &self.pages.devices.pairing_error {
+                    rows.push(div().py_2().text_xs().text_color(rgb(p.warn)).child(e.clone()));
+                    rows.push(div().py_1().child(button("regenerate-code", "Regenerate code", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx)))));
+                } else {
+                    rows.push(muted("Making a pairing code\u{2026}").py_2());
+                }
+            }
+        }
+        rows.push(muted("Phone must be on this Wi-Fi or connected through Tailscale.").py_1());
+        group(Some("Pair this PC"), rows, None)
     }
 
     fn add_word(&mut self, cx: &mut Context<Self>) {
@@ -1363,6 +1576,7 @@ impl SettingsView {
             "voice.model" => &self.inputs.voice_model.input,
             "speech.model" => &self.inputs.speech_model.input,
             "speech.voice" => &self.inputs.speech_voice.input,
+            "remote.machineName" => &self.inputs.machine_name.input,
             "memory.reflectModel" => &self.inputs.reflect_model.input,
             "meetings.summaryModel" => &self.inputs.summary_model.input,
             "nudges.workHours.start" => &self.inputs.work_start.input,
@@ -2717,4 +2931,32 @@ impl SettingsView {
 /// The text of a setting, or the default the Mac uses when the host did not send it.
 fn form_text(form: &ironpet_shell_core::settings_form::SettingsForm, key: &str, default: &str) -> String {
     form.text(key).unwrap_or(default).to_string()
+}
+
+/// The QR code of a pairing link, painted as squares on a white card with the quiet zone the scanners want.
+fn qr_block(link: &str) -> Div {
+    let size = 150.0;
+    let Some((width, dark)) = ironpet_shell_core::qr::modules(link) else {
+        return div().w(px(size)).h(px(size)).child(muted("The link is too long for a QR code. Copy it instead."));
+    };
+    let quiet = 4usize;
+    let cells = (width + 2 * quiet) as f32;
+    let cell = size / cells;
+    div().w(px(size)).h(px(size)).flex_none().bg(rgb(0xffffff)).rounded_sm().child(
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                for y in 0..width {
+                    for x in 0..width {
+                        if dark[y * width + x] {
+                            let origin = gpui::point(bounds.origin.x + px((x + quiet) as f32 * cell), bounds.origin.y + px((y + quiet) as f32 * cell));
+                            let size = gpui::size(px(cell.ceil()), px(cell.ceil()));
+                            window.paint_quad(gpui::fill(gpui::Bounds { origin, size }, rgb(0x000000)));
+                        }
+                    }
+                }
+            },
+        )
+        .size_full(),
+    )
 }

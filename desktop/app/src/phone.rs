@@ -15,36 +15,85 @@ fn identity() -> Result<Identity, String> {
     Identity::load(&folder).map_err(|e| e.to_string())
 }
 
-/// Starts the front for the host the app paired with. Returns `None`, with the reason on stderr, when it cannot: the host has not
-/// written its certificate yet, the host is not on this machine, or the LAN port is taken. The app works without it.
-pub fn start_front(host_base_url: &str) -> Option<Front> {
-    let Some(upstream) = front_upstream_of(host_base_url) else {
-        eprintln!("ironpet: phone pairing is off, the host is not on this machine");
-        return None;
+/// What the front does now, for the Remote API row of Settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Off,
+    Listening { address: String, port: u16 },
+    Failed(String),
+}
+
+struct State {
+    front: Option<Front>,
+    upstream: Option<std::net::SocketAddr>,
+    status: Status,
+}
+
+static STATE: std::sync::Mutex<State> = std::sync::Mutex::new(State { front: None, upstream: None, status: Status::Off });
+
+fn state() -> std::sync::MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The host the app paired with. A host that is not on this computer has no front: phones pair with that host directly.
+pub fn remember_host(host_base_url: &str) {
+    state().upstream = front_upstream_of(host_base_url);
+}
+
+/// Whether the host is on this computer, so a front can forward to it.
+pub fn available() -> bool {
+    state().upstream.is_some()
+}
+
+pub fn status() -> Status {
+    state().status.clone()
+}
+
+/// The address phones are told to use: the one the person picked, else the one found on this computer.
+pub fn detected_address() -> Option<String> {
+    std::env::var("IRONPET_LAN_HOST").ok().or_else(|| lan_address().map(|ip| ip.to_string()))
+}
+
+/// Starts or stops the front to match the switch. Stopping closes every phone connection. A start that cannot happen says why in the
+/// status, and the app works without it.
+pub fn apply(enabled: bool) -> Status {
+    let mut state = state();
+    state.front = None;
+    state.status = Status::Off;
+    if !enabled {
+        return state.status.clone();
+    }
+    let Some(upstream) = state.upstream else {
+        state.status = Status::Failed("The host is not on this computer, so phones pair with the host directly.".into());
+        return state.status.clone();
     };
     let identity = match identity() {
         Ok(identity) => identity,
         Err(e) => {
-            eprintln!("ironpet: phone pairing is off. {e}");
-            return None;
+            state.status = Status::Failed(format!("The host has not made its certificate yet. {e}"));
+            return state.status.clone();
         }
     };
     let listen = ([0, 0, 0, 0], front_port()).into();
     match Front::start(FrontConfig { listen, upstream, identity }) {
         Ok(front) => {
-            eprintln!(
-                "ironpet: phones can pair on port {} while this app runs. Certificate SHA-256 {}. \
-                 Run `ironpet --phone-link <link the host printed>` for the link to scan.",
-                front.local_addr().port(),
-                front.fingerprint()
-            );
-            Some(front)
+            let address = detected_address().unwrap_or_else(|| "127.0.0.1".into());
+            state.status = Status::Listening { address, port: front.local_addr().port() };
+            state.front = Some(front);
         }
-        Err(e) => {
-            eprintln!("ironpet: phone pairing is off. Cannot listen on port {}: {e}", front_port());
-            None
-        }
+        Err(e) => state.status = Status::Failed(format!("Cannot listen on port {}: {e}", front_port())),
     }
+    state.status.clone()
+}
+
+/// The link a phone scans: the host's pairing link with the address phones use, the front's port and its certificate.
+pub fn phone_link_for(loopback_link: &str, address: Option<&str>) -> Result<String, String> {
+    let host = address
+        .map(str::to_string)
+        .or_else(detected_address)
+        .ok_or("No network address found. Connect to Wi-Fi or add a custom address.")?;
+    let fingerprint = identity()?.fingerprint();
+    phone_link(loopback_link, &host, front_port(), &fingerprint).map_err(|_| "The host's pairing link is not valid.".to_string())
 }
 
 /// `ironpet --phone-link <loopback link>`: prints the link a phone scans, with this machine's LAN address and the front's port,

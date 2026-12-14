@@ -113,6 +113,8 @@ package final class RemoteServer {
     package var itemInterval: Duration = .milliseconds(100)
     /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
     package var secrets: (any SecretStore)?
+    /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
+    package var identityRotated: (() -> Void)?
     /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
     package var composio: ComposioAPI?
     /// Starts "Review all now" on the inbox. Nil when the host has no reviewer, and the route answers `503`.
@@ -356,8 +358,44 @@ package final class RemoteServer {
                     var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
                                               "this_device": device.id == me]
                     if let seen = device.lastSeen { row["last_seen"] = ISO8601DateFormatter().string(from: seen) }
+                    row["created"] = ISO8601DateFormatter().string(from: device.created)
+                    if let origin = device.origin, !origin.isEmpty { row["origin"] = origin }
                     return row
                 }]
+            }
+        }
+        // A new single-use pairing code as a loopback link; the desktop app turns it into the link a phone scans.
+        router.post("/v1/devices/pairing") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let port = self.port else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "the host is not listening") }
+                self.service.closePairing()
+                let code = self.service.newPairingCode()
+                var parts = URLComponents()
+                parts.scheme = "ironpet"
+                parts.host = "pair"
+                parts.queryItems = [URLQueryItem(name: "u", value: "http://127.0.0.1:\(port)"), URLQueryItem(name: "c", value: code.code)]
+                return ["link": parts.string ?? "", "expires": ISO8601DateFormatter().string(from: code.expires)]
+            }
+        }
+        router.delete("/v1/devices/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard id != context.device?.id else { throw RemoteFailure.invalid("that is this app's own device; use Unpair on the Devices page") }
+                guard self.service.revoke(id) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
+                return ["revoked": id]
+            }
+        }
+        router.post("/v1/devices/revoke-others") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard (body["confirm"] as? Bool) == true else { throw RemoteFailure.invalid("send \"confirm\": true to do this") }
+                let count = self.service.devices.filter { $0.id != context.device?.id }.count
+                self.service.revokeAllAndRotate(keeping: context.device?.id)
+                self.identityRotated?()
+                return ["revoked": count, "fingerprint": self.service.identity.fingerprint]
             }
         }
         router.put("/v1/devices/:id/screen") { [self] request, context in

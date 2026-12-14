@@ -43,6 +43,16 @@ pub trait PagesHost {
     fn devices(&self) -> Result<Vec<Device>, String>;
     /// Turns Screen text on or off for a device. The answer is the state the host holds.
     fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String>;
+    /// A new single-use pairing code as the loopback link the host makes.
+    fn devices_pairing(&self) -> Result<String, String> {
+        Err("Pairing is not available on this host.".into())
+    }
+    fn device_revoke(&self, _id: &str) -> Result<(), String> {
+        Err("Devices cannot be revoked on this host.".into())
+    }
+    fn devices_revoke_others(&self) -> Result<(), String> {
+        Err("Devices cannot be revoked on this host.".into())
+    }
     fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
         Err("Pets are not available on this host.".into())
     }
@@ -204,6 +214,15 @@ impl PagesHost for Client {
     }
     fn devices(&self) -> Result<Vec<Device>, String> {
         Client::devices(self).map_err(|e| host_message(&e))
+    }
+    fn devices_pairing(&self) -> Result<String, String> {
+        Client::devices_pairing(self).map_err(|e| host_message(&e))
+    }
+    fn device_revoke(&self, id: &str) -> Result<(), String> {
+        Client::device_revoke(self, id).map_err(|e| host_message(&e))
+    }
+    fn devices_revoke_others(&self) -> Result<(), String> {
+        Client::devices_revoke_others(self).map_err(|e| host_message(&e))
     }
     fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String> {
         Client::set_device_screen(self, id, enabled).map_err(|e| host_message(&e))

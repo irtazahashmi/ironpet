@@ -1040,6 +1040,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         screen,
         this_device,
         last_seen: Some(last_seen.into()),
+        origin: None,
     };
     let devices = DevicesModel::with_devices(vec![
         device("d-work", "Work iPhone", "phone", true, false, "2026-12-14T06:55:00Z"),

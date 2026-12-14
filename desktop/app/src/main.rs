@@ -63,7 +63,9 @@ fn main() {
         std::process::exit(2)
     };
     // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
-    let front = phone::start_front(&pairing.base_url);
+    let settings_at_start = SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load();
+    phone::remember_host(&pairing.base_url);
+    phone::apply(settings_at_start.remote_enabled);
     // A click on a notification arrives on another thread. The loop below opens the window it names.
     let (clicks_tx, clicks_rx) = channel();
     let setup = Setup {
@@ -146,7 +148,7 @@ fn main() {
             .detach();
         });
     // `run` returns when the app quits. Closing the front here ends every phone connection.
-    drop(front);
+    phone::apply(false);
 }
 
 #[cfg(any(windows, target_os = "macos"))]

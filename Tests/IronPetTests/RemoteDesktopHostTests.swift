@@ -228,6 +228,42 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(file.json["path"] as? String, Config.file.path)
     }
 
+    func testTheMachineNameIsAKeyAndClearsWithNull() async throws {
+        let set = try await call("PATCH", "/v1/settings", as: desktop, ["remote": ["machineName": "Desk"]])
+        XCTAssertEqual(set.status, 200)
+        XCTAssertEqual((set.json["remote"] as? [String: Any])?["machineName"] as? String, "Desk")
+        let cleared = try await call("PATCH", "/v1/settings", as: desktop, ["remote": ["machineName": NSNull()]])
+        XCTAssertEqual(cleared.status, 200)
+        XCTAssertEqual(h.api.settings.config.remote.machineName, "")
+        let port = try await call("PATCH", "/v1/settings", as: desktop, ["remote": ["port": 2000]])
+        XCTAssertEqual(port.status, 403)
+    }
+
+    func testThePairingRouteRevokeAndRevokeOthers() async throws {
+        let denied = try await call("POST", "/v1/devices/pairing", as: phone)
+        XCTAssertEqual(denied.status, 403)
+        let made = try await call("POST", "/v1/devices/pairing", as: desktop)
+        XCTAssertEqual(made.status, 200)
+        let link = try XCTUnwrap(made.json["link"] as? String)
+        XCTAssertTrue(link.hasPrefix("ironpet://pair?u=http://127.0.0.1:\(h.port)&c=") || link.hasPrefix("ironpet://pair?"), link)
+        XCTAssertNotNil(made.json["expires"] as? String)
+
+        let own = try await call("DELETE", "/v1/devices/\(desktopID)", as: desktop)
+        XCTAssertEqual(own.status, 400, "the app does not cut off its own token")
+        let notThere = try await call("DELETE", "/v1/devices/nope", as: desktop)
+        XCTAssertEqual(notThere.status, 404)
+        let unconfirmed = try await call("POST", "/v1/devices/revoke-others", as: desktop, [:])
+        XCTAssertEqual(unconfirmed.status, 400)
+        let others = try await call("POST", "/v1/devices/revoke-others", as: desktop, ["confirm": true])
+        XCTAssertEqual(others.status, 200)
+        XCTAssertEqual(others.json["revoked"] as? Int, 1)
+        let list = try await call("GET", "/v1/devices", as: desktop)
+        XCTAssertEqual((list.json["devices"] as? [[String: Any]])?.map { $0["id"] as? String }, [desktopID])
+        XCTAssertNotNil((list.json["devices"] as? [[String: Any]])?.first?["created"])
+        let gone = try await call("GET", "/v1/devices/me", as: phone)
+        XCTAssertEqual(gone.status, 401)
+    }
+
     func testABadValueOrKeyChangesNothing() async throws {
         let before = h.api.settings.config
         for bad: [String: Any] in [

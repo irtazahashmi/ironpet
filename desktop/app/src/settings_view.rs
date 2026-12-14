@@ -59,6 +59,8 @@ enum Effect {
     Play(Vec<Vec<u8>>),
     /// Empty the two fields of a new word.
     ClearBoth,
+    /// The pairing code is new: make the link a phone scans from it.
+    MakeLink,
 }
 
 #[derive(Clone, Copy)]
@@ -115,6 +117,12 @@ pub struct SettingsView {
     tg_open: bool,
     /// A refresh of the model downloads is running.
     models_poll: bool,
+    /// The link a phone scans, made from the host's pairing code, or why there is none.
+    phone_link: Option<Result<String, String>>,
+    pairing_busy: bool,
+    rotate_confirm: bool,
+    link_copied: bool,
+    custom_address: bool,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
     speaker: Option<crate::voice_io::Speaker>,
     /// Turning on MCP sign-in sharing waits for the person's go.
@@ -157,6 +165,8 @@ struct PageInputs {
     tg_user: Entity<TextInput>,
     speech_model: Synced,
     speech_voice: Synced,
+    machine_name: Synced,
+    remote_custom: Entity<TextInput>,
     new_word: Entity<TextInput>,
     new_misheard: Entity<TextInput>,
     /// The term and the forms of each word of the list, by the word's id.
@@ -190,6 +200,11 @@ impl SettingsView {
             pet_confirm: None,
             tg_open: false,
             models_poll: false,
+            phone_link: None,
+            pairing_busy: false,
+            rotate_confirm: false,
+            link_copied: false,
+            custom_address: false,
             speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
@@ -230,6 +245,11 @@ impl SettingsView {
             pet_confirm: None,
             tg_open: false,
             models_poll: false,
+            phone_link: None,
+            pairing_busy: false,
+            rotate_confirm: false,
+            link_copied: false,
+            custom_address: false,
             speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
@@ -371,6 +391,32 @@ impl SettingsView {
         .detach();
     }
 
+    /// Asks the host for a pairing code while the Devices tab shows a listening front and no code is held. The code is good for five
+    /// minutes and once, so the person gets a new one with Regenerate code.
+    fn ensure_pairing(&mut self, cx: &mut Context<Self>) {
+        if self.tab != SettingsTab::Devices
+            || self.pairing_busy
+            || self.pages.devices.loopback.is_some()
+            || self.pages.devices.pairing_error.is_some()
+            || !matches!(crate::phone::status(), crate::phone::Status::Listening { .. })
+        {
+            return;
+        }
+        self.pairing_busy = true;
+        self.run_pages(cx, |pages, client| {
+            pages.devices.make_pairing(client);
+            Effect::MakeLink
+        });
+    }
+
+    /// The link a phone scans: the host's link with the address phones use and the certificate of the front.
+    fn make_phone_link(&mut self, cx: &mut Context<Self>) {
+        self.pairing_busy = false;
+        self.link_copied = false;
+        let custom = self.state.read(cx).setup.as_ref().and_then(|s| s.settings.load().remote_address);
+        self.phone_link = self.pages.devices.loopback.as_ref().map(|loopback| crate::phone::phone_link_for(loopback, custom.as_deref()));
+    }
+
     /// While a model downloads on the host, reads its progress every two seconds. It stops when the downloads end or the tab changes.
     fn poll_models(&mut self, cx: &mut Context<Self>) {
         if self.models_poll || self.tab != SettingsTab::Voice || !self.pages.models.downloading() {
@@ -467,6 +513,7 @@ impl SettingsView {
                     Effect::Export(files) => this.choose_export_folder(files, cx),
                     Effect::OpenPath(path) => open_path(&path),
                     Effect::Play(wavs) => this.play_preview(wavs),
+                    Effect::MakeLink => this.make_phone_link(cx),
                     Effect::ClearBoth => {
                         this.clear_field(Field::NewWord, cx);
                         this.clear_field(Field::NewMisheard, cx);
@@ -474,6 +521,7 @@ impl SettingsView {
                 }
                 cx.notify();
                 this.poll_models(cx);
+                this.ensure_pairing(cx);
                 this.pump(cx);
             });
         })

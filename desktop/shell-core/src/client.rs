@@ -499,6 +499,22 @@ impl Client {
         Self::decode(Self::finish(request.send_bytes(bytes))?)
     }
 
+    /// `POST /v1/devices/pairing`: a new single-use code as an `ironpet://pair` link over the host's loopback address.
+    pub fn devices_pairing(&self) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.post("/v1/devices/pairing", json!({}))?;
+        answer.get("link").and_then(|l| l.as_str()).map(str::to_string).ok_or_else(|| ClientError::Decode("the answer has no link".into()))
+    }
+
+    /// `DELETE /v1/devices/:id`.
+    pub fn device_revoke(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/devices/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `POST /v1/devices/revoke-others`: every device but this app's own, and a new certificate.
+    pub fn devices_revoke_others(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/devices/revoke-others", json!({ "confirm": true })).map(|_| ())
+    }
+
     /// `GET /v1/settings/speech-models`.
     pub fn speech_models(&self) -> Result<crate::speech_models::ModelsState, ClientError> {
         self.get("/v1/settings/speech-models")

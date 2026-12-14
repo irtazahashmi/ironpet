@@ -254,7 +254,7 @@ package struct RemoteDesktopHost {
         "chat.pasteAttachmentChars": .int(Config.Chat.pasteCharsRange), "chat.pasteAttachmentLines": .int(Config.Chat.pasteLinesRange),
         "automations.autoApprove": .bool, "automations.autoApproveBubbles": .bool, "automations.autoFix": .bool,
         "automations.logRetentionDays": .int(1...365),
-        "integrations.shareMCPSignIns": .bool, "telegram.enabled": .bool,
+        "remote.machineName": .optionalText(max: 80), "integrations.shareMCPSignIns": .bool, "telegram.enabled": .bool,
         "voice.transcriptionModel": .choice(SpeechModelID.allCases.map(\.rawValue)),
         "voice.dictationLanguage": .choice(DictationLanguage.allCases.map(\.rawValue)),
     ]
@@ -336,6 +336,7 @@ package struct RemoteDesktopHost {
                       "transcriptionModel": c.voice.transcriptionModel.rawValue, "dictationLanguage": c.voice.dictationLanguage.rawValue],
             "speech": ["model": c.speech.model, "voice": c.speech.voice, "speed": c.speech.speed],
             "chat": ["pasteAttachmentChars": c.chat.pasteAttachmentChars, "pasteAttachmentLines": c.chat.pasteAttachmentLines],
+            "remote": ["machineName": c.remote.machineName],
             "integrations": ["shareMCPSignIns": c.integrations.shareMCPSignIns],
             "telegram": ["enabled": c.telegram.enabled],
             "automations": ["autoApprove": c.automations.autoApprove, "autoApproveBubbles": c.automations.autoApproveBubbles,

@@ -105,6 +105,7 @@ package final class HostApp {
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
         let secrets = FileSecretStore.host()
         server.secrets = secrets
+        server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
         let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: { request in
             let (data, response) = try await URLSession.shared.data(for: request)

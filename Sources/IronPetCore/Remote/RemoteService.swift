@@ -590,10 +590,11 @@ package final class RemoteService: @unchecked Sendable {
     }
 
     /// Removes every device and makes a new certificate, so tokens and fingerprints handed out so far stop working.
-    package func revokeAllAndRotate() {
-        let devices = store.devices()
+    /// `keeping` names a device that stays paired, which the desktop app asks for so it does not cut off its own token.
+    package func revokeAllAndRotate(keeping: String? = nil) {
+        let devices = store.devices().filter { $0.id != keeping }
         let count = devices.count
-        store.removeAll()
+        if keeping == nil { store.removeAll() } else { for device in devices { store.remove(device.id) } }
         for device in devices {
             store.peers.remove(deviceID: device.id)
             dropPeerToken(of: device)
