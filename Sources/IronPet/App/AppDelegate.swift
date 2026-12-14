@@ -199,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         creation.onChange = { [weak self] state in self?.petCreationChanged(state) }
         return creation
     }()
-    private lazy var onboardingHost = MacOnboardingHost(spawner: platform.processes, creation: petCreation)
+    private lazy var onboardingHost = FirstRunHost(spawner: platform.processes, creation: petCreation)
     private lazy var telegram = TelegramBridge(
         client: TelegramAPI(token: { [telegramTokens] in telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
         storage: .init(

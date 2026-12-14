@@ -1,27 +1,26 @@
 import Foundation
-import IronPetCore
 
 /// Draws a pet through the chosen agent as a background job, so the user keeps going while it works. The job runs the
 /// `ironpet-pets` skill, which saves the sheet in `~/.ironpet/pets`. The creator returns the first new sheet there once the
 /// job is done.
 @MainActor
-final class JobPetCreator: PetCreator {
-    struct Failure: LocalizedError {
-        let message: String
-        var errorDescription: String? { message }
+package final class JobPetCreator: PetCreator {
+    package struct Failure: LocalizedError {
+        package let message: String
+        package var errorDescription: String? { message }
     }
 
     private let jobs: () -> JobService?
     private let folder: URL
     /// How often the job's state is read.
-    var pollInterval: Duration = .seconds(1)
+    package var pollInterval: Duration = .seconds(1)
 
-    init(jobs: @escaping () -> JobService?, folder: URL = PetLibrary.folder) {
+    package init(jobs: @escaping () -> JobService?, folder: URL = PetLibrary.folder) {
         self.jobs = jobs
         self.folder = folder
     }
 
-    func create(description: String) async throws -> URL {
+    package func create(description: String) async throws -> URL {
         guard let service = jobs() else { throw Failure(message: "The agent is not running yet, so the pet could not be drawn.") }
         PetPrompt.ensureSkillInstalled()
         do {

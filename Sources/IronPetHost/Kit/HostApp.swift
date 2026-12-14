@@ -39,6 +39,10 @@ package final class HostApp {
     package let settings: HostSettings
     package let spawner: ProcessSpawner
     package let reviewer: InboxReviewer
+    /// Background jobs. The first-run pet drawing runs as one.
+    package let jobs: JobService
+    /// The first-run helpers the desktop app reaches through `/v1/onboarding/...`.
+    package let firstRun: FirstRunHost
     /// The kind this host reports for itself to a client: `windows` on Windows, `mac` on macOS and `cli` elsewhere.
     package nonisolated static var kind: ClientKind {
         #if os(Windows)
@@ -50,7 +54,8 @@ package final class HostApp {
         #endif
     }
 
-    package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, now: @escaping () -> Date = Date.init) throws {
+    package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, petCreator: PetCreator? = nil,
+                       now: @escaping () -> Date = Date.init) throws {
         self.settings = settings
         try Paths.ensureRoot()
         let spawner = spawner ?? Self.defaultSpawner
@@ -94,6 +99,10 @@ package final class HostApp {
         reviewer.agent = { [weak chat] in chat?.agent.id }
         reviewer.post = { [weak chat] text in chat?.postSystemNotice(kind: "inbox-review", text: text, title: "Inbox review", triggersTurn: false) }
         self.reviewer = reviewer
+        let jobService = JobService(database: database)
+        jobService.spawner = spawner
+        jobService.currentAgent = { [weak chat] in chat.map { ($0.agent, $0.model) } }
+        jobs = jobService
         let name = settings.name ?? ProcessInfo.processInfo.hostName
         api.attach(jobHost: database, thisName: { name })
         clients.registerLocal(name: name, kind: Self.kind, capabilities: [])
@@ -105,6 +114,26 @@ package final class HostApp {
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
         let secrets = FileSecretStore.host()
         server.secrets = secrets
+        // The built-in agent: its keys stay in the host's secret store, and its download runs on this host's spawner.
+        BuiltinAgent.keys = BuiltinAgentKeys(store: secrets)
+        BuiltinAgentSetup.shared.spawner = spawner
+        Task { await BuiltinAgentSetup.shared.updateIfDue() }
+        let petAPI = api.pet
+        let creation = PetCreation(creator: petCreator ?? JobPetCreator(jobs: { [jobService] in jobService })) { sheet in
+            guard let atlas = Atlas.load(sheet) else { throw PetLibrary.ImportError.notAnAtlas(sheet.lastPathComponent) }
+            let stem = sheet.deletingPathExtension().lastPathComponent
+            let entry = PetEntry(id: PetLibrary.standardized(sheet.path), name: PetLibrary.displayName(forStem: stem), url: sheet, atlas: atlas)
+            petAPI.select(entry)
+            return entry.name
+        }
+        let firstRun = FirstRunHost(spawner: spawner, creation: creation)
+        creation.onChange = { [firstRun, weak creation] state in
+            firstRun.record(state)
+            // The desktop app reads the finished state from `firstRun`, so the request is free for the next one.
+            if case .ready = state { creation?.acknowledge() }
+        }
+        self.firstRun = firstRun
+        api.attach(onboardingHost: firstRun)
         server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
         let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: { request in
