@@ -18,6 +18,7 @@ use crate::backdrop;
 use crate::browse_view::BrowseView;
 use crate::chat_view::{ChatView, OpenSettings};
 use crate::dashboards_view::DashboardsView;
+use crate::notifications_view::NotificationsView;
 use crate::onboarding_view::{OnboardingDone, OnboardingView};
 use crate::screen_view::ScreenView;
 use crate::settings_view::SettingsView;
@@ -39,6 +40,7 @@ pub struct Screens {
     pub dashboards: Entity<DashboardsView>,
     pub captures: Entity<ScreenView>,
     pub actions: Entity<ActionsView>,
+    pub notifications: Entity<NotificationsView>,
     /// The read-only lists, one view each.
     pub browse: Vec<(Kind, Entity<BrowseView>)>,
     pub onboarding: Entity<OnboardingView>,
@@ -56,6 +58,7 @@ pub struct MainView {
     _memory_sections: Option<Subscription>,
     _transcripts_ask: Option<Subscription>,
     _screen_settings: Subscription,
+    _notification_links: Subscription,
     _dashboards: Vec<Subscription>,
 }
 
@@ -75,6 +78,7 @@ impl MainView {
             dashboards: cx.new(|cx| DashboardsView::new(state.clone(), cx)),
             captures: cx.new(|cx| ScreenView::new(state.clone(), window, cx)),
             actions: cx.new(|cx| ActionsView::new(state.clone(), cx)),
+            notifications: cx.new(|cx| NotificationsView::new(state.clone(), cx)),
             browse: [Kind::Alerts, Kind::Agents, Kind::Today, Kind::Memory, Kind::Transcripts]
                 .into_iter()
                 .map(|kind| (kind, cx.new(|cx| BrowseView::new(state.clone(), kind, window, cx))))
@@ -188,6 +192,9 @@ impl MainView {
                 this.select(NavItem::Chat, window, cx);
             }),
         ];
+        let notification_links = cx.subscribe_in(&screens.notifications, window, |this, _, event: &crate::browse_view::OpenSection, window, cx| {
+            this.select(event.0, window, cx);
+        });
         let view = Self {
             state,
             nav,
@@ -200,6 +207,7 @@ impl MainView {
             _memory_sections: memory_sections,
             _transcripts_ask: transcripts_ask,
             _screen_settings: screen_settings,
+            _notification_links: notification_links,
             _dashboards: dashboards_watch,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
@@ -229,6 +237,9 @@ impl MainView {
         if item == NavItem::Timeline {
             self.screens.timeline.update(cx, |v, cx| v.reload(cx));
         }
+        if item == NavItem::Notifications {
+            self.screens.notifications.update(cx, |v, cx| v.reload(cx));
+        }
         if item == NavItem::Screen {
             self.screens.captures.update(cx, |v, cx| v.reload(cx));
         }
@@ -255,6 +266,7 @@ impl MainView {
             Screen::Dashboards => self.screens.dashboards.focus_handle(cx),
             Screen::Captures => self.screens.captures.focus_handle(cx),
             Screen::Actions => self.screens.actions.focus_handle(cx),
+            Screen::Notifications => self.screens.notifications.focus_handle(cx),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.focus_handle(cx),
                 None => return,
@@ -500,6 +512,7 @@ impl Render for MainView {
             Screen::Dashboards => self.screens.dashboards.clone().into_any_element(),
             Screen::Captures => self.screens.captures.clone().into_any_element(),
             Screen::Actions => self.screens.actions.clone().into_any_element(),
+            Screen::Notifications => self.screens.notifications.clone().into_any_element(),
             Screen::Browse(kind) => match self.screens.browse.iter().find(|(k, _)| *k == kind) {
                 Some((_, view)) => view.clone().into_any_element(),
                 None => div().into_any_element(),

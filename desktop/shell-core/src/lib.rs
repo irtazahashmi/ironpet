@@ -22,6 +22,7 @@ pub mod memory;
 pub mod menu;
 pub mod models;
 pub mod nav;
+pub mod notifications;
 pub mod notify;
 pub mod onboarding_steps;
 pub mod pages;

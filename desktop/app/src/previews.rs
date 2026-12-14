@@ -655,6 +655,64 @@ fn sample_dashboards() -> (
     )
 }
 
+/// The notifications of the Mac's sample: an approval, a reminder that was read, and release notes with two links.
+fn sample_notifications(empty: bool) -> (ironpet_shell_core::notifications::List, ironpet_shell_core::notifications::Detail) {
+    use ironpet_shell_core::notifications::{Detail, Full, Item, Link, List, TypeInfo};
+    let types: Vec<TypeInfo> = [
+        ("reminder", "Reminder"),
+        ("background_result", "Background result"),
+        ("digest", "Digest"),
+        ("alert_announcement", "Alert"),
+        ("approval", "Approval"),
+        ("script_bubble", "Script"),
+        ("other", "Other"),
+    ]
+    .iter()
+    .map(|(id, title)| TypeInfo { id: (*id).into(), title: (*title).into() })
+    .collect();
+    let item = |id: &str, created: &str, source: &str, kind: &str, title: &str, summary: &str, read: bool, links: usize| Item {
+        id: id.into(),
+        created: created.into(),
+        source: source.into(),
+        kind: kind.into(),
+        title: title.into(),
+        summary: summary.into(),
+        read,
+        link_count: links,
+    };
+    let detail = Detail {
+        notification: Full {
+            id: "n-notes".into(),
+            created: "2026-12-14T09:39:00Z".into(),
+            source: "release-notes".into(),
+            kind: "background_result".into(),
+            title: "Release notes".into(),
+            summary: "Drafted the notes for v2.4.".into(),
+            description: "Drafted the notes for **v2.4**.\n\n- 3 fixes\n- 1 new setting\n\nOne item needs a decision before it ships.".into(),
+            read: true,
+            links: vec![
+                Link { kind: "url".into(), reference: "https://example.com/releases/2.4".into(), label: Some("Draft on the wiki".into()) },
+                Link { kind: "thread".into(), reference: "preview-thread".into(), label: Some("Run in chat history".into()) },
+            ],
+        },
+        reference: Some("notif_5f3a91c2d07b".into()),
+    };
+    let notifications = if empty {
+        vec![]
+    } else {
+        vec![
+            item("n-approve", "2026-12-14T09:42:00Z", "system", "approval", "Ghost wants to: run swift test", "swift test --filter DemoTests", false, 0),
+            item("n-water", "2026-12-14T09:41:00Z", "water", "reminder", "Time for water", "Drink a glass of water.", true, 0),
+            item("n-notes", "2026-12-14T09:39:00Z", "release-notes", "background_result", "Release notes", "Drafted the notes for v2.4.", false, 2),
+        ]
+    };
+    let unread = notifications.iter().filter(|n| !n.read).count();
+    (
+        List { notifications, unread, sources: vec!["release-notes".into(), "system".into(), "water".into()], types },
+        detail,
+    )
+}
+
 /// What the Mac's Screen sample holds: three captures of a Slack chat and a pull request, the last one a minute old.
 fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::screen::Capture) {
     use ironpet_shell_core::screen::{Capture, Loaded, Recent, RecentCapture, Status};
@@ -1129,6 +1187,8 @@ enum PanelCase {
     None,
     /// A meeting open on the Transcripts screen: 0 its summary, 1 its transcript, 2 a room meeting with suggestions.
     Transcript(u8),
+    /// The Notifications screen: 0 the list, 1 empty, 2 the open notification, 3 the Type menu, 4 the Source menu.
+    Notifications(u8),
     /// A memory page open: 0 a person, 1 a project, 2 About me.
     MemoryPage(u8),
     /// The Clean up sheet with two proposals.
@@ -1176,7 +1236,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 68] = [
+const SHOTS: [Shot; 73] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1750,6 +1810,71 @@ const SHOTS: [Shot; 68] = [
         panel: PanelCase::TimelineOff,
     },
     Shot {
+        name: "main-notifications",
+        item: NavItem::Notifications,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Notifications(0),
+    },
+    Shot {
+        name: "main-notifications-empty",
+        item: NavItem::Notifications,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Notifications(1),
+    },
+    Shot {
+        name: "main-notification-detail",
+        item: NavItem::Notifications,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Notifications(2),
+    },
+    Shot {
+        name: "main-notifications-type",
+        item: NavItem::Notifications,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Notifications(3),
+    },
+    Shot {
+        name: "main-notifications-source",
+        item: NavItem::Notifications,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Notifications(4),
+    },
+    Shot {
         name: "main-dashboard-view",
         item: NavItem::Dashboards,
         collapsed: false,
@@ -2138,7 +2263,7 @@ fn open_shot(
     let journal_on = shot.item == NavItem::Timeline;
     state.update(cx, |s, _| {
         s.chrome.journal_on = journal_on;
-        s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0 };
+        s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0, notifications: 1 };
     });
     let height = 560.0;
     let mut opts = options(780.0, height, false);
@@ -2205,6 +2330,16 @@ fn open_shot(
                 view
             }),
             actions: cx.new(|cx| crate::actions_view::ActionsView::new(state.clone(), cx)),
+            notifications: cx.new(|cx| {
+                let (list, detail) = sample_notifications(matches!(panel, PanelCase::Notifications(1)));
+                let (open, menu) = match panel {
+                    PanelCase::Notifications(2) => (Some(("n-notes".to_string(), detail)), 0),
+                    PanelCase::Notifications(3) => (None, 1),
+                    PanelCase::Notifications(4) => (None, 2),
+                    _ => (None, 0),
+                };
+                crate::notifications_view::NotificationsView::for_preview(state.clone(), list, open, menu, cx)
+            }),
             captures: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
                 let (loaded, capture) = sample_screen();

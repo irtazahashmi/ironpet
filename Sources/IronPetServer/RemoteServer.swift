@@ -677,6 +677,20 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).deny(id, body) }
         }
+        router.get("/v1/notifications") { [self] request, context in
+            let query = Self.query(request)
+            let type = query["type"]?.first, source = query["source"]?.first
+            return await self.desktopHost(context) { try $0.notificationList(type: type, source: source) }
+        }
+        router.post("/v1/notifications/read-all") { [self] _, context in await self.desktopHost(context) { try $0.markAllNotificationsRead() } }
+        router.get("/v1/notifications/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.notificationDetail(id) }
+        }
+        router.post("/v1/notifications/:id/read") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.markNotificationRead(id) }
+        }
         router.delete("/v1/dashboards/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { try $0.deleteDashboard(id) }

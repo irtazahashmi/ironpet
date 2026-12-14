@@ -639,6 +639,7 @@ Any other caller of a desktop-only route gets `403` with the code `desktop_only`
 - `POST /v1/memory/pages/:ref/rename` with `{name}` renames the page and keeps the old name as an alias. On the About me page it sets the user's name, and an empty name clears it.
 - `POST /v1/memory/pages/:ref/merge` with `{pages: [page ids]}` merges pages of the same type into this one and answers `{kept, facts, merged: [{name, facts, links}]}`. It cannot be undone.
 - `POST /v1/memory/facts/:ref/edit` with `{text}` replaces one fact's text. `POST /v1/memory/user/remove` with `{value}` removes a wrong alias or address from the About me page.
+- The Notifications section of the Mac is four desktop-only routes. `GET /v1/notifications?type=&source=` answers `{notifications: [{id, created, source, type, title, summary, read, read_at?, link_count}], unread, sources, types: [{id, title}]}` newest first (`400` for an unknown `type`), `GET /v1/notifications/:id` answers `{notification, ref}` with the description and `links: [{kind, ref, label?}]` and the public `notif_` id, `POST /v1/notifications/:id/read` marks one read and `POST /v1/notifications/read-all` marks every one.
 - `DELETE /v1/dashboards/:id` deletes a dashboard with its icon and saved data (`{deleted: true}`, `404` for an unknown id), and `GET /v1/dashboards/:id/script` answers `{path}`, the dashboard's code file on the host, for "Edit code". Both are desktop only.
 - `GET /v1/screen/recent?limit=` (default 50, at most 100) is the Mac's Screen list: `{captures: [{id, app, window, url?, text, time}], count, last_capture?, enabled, retention_days}`, newest first, `text` being the first line of the stored text (redacted when it was stored). It needs the same `screen` scope and hourly limit as the other screen routes, which the local desktop has without a grant, and no other device may read it (`403`). A host without capture answers `503`.
 - `GET /v1/meetings/details` lists the meetings with what the Mac's Transcripts rows and page show beyond `GET /v1/meetings`: `device: {name, symbol}`, `room`, `folder` (the host's path, for the desktop app to open when it runs on the same machine), `audio: {state: none|ready|waiting|removed, device}`, `can_ask`, `can_delete`, `regenerate_blocked` and `summary_blocked` (the reason, when the rebuild cannot start) and `suggestions: {title, speakers}` for a room meeting. The top level adds `regeneration: {id, label}`, `import: {stage, error}`, `errors` (why a rebuild failed, by meeting id) and `import_extensions`. `GET /v1/meetings/:id/audio` serves the compressed audio as `audio/mp4`. `POST /v1/meetings/:id/title` with `{title}`, `POST /v1/meetings/:id/speaker` with `{label, name}` and `POST /v1/meetings/:id/suggestions/dismiss` do what the Mac's Suggestions card does. The desktop imports an audio file through the `meeting-uploads` routes.
@@ -772,6 +773,10 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/writing-style` | none |
 | `POST /v1/writing-style` | none |
 | `PATCH /v1/writing-style/:id` | none |
+| `GET /v1/notifications` | none |
+| `GET /v1/notifications/:id` | none |
+| `POST /v1/notifications/:id/read` | none |
+| `POST /v1/notifications/read-all` | none |
 | `DELETE /v1/dashboards/:id` | none |
 | `GET /v1/dashboards/:id/script` | none |
 | `DELETE /v1/writing-style/:id` | none |

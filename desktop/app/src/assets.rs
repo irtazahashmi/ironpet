@@ -6,7 +6,7 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: [(&str, &str); 118] = [
+const ICONS: [(&str, &str); 122] = [
     ("icons/agent-hand.svg", include_str!("../assets/icons/agent-hand.svg")),
     ("icons/agent-spinner.svg", include_str!("../assets/icons/agent-spinner.svg")),
     ("icons/agent-check.svg", include_str!("../assets/icons/agent-check.svg")),
@@ -58,6 +58,10 @@ const ICONS: [(&str, &str); 118] = [
     ("icons/dash-plane.svg", include_str!("../assets/icons/dash-plane.svg")),
     ("icons/ellipsis.svg", include_str!("../assets/icons/ellipsis.svg")),
     ("icons/shield-check.svg", include_str!("../assets/icons/shield-check.svg")),
+    ("icons/tray.svg", include_str!("../assets/icons/tray.svg")),
+    ("icons/link.svg", include_str!("../assets/icons/link.svg")),
+    ("icons/envelope-open.svg", include_str!("../assets/icons/envelope-open.svg")),
+    ("icons/filter.svg", include_str!("../assets/icons/filter.svg")),
     ("icons/window.svg", include_str!("../assets/icons/window.svg")),
     ("icons/folder.svg", include_str!("../assets/icons/folder.svg")),
     ("icons/person-circle.svg", include_str!("../assets/icons/person-circle.svg")),
@@ -175,6 +179,7 @@ pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
         NavItem::Chat => "icons/chat.svg",
         NavItem::Agents => "icons/agents.svg",
         NavItem::Alerts => "icons/alerts.svg",
+        NavItem::Notifications => "icons/tray.svg",
         NavItem::Transcripts => "icons/transcripts.svg",
         NavItem::Today => "icons/today.svg",
         NavItem::Memory => "icons/memory.svg",

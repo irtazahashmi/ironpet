@@ -503,6 +503,7 @@ final class RemoteDesktopActionTests: XCTestCase {
     private var phone = ""
     private var memory: EntityMemoryStore!
     private var reviews = 0
+    private let notificationStore = NotificationStore(database: APITestSupport.memoryDatabase())
     private var meetingRoot: URL!
 
     override func setUp() async throws {
@@ -516,7 +517,7 @@ final class RemoteDesktopActionTests: XCTestCase {
         try Data((0..<4096).map { UInt8($0 % 251) }).write(to: folder.appendingPathComponent("audio.m4a"))
         // The marker gives the meeting its public id, which is how the host finds the audio file for it.
         try "meeting_aaaaaaaaaaaa\n".write(to: folder.appendingPathComponent(MeetingIdentity.markerName), atomically: true, encoding: .utf8)
-        h = RemoteServerHarness(meetingLibrary: MeetingLibrary(root: meetingRoot), config: config)
+        h = RemoteServerHarness(meetingLibrary: MeetingLibrary(root: meetingRoot), config: config, notifications: notificationStore)
         h.api.meetings.records = RecordRefs(database: h.database)
         secrets = InMemorySecretStore()
         memory = EntityMemoryStore(database: APITestSupport.memoryDatabase())
@@ -612,6 +613,44 @@ final class RemoteDesktopActionTests: XCTestCase {
         XCTAssertTrue(h.api.dashboards.list().isEmpty)
         let again = try await call("DELETE", "/v1/dashboards/\(id)", as: desktop)
         XCTAssertEqual(again.status, 404)
+    }
+
+    func testTheNotificationsSectionListsFiltersOpensAndMarksReadForTheDesktopOnly() async throws {
+        let store = h.api.notifications
+        let first = try XCTUnwrap(notificationStore.add(NotificationDraft(source: "water", type: .reminder, title: "Time for water", description: "Drink a glass of water.")))
+        let second = try XCTUnwrap(notificationStore.add(NotificationDraft(source: NotificationItem.systemSource, type: .approval, title: "Ghost wants to: run swift test", summary: "Approve it", description: "swift test --filter DemoTests",
+                                                                                 links: [NotificationLink(kind: "url", ref: "https://example.com", label: "Docs")].compactMap { $0 })))
+        XCTAssertEqual(store.unreadCount, 2)
+        let denied = try await call("GET", "/v1/notifications", as: phone)
+        XCTAssertEqual(denied.status, 403)
+        let all = try await call("GET", "/v1/notifications", as: desktop)
+        XCTAssertEqual(all.status, 200)
+        XCTAssertEqual((all.json["notifications"] as? [[String: Any]])?.count, 2)
+        XCTAssertEqual(all.json["unread"] as? Int, 2)
+        XCTAssertEqual(Set(all.json["sources"] as? [String] ?? []), ["water", "system"])
+        XCTAssertEqual((all.json["types"] as? [[String: Any]])?.first?["title"] as? String, "Reminder")
+        let approvals = try await call("GET", "/v1/notifications?type=approval", as: desktop)
+        XCTAssertEqual((approvals.json["notifications"] as? [[String: Any]])?.map { $0["id"] as? String }, [second.id])
+        let water = try await call("GET", "/v1/notifications?source=water", as: desktop)
+        XCTAssertEqual((water.json["notifications"] as? [[String: Any]])?.map { $0["id"] as? String }, [first.id])
+        let bad = try await call("GET", "/v1/notifications?type=nope", as: desktop)
+        XCTAssertEqual(bad.status, 400)
+        let detail = try await call("GET", "/v1/notifications/\(second.id)", as: desktop)
+        XCTAssertEqual(detail.status, 200)
+        let note = try XCTUnwrap(detail.json["notification"] as? [String: Any])
+        XCTAssertEqual(note["description"] as? String, "swift test --filter DemoTests")
+        XCTAssertEqual((note["links"] as? [[String: Any]])?.first?["label"] as? String, "Docs")
+        XCTAssertTrue((detail.json["ref"] as? String)?.hasPrefix("notif_") == true)
+        let missing = try await call("GET", "/v1/notifications/nope", as: desktop)
+        XCTAssertEqual(missing.status, 404)
+        let refused = try await call("POST", "/v1/notifications/\(first.id)/read", as: phone)
+        XCTAssertEqual(refused.status, 403)
+        let read = try await call("POST", "/v1/notifications/\(first.id)/read", as: desktop)
+        XCTAssertEqual(read.status, 200)
+        XCTAssertEqual(store.unreadCount, 1)
+        let everything = try await call("POST", "/v1/notifications/read-all", as: desktop)
+        XCTAssertEqual(everything.status, 200)
+        XCTAssertEqual(store.unreadCount, 0)
     }
 
     func testMeetingActionsRefuseOtherDevices() async throws {

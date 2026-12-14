@@ -13,6 +13,7 @@ pub enum NavItem {
     Chat,
     Agents,
     Alerts,
+    Notifications,
     Tasks,
     Transcripts,
     Today,
@@ -37,6 +38,8 @@ pub enum Screen {
     Actions,
     /// What screen capture stored on the host.
     Captures,
+    /// Every bubble the pet showed, with its full text and links.
+    Notifications,
     /// One of the read-only lists: Alerts, Agents, Today, Memory or Transcripts.
     Browse(Kind),
     Settings,
@@ -47,10 +50,11 @@ pub enum Screen {
 impl NavItem {
     /// The entries above the divider, in the Mac's order. Timeline joins them when the journal is on (see `items`). Settings sits alone
     /// at the bottom.
-    pub const MAIN: [NavItem; 10] = [
+    pub const MAIN: [NavItem; 11] = [
         NavItem::Chat,
         NavItem::Agents,
         NavItem::Alerts,
+        NavItem::Notifications,
         NavItem::Tasks,
         NavItem::Transcripts,
         NavItem::Screen,
@@ -77,6 +81,7 @@ impl NavItem {
             Self::Chat => "Chat",
             Self::Agents => "Agents",
             Self::Alerts => "Alerts",
+            Self::Notifications => "Notifications",
             Self::Transcripts => "Transcripts",
             Self::Today => "Today",
             Self::Memory => "Memory",
@@ -98,6 +103,7 @@ impl NavItem {
             Self::Transcripts => Screen::Browse(Kind::Transcripts),
             Self::Today => Screen::Browse(Kind::Today),
             Self::Memory => Screen::Browse(Kind::Memory),
+            Self::Notifications => Screen::Notifications,
             Self::Tasks => Screen::Tasks,
             Self::Automations => Screen::Automations,
             Self::Screen => Screen::Captures,
@@ -207,6 +213,7 @@ impl Nav {
             NavItem::Agents => counts.agents,
             NavItem::Alerts => counts.alerts,
             NavItem::Tasks => counts.inbox,
+            NavItem::Notifications => counts.notifications,
             _ => 0,
         };
         (n > 0).then_some(n)
@@ -219,6 +226,7 @@ pub struct Badges {
     pub agents: usize,
     pub alerts: usize,
     pub inbox: usize,
+    pub notifications: usize,
 }
 
 #[cfg(test)]
@@ -263,7 +271,7 @@ mod tests {
         let labels: Vec<_> = NavItem::MAIN.iter().map(|i| i.label()).collect();
         assert_eq!(
             labels,
-            ["Chat", "Agents", "Alerts", "Inbox", "Transcripts", "Screen", "Actions", "Automations", "Memory", "Today"]
+            ["Chat", "Agents", "Alerts", "Notifications", "Inbox", "Transcripts", "Screen", "Actions", "Automations", "Memory", "Today"]
         );
         assert_eq!(NavItem::Settings.label(), "Settings");
         assert!(!NavItem::MAIN.contains(&NavItem::Settings));
@@ -325,7 +333,7 @@ mod tests {
 
     #[test]
     fn agents_alerts_and_inbox_have_a_badge_and_zero_hides_it() {
-        let counts = Badges { agents: 5, alerts: 3, inbox: 9 };
+        let counts = Badges { agents: 5, alerts: 3, inbox: 9, notifications: 0 };
         assert_eq!(Nav::badge(NavItem::Agents, &counts), Some(5));
         assert_eq!(Nav::badge(NavItem::Alerts, &counts), Some(3));
         assert_eq!(Nav::badge(NavItem::Tasks, &counts), Some(9));

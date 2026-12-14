@@ -12,6 +12,7 @@ mod dashboards_view;
 #[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
 mod main_window;
+mod notifications_view;
 mod notifier;
 mod onboarding_view;
 mod pet_frame;
