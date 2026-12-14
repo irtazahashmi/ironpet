@@ -16,10 +16,17 @@ extension UIApplication: IdleTimerControl {}
 /// had before, not to false.
 @MainActor
 final class ScreenAwake {
-    private let app: any IdleTimerControl
+    private let injected: (any IdleTimerControl)?
     private var previous: Bool?
 
-    init(app: any IdleTimerControl) { self.app = app }
+    /// `app` is nil in the app. `UIApplication.shared` is read at each call, because `PhoneCore` builds the voice model before UIKit
+    /// has made the application object, and an early read held a nil that crashed the first tap on the mic (#928).
+    init(app: (any IdleTimerControl)? = nil) { injected = app }
+
+    /// Where the app's timer comes from when none was injected. A test replaces it to see when it is first read.
+    nonisolated(unsafe) static var application: @MainActor () -> any IdleTimerControl = { UIApplication.shared }
+
+    private var app: any IdleTimerControl { injected ?? Self.application() }
 
     func set(_ awake: Bool) {
         if awake {
@@ -61,6 +68,8 @@ final class VoiceModel {
         guard modelLoading, state != .idle else { return nil }
         return preparing?() == true ? Self.preparingLabel : Self.loadingLabel
     }
+    /// What the UI shows when a dictation comes back with no text.
+    static let nothingHeard = "No speech was recognized. Check the speech model in Settings and try again."
     /// What the UI shows while Whisper loads for the first time on this device, when Core ML compiles it.
     static let preparingLabel = "Preparing Whisper for this device…"
     /// True while the speech model on the phone is preparing. Nil when a computer does the speech.
@@ -183,7 +192,7 @@ final class VoiceModel {
     /// How long the Mac has to answer a finished recording with its text before the phone gives up.
     static var transcribeTimeout: Duration = .seconds(30)
 
-    init(player: ReplyPlayer, defaults: UserDefaults = .standard, openChannel: @escaping () -> any VoiceChannel, makeMic: @escaping () -> any MicSource, idleTimer: any IdleTimerControl = UIApplication.shared) {
+    init(player: ReplyPlayer, defaults: UserDefaults = .standard, openChannel: @escaping () -> any VoiceChannel, makeMic: @escaping () -> any MicSource, idleTimer: (any IdleTimerControl)? = nil) {
         self.player = player
         screen = ScreenAwake(app: idleTimer)
         self.defaults = defaults
@@ -787,6 +796,8 @@ final class VoiceModel {
                     }
                 }
                 if !text.isEmpty { onTranscript(text, streamMode) }
+                // A dictation that comes back empty must say so, or the composer just stays empty. Voice mode keeps listening instead.
+                else if streamMode == .draft, !voiceModeOn { errorMessage = Self.nothingHeard }
                 // An empty message has no reply to wait for, so the next turn starts.
                 if text.isEmpty { resumeVoiceMode() }
             case .error(let id, let message):

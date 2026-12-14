@@ -87,7 +87,9 @@ public final class LocalVoiceChannel: VoiceChannel, @unchecked Sendable {
             let language = language()
             let spoken = try await transcriber.transcribe(samples: PCMSamples.floats(fromPCM16: recording.pcm), language: language)
             let segments = TranscriptCleanup.clean(spoken, language: language, enabled: removeFillerWords())
-            text = segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            // Cleanup that removes everything ("um", "uh") must not turn something the user said into an empty message.
+            text = cleaned.isEmpty ? spoken.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
         } catch {
             if !(error is CancellationError) { continuation.yield(.text(VoiceServerMessage.error(id: id, message: Self.message(for: error)).json)) }
             return

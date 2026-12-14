@@ -15,6 +15,10 @@ final class StubTranscriber: SpeechTranscribing, @unchecked Sendable {
     }
 }
 
+struct FailingTranscriber: SpeechTranscribing {
+    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] { throw OnDeviceSpeechError.notSetUp }
+}
+
 struct StubSynthesizer: SpeechSynthesizing {
     var wav: Data
     func synthesize(_ text: String) async throws -> Data { wav }
@@ -126,6 +130,31 @@ final class StandaloneVoiceTests: XCTestCase {
             guard case .text(let text) = seen.last else { return XCTFail("a transcript arrives") }
             XCTAssertEqual(VoiceServerMessage.parse(text), .transcript(id: "f", text: expected))
         }
+    }
+
+    /// #928 (S4): text that is only fillers is kept as spoken, so the dictation is not silently empty.
+    func testDictationOfOnlyFillersKeepsTheRawText() async throws {
+        let channel = LocalVoiceChannel(transcriber: StubTranscriber("Um, uh."), synthesizer: nil, language: { .english },
+                                        removeFillerWords: { true }, respond: { _ in "" })
+        let events = Task { try await collect(channel, until: isTranscript) }
+        try await speak(AudioFixture.pcm(seconds: 1), id: "g", mode: .draft, on: channel, ttsOn: false)
+        let seen = try await events.value
+        guard case .text(let text) = seen.last else { return XCTFail("a transcript arrives") }
+        XCTAssertEqual(VoiceServerMessage.parse(text), .transcript(id: "g", text: "Um, uh."))
+    }
+
+    /// #928 (S2): a model that is missing or fails to load ends the dictation with an error, not an empty transcript.
+    func testDictationWithAModelThatCannotLoadSendsAnError() async throws {
+        let channel = LocalVoiceChannel(transcriber: FailingTranscriber(), synthesizer: nil, respond: { _ in "" })
+        let events = Task { try await collect(channel, until: { item in
+            if case .text(let text) = item, case .error? = VoiceServerMessage.parse(text) { return true }
+            return false
+        }) }
+        try await speak(AudioFixture.pcm(seconds: 1), id: "h", mode: .draft, on: channel, ttsOn: false)
+        let seen = try await events.value
+        guard case .text(let text) = seen.last, case .error(let id, let message)? = VoiceServerMessage.parse(text) else { return XCTFail("an error arrives") }
+        XCTAssertEqual(id, "h")
+        XCTAssertEqual(message, OnDeviceSpeechError.notSetUp.errorDescription)
     }
 
     func testTheDictationLanguageReachesTheModel() async throws {
