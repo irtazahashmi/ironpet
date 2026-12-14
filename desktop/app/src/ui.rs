@@ -93,6 +93,14 @@ pub fn palette_for(mode: Mode) -> Palette {
     }
 }
 
+/// The fill of a card or row: white at low opacity over the backdrop, so the pattern shows faintly through, as on the Mac.
+pub fn card_fill() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff17),
+        Mode::Light => gpui::rgba(0xffffffa6),
+    }
+}
+
 /// The divider colour under a view's header and between panels: a faint line over the backdrop.
 pub fn divider() -> gpui::Rgba {
     match mode() {

@@ -244,7 +244,7 @@ impl BrowseView {
             .px_3()
             .py_2()
             .rounded(px(8.0))
-            .bg(rgb(p.card_bg))
+            .bg(crate::ui::card_fill())
             .child(div().pt_0p5().child(gpui::svg().path(icon).size(px(16.0)).flex_none().text_color(rgb(colour))))
             .child(
                 div()
@@ -386,7 +386,7 @@ fn agent_card(row: &Row, card: browse::AgentCard) -> impl IntoElement {
         .px_3()
         .py_2()
         .rounded(px(8.0))
-        .bg(rgb(p.card_bg))
+        .bg(crate::ui::card_fill())
         .child(div().pt_0p5().child(gpui::svg().path(icon).size(px(16.0)).flex_none().text_color(rgb(colour))))
         .child(
             div()
@@ -538,7 +538,7 @@ impl Render for BrowseView {
                 .px_3()
                 .py_2()
                 .rounded(px(8.0))
-                .bg(rgb(p.card_bg))
+                .bg(crate::ui::card_fill())
                 .when_some(symbol, |l, symbol| l.child(symbol_icon(&symbol)))
                 .child(
                     div()
@@ -595,7 +595,7 @@ impl Render for BrowseView {
                 .mx_3()
                 .p_3()
                 .rounded(px(8.0))
-                .bg(rgb(p.card_bg))
+                .bg(crate::ui::card_fill())
                 .flex()
                 .flex_col()
                 .gap_1()

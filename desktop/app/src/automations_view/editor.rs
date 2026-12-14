@@ -276,7 +276,7 @@ impl AutomationsView {
             .gap_2()
             .p_4()
             .rounded(px(12.0))
-            .bg(rgb(p.card_bg))
+            .bg(crate::ui::card_fill())
             .border_1()
             .border_color(ui::divider())
             .shadow_lg()

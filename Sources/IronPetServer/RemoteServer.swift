@@ -869,6 +869,10 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.forgetAllMemory(body) }
         }
+        router.post("/v1/journal/:day/regenerate") { [self] _, context in
+            let day = Self.parameter(context, "day")
+            return await self.desktopHost(context) { try await $0.regenerateJournalDay(day) }
+        }
         router.post("/v1/journal/clear") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.clearJournal(body) }

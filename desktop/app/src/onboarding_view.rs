@@ -302,7 +302,7 @@ fn user_bubble(text: impl Into<SharedString>) -> Div {
 
 /// A card with a title and a text, for the explanations of a step.
 fn info_card(title: &'static str, text: impl Into<SharedString>) -> Div {
-    let p = ui::palette();
+    let _p = ui::palette();
     div()
         .flex_1()
         .min_w(px(0.0))
@@ -311,7 +311,7 @@ fn info_card(title: &'static str, text: impl Into<SharedString>) -> Div {
         .gap_1()
         .p_3()
         .rounded_md()
-        .bg(rgb(p.card_bg))
+        .bg(crate::ui::card_fill())
         .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
         .child(muted(text.into()).whitespace_normal())
 }
@@ -537,7 +537,7 @@ impl Render for OnboardingView {
                                 .gap_2()
                                 .p_3()
                                 .rounded_md()
-                                .bg(rgb(p.card_bg))
+                                .bg(crate::ui::card_fill())
                                 .child(muted(steps::APPS_ABOUT).whitespace_normal())
                                 .child(
                                     div()
@@ -639,7 +639,7 @@ impl Render for OnboardingView {
                         .rounded_md()
                         .border_2()
                         .border_color(rgb(if selected { p.accent } else { p.card_bg }))
-                        .bg(rgb(p.card_bg))
+                        .bg(crate::ui::card_fill())
                 };
                 let host_card = card("voice-host", choice == Some(VoiceChoice::Host))
                     .cursor_pointer()
@@ -744,7 +744,7 @@ impl Render for OnboardingView {
                             .px_3()
                             .py_1()
                             .rounded_md()
-                            .bg(rgb(p.card_bg))
+                            .bg(crate::ui::card_fill())
                             .child(remember.id("remember-row").on_click(cx.listener(|this, _, _, cx| {
                                 let on = !this.model.screen().remember;
                                 this.model.set_remember(on);

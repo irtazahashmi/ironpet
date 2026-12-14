@@ -191,7 +191,7 @@ impl TasksView {
             .gap_2()
             .p_3()
             .rounded(px(8.0))
-            .bg(rgb(ui::palette().card_bg))
+            .bg(crate::ui::card_fill())
             .child(Self::field(&editing.title))
             .child(Self::field(&editing.notes))
             .child(Self::field(&editing.due))
@@ -249,7 +249,7 @@ impl TasksView {
             .px_3()
             .h(px(34.0))
             .rounded(px(8.0))
-            .bg(rgb(p.card_bg))
+            .bg(crate::ui::card_fill())
             .child(
                 div()
                     .id(("complete", ix))

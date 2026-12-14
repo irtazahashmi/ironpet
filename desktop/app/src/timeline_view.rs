@@ -7,7 +7,7 @@ use ironpet_shell_core::timeline::{self, Card, Range, TimelineModel};
 
 use gpui::{div, prelude::*, px, rgb, Context, EventEmitter, Entity, FocusHandle, Focusable, SharedString, Window};
 
-use crate::chat_view::blocks_view;
+use crate::chat_view::blocks_view_sized;
 use crate::state::AppState;
 use crate::tasks_view::open_in_browser;
 use crate::ui;
@@ -21,6 +21,8 @@ pub struct TimelineView {
     focus: FocusHandle,
     /// The Summarise menu is open.
     menu: bool,
+    /// The Jump to a day menu is open.
+    jump: bool,
     /// Seconds since 1970 and the zone, so the previews are the same on every run.
     now: Option<i64>,
     offset_secs: Option<i32>,
@@ -36,6 +38,7 @@ impl TimelineView {
             model: TimelineModel::new(),
             focus: cx.focus_handle(),
             menu: false,
+            jump: false,
             now: None,
             offset_secs: None,
         };
@@ -118,8 +121,92 @@ impl TimelineView {
 
     fn open_day(&mut self, day: String, cx: &mut Context<Self>) {
         self.menu = false;
+        self.jump = false;
         self.model.open(&day);
         self.read_day(day, cx);
+    }
+
+    /// "Write again": the host writes the open day's entry again, and the page reads it when that ends.
+    fn write_again(&mut self, day: String, cx: &mut Context<Self>) {
+        self.model.notice = Some("Writing the entry again".into());
+        let key = day.clone();
+        self.on_host(
+            cx,
+            move |client| client.regenerate_journal_day(&key).map_err(|e| host_message(&e)),
+            move |this, result, cx| {
+                this.model.notice = match result {
+                    Ok((outcome, message)) => match outcome.as_str() {
+                        "written" => None,
+                        "unchanged" => Some("Nothing new since the entry was written.".into()),
+                        "empty" => Some("The day holds nothing to write about.".into()),
+                        _ => Some(message.unwrap_or_else(|| "The entry could not be written.".into())),
+                    },
+                    Err(e) => Some(e),
+                };
+                this.read_day(day, cx);
+            },
+        );
+    }
+
+    /// The Jump to a day button and the menu of the days that have an entry.
+    fn jump_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
+        let today = self.today();
+        let cards = self.model.cards(&today);
+        div()
+            .relative()
+            .child(
+                div()
+                    .id("jump")
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(24.0))
+                    .px_1p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(rgb(p.muted))
+                    .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
+                    .child(gpui::svg().path("icons/calendar.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                    .child("Jump to a day")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.jump = !this.jump;
+                        this.menu = false;
+                        cx.notify();
+                    })),
+            )
+            .when(self.jump, |anchor| {
+                anchor.child(
+                    div()
+                        .absolute()
+                        .top(px(30.0))
+                        .right(px(0.0))
+                        .w(px(190.0))
+                        .max_h(px(280.0))
+                        .overflow_hidden()
+                        .p_1()
+                        .rounded_md()
+                        .bg(rgb(p.field_bg))
+                        .border_1()
+                        .border_color(rgb(p.field_hover))
+                        .flex()
+                        .flex_col()
+                        .children(cards.into_iter().enumerate().map(|(ix, card)| {
+                            let day = card.day.clone();
+                            div()
+                                .id(("jump-day", ix))
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .text_size(px(12.0))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(p.field_hover)))
+                                .child(SharedString::from(format!("{}, {}", card.weekday, card.date)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.open_day(day.clone(), cx)))
+                        })),
+                )
+            })
     }
 
     fn summarise(&mut self, range: Range, cx: &mut Context<Self>) {
@@ -161,7 +248,22 @@ impl TimelineView {
         div()
             .relative()
             .child(
-                ui::button("summarise", if busy { "Summarising" } else { "Summarise" }, if busy { p.muted } else { p.text })
+                div()
+                    .id("summarise")
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(24.0))
+                    .px_1p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(if busy { p.muted } else { p.text }))
+                    .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
+                    .child(gpui::svg().path("icons/summarise.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                    .child(if busy { "Summarising" } else { "Summarise" })
+                    .child(gpui::svg().path("icons/chevron-down.svg").size(px(9.0)).text_color(rgb(p.muted)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.model.summarising {
                             this.menu = !this.menu;
@@ -205,8 +307,6 @@ impl TimelineView {
         let day = card.day.clone();
         let status = if card.live {
             Some("Updating")
-        } else if card.finalized {
-            Some("Finished")
         } else {
             None
         };
@@ -218,8 +318,8 @@ impl TimelineView {
             .gap_1()
             .px_3()
             .py_2()
-            .rounded(px(10.0))
-            .bg(rgb(p.card_bg))
+            .rounded(px(8.0))
+            .bg(crate::ui::card_fill())
             .cursor_pointer()
             .hover(|s| s.bg(rgb(p.hover_bg)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_day(day.clone(), cx)))
@@ -228,21 +328,51 @@ impl TimelineView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(SharedString::from(card.weekday)),
-                    )
-                    .child(div().text_xs().text_color(rgb(p.muted)).child(SharedString::from(card.date)))
-                    .when_some(status, |row, text| row.child(div().text_xs().text_color(rgb(p.muted)).child(text)))
+                    .child(div().text_size(px(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(card.weekday)))
+                    .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(card.date)))
+                    .when_some(status, |row, text| row.child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(text)))
                     .child(div().flex_1())
-                    .children(card.apps.into_iter().map(|name| ui::pill(name, p.text))),
+                    .child(div().flex().gap_1().children(card.apps.iter().map(|name| app_badge(name)))),
             )
-            .when(!card.time_spent.is_empty(), |col| {
-                col.child(div().text_xs().text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(card.time_spent)))
+            .children(card.bullets.iter().map(|pieces| {
+                div()
+                    .flex()
+                    .gap_2()
+                    .text_size(px(13.0))
+                    .child(div().flex_none().text_color(rgb(p.muted)).child("\u{2022}"))
+                    .child(
+                        div().flex_1().min_w_0().flex().flex_wrap().children(pieces.iter().flat_map(|(text, link)| {
+                            text.split_inclusive(' ').map(|word| {
+                                div().when(*link, |d| d.text_color(rgb(p.accent))).child(SharedString::from(word.to_string()))
+                            })
+                        })),
+                    )
+                    .into_any_element()
+            }))
+            .when(card.more > 0, |col| {
+                col.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("{} more", card.more))))
+            })
+            .when(card.bullets.is_empty() && !card.time_spent.is_empty(), |col| {
+                col.child(div().text_xs().text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(card.time_spent.clone())))
             })
     }
+}
+
+/// A small coloured square with the first letter of an app's name, in place of the app's icon, which the host does not send.
+fn app_badge(name: &str) -> gpui::Div {
+    let hue = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b))) % 360;
+    let colour = gpui::hsla(hue as f32 / 360.0, 0.55, 0.45, 1.0);
+    div()
+        .size(px(14.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.0))
+        .bg(colour)
+        .text_size(px(8.0))
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(gpui::white())
+        .child(SharedString::from(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()))
 }
 
 impl Focusable for TimelineView {
@@ -281,7 +411,7 @@ impl Render for TimelineView {
                     page = page.child(div().text_sm().text_color(rgb(p.muted)).child(SharedString::from(text)));
                 }
                 Ok(detail) => {
-                    page = page.child(blocks_view(&detail.blocks, window));
+                    page = page.child(blocks_view_sized(&detail.blocks, window, 13.0).gap_2());
                     if !detail.times.is_empty() {
                         page = page
                             .child(group_title("Time per project"))
@@ -307,32 +437,62 @@ impl Render for TimelineView {
                     );
                 }
             }
+            let write_day = day.clone();
             div()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
                 .gap_2()
+                .child(ui::view_header("Timeline"))
+                .child(
+                    div()
+                        .id("back")
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(12.0))
+                        .text_color(rgb(p.muted))
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(rgb(p.text)))
+                        .child(gpui::svg().path("icons/chevron-left.svg").size(px(11.0)).text_color(rgb(p.muted)))
+                        .child("Timeline")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.close();
+                            this.menu = false;
+                            cx.notify();
+                        })),
+                )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
                         .px_3()
-                        .pt_3()
-                        .child(ui::button("back", "Timeline", p.text).on_click(cx.listener(|this, _, _, cx| {
-                            this.model.close();
-                            this.menu = false;
-                            cx.notify();
-                        })))
+                        .child(div().flex_1().text_size(px(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
+                        .child(self.summarise_menu(day.as_deref(), cx))
                         .child(
                             div()
-                                .flex_1()
-                                .text_lg()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(SharedString::from(title)),
-                        )
-                        .child(self.summarise_menu(day.as_deref(), cx)),
+                                .id("write-again")
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .h(px(24.0))
+                                .px_1p5()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .text_size(px(12.0))
+                                .text_color(rgb(p.muted))
+                                .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
+                                .child(gpui::svg().path("icons/refresh.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                                .child("Write again")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(day) = write_day.clone() {
+                                        this.write_again(day, cx);
+                                    }
+                                })),
+                        ),
                 )
                 .child(page)
                 .into_any_element()
@@ -356,7 +516,8 @@ impl Render for TimelineView {
                         .items_center()
                         .justify_center()
                         .gap_1()
-                        .child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child(empty.title))
+                        .child(gpui::svg().path("icons/timeline.svg").size(px(22.0)).text_color(rgb(p.muted)))
+                        .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(empty.title))
                         .child(
                             div()
                                 .text_sm()
@@ -380,6 +541,7 @@ impl Render for TimelineView {
                 .child(
                     ui::view_header("Timeline")
                         .child(div().flex_1())
+                        .child(self.jump_menu(cx))
                         .child(self.summarise_menu(None, cx)),
                 )
                 .child(list)

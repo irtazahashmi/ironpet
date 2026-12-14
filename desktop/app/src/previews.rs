@@ -486,6 +486,8 @@ fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_cor
 **Mail and admin**\n\
 - Drafted a reply to \"Bookkeeping October\" in Mail.\n\
 - Read messages from Marko.".into(),
+        preview: vec![],
+        more: 0,
     };
     let quiet = Day {
         day: "2026-12-13".into(),
@@ -495,6 +497,12 @@ fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_cor
         top_apps: apps[..2].to_vec(),
         times: vec![],
         body: String::new(),
+        preview: vec![
+            "Merged [#626](https://github.com/example/ironpet/pull/626), the reply tone picker.".into(),
+            "Fixed the mobile docs layout.".into(),
+            "Replied to Ana about the invoice.".into(),
+        ],
+        more: 0,
     };
     let none = Day {
         day: "2026-12-12".into(),
@@ -504,8 +512,20 @@ fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_cor
         top_apps: vec![],
         times: vec![],
         body: String::new(),
+        preview: vec!["Read mail.".into()],
+        more: 0,
     };
-    let list = DayList { enabled: true, days: vec![Day { body: String::new(), ..today.clone() }, quiet, none] };
+    let monday = Day {
+        body: String::new(),
+        preview: vec![
+            "Filed [#628](https://github.com/example/ironpet/issues/628) (reply hotkey writes into the field) and #629 (weekly review); both handed to agents.".into(),
+            "Reviewed [#625](https://github.com/example/ironpet/pull/625), the iPhone standalone work, and checked the new shortcut in Settings.".into(),
+            "Looked into why the Fabrik window stuck on loading after a restart.".into(),
+        ],
+        more: 4,
+        ..today.clone()
+    };
+    let list = DayList { enabled: true, days: vec![monday, quiet, none] };
     (list, today)
 }
 

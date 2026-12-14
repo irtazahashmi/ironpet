@@ -320,7 +320,7 @@ impl AutomationsView {
                     .rounded_lg()
                     .border_1()
                     .border_color(ui::divider())
-                    .bg(rgb(p.card_bg))
+                    .bg(crate::ui::card_fill())
                     .shadow_md()
                     .occlude();
                 if row.action.is_some() {

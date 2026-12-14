@@ -581,8 +581,8 @@ mod tests {
         let brief = Today {
             lines: vec![],
             sections: vec![
-                TodaySection { title: "Needs you".into(), items: vec![TodayItem { id: "1".into(), title: "Review PR".into(), subtitle: None }] },
-                TodaySection { title: "Later".into(), items: vec![TodayItem { id: "2".into(), title: "Plan Q1".into(), subtitle: None }] },
+                TodaySection { title: "Needs you".into(), items: vec![TodayItem { id: "1".into(), title: "Review PR".into(), subtitle: None, symbol: None }] },
+                TodaySection { title: "Later".into(), items: vec![TodayItem { id: "2".into(), title: "Plan Q1".into(), subtitle: None, symbol: None }] },
             ],
         };
         let rows = search(&today_rows(&brief), "plan");

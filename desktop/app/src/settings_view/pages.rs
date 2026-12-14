@@ -41,7 +41,7 @@ const USAGE_TABLE_NOTE: &str = "A dash means the harness or provider did not rep
 /// A section: an optional heading, rows in a card, and a note under it.
 fn group(title: Option<&'static str>, rows: Vec<Div>, note: Option<String>) -> Div {
     let p = ui::palette();
-    let mut card = div().flex().flex_col().rounded_md().bg(rgb(p.card_bg)).px_3();
+    let mut card = div().flex().flex_col().rounded_md().bg(crate::ui::card_fill()).px_3();
     for (ix, row) in rows.into_iter().enumerate() {
         card = card.child(if ix == 0 {
             row

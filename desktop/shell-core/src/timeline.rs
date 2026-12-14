@@ -43,6 +43,12 @@ pub struct Day {
     pub times: Vec<Time>,
     #[serde(default)]
     pub body: String,
+    /// The first bullets of the entry, as Markdown, which the list sends in place of the body.
+    #[serde(default)]
+    pub preview: Vec<String>,
+    /// How many bullets come after the preview.
+    #[serde(default)]
+    pub more: usize,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -150,6 +156,40 @@ pub struct Card {
     pub apps: Vec<String>,
     /// "ironpet 2 h 10 m · Mail 40 m", the three longest.
     pub time_spent: String,
+    /// The preview bullets, each as pieces of text, where a piece is a link when the flag is set.
+    pub bullets: Vec<Vec<(String, bool)>>,
+    pub more: usize,
+}
+
+/// A Markdown line as pieces: the text, and the label of each `[label](url)` flagged as a link.
+pub fn link_pieces(line: &str) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let found = after.find("](").and_then(|close| {
+            let tail = &after[close + 2..];
+            let end = tail.find(')')?;
+            (!after[..close].contains(['\n', '[', ']'])).then_some((close, close + 2 + end + 1))
+        });
+        match found {
+            Some((close, used)) => {
+                if open > 0 {
+                    out.push((rest[..open].to_string(), false));
+                }
+                out.push((after[..close].to_string(), true));
+                rest = &after[used..];
+            }
+            None => {
+                out.push((rest[..=open].to_string(), false));
+                rest = after;
+            }
+        }
+    }
+    if !rest.is_empty() {
+        out.push((rest.to_string(), false));
+    }
+    out
 }
 
 /// The apps a card names, as the Mac's `JournalBuilder.maxTopApps` limits its icons.
@@ -166,6 +206,8 @@ pub fn card(day: &Day, today: &str) -> Card {
         finalized: day.finalized,
         apps: day.top_apps.iter().take(MAX_APPS).map(|a| a.name.clone()).collect(),
         time_spent: times.iter().take(3).map(|t| time_text(t)).collect::<Vec<_>>().join(" \u{b7} "),
+        bullets: day.preview.iter().map(|l| link_pieces(l)).collect(),
+        more: day.more,
     }
 }
 
@@ -524,6 +566,21 @@ mod tests {
 
     fn day(key: &str, finalized: bool) -> Day {
         Day { day: key.into(), finalized, updated: "2026-12-03T17:30:00Z".into(), ..Day::default() }
+    }
+
+    #[test]
+    fn a_preview_line_splits_into_text_and_links() {
+        assert_eq!(
+            link_pieces("Filed [#628](https://x/628) and [#629](https://x/629); done"),
+            vec![
+                ("Filed ".to_string(), false),
+                ("#628".to_string(), true),
+                (" and ".to_string(), false),
+                ("#629".to_string(), true),
+                ("; done".to_string(), false)
+            ]
+        );
+        assert_eq!(link_pieces("a [b c"), vec![("a [".to_string(), false), ("b c".to_string(), false)]);
     }
 
     #[test]

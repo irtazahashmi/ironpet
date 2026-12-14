@@ -167,7 +167,7 @@ impl Focusable for ScreenView {
 }
 
 fn card() -> gpui::Div {
-    div().rounded(px(10.0)).bg(rgb(ui::palette().card_bg))
+    div().rounded(px(10.0)).bg(crate::ui::card_fill())
 }
 
 impl ScreenView {
@@ -237,7 +237,7 @@ impl ScreenView {
             .px_3()
             .py_2()
             .rounded(px(8.0))
-            .bg(rgb(p.card_bg))
+            .bg(crate::ui::card_fill())
             .child(
                 div()
                     .flex_1()

@@ -76,6 +76,11 @@ fn time_label(time: Option<String>) -> Option<gpui::Div> {
 }
 
 pub(crate) fn blocks_view(blocks: &[Block], window: &Window) -> gpui::Div {
+    blocks_view_sized(blocks, window, 16.0)
+}
+
+/// The blocks with a heading size of the caller's choosing: the Timeline's section names are as small as its text.
+pub(crate) fn blocks_view_sized(blocks: &[Block], window: &Window, heading_px: f32) -> gpui::Div {
     let p = ui::palette();
     let base = window.text_style().font();
     let colour = Hsla::from(rgb(p.text));
@@ -86,7 +91,7 @@ pub(crate) fn blocks_view(blocks: &[Block], window: &Window) -> gpui::Div {
                 div().text_size(px(13.0)).whitespace_normal().child(styled(spans, &base, colour, false)),
             ),
             Block::Heading(spans) => col.child(
-                div().text_base().whitespace_normal().child(styled(spans, &base, colour, true)),
+                div().text_size(px(heading_px)).whitespace_normal().child(styled(spans, &base, colour, true)),
             ),
             Block::Bullet(spans) => {
                 let mut with_dot = vec![Span { text: "\u{2022} ".into(), style: Style::Plain }];
@@ -557,7 +562,7 @@ impl ChatView {
             .flex_col()
             .gap_3()
             .rounded(px(12.0))
-            .bg(rgb(p.card_bg))
+            .bg(crate::ui::card_fill())
             .border_1()
             .border_color(rgb(p.field_hover))
             .child(

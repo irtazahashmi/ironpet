@@ -699,6 +699,15 @@ impl Client {
             .map(|_| ())
     }
 
+    /// `POST /v1/journal/:day/regenerate`: writes the day's entry again now. Answers the outcome and the host's reason, if any.
+    pub fn regenerate_journal_day(&self, day: &str) -> Result<(String, Option<String>), ClientError> {
+        let v: serde_json::Value = self.post(&format!("/v1/journal/{}/regenerate", path_segment(day)), json!({}))?;
+        Ok((
+            v["outcome"].as_str().unwrap_or_default().to_string(),
+            v["message"].as_str().map(str::to_string),
+        ))
+    }
+
     /// `POST /v1/journal/clear`.
     pub fn clear_journal(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/journal/clear", json!({ "confirm": true }))

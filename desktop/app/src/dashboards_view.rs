@@ -419,7 +419,7 @@ impl Focusable for DashboardsView {
 
 fn card_frame() -> gpui::Div {
     let p = ui::palette();
-    div().rounded(px(10.0)).bg(rgb(p.card_bg)).border_1().border_color(rgb(p.field_bg))
+    div().rounded(px(10.0)).bg(crate::ui::card_fill()).border_1().border_color(rgb(p.field_bg))
 }
 
 fn badge(text: &str, tone: Tone) -> gpui::Div {
@@ -696,7 +696,7 @@ impl DashboardsView {
                     .px_2p5()
                     .py_1p5()
                     .rounded_md()
-                    .bg(rgb(p.card_bg))
+                    .bg(crate::ui::card_fill())
                     .border_1()
                     .border_color(rgb(p.field_bg))
                     .text_sm()
@@ -717,7 +717,7 @@ impl DashboardsView {
                         .px_2()
                         .py_1p5()
                         .rounded_md()
-                        .bg(rgb(p.card_bg))
+                        .bg(crate::ui::card_fill())
                         .text_xs()
                         .text_color(rgb(p.muted))
                         .child(SharedString::from(format!("Image: {alt}")))
@@ -953,7 +953,7 @@ impl DashboardsView {
                     .px_3()
                     .py_2()
                     .rounded(px(10.0))
-                    .bg(rgb(p.card_bg))
+                    .bg(crate::ui::card_fill())
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(p.hover_bg)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_dashboard(id.clone(), cx)))

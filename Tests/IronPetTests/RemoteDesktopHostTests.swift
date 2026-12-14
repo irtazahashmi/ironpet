@@ -114,6 +114,8 @@ final class RemoteDesktopHostTests: XCTestCase {
         let list = try XCTUnwrap(days.json["days"] as? [[String: Any]])
         XCTAssertEqual(list.map { $0["day"] as? String }, ["2026-12-13", "2026-12-12"])
         XCTAssertNil(list[0]["body"])
+        XCTAssertEqual(list[0]["preview"] as? [String], ["Wrote the report"])
+        XCTAssertEqual(list[0]["more"] as? Int, 0)
         XCTAssertEqual((list[1]["top_apps"] as? [[String: Any]])?.first?["name"] as? String, "Terminal")
         let day = try await call("GET", "/v1/journal/2026-12-12", as: desktop)
         XCTAssertEqual(day.json["body"] as? String, "- Fixed the login test")
@@ -127,6 +129,17 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(found.status, 200)
         XCTAssertTrue((found.json["path"] as? String)?.hasSuffix("automations.json") == true)
         XCTAssertTrue((found.json["path"] as? String)?.hasPrefix("/") == true)
+    }
+
+    func testOnlyTheDesktopWritesAJournalDayAgain() async throws {
+        h.api.attach(journal: JournalAPI(store: JournalStore(database: h.database)))
+        let denied = try await call("POST", "/v1/journal/2026-12-12/regenerate", as: phone, [:])
+        XCTAssertEqual(denied.status, 403)
+        let bad = try await call("POST", "/v1/journal/yesterday/regenerate", as: desktop, [:])
+        XCTAssertEqual(bad.status, 400)
+        let ok = try await call("POST", "/v1/journal/2026-12-12/regenerate", as: desktop, [:])
+        XCTAssertEqual(ok.status, 200)
+        XCTAssertNotNil(ok.json["outcome"] as? String)
     }
 
     func testOnlyTheDesktopClearsTheAutomationLogs() async throws {

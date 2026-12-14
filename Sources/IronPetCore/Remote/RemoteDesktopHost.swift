@@ -44,8 +44,26 @@ package struct RemoteDesktopHost {
             "top_apps": e.topApps.map { ["bundle_id": $0.bundleId, "name": $0.name] },
             "times": e.times.map { ["name": $0.name, "minutes": $0.minutes, "label": $0.label] },
         ]
-        if withBody { object["body"] = e.body }
+        if withBody {
+            object["body"] = e.body
+        } else {
+            let bullets = Self.bullets(e.body)
+            object["preview"] = Array(bullets.prefix(Self.previewLines))
+            object["more"] = max(0, bullets.count - Self.previewLines)
+        }
         return object
+    }
+
+    /// How many bullets of an entry the list shows, as the Mac's Timeline cards do.
+    static let previewLines = 3
+
+    /// The bullet lines of an entry's Markdown, without the dash.
+    static func bullets(_ body: String) -> [String] {
+        body.split(whereSeparator: \.isNewline).compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") else { return nil }
+            return String(trimmed.dropFirst(2))
+        }
     }
 
     /// `GET /v1/journal/days`: every day that has an entry, newest first, without the text. `enabled` is the journal setting.
@@ -61,6 +79,21 @@ package struct RemoteDesktopHost {
             throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no journal entry for \(day)")
         }
         return Self.entry(entry, withBody: true)
+    }
+
+    /// `POST /v1/journal/:day/regenerate`: writes the day's entry again now, as the Mac's "Write again" does. Desktop only, because it spends
+    /// the host's agent quota. Answers `{outcome}`, one of `written`, `unchanged`, `empty`, `skipped` and `failed`, with a `message` for the last two.
+    package func regenerateJournalDay(_ day: String) async throws -> [String: Any] {
+        try requireDesktop()
+        guard JournalDay.start(day) != nil else { throw RemoteFailure.invalid("a day is written yyyy-MM-dd") }
+        guard let journal = api.journal else { throw Self.unavailable("the journal") }
+        switch await journal.regenerate(day: day) {
+        case .written: return ["outcome": "written"]
+        case .unchanged: return ["outcome": "unchanged"]
+        case .empty: return ["outcome": "empty"]
+        case .skipped(let why): return ["outcome": "skipped", "message": why]
+        case .failed(let why): return ["outcome": "failed", "message": why]
+        }
     }
 
     // MARK: Prompts
