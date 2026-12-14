@@ -34,13 +34,52 @@ pub const WELCOME_SETUP: &str = "Setup takes about 3 minutes, and you can skip a
 pub const AGENT_ORDER: [&str; 4] = ["claude", "codex", "gemini", "cursor"];
 
 pub const AGENT_NOTE: &str = "You can switch agents any time in Settings, and add more for background work.";
-pub const AGENT_NONE_NOTE: &str = "Install one, press Check again, and I'll use it.";
+pub const AGENT_NONE_NOTE: &str = "Install one later and I'll offer to switch.";
 pub const AGENT_ACP: &str = "+ Another ACP agent";
 pub const AGENT_ACP_URL: &str = "https://ironpet.ai/docs/agents";
 pub const BUILTIN_TITLE: &str = "Built-in agent";
 pub const BUILTIN_BADGE: &str = "Only if you have nothing else";
 pub const BUILTIN_DETAIL: &str = "I download a small agent and you add an API key for the AI model.";
 pub const BUILTIN_UNAVAILABLE: &str = "Not on this PC yet";
+
+pub const BUILTIN_ALONE_TITLE: &str = "Built-in agent, no setup needed";
+pub const BUILTIN_ALONE_BADGE: &str = "Selected for you";
+pub const BUILTIN_ALONE_DETAIL: &str = "I download a small agent and you add an API key for the AI model. Nothing else to install.";
+pub const BUILTIN_BUBBLE: &str = "Built-in it is. I'm fetching it now, you can keep going while it downloads.";
+pub const BUILTIN_WAITING: &str = "Waiting to start.";
+pub const BUILTIN_KEY_BUBBLE: &str = "Which AI model should I use? You bring the key, and you pay the provider for what I use.";
+pub const BUILTIN_KEY_NOTE: &str = "I keep the key in the host's secret store, not in a file. Only the model provider ever sees it.";
+pub const BUILTIN_KEY_PLACEHOLDER: &str = "Paste a key";
+pub const MODELS_CHAT: (&str, &str) = ("Chat", "The model for our conversations. Faster models reply sooner; stronger ones handle bigger tasks.");
+pub const MODELS_SUMMARY: (&str, &str) =
+    ("Meeting summaries", "Summarises meeting transcripts. Runs after each meeting; a smaller model is usually enough.");
+pub const MODELS_NOTE: &str = "Change either one later in Settings.";
+pub const MODELS_DEFAULTS: &str = "Use the agent's default for both";
+
+/// What the pet says over the two model pop-ups.
+pub fn models_line(agent: &str, list: &crate::setup::ModelList) -> String {
+    use crate::setup::ModelList;
+    match list {
+        ModelList::Loading => format!("Let me ask {agent} which models it offers."),
+        ModelList::Unavailable => format!("Which models should I use? I'll use {agent}'s default for now."),
+        ModelList::Loaded(models) => {
+            let names: Vec<&str> = models.iter().take(3).map(|m| m.name.as_str()).collect();
+            let end = if models.len() > 3 { " and more." } else { "." };
+            format!("Which models should I use? {agent} offers {}{end}", names.join(", "))
+        }
+    }
+}
+
+/// The note under the pop-ups.
+pub fn models_note(agent: &str, list: &crate::setup::ModelList) -> String {
+    match list {
+        crate::setup::ModelList::Unavailable => format!("I couldn't read {agent}'s model list. The list fills in after your first chat."),
+        _ => MODELS_NOTE.to_string(),
+    }
+}
+
+pub const LOGIN_BUBBLE: &str = "Want me back after a restart? I can open when you log in, so I'm already here.";
+pub const LOGIN_SWITCH: &str = "Open IronPet when I log in";
 
 /// What the pet says over the cards. `rows` are the agents the host found.
 pub fn agent_intro(rows: &[AgentRow], platform: Platform) -> String {
@@ -61,7 +100,7 @@ pub fn agent_intro(rows: &[AgentRow], platform: Platform) -> String {
 /// The line under an agent's name on its card.
 pub fn agent_detail(row: &AgentRow) -> String {
     match row.state {
-        AgentState::NeedsSignIn => format!("Needs you to sign in to {}. The next step shows how.", row.name),
+        AgentState::NeedsSignIn => format!("Needs you to sign in to {}. I show how after you continue.", row.name),
         _ => format!("Uses your existing {} sign-in.", row.name),
     }
 }
@@ -417,5 +456,22 @@ mod tests {
         assert_eq!((apps.detail.as_str(), apps.mark), ("Gmail, Google Calendar", Mark::Done));
         let about = rows.iter().find(|r| r.label == "About you").unwrap();
         assert_eq!((about.detail.as_str(), about.mark), ("Skipped", Mark::Skipped(SettingsTab::Memory)));
+    }
+
+    #[test]
+    fn the_pet_names_up_to_three_models_and_says_when_it_cannot_read_them() {
+        use crate::onboarding_agent::ModelChoice;
+        use crate::setup::ModelList;
+        let m = |name: &str| ModelChoice { id: name.to_lowercase(), name: name.into() };
+        let three = ModelList::Loaded(vec![m("Opus 4.5"), m("Sonnet 4.5 (default)"), m("Haiku 4.5 (fast, cheaper)")]);
+        assert_eq!(
+            models_line("Claude Code", &three),
+            "Which models should I use? Claude Code offers Opus 4.5, Sonnet 4.5 (default), Haiku 4.5 (fast, cheaper)."
+        );
+        let four = ModelList::Loaded(vec![m("A"), m("B"), m("C"), m("D")]);
+        assert!(models_line("X", &four).ends_with("offers A, B, C and more."));
+        assert_eq!(models_line("Codex", &ModelList::Unavailable), "Which models should I use? I'll use Codex's default for now.");
+        assert_eq!(models_note("Codex", &ModelList::Unavailable), "I couldn't read Codex's model list. The list fills in after your first chat.");
+        assert_eq!(models_note("Codex", &three), MODELS_NOTE);
     }
 }

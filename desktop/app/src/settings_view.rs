@@ -160,6 +160,8 @@ pub struct SettingsView {
     confirm: Pending,
     /// A problem of the screen itself, such as a website that is not one.
     local_error: Option<String>,
+    /// Whether this system starts the app at login, read when the page opens and after each change.
+    launch_at_login: bool,
     /// The time the Devices tab counts "last seen" from. Previews fix it.
     now: Option<i64>,
 }
@@ -253,6 +255,7 @@ impl SettingsView {
             thumb_of: HashMap::new(),
             thumbs_busy: false,
             local_error: None,
+            launch_at_login: Self::read_login(),
             now: None,
         };
         view.run(cx, |model, client| model.load(client));
@@ -309,6 +312,7 @@ impl SettingsView {
             thumb_of: HashMap::new(),
             thumbs_busy: false,
             local_error: None,
+            launch_at_login: Self::read_login(),
             now: None,
         };
         view.sync_inputs(cx);
@@ -406,7 +410,22 @@ impl SettingsView {
     }
 
     /// Opens a tab and reads what it shows from the host.
+    /// Reads the entry this system starts apps from. Tests and previews do not touch the computer's real login items.
+    fn read_login() -> bool {
+        use ironpet_shell_core::login_item::{LoginService, SystemLogin};
+        !cfg!(any(test, feature = "previews")) && SystemLogin.is_enabled()
+    }
+
+    /// Switches Launch at login. The system's refusal shows as the page's error.
+    pub(super) fn toggle_login(&mut self, cx: &mut Context<Self>) {
+        use ironpet_shell_core::login_item::{LoginService, SystemLogin};
+        self.local_error = SystemLogin.set_enabled(!self.launch_at_login).err();
+        self.launch_at_login = Self::read_login();
+        cx.notify();
+    }
+
     pub fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.launch_at_login = Self::read_login();
         self.tab = tab;
         self.local_error = None;
         self.confirm_delete = None;

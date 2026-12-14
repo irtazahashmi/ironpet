@@ -5,33 +5,23 @@ use gpui::{div, prelude::*, px, rgb, svg, AnyElement, Context, Div, MouseButton,
 use ironpet_shell_core::connections::{Account, MANAGE_URL};
 use ironpet_shell_core::onboarding_shell::{self as copy, Mark};
 use ironpet_shell_core::onboarding_steps::{self as steps, tile_connected, Question, VoiceChoice, TILES};
-use ironpet_shell_core::setup::{missing_agents, PetDraw};
+use ironpet_shell_core::login_item;
+use ironpet_shell_core::shortcuts::Shortcut;
+use ironpet_shell_core::setup::{missing_agents, AgentScreen, ModelList, PetDraw};
 
 use super::parts::*;
 use super::{OnboardingDone, OnboardingSettings, OnboardingView, Parts};
 use crate::tasks_view::open_in_browser;
-use crate::ui::{self, framed};
+use crate::ui;
 
 fn column() -> Div {
     div().w_full().flex().flex_col().gap(px(10.0))
 }
 
-/// The glyph colour and icon of an agent's card.
-fn agent_glyph(id: &str) -> (u32, &'static str) {
-    match id {
-        "claude" => (0xd97757, "icons/sparkle.svg"),
-        "codex" => (0x0d0d0f, "icons/circle.svg"),
-        "gemini" => (0x5b4ea3, "icons/sparkle.svg"),
-        "cursor" => (0x1c1c1e, "icons/dash-box.svg"),
-        "builtin" => (0x7a5cf5, "icons/sparkle.svg"),
-        _ => (0x555b66, "icons/agents.svg"),
-    }
-}
-
 /// One agent: its tile, name with a badge, a line under it, and what sits at the right.
 fn agent_card(
     id: impl Into<gpui::ElementId>,
-    glyph: (u32, &'static str),
+    tile: Div,
     name: &str,
     line: impl Into<SharedString>,
     badge: Option<(SharedString, Tone)>,
@@ -50,7 +40,7 @@ fn agent_card(
         .border_2()
         .border_color(if selected { rgb(0x0a7aff) } else { gpui::rgba(0) })
         .bg(if selected { selected_bg() } else { card_bg() })
-        .child(icon_tile(36.0, glyph.0, glyph.1))
+        .child(tile)
         .child(
             div()
                 .flex_1()
@@ -123,7 +113,15 @@ impl OnboardingView {
         Parts { chat, footer: vec![not_now.into_any_element()] }
     }
 
-    pub(super) fn step_agent(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+    pub(super) fn step_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        match self.model.agent_screen() {
+            AgentScreen::Pick => self.agent_pick(cx),
+            AgentScreen::Builtin => self.agent_builtin(window, cx),
+            AgentScreen::Models => self.agent_models(cx),
+        }
+    }
+
+    fn agent_pick(&mut self, cx: &mut Context<Self>) -> Parts {
         let sprite = self.sprite(cx);
         let model = &self.model;
         let platform = model.platform();
@@ -132,6 +130,7 @@ impl OnboardingView {
             chat = chat.child(pet_row(&sprite, true, bubble("Looking for agents on this PC\u{2026}")));
         } else {
             let rows = model.agents();
+            let builtin_picked = model.builtin_selected();
             chat = chat.child(pet_row(&sprite, true, bubble(copy::agent_intro(rows, platform))));
             let mut list = column();
             if !rows.is_empty() {
@@ -140,15 +139,16 @@ impl OnboardingView {
             for (ix, row) in rows.iter().enumerate() {
                 let id = row.id.clone();
                 let (word, good) = copy::agent_badge(row);
+                let on = row.current && !builtin_picked;
                 list = list.child(
                     agent_card(
                         ("agent", ix),
-                        agent_glyph(&row.id),
+                        agent_tile(&row.id, &row.name, 36.0),
                         &row.name,
                         copy::agent_detail(row),
                         Some((word.into(), if good { Tone::Good } else { Tone::Quiet })),
-                        row.current,
-                        Some(radio_pill(copy::agent_pill(row), row.current).into_any_element()),
+                        on,
+                        Some(radio_pill(copy::agent_pill(row), on).into_any_element()),
                     )
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -159,27 +159,40 @@ impl OnboardingView {
                     })),
                 );
             }
-            list = list.child(agent_card(
-                "builtin",
-                agent_glyph("builtin"),
-                copy::BUILTIN_TITLE,
-                copy::BUILTIN_DETAIL,
-                Some((copy::BUILTIN_BADGE.into(), Tone::Info)),
-                false,
-                Some(badge(copy::BUILTIN_UNAVAILABLE, Tone::Quiet).into_any_element()),
-            ));
+            let (title, detail, badge_text) = if rows.is_empty() {
+                (copy::BUILTIN_ALONE_TITLE, copy::BUILTIN_ALONE_DETAIL, copy::BUILTIN_ALONE_BADGE)
+            } else {
+                (copy::BUILTIN_TITLE, copy::BUILTIN_DETAIL, copy::BUILTIN_BADGE)
+            };
+            list = list.child(
+                agent_card(
+                    "builtin",
+                    agent_tile("builtin", copy::BUILTIN_TITLE, 36.0),
+                    title,
+                    detail,
+                    Some((badge_text.into(), if rows.is_empty() { Tone::Good } else { Tone::Info })),
+                    builtin_picked,
+                    Some(radio_pill(if builtin_picked { "Selected" } else { "Use this" }, builtin_picked).into_any_element()),
+                )
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.model.select_builtin();
+                    cx.notify();
+                })),
+            );
             let missing = missing_agents(rows);
             if !missing.is_empty() {
                 list = list.child(group_label("Not installed"));
                 let mut grid = div().w_full().flex().flex_wrap().gap(px(10.0));
+                let hint = if rows.is_empty() { "Not installed" } else { "Install it, then pick it here or in Settings." };
                 for (ix, (id, name)) in missing.into_iter().enumerate() {
                     grid = grid.child(
                         div().w(px((CONTENT - 10.0) / 2.0)).opacity(0.5).child(agent_card(
                             ("missing", ix),
-                            agent_glyph(id),
+                            agent_tile(id, name, 36.0),
                             name,
-                            "Install it, then press Check again.",
-                            Some(("Not installed".into(), Tone::Quiet)),
+                            hint,
+                            (!rows.is_empty()).then(|| ("Not installed".into(), Tone::Quiet)),
                             false,
                             None,
                         )),
@@ -207,22 +220,177 @@ impl OnboardingView {
             chat = chat.child(indent(list));
         }
         let ready = model.loaded() && model.agent_ready();
-        let footer = vec![self.footer_button("continue", "Continue", ready, cx, |this, cx| {
-            this.model.continue_agent();
-            this.enter(cx);
-        })];
+        let footer = vec![self.footer_button("continue", "Continue", ready, cx, |this, cx| this.continue_agent(cx))];
         Parts { chat, footer }
     }
 
-    pub(super) fn step_sign_in(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+    /// The built-in agent: its download goes on while the person picks a provider and pastes a key.
+    fn agent_builtin(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let p = ui::palette();
+        let state = self.model.builtin().cloned().unwrap_or_default();
+        let providers: Vec<(String, String)> = if state.providers.is_empty() {
+            vec![("anthropic".into(), "Anthropic".into()), ("openai".into(), "OpenAI".into()), ("openrouter".into(), "OpenRouter".into())]
+        } else {
+            state.providers.iter().map(|p| (p.id.clone(), p.name.clone())).collect()
+        };
+        let provider = if state.provider.is_empty() { providers[0].0.clone() } else { state.provider.clone() };
+        let provider_name = providers.iter().find(|(id, _)| *id == provider).map_or(provider.clone(), |(_, n)| n.clone());
+        let mut status = card().p(px(14.0)).flex().flex_col().gap(px(8.0));
+        match state.state.as_str() {
+            "installing" => {
+                let phase = state.phase.clone().unwrap_or_else(|| "Downloading the built-in agent".into());
+                status = status
+                    .child(
+                        div()
+                            .flex()
+                            .text_size(px(12.5))
+                            .child(div().flex_1().child(phase))
+                            .child(div().text_color(dim_text()).child(state.detail.clone().unwrap_or_default())),
+                    )
+                    .child(bar(state.fraction.unwrap_or(0.0)));
+            }
+            "ready" => {
+                let version = state.version.clone().filter(|v| !v.is_empty()).map(|v| format!(" {v}")).unwrap_or_default();
+                status = status.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .text_size(px(12.5))
+                        .child(svg().path("icons/check.svg").size(px(12.0)).text_color(rgb(0x30d158)))
+                        .child(format!("The built-in agent{version} is ready.")),
+                );
+            }
+            "failed" => {
+                status = status
+                    .child(div().text_size(px(12.5)).text_color(rgb(p.bad)).whitespace_normal().child(state.message.clone().unwrap_or_else(|| "The download failed.".into())))
+                    .child(div().flex().child(grey_button("retry-builtin", "Try again", true).on_click(cx.listener(|this, _, _, cx| {
+                        this.run(cx, |model, client| model.install_builtin(client));
+                    }))));
+            }
+            _ => status = status.child(div().text_size(px(12.5)).text_color(dim_text()).child(copy::BUILTIN_WAITING)),
+        }
+        let mut tabs = div().flex().rounded(px(7.0)).border_1().border_color(ui::divider()).overflow_hidden().w(px(360.0));
+        for (ix, (id, name)) in providers.iter().enumerate() {
+            let on = *id == provider;
+            let pick = id.clone();
+            tabs = tabs.child(
+                div()
+                    .id(("provider", ix))
+                    .flex_1()
+                    .h(px(22.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(faint(0x2e)).font_weight(gpui::FontWeight::SEMIBOLD))
+                    .child(SharedString::from(name.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let pick = pick.clone();
+                        this.run(cx, move |model, client| model.pick_provider(client, &pick));
+                    })),
+            );
+        }
+        let saved = state.key_set();
+        let key_card = card()
+            .p(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(div().text_size(px(12.0)).text_color(dim_text()).child(format!("{provider_name} API key")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().flex_1().child(neutral_field(self.builtin_key.clone())))
+                    .child(
+                        grey_button("save-key", if saved { "Replace key" } else { "Save key" }, true).on_click(cx.listener(|this, _, _, cx| this.save_builtin_key(cx))),
+                    ),
+            )
+            .when(saved, |c| {
+                c.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .text_size(px(12.0))
+                        .text_color(rgb(0x30d158))
+                        .child(svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(0x30d158)))
+                        .child(format!("A {provider_name} key is saved.")),
+                )
+            })
+            .child(note(NoteIcon::Lock, copy::BUILTIN_KEY_NOTE));
+        let chat = column()
+            .child(pet_row(&sprite, true, bubble(copy::BUILTIN_BUBBLE)))
+            .child(indent(status))
+            .child(pet_row(&sprite, true, bubble(copy::BUILTIN_KEY_BUBBLE)))
+            .child(indent(tabs))
+            .child(indent(key_card));
+        let footer = vec![self.footer_button("continue", "Continue", true, cx, |this, cx| this.continue_builtin(cx))];
+        Parts { chat, footer }
+    }
+
+    /// The Chat and Meeting summaries pop-ups. The agent's sign-in steps and runtime offer sit under them when they apply.
+    fn agent_models(&mut self, cx: &mut Context<Self>) -> Parts {
         let sprite = self.sprite(cx);
         let model = &self.model;
-        let agent = model.chosen().map_or_else(|| "your agent".to_string(), |a| a.name.clone());
-        let mut chat = column().child(pet_row(
-            &sprite,
-            true,
-            bubble(format!("Let's get {agent} signed in. It signs in on its own, so here is what to do on this computer.")),
-        ));
+        let agent = model.agent_in_use();
+        let (id, name) = agent.map_or_else(|| ("".to_string(), "Your agent".to_string()), |a| (a.id, a.name));
+        let list = model.model_list().clone();
+        let mut options: Vec<(String, String)> = vec![(String::new(), "Default".into())];
+        options.extend(list.models().iter().map(|m| (m.id.clone(), m.name.clone())));
+        let loading = list == ModelList::Loading;
+        let row = |key: &'static str, (title, detail): (&'static str, &'static str), chosen: Option<String>, cx: &mut Context<Self>| {
+            let control: AnyElement = if loading {
+                div().w(px(190.0)).text_size(px(12.0)).text_color(dim_text()).child("Reading the list\u{2026}").into_any_element()
+            } else {
+                self.model_select(key, chosen.unwrap_or_default(), options.clone(), cx).into_any_element()
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.0))
+                .px(px(14.0))
+                .py(px(14.0))
+                .child(agent_tile(&id, &name, 34.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_size(px(12.5)).text_color(dim_text()).whitespace_normal().child(detail)),
+                )
+                .child(control)
+        };
+        let chat_choice = model.chat_model().map(str::to_string);
+        let summary_choice = model.summary_model().map(str::to_string);
+        let table = card()
+            .flex()
+            .flex_col()
+            .child(row("chat", copy::MODELS_CHAT, chat_choice, cx))
+            .child(div().border_t_1().border_color(ui::divider()).child(row("summary", copy::MODELS_SUMMARY, summary_choice, cx)));
+        let mut chat = column()
+            .child(pet_row(&sprite, true, bubble(copy::models_line(&name, &list))))
+            .child(indent(table))
+            .child(indent(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(div().flex_1().child(note(NoteIcon::Info, copy::models_note(&name, &list))))
+                    .child(link("defaults", copy::MODELS_DEFAULTS).on_click(cx.listener(|this, _, _, cx| {
+                        this.model.use_default_models();
+                        cx.notify();
+                    }))),
+            ));
         if let Some(offer) = model.runtime() {
             chat = chat.child(indent(ui::runtime_card(
                 offer,
@@ -232,19 +400,137 @@ impl OnboardingView {
                 }),
             )));
         }
-        let mut list = card().p(px(14.0)).flex().flex_col().gap(px(8.0));
-        for (ix, text) in model.sign_in_steps().into_iter().enumerate() {
-            list = list.child(
-                div()
-                    .flex()
-                    .gap(px(10.0))
-                    .text_size(px(13.5))
-                    .child(div().w(px(18.0)).text_color(dim_text()).child(format!("{}.", ix + 1)))
-                    .child(div().flex_1().whitespace_normal().child(text)),
+        let steps_to_show = model.sign_in_steps();
+        if list == ModelList::Unavailable && id != "builtin" && !steps_to_show.is_empty() {
+            let mut steps_card = card().p(px(14.0)).flex().flex_col().gap(px(8.0)).child(
+                div().text_size(px(12.0)).text_color(dim_text()).child(format!("If {name} needs a sign-in, do this on this computer")),
             );
+            for (ix, text) in steps_to_show.into_iter().enumerate() {
+                steps_card = steps_card.child(
+                    div()
+                        .flex()
+                        .gap(px(10.0))
+                        .text_size(px(13.5))
+                        .child(div().w(px(18.0)).text_color(dim_text()).child(format!("{}.", ix + 1)))
+                        .child(div().flex_1().whitespace_normal().child(text)),
+                );
+            }
+            chat = chat.child(indent(steps_card));
         }
-        chat = chat.child(indent(list));
-        let footer = vec![self.footer_button("continue", "Continue", true, cx, |this, cx| this.go_next(cx))];
+        let footer = vec![self.footer_button("continue", "Continue", !loading, cx, |this, cx| this.finish_agent(cx))];
+        Parts { chat, footer }
+    }
+
+    /// A pop-up of the model screen: the chosen entry with arrows, and the entries in a list under it while it is open.
+    fn model_select(&self, key: &'static str, chosen: String, options: Vec<(String, String)>, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let label = options.iter().find(|(v, _)| *v == chosen).map_or_else(|| chosen.clone(), |(_, l)| l.clone());
+        let open = self.menu == Some(key);
+        let trigger = div()
+            .id(SharedString::from(format!("model-select-{key}")))
+            .w(px(190.0))
+            .h(px(24.0))
+            .px(px(9.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .rounded(px(6.0))
+            .bg(faint(0x1c))
+            .text_size(px(12.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.menu = if this.menu == Some(key) { None } else { Some(key) };
+                cx.notify();
+            }))
+            .child(div().min_w(px(0.0)).overflow_hidden().child(label))
+            .child(svg().path("icons/chevron-updown.svg").size(px(11.0)).text_color(rgb(p.muted)));
+        let mut wrapper = div().relative().child(trigger);
+        if open {
+            let mut menu = div()
+                .id(SharedString::from(format!("model-menu-{key}")))
+                .absolute()
+                .top(px(28.0))
+                .right(px(0.0))
+                .w(px(260.0))
+                .p_1()
+                .rounded(px(8.0))
+                .bg(rgb(p.sidebar_bg))
+                .border_1()
+                .border_color(ui::divider())
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                }));
+            for (ix, (value, text)) in options.into_iter().enumerate() {
+                let picked = value == chosen;
+                menu = menu.child(
+                    div()
+                        .id((SharedString::from(format!("model-{key}")), ix))
+                        .h(px(26.0))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded_md()
+                        .text_size(px(13.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(p.hover_bg)))
+                        .child(div().w(px(12.0)).when(picked, |c| c.child(svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(p.text)))))
+                        .child(SharedString::from(text))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            let choice = (!value.is_empty()).then(|| value.clone());
+                            if key == "chat" {
+                                this.model.set_chat_model(choice);
+                            } else {
+                                this.model.set_summary_model(choice);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            wrapper = wrapper.child(gpui::deferred(menu).with_priority(1));
+        }
+        wrapper
+    }
+
+    /// Open at login: the switch, and the system's refusal with a button for its list of startup apps.
+    pub(super) fn step_login(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let p = ui::palette();
+        let platform = self.model.platform();
+        let login = self.model.login().clone();
+        let mut card_el = card().px(px(14.0)).py(px(12.0)).max_w(px(560.0)).flex().flex_col().gap(px(10.0)).child(
+            div()
+                .id("login-row")
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .cursor_pointer()
+                .child(div().text_size(px(13.5)).child(copy::LOGIN_SWITCH))
+                .child(ui::switch(("login", 1usize), login.enabled, true))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let on = !this.model.login().enabled;
+                    this.model.set_login(on);
+                    cx.notify();
+                })),
+        );
+        card_el = card_el.child(div().text_size(px(11.5)).text_color(dim_text()).whitespace_normal().child(login_item::how_it_works(platform)));
+        if let Some(error) = login.error.clone() {
+            card_el = card_el.child(div().text_size(px(12.5)).text_color(rgb(p.bad)).whitespace_normal().child(error));
+            if let (Some(label), Some(url)) = (login_item::settings_label(platform), login_item::settings_url(platform)) {
+                card_el = card_el.child(div().flex().child(grey_button("login-settings", label, true).on_click(cx.listener(move |_, _, _, _| open_in_browser(url)))));
+            }
+        }
+        let chat = column().pl(px(50.0)).child(pet_row(&sprite, true, bubble(copy::LOGIN_BUBBLE))).child(indent(card_el));
+        let footer = vec![
+            self.skip_button("Skip", false, cx),
+            self.footer_button("continue", "Continue", true, cx, |this, cx| this.confirm_login(cx)),
+        ];
         Parts { chat, footer }
     }
 
@@ -283,7 +569,7 @@ impl OnboardingView {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .child(framed(self.composio_key.clone()))
+                                .child(neutral_field(self.composio_key.clone()))
                                 .child(
                                     grey_button("composio-sign-in", "Sign in with API key", true)
                                         .on_click(cx.listener(|this, _, _, cx| this.sign_in_composio(cx))),
@@ -388,7 +674,7 @@ fn field(label: &'static str, input: gpui::Entity<crate::text_input::TextInput>)
         .flex_col()
         .gap(px(4.0))
         .child(div().text_size(px(12.0)).text_color(dim_text()).child(label))
-        .child(div().flex().child(framed(input)))
+        .child(div().flex().child(neutral_field(input)))
 }
 
 impl OnboardingView {
@@ -422,7 +708,41 @@ impl OnboardingView {
                         .child(bar(row.fraction)),
                 );
             }
-            if failed {
+            let shortcut = {
+                let saved = self.state.read(cx).setup.as_ref().map(|s| s.settings.load());
+                saved.map_or_else(
+                    || Shortcut::Voice.default_text().to_string(),
+                    |settings| Shortcut::Voice.text(&settings),
+                )
+            };
+            let ready = state.ready;
+            let trying = self.trying_voice;
+            let try_button = grey_button_icon("try-voice", "icons/play.svg", if trying { "Speaking\u{2026}" } else { "Try my voice" }, ready && !trying);
+            let try_button = if ready && !trying {
+                try_button.on_click(cx.listener(|this, _, _, cx| this.try_voice(cx)))
+            } else {
+                try_button
+            };
+            let side: AnyElement = match &self.try_error {
+                Some(error) => div().flex_1().text_size(px(11.0)).text_color(rgb(ui::palette().bad)).whitespace_normal().child(error.clone()).into_any_element(),
+                None if !ready => div().flex_1().text_size(px(11.0)).text_color(faint(0x59)).child("Available when both downloads finish").into_any_element(),
+                None => div().flex_1().into_any_element(),
+            };
+            downloads = downloads.child(
+                div()
+                    .pt(px(10.0))
+                    .border_t_1()
+                    .border_color(ui::divider())
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(try_button)
+                    .child(side)
+                    .when(!shortcut.is_empty(), |d| {
+                        d.child(div().text_size(px(11.0)).text_color(dim_text()).child(format!("Talk to me with {shortcut}")))
+                    }),
+            );
+            if !state.downloading && !state.ready {
                 downloads = downloads.child(div().flex().child(
                     grey_button("retry-download", "Retry download", true).on_click(cx.listener(|this, _, _, cx| {
                         this.run(cx, |model, client| model.download_speech(client));
@@ -730,7 +1050,7 @@ impl OnboardingView {
             })));
             chat = chat.child(indent(chips));
             if self.other_open {
-                chat = chat.child(indent(div().flex().child(framed(self.about_other.clone()))));
+                chat = chat.child(indent(div().flex().child(neutral_field(self.about_other.clone()))));
             }
             chat = chat.child(indent(note(NoteIcon::Info, steps::ABOUT_PRIVACY)));
         } else if model.choosing_change() {
@@ -800,7 +1120,7 @@ impl OnboardingView {
         let mut grid = div().w_full().flex().flex_wrap().gap(px(10.0));
         for (ix, pet) in model.pets().iter().enumerate() {
             let id = pet.id.clone();
-            let picture = if pet.selected { sprite.clone() } else { None };
+            let picture = self.pet_pictures.get(&pet.id).cloned().flatten().or_else(|| if pet.selected { sprite.clone() } else { None });
             grid = grid.child(
                 div()
                     .id(("pet", ix))
@@ -872,7 +1192,7 @@ impl OnboardingView {
                         .child(svg().path("icons/pencil.svg").size(px(12.0)).text_color(rgb(0x0a7aff)))
                         .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child("Create your own")),
                 )
-                .child(div().flex().child(framed(self.pet_prompt.clone())))
+                .child(div().flex().child(neutral_field(self.pet_prompt.clone())))
                 .child(note(icon, line)),
         );
         let chat = column().child(pet_row(&sprite, true, bubble(copy::PET_BUBBLE))).child(indent(grid));

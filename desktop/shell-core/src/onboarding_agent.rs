@@ -109,6 +109,11 @@ impl Client {
         self.put("/v1/onboarding/builtin-agent/key", serde_json::json!({ "provider": provider, "key": key }))
     }
 
+    /// Makes a provider the built-in agent's. The body has no key, so the host keeps every saved key.
+    pub fn set_builtin_provider(&self, provider: &str) -> Result<BuiltinState, ClientError> {
+        self.put("/v1/onboarding/builtin-agent/key", serde_json::json!({ "provider": provider }))
+    }
+
     pub fn onboarding_pet(&self) -> Result<PetDraw, ClientError> {
         self.get::<PetStatus>("/v1/onboarding/pet").map(PetStatus::into_draw)
     }

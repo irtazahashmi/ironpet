@@ -30,8 +30,26 @@ fn dark() -> bool {
 
 /// The fill of a bubble, a card and a grey field.
 pub fn card_bg() -> Rgba {
-    let p = ui::palette();
-    rgb(if dark() { p.field_hover } else { p.field_bg })
+    rgb(if dark() { 0x3b3b3b } else { 0xe2e2e2 })
+}
+
+/// A text field on a card, in the neutral grey of the steps.
+pub fn neutral_field(input: gpui::Entity<crate::text_input::TextInput>) -> Div {
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .px_3()
+        .py_1p5()
+        .rounded_md()
+        .bg(rgb(if dark() { 0x474747 } else { 0xf6f6f6 }))
+        .text_size(px(12.0))
+        .text_color(rgb(ui::palette().text))
+        .child(input)
+}
+
+/// The window behind the steps: the Mac's neutral grey, with no tint of the app's blue-grey palette.
+pub fn window_bg() -> Rgba {
+    rgb(if dark() { 0x323232 } else { 0xececec })
 }
 
 /// The fill of a card that is chosen.
@@ -209,7 +227,7 @@ pub fn icon_tile(size: f32, fill: u32, icon: &'static str) -> Div {
 }
 
 /// A rounded square with one letter, for an app that has no glyph here.
-pub fn letter_tile(size: f32, fill: u32, letter: &'static str) -> Div {
+pub fn letter_tile(size: f32, fill: u32, letter: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .size(px(size))
@@ -221,7 +239,23 @@ pub fn letter_tile(size: f32, fill: u32, letter: &'static str) -> Div {
         .text_size(px(size * 0.5))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(0xffffff))
-        .child(letter)
+        .child(letter.into())
+}
+
+/// An agent's tile: its own mark in white on its colour, the sparkle on the built-in agent, or the first letter of its name.
+pub fn agent_tile(id: &str, name: &str, size: f32) -> Div {
+    let (fill, icon): (u32, Option<&'static str>) = match id {
+        "claude" => (0xd97857, Some("icons/agent-claude.svg")),
+        "codex" => (0x121214, Some("icons/agent-codex.svg")),
+        "cursor" => (0x121214, Some("icons/agent-cursor.svg")),
+        "gemini" => (0x5c4d8c, Some("icons/agent-gemini.svg")),
+        "builtin" => (0x6a5cf0, Some("icons/sparkle.svg")),
+        _ => (0x808085, None),
+    };
+    match icon {
+        Some(icon) => icon_tile(size, fill, icon),
+        None => letter_tile(size, fill, name.chars().next().map(String::from).unwrap_or_default()),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -407,5 +441,23 @@ pub fn answer_chip(
         chip.border_dashed()
     } else {
         chip
+    }
+}
+
+/// Whether the sheet file named `name` is the one of the pet with this id. A pet's id is the path of its sheet, so the file name ends it.
+pub fn sheet_matches(pet_id: &str, name: &str) -> bool {
+    !name.is_empty() && (pet_id == name || pet_id.ends_with(&format!("/{name}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pets_sheet_is_the_file_that_ends_its_id() {
+        assert!(sheet_matches("/Users/me/.ironpet/pets/fox.webp", "fox.webp"));
+        assert!(sheet_matches("fox.webp", "fox.webp"));
+        assert!(!sheet_matches("/Users/me/.ironpet/pets/redfox.webp", "fox.webp"));
+        assert!(!sheet_matches("/a/b.webp", ""));
     }
 }

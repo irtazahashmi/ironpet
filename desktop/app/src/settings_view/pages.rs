@@ -1706,7 +1706,15 @@ impl SettingsView {
         ));
         sections.push(group(
             Some("App"),
-            vec![line("Appearance", Some("System follows the operating system."), appearance), self.toggle_row("welcomeBack.enabled", cx)],
+            vec![
+                line("Appearance", Some("System follows the operating system."), appearance),
+                line(
+                    "Launch at login",
+                    None,
+                    ui::switch("launch-at-login", self.launch_at_login, true).on_click(cx.listener(|this, _, _, cx| this.toggle_login(cx))),
+                ),
+                self.toggle_row("welcomeBack.enabled", cx),
+            ],
             Some(self.welcome_back_note()),
         ));
         sections.push(

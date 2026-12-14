@@ -11,7 +11,7 @@ use ironpet_shell_core::atlas::AtlasRow;
 use ironpet_shell_core::connections::Account;
 use ironpet_shell_core::onboarding_shell::privacy_line;
 use ironpet_shell_core::onboarding_steps::{Question, VoiceChoice};
-use ironpet_shell_core::setup::{OnboardingModel, Platform, SettingsTab, Step};
+use ironpet_shell_core::setup::{AgentScreen, OnboardingModel, Platform, SettingsTab, Step};
 
 use crate::state::AppState;
 use crate::tasks_view::open_in_browser;
@@ -43,6 +43,18 @@ pub struct OnboardingView {
     pet_prompt: Entity<TextInput>,
     /// Previews draw the paw where the pet's picture would be, as the Mac's previews do.
     paw_only: bool,
+    /// The API key of the built-in agent's provider.
+    builtin_key: Entity<TextInput>,
+    /// The model pop-up that is open: "chat" or "summary".
+    menu: Option<&'static str>,
+    /// A read of the host's background work is already waiting.
+    polling: bool,
+    /// The idle frame of each pet of the grid, by the pet's id, cut from the sheet the host serves for it.
+    pet_pictures: std::collections::HashMap<String, Sprite>,
+    /// "Try my voice" is waiting for the host's server.
+    trying_voice: bool,
+    try_error: Option<String>,
+    speaker: Option<crate::voice_io::Speaker>,
 }
 
 impl EventEmitter<OnboardingDone> for OnboardingView {}
@@ -62,11 +74,13 @@ impl OnboardingView {
         let voice_model = cx.new(|cx| TextInput::new("whisper-1", cx));
         let voice_key = cx.new(|cx| TextInput::masked("Optional", cx));
         let about_other = cx.new(|cx| TextInput::new("In your own words", cx));
+        let builtin_key = cx.new(|cx| TextInput::masked(ironpet_shell_core::onboarding_shell::BUILTIN_KEY_PLACEHOLDER, cx));
         let pet_prompt = cx.new(|cx| TextInput::new(ironpet_shell_core::onboarding_shell::PET_FIELD, cx));
         // Enter in a field sends it, as the button next to it does.
         cx.subscribe(&composio_key, |this, _, _: &InputEvent, cx| this.sign_in_composio(cx)).detach();
         cx.subscribe(&voice_key, |this, _, _: &InputEvent, cx| this.confirm_voice(cx)).detach();
         cx.subscribe(&about_other, |this, _, _: &InputEvent, cx| this.submit_about(cx)).detach();
+        cx.subscribe(&builtin_key, |this, _, _: &InputEvent, cx| this.save_builtin_key(cx)).detach();
         cx.subscribe(&pet_prompt, |this, _, _: &InputEvent, cx| this.create_pet(cx)).detach();
         Self {
             state,
@@ -81,6 +95,13 @@ impl OnboardingView {
             body_scroll: ScrollHandle::new(),
             pet_prompt,
             paw_only: false,
+            builtin_key,
+            menu: None,
+            polling: false,
+            pet_pictures: std::collections::HashMap::new(),
+            trying_voice: false,
+            try_error: None,
+            speaker: None,
         }
     }
 
@@ -154,9 +175,16 @@ impl OnboardingView {
                         i.take_text(cx);
                     });
                 }
+                if this.model.agent_screen() != AgentScreen::Builtin || this.model.step() != Step::Agent {
+                    this.builtin_key.update(cx, |i, cx| {
+                        i.take_text(cx);
+                    });
+                }
                 if finished {
                     cx.emit(OnboardingDone);
                 }
+                this.poll(cx);
+                this.load_pet_pictures(cx);
                 cx.notify();
             });
         })
@@ -174,7 +202,143 @@ impl OnboardingView {
             i.take_text(cx);
         });
         cx.notify();
-        self.run(cx, |model, client| model.enter(client));
+        self.menu = None;
+        self.run(cx, |model, client| {
+            model.enter(client);
+            model.enter_agent(client);
+        });
+    }
+
+    /// Reads the host's background work again in a second while something shows it: the built-in agent's download, the speech models
+    /// and the pet that is being drawn.
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.polling || !self.model.needs_poll() || self.state.read(cx).setup.is_none() {
+            return;
+        }
+        self.polling = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1000)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.polling = false;
+                this.run(cx, |model, client| model.refresh_live(client, client));
+            });
+        })
+        .detach();
+    }
+
+    /// Cuts the first idle frame of each pet's sheet. The host lists every sheet in its asset manifest, and the view downloads the ones
+    /// it has no picture of yet.
+    fn load_pet_pictures(&mut self, cx: &mut Context<Self>) {
+        if self.paw_only || self.model.step() != Step::Pet {
+            return;
+        }
+        let missing: Vec<String> =
+            self.model.pets().iter().filter(|p| !self.pet_pictures.contains_key(&p.id)).map(|p| p.id.clone()).collect();
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        if missing.is_empty() {
+            return;
+        }
+        // Marked at once, so a second call while the download runs does not start another.
+        for id in &missing {
+            self.pet_pictures.insert(id.clone(), None);
+        }
+        let task = cx.background_spawn(async move {
+            let Ok(manifest) = setup.client.asset_manifest() else { return Vec::new() };
+            let mut found = Vec::new();
+            for id in missing {
+                let Some(asset) = manifest.iter().find(|a| a.kind == "spritesheet" && parts::sheet_matches(&id, &a.name)) else { continue };
+                let Ok(bytes) = setup.client.download_asset(&asset.sha256) else { continue };
+                if let Ok(sheet) = crate::backend::Sheet::decode(&bytes) {
+                    found.push((id, sheet.frames(&AtlasRow::idle()).and_then(|f| f.first().cloned())));
+                }
+            }
+            found
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                for (id, frame) in found {
+                    this.pet_pictures.insert(id, frame);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn continue_agent(&mut self, cx: &mut Context<Self>) {
+        self.model.continue_agent();
+        self.enter(cx);
+    }
+
+    fn continue_builtin(&mut self, cx: &mut Context<Self>) {
+        self.model.continue_builtin();
+        self.enter(cx);
+    }
+
+    /// Continue on the model screen: the host takes the agent and the models.
+    fn finish_agent(&mut self, cx: &mut Context<Self>) {
+        self.run(cx, |model, client| {
+            if model.finish_agent(client, client) {
+                model.enter(client);
+            }
+        });
+    }
+
+    fn save_builtin_key(&mut self, cx: &mut Context<Self>) {
+        let key = self.builtin_key.read(cx).text().to_string();
+        let provider = self.model.builtin().map(|b| b.provider.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| "anthropic".into());
+        if key.trim().is_empty() {
+            return;
+        }
+        self.run(cx, move |model, client| {
+            model.save_builtin_key(client, &provider, &key);
+        });
+    }
+
+    /// Continue on Open at login: writes the entry this system starts apps from.
+    fn confirm_login(&mut self, cx: &mut Context<Self>) {
+        let login = ironpet_shell_core::login_item::SystemLogin;
+        if self.model.confirm_login(&login) {
+            self.enter(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// "Try my voice": the host's server speaks one line, and this computer plays it.
+    fn try_voice(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        if self.trying_voice {
+            return;
+        }
+        self.trying_voice = true;
+        self.try_error = None;
+        let task = cx.background_spawn(async move { ironpet_shell_core::pages::PagesHost::voice_preview(&*setup.client) });
+        cx.spawn(async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.trying_voice = false;
+                match answer {
+                    Ok(preview) if preview.ok => match crate::voice_io::Speaker::open() {
+                        Ok(speaker) => {
+                            for wav in &preview.wavs {
+                                if let Err(e) = speaker.play(wav) {
+                                    this.try_error = Some(e);
+                                    break;
+                                }
+                            }
+                            this.speaker = Some(speaker);
+                        }
+                        Err(e) => this.try_error = Some(e),
+                    },
+                    Ok(preview) => this.try_error = Some(preview.message),
+                    Err(e) => this.try_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn go_next(&mut self, cx: &mut Context<Self>) {
@@ -337,12 +501,12 @@ impl Render for OnboardingView {
         let Parts { chat, footer } = match step {
             Step::Welcome => self.step_welcome(window, cx),
             Step::Agent => self.step_agent(window, cx),
-            Step::SignIn => self.step_sign_in(window, cx),
             Step::Apps => self.step_apps(window, cx),
             Step::Voice => self.step_voice(window, cx),
             Step::Screen => self.step_screen(window, cx),
             Step::AboutYou => self.step_about(window, cx),
             Step::Pet => self.step_pet(window, cx),
+            Step::Login => self.step_login(window, cx),
             Step::Ready => self.step_ready(window, cx),
         };
         if step == Step::AboutYou {
@@ -394,7 +558,7 @@ impl Render for OnboardingView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(p.content_bg))
+            .bg(parts::window_bg())
             .text_color(rgb(p.text))
             .child(self.header(step))
             .child(

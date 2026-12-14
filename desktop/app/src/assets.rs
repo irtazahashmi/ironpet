@@ -6,7 +6,11 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: [(&str, &str); 127] = [
+const ICONS: [(&str, &str); 131] = [
+    ("icons/agent-claude.svg", include_str!("../assets/icons/agent-claude.svg")),
+    ("icons/agent-cursor.svg", include_str!("../assets/icons/agent-cursor.svg")),
+    ("icons/agent-gemini.svg", include_str!("../assets/icons/agent-gemini.svg")),
+    ("icons/agent-codex.svg", include_str!("../assets/icons/agent-codex.svg")),
     ("icons/minus-circle.svg", include_str!("../assets/icons/minus-circle.svg")),
     ("icons/image-plus.svg", include_str!("../assets/icons/image-plus.svg")),
     ("icons/chevron-up.svg", include_str!("../assets/icons/chevron-up.svg")),

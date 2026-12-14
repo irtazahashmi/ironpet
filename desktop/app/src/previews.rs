@@ -27,7 +27,8 @@ use ironpet_shell_core::models::{AgentChoice, AgentOptions, PetChoice};
 use ironpet_shell_core::nav::{Nav, NavItem};
 use ironpet_shell_core::onboarding_steps::VoiceChoice;
 use ironpet_shell_core::setup::PetDraw;
-use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel, SettingsTab, Step};
+use ironpet_shell_core::onboarding_agent::{BuiltinState, ModelChoice, Provider};
+use ironpet_shell_core::setup::{HostSetup, ModelList, OnboardingModel, Platform, SettingsModel, SettingsTab, Step};
 
 use ironpet_shell_core::data_actions::{Action, DataModel, Note};
 use ironpet_shell_core::devices::{Device, DevicesModel};
@@ -848,13 +849,9 @@ impl HostSetup for SampleHost {
             name: name.into(),
         };
         Ok(AgentOptions {
-            current: Some(agent("cursor", "Cursor")),
-            installed: vec![
-                agent("claude", "Claude Code"),
-                agent("codex", "Codex"),
-                agent("cursor", "Cursor"),
-            ],
-            notice: Some("Cursor needs you to sign in. Do it on this PC.".into()),
+            current: Some(agent("claude", "Claude Code")),
+            installed: vec![agent("claude", "Claude Code"), agent("codex", "Codex")],
+            notice: None,
             has_answered: false,
             runtime: None,
         })
@@ -883,6 +880,26 @@ impl HostSetup for SampleHost {
     }
     fn unpair(&self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+/// The models the Mac's screenshot lists for Claude Code.
+fn sample_models() -> ModelList {
+    let model = |id: &str, name: &str| ModelChoice { id: id.into(), name: name.into() };
+    ModelList::Loaded(vec![model("opus", "Opus 4.5"), model("sonnet", "Sonnet 4.5 (default)"), model("haiku", "Haiku 4.5 (fast, cheaper)")])
+}
+
+/// The built-in agent before its download starts, or part of the way through it.
+fn sample_builtin(downloading: bool) -> BuiltinState {
+    let provider = |id: &str, name: &str| Provider { id: id.into(), name: name.into(), key_set: false };
+    BuiltinState {
+        state: if downloading { "installing" } else { "not_installed" }.into(),
+        phase: downloading.then(|| "Downloading the built-in agent".to_string()),
+        detail: downloading.then(|| "21 MB of 50 MB".to_string()),
+        fraction: downloading.then_some(0.42),
+        provider: "anthropic".into(),
+        providers: vec![provider("anthropic", "Anthropic"), provider("openai", "OpenAI"), provider("openrouter", "OpenRouter")],
+        ..Default::default()
     }
 }
 
@@ -1452,7 +1469,8 @@ enum PagesCase {
 }
 
 /// A first-run window in one of the states `open_shot` knows by number: 0 to 8 are the steps in order, 9 is the About you summary,
-/// 10 the Apps step with no Composio account, 11 the Agent step with no agent found, 12 to 16 the Voice step (host chosen, downloading,
+/// 2 the model screen of the Agent step, 21 and 22 its built-in agent screen before and during the download, 23 the model screen when
+/// the agent lists none, 24 and 25 Open at login with the switch on and after the system refused it, 10 the Apps step with no Composio account, 11 the Agent step with no agent found, 12 to 16 the Voice step (host chosen, downloading,
 /// downloaded, a failed download, and a speech server the host refused), 17 the Screen step with the switches on, 18 and 19 the Pet step
 /// while an agent draws and after it failed, and 20 the last step with the voice models still downloading.
 const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
@@ -1471,7 +1489,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 90] = [
+const SHOTS: [Shot; 95] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -2359,7 +2377,10 @@ const SHOTS: [Shot; 90] = [
     onboarding_shot("onboarding-welcome", 0),
     onboarding_shot("onboarding-agent-found", 1),
     onboarding_shot("onboarding-agent-none", 11),
-    onboarding_shot("onboarding-sign-in", 2),
+    onboarding_shot("onboarding-agent-models", 2),
+    onboarding_shot("onboarding-agent-models-unavailable", 23),
+    onboarding_shot("onboarding-agent-builtin", 21),
+    onboarding_shot("onboarding-agent-builtin-downloading", 22),
     onboarding_shot("onboarding-apps-signed-out", 10),
     onboarding_shot("onboarding-apps-signed-in", 3),
     onboarding_shot("onboarding-voice-choose", 12),
@@ -2374,6 +2395,8 @@ const SHOTS: [Shot; 90] = [
     onboarding_shot("onboarding-pet", 7),
     onboarding_shot("onboarding-pet-drawing", 18),
     onboarding_shot("onboarding-pet-failed", 19),
+    onboarding_shot("onboarding-login", 24),
+    onboarding_shot("onboarding-login-refused", 25),
     onboarding_shot("onboarding-ready", 8),
     onboarding_shot("onboarding-ready-voice-downloading", 20),
     Shot {
@@ -2423,8 +2446,24 @@ fn open_shot(
         if ix >= 1 {
             onboarding.begin();
         }
-        if ix >= 2 && ix != 11 {
+        if ix >= 2 && ix != 11 && !(21..=22).contains(&ix) {
             onboarding.choose_agent(source, "claude");
+        }
+        if ix == 2 || ix == 23 {
+            onboarding.continue_agent();
+            onboarding = if ix == 2 {
+                onboarding.with_model_list(sample_models(), Some("sonnet"), Some("haiku"))
+            } else {
+                onboarding.with_model_list(ModelList::Unavailable, None, None)
+            };
+        }
+        if ix == 21 || ix == 22 {
+            onboarding.select_builtin();
+            onboarding.continue_agent();
+            onboarding = onboarding.with_builtin(sample_builtin(ix == 22));
+        }
+        if ix == 24 || ix == 25 {
+            onboarding = onboarding.with_login(true, (ix == 25).then_some("macOS did not allow it: The app is not in /Applications."));
         }
         if ix == 1 {
             onboarding.select_agent(source, "claude");
@@ -2437,9 +2476,20 @@ fn open_shot(
             17 => Step::Screen,
             18 | 19 => Step::Pet,
             20 => Step::Ready,
-            n => Step::ALL[n],
+            21..=23 | 2 => Step::Agent,
+            24 | 25 => Step::Login,
+            0 => Step::Welcome,
+            1 => Step::Agent,
+            3 => Step::Apps,
+            5 => Step::Screen,
+            6 => Step::AboutYou,
+            7 => Step::Pet,
+            _ => Step::Ready,
         };
         if ix == 8 || ix == 20 {
+            onboarding = onboarding
+                .with_answer(Step::Agent, "Claude Code \u{b7} Sonnet 4.5, summaries on Haiku 4.5")
+                .with_answer(Step::Login, "On");
             let speech = if ix == 8 { SampleSpeech::Failed } else { SampleSpeech::Downloading };
             onboarding = onboarding
                 .with_answer(Step::Apps, "Gmail, Google Calendar")
@@ -2448,6 +2498,7 @@ fn open_shot(
                 .with_answer(Step::AboutYou, &ironpet_shell_core::onboarding_steps::about_answer(5))
                 .with_speech(sample_speech(speech));
             onboarding.choose_pet(source, "p0");
+            onboarding.show_step(Step::Ready);
         } else {
             onboarding.show_step(step);
         }

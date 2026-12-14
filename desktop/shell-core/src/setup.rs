@@ -46,6 +46,9 @@ pub trait HostSetup {
     fn save_builtin_key(&self, _provider: &str, _key: &str) -> Result<BuiltinState, String> {
         Err(NO_ONBOARDING.into())
     }
+    fn set_builtin_provider(&self, _provider: &str) -> Result<BuiltinState, String> {
+        Err(NO_ONBOARDING.into())
+    }
 }
 
 /// What a host that has no first-run helpers answers.
@@ -90,6 +93,9 @@ impl HostSetup for Client {
     }
     fn save_builtin_key(&self, provider: &str, key: &str) -> Result<BuiltinState, String> {
         Client::save_builtin_key(self, provider, key).map_err(|e| e.to_string())
+    }
+    fn set_builtin_provider(&self, provider: &str) -> Result<BuiltinState, String> {
+        Client::set_builtin_provider(self, provider).map_err(|e| e.to_string())
     }
 }
 
@@ -440,6 +446,33 @@ impl OnboardingModel {
         self
     }
 
+    /// Puts the Agent step on one of its screens, for previews.
+    pub fn with_agent_screen(mut self, screen: AgentScreen) -> Self {
+        self.agent_screen = screen;
+        self
+    }
+
+    /// Fills the model screen, for previews.
+    pub fn with_model_list(mut self, list: ModelList, chat: Option<&str>, summary: Option<&str>) -> Self {
+        self.model_list = list;
+        self.chat_model = chat.map(str::to_string);
+        self.summary_model = summary.map(str::to_string);
+        self
+    }
+
+    /// Puts the built-in agent's state in, for previews.
+    pub fn with_builtin(mut self, state: BuiltinState) -> Self {
+        self.builtin = Some(state);
+        self.builtin_selected = true;
+        self
+    }
+
+    /// Sets the Open at login switch and the system's refusal, for previews.
+    pub fn with_login(mut self, enabled: bool, error: Option<&str>) -> Self {
+        self.login = LoginChoice { enabled, error: error.map(str::to_string) };
+        self
+    }
+
     /// Shows a refusal, for previews.
     pub fn with_error(mut self, message: &str) -> Self {
         self.error = Some(message.to_string());
@@ -610,9 +643,9 @@ impl OnboardingModel {
         self.select_agent(host, id);
     }
 
-    /// The agent card that is picked: the built-in agent, or the row the host uses.
+    /// Whether the built-in agent is the picked card: the person picked it, or the host found no other agent, as on the Mac.
     pub fn builtin_selected(&self) -> bool {
-        self.builtin_selected
+        self.builtin_selected || (self.loaded && self.options.installed.is_empty())
     }
 
     pub fn agent_screen(&self) -> AgentScreen {
@@ -637,12 +670,12 @@ impl OnboardingModel {
 
     /// Whether Continue works on the Agent step: an agent is picked, or the host already uses one.
     pub fn agent_ready(&self) -> bool {
-        self.builtin_selected || self.chosen.is_some() || self.options.current.is_some()
+        self.builtin_selected() || self.chosen.is_some() || self.options.current.is_some()
     }
 
     /// The agent the model screen is about: the built-in agent, the one that is picked, or the one the host uses.
     pub fn agent_in_use(&self) -> Option<AgentChoice> {
-        if self.builtin_selected {
+        if self.builtin_selected() {
             return Some(AgentChoice { id: "builtin".into(), name: "Built-in agent".into() });
         }
         self.chosen.clone().or_else(|| self.options.current.clone())
@@ -654,7 +687,7 @@ impl OnboardingModel {
             return;
         }
         self.error = None;
-        if self.builtin_selected {
+        if self.builtin_selected() {
             self.agent_screen = AgentScreen::Builtin;
         } else {
             self.show_models();
@@ -670,7 +703,7 @@ impl OnboardingModel {
     }
 
     fn show_models(&mut self) {
-        if self.chosen.is_none() && !self.builtin_selected {
+        if self.chosen.is_none() && !self.builtin_selected() {
             self.chosen = self.options.current.clone();
         }
         self.agent_screen = AgentScreen::Models;
@@ -691,7 +724,7 @@ impl OnboardingModel {
                 true
             }
             AgentScreen::Models => {
-                self.agent_screen = if self.builtin_selected { AgentScreen::Builtin } else { AgentScreen::Pick };
+                self.agent_screen = if self.builtin_selected() { AgentScreen::Builtin } else { AgentScreen::Pick };
                 true
             }
         }
@@ -704,7 +737,13 @@ impl OnboardingModel {
         }
         match self.agent_screen {
             AgentScreen::Pick => {}
-            AgentScreen::Builtin => self.refresh_builtin(host),
+            AgentScreen::Builtin => {
+                self.refresh_builtin(host);
+                // The download starts at once and goes on while the person picks a provider and pastes a key, as on the Mac.
+                if self.error.is_none() && self.builtin.as_ref().is_some_and(|b| b.state == "not_installed") {
+                    self.install_builtin(host);
+                }
+            }
             AgentScreen::Models if self.model_list == ModelList::Loading => {
                 let Some(agent) = self.agent_in_use() else { return };
                 let list = match host.agent_models(&agent.id) {
@@ -734,6 +773,17 @@ impl OnboardingModel {
     /// Starts the built-in agent's download on the host.
     pub fn install_builtin(&mut self, host: &dyn HostSetup) {
         match host.install_builtin_agent() {
+            Ok(state) => {
+                self.error = None;
+                self.builtin = Some(state);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Picks the provider tab. The host keeps it, so a later run starts with it.
+    pub fn pick_provider(&mut self, host: &dyn HostSetup, id: &str) {
+        match host.set_builtin_provider(id) {
             Ok(state) => {
                 self.error = None;
                 self.builtin = Some(state);
