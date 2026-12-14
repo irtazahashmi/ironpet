@@ -398,4 +398,46 @@ final class VoiceModeTests: XCTestCase {
         XCTAssertFalse(voice.voiceModeOn)
         XCTAssertEqual(voice.state, .idle)
     }
+
+    // S5
+    func testTheSocketClosingWhileTheReplyIsPendingEndsVoiceMode() async throws {
+        let (voice, mic, channel, _) = rig()
+        var ended = 0
+        voice.onVoiceModeChange = { if !$0 { ended += 1 } }
+        await voice.voiceModeTapped()
+        mic.feed(loud: true, seconds: 1)
+        mic.feed(loud: false, seconds: 3)
+        await poll { channel.ends == 1 }
+        let id = try XCTUnwrap(streamID(channel))
+        voice.handle(.text(VoiceServerMessage.transcript(id: id, text: "hello").json))
+        XCTAssertEqual(voice.state, .idle)
+        XCTAssertTrue(voice.voiceModeOn, "waiting for the reply")
+        channel.close()
+        await poll { !voice.voiceModeOn }
+        XCTAssertFalse(voice.voiceModeOn)
+        XCTAssertEqual(voice.state, .idle)
+        XCTAssertEqual(ended, 1, "the Live Activity is told once")
+        XCTAssertNotNil(voice.errorMessage)
+    }
+
+    // S1, S2
+    func testAMicThatDiesUnderACallResetsEverythingAndTheNextPressListens() async {
+        let channel = Channel(), mic = FakeMic(), idle = Idle()
+        let voice = VoiceModel(player: ReplyPlayer(engine: SilentEngine()), defaults: UserDefaults(suiteName: "voice-mode-\(UUID().uuidString)")!,
+                               openChannel: { channel }, makeMic: { mic }, idleTimer: idle)
+        var changes: [Bool] = []
+        voice.onVoiceModeChange = { changes.append($0) }
+        let started = await voice.startVoiceMode()
+        XCTAssertTrue(started)
+        XCTAssertTrue(idle.isIdleTimerDisabled)
+        mic.onFailure?("The microphone was interrupted by the system, for example by a call or Siri. Try again.")
+        await poll { voice.state == .idle }
+        XCTAssertFalse(voice.voiceModeOn)
+        XCTAssertFalse(idle.isIdleTimerDisabled, "the screen may sleep again")
+        XCTAssertEqual(changes, [true, false])
+        let again = await voice.startVoiceMode()
+        XCTAssertTrue(again)
+        XCTAssertEqual(voice.state, .recording)
+        XCTAssertNil(voice.startFailure)
+    }
 }

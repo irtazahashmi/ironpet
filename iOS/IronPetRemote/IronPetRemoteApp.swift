@@ -29,14 +29,13 @@ struct IronPetRemoteApp: App {
         _model = State(initialValue: model)
         _phone = State(initialValue: phone)
         // The Action button can start a recording in the background, with no tabs. The recorder is the phone's own when the app runs
-        // on its own, and the paired Mac's queue otherwise. Neither needs the Mac to answer.
-        RecordingLaunch.shared.fallback = { [weak model, weak phone] in
-            switch model?.phase {
-            case .unpaired: phone?.agent.meetingsModel.recorder
-            case .paired: MeetingRecorder.shared(for: MeetingUploadsModel.defaultRecordings())
-            default: nil
-            }
-        }
+        // on its own, and the paired Mac's queue otherwise. Neither needs the Mac to answer. The closures read the pairing from the
+        // Keychain and hold the model and the phone, so they work before any view exists.
+        RecordingLaunch.shared.installFallback(
+            credentials: { store.load() },
+            isDemo: { model.phase == .demo },
+            phone: { phone.agent.meetingsModel.recorder },
+            paired: { MeetingRecorder.shared(for: MeetingUploadsModel.defaultRecordings()) })
         // The Action button can start the app in the background, where no view exists. The launch code reads the pairing itself.
         VoiceLaunch.shared.credentials = { store.load() }
     }

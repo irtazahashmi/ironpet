@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import IronPetKit
 import WidgetKit
 
 /// What the intents need from the recorder. The app's `MeetingRecorder` conforms; tests pass a fake.
@@ -78,6 +79,16 @@ final class RecordingLaunch {
     /// A recorder that was replaced or cleared while it recorded. The next request goes to it first.
     private var running: RoomRecording?
     private var waiting: [UUID: CheckedContinuation<Bool, Never>] = [:]
+
+    /// Sets `fallback` from the pairing in the Keychain. A background launch runs the intent before the app model has loaded or a view
+    /// has appeared, and a weak reference to the model or the phone can be gone by then, so the closures hold what they need.
+    func installFallback(credentials: @escaping () -> PairedDevice?, isDemo: @escaping @MainActor () -> Bool,
+                         phone: @escaping @MainActor () -> RoomRecording?, paired: @escaping @MainActor () -> RoomRecording?) {
+        fallback = {
+            if isDemo() { return nil }
+            return credentials() == nil ? phone() : paired()
+        }
+    }
 
     /// Drops the registered recorder and any recorder still remembered as running. For tests, which share this instance.
     func reset() {

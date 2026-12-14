@@ -171,6 +171,7 @@ targets:
     sources:
       - IronPetRemoteTests
       - ../Tests/IronPetKitTests/Support/MockIronPetServer.swift
+      - ../Tests/IronPetKitTests/Support/MockSyncLog.swift
       - ../Tests/IronPetKitTests/Support/TestSheets.swift
       # The trees the dashboard examples draw, written by Tests/IronPetCoreTests/DashboardExamplesTests.swift.
       - path: ../Tests/DashboardExampleFixtures
@@ -190,6 +191,7 @@ targets:
     sources:
       - IronPetRemoteUITests
       - ../Tests/IronPetKitTests/Support/MockIronPetServer.swift
+      - ../Tests/IronPetKitTests/Support/MockSyncLog.swift
       - ../Tests/IronPetKitTests/Support/TestSheets.swift
     dependencies:
       - target: IronPetRemote

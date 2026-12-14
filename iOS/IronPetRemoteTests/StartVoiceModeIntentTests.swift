@@ -103,6 +103,21 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertEqual(socket.starts, 1)
     }
 
+    // S4 (#929)
+    /// The Action button after a force close: the intent runs with no view and no model, and reads the pairing from the Keychain closure.
+    @available(iOS 18.0, *)
+    func testTheIntentOnAColdLaunchBuildsTheModelFromTheKeychainAndListens() async throws {
+        let socket = FakeChannel()
+        useModel(sockets: [socket])
+        var reads = 0
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        VoiceLaunch.shared.credentials = { reads += 1; return device }
+        _ = try await StartVoiceModeIntent().perform()
+        XCTAssertEqual(reads, 1, "the pairing came from the Keychain at the time of the request")
+        XCTAssertEqual(socket.starts, 1)
+        XCTAssertEqual(activity.starts, 1)
+    }
+
     // S1
     func testTheTabsAfterTheRequestShareTheModelTheRequestBuilt() async throws {
         useModel(sockets: [FakeChannel()])
