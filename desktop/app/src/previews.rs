@@ -972,14 +972,21 @@ fn load_setup(host: Option<(&str, &str)>) -> (SettingsModel, OnboardingModel) {
     (settings, onboarding)
 }
 
+/// Where a preview window sits: far outside any display. A preview is read back with `render_to_image`, so nothing needs to be seen.
+const OFF_SCREEN: f32 = -30_000.0;
+
+/// The options of every preview window. None of them is ever shown, focused or movable, and each sits off every display, so a render
+/// draws nothing on the person's screen.
 fn options(width: f32, height: f32, popup: bool) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            gpui::point(px(100.0), px(100.0)),
+            gpui::point(px(OFF_SCREEN), px(OFF_SCREEN)),
             size(px(width), px(height)),
         ))),
         titlebar: None,
         focus: false,
+        show: false,
+        is_movable: false,
         kind: if popup {
             WindowKind::PopUp
         } else {
@@ -2088,6 +2095,11 @@ fn open_shot(
 
 /// `--host <url> --token <token>` takes the pet and its sheet from a host. Without them the preview uses a made-up sheet.
 pub fn run(dir: PathBuf) {
+    // A render is a heavy job. It runs only when asked for on purpose, and a person decides when.
+    if std::env::var_os("IRONPET_ALLOW_PREVIEW_RENDER").is_none() {
+        eprintln!("ironpet: rendering previews is off. Set IRONPET_ALLOW_PREVIEW_RENDER=1 to run it.");
+        std::process::exit(2);
+    }
     std::fs::create_dir_all(&dir).expect("cannot create the preview folder");
     let args: Vec<String> = std::env::args().collect();
     let value = |flag: &str| {
@@ -2229,4 +2241,22 @@ pub fn run(dir: PathBuf) {
             })
             .detach();
         });
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn a_preview_window_is_never_shown_focused_or_on_a_display() {
+        for popup in [false, true] {
+            let o = options(780.0, 560.0, popup);
+            assert!(!o.show, "a preview window must stay hidden");
+            assert!(!o.focus, "a preview window must not take focus");
+            assert!(!o.is_movable);
+            let Some(WindowBounds::Windowed(bounds)) = o.window_bounds else { panic!("a windowed preview") };
+            let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            assert!(x + 780.0 < -1000.0 && y + 560.0 < -1000.0, "a preview window sits far off every display: {x},{y}");
+        }
+    }
 }
