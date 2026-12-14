@@ -2974,9 +2974,6 @@ impl SettingsView {
             ],
             None,
         )];
-        if self.adding_rule {
-            sections.push(self.add_rule_card(cx));
-        }
         // The count and Add Rule... above the list.
         let count = if shown.len() == 1 { "1 rule".to_string() } else { format!("{} rules", shown.len()) };
         sections.push(
@@ -3150,8 +3147,8 @@ impl SettingsView {
         sections
     }
 
-    /// The Mac's Add Rule sheet, drawn as a card above the list: the text, where it applies, Cancel and Add.
-    fn add_rule_card(&self, cx: &mut Context<Self>) -> Div {
+    /// The Mac's Add Rule sheet, drawn in a modal overlay by `SettingsView::render`: the text, where it applies, Cancel and Add.
+    pub(super) fn add_rule_card(&self, cx: &mut Context<Self>) -> Div {
         let p = ui::palette();
         let writing = &self.pages.writing;
         let mut options: Vec<(String, String)> = vec![("all".into(), "All apps".into())];

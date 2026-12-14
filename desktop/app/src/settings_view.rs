@@ -791,8 +791,35 @@ impl Render for SettingsView {
                     .children(sections)
                     .child(div().min_h(px(16.0)).text_size(px(11.0)).text_color(rgb(message_colour)).child(message)),
             );
+        // Add Rule is a sheet over the whole page, with Cancel and Add, as on the Mac.
+        let sheet = (self.adding_rule && self.tab == SettingsTab::WritingStyle).then(|| {
+            div()
+                .id("add-rule-sheet")
+                .absolute()
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x00000066))
+                .occlude()
+                .child(
+                    div()
+                        .w(px(420.0))
+                        .p_4()
+                        .rounded(px(10.0))
+                        .bg(rgb(p.sidebar_bg))
+                        .border_1()
+                        .border_color(ui::divider())
+                        .shadow_lg()
+                        .child(self.add_rule_card(cx)),
+                )
+        });
         div()
             .id("settings-root")
+            .relative()
             .size_full()
             .flex()
             .text_color(rgb(p.text))
@@ -807,6 +834,7 @@ impl Render for SettingsView {
                     .child(ui::view_header(self.tab.label()))
                     .child(content),
             )
+            .children(sheet)
     }
 }
 
