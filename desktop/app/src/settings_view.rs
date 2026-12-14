@@ -231,6 +231,8 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let hotkey = Self::hotkey_input(model.hotkey(), cx);
+        let thumb = crate::previews::sample_sheet().frames(&ironpet_shell_core::atlas::AtlasRow::idle()).and_then(|f| f.first().cloned());
+        let records: Vec<String> = pages.pets.records().iter().map(|r| r.id.clone()).collect();
         let mut view = Self {
             hotkey,
             state,
@@ -263,6 +265,12 @@ impl SettingsView {
             now: None,
         };
         view.sync_inputs(cx);
+        if let Some(thumb) = thumb {
+            view.thumbs.insert("sample".into(), thumb);
+            for id in records {
+                view.thumb_of.insert(id, "sample".into());
+            }
+        }
         view
     }
 

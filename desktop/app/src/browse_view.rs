@@ -116,7 +116,13 @@ impl BrowseView {
     #[cfg(feature = "previews")]
     pub fn preview_page(&mut self, page: ironpet_shell_core::memory::Page) {
         self.trail = vec![(page.id.clone(), page.title.clone())];
-        self.ui.details = Some(ironpet_shell_core::memory::Details { name: page.title.clone(), user_name: (page.kind == "me").then(|| "Alex Morgan".to_string()), ..Default::default() });
+        // The Mac sample reaches Maya Chen from Lighthouse, and a second Maya page may be the same person.
+        let person = page.kind == "person";
+        if person {
+            self.trail.insert(0, ("page_dcbe83cea3fc".into(), "Lighthouse".into()));
+        }
+        let duplicates = if person { vec![ironpet_shell_core::memory::Duplicate { id: "page_maya_cheng".into(), name: "Maya Cheng".into(), facts: 1 }] } else { Vec::new() };
+        self.ui.details = Some(ironpet_shell_core::memory::Details { name: page.title.clone(), user_name: (page.kind == "me").then(|| "Alex Morgan".to_string()), duplicates, ..Default::default() });
         self.page = Some(Ok(page));
     }
 
@@ -227,7 +233,7 @@ impl BrowseView {
     /// The chips of the Memory list: All, People, Projects, Organizations, Topics and Tools.
     fn filter_chips(&self, cx: &mut Context<Self>) -> gpui::Div {
         let p = ui::palette();
-        let mut row = div().flex().items_center().gap_1p5();
+        let mut row = div().flex_none().flex().items_center().gap_1p5();
         for (ix, chip) in browse::MemoryFilter::ALL.into_iter().enumerate() {
             let on = self.filter == chip;
             row = row.child(
@@ -253,17 +259,15 @@ impl BrowseView {
         row.child(
             div()
                 .id("memory-cleanup")
-                .h(px(22.0))
-                .px_2()
+                .flex_none()
+                .size(px(22.0))
                 .flex()
                 .items_center()
-                .gap_1p5()
+                .justify_center()
                 .rounded_md()
                 .bg(rgb(p.field_bg))
-                .text_size(px(11.0))
                 .cursor_pointer()
-                .child(gpui::svg().path("icons/wand.svg").size(px(11.0)).text_color(rgb(p.text)))
-                .child("Clean up")
+                .child(gpui::svg().path("icons/wand.svg").size(px(12.0)).text_color(rgb(p.text)))
                 .on_click(cx.listener(|this, _, _, cx| this.start_cleanup(cx))),
         )
     }

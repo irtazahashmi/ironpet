@@ -51,7 +51,7 @@ use crate::tasks_view::TasksView;
 use crate::timeline_view::TimelineView;
 
 /// A made-up sprite sheet in the atlas layout: one round ghost per cell that bobs and blinks with the frame number.
-fn sample_sheet() -> Sheet {
+pub(crate) fn sample_sheet() -> Sheet {
     let mut sheet = RgbaImage::new(1536, 2704);
     for row in 0..13u32 {
         for col in 0..8u32 {
@@ -501,7 +501,7 @@ fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_cor
         times: vec![],
         body: String::new(),
         preview: vec![
-            "Merged [#626](https://github.com/example/ironpet/pull/626), the reply tone picker.".into(),
+            "Merged #626, the reply tone picker.".into(),
             "Fixed the mobile docs layout.".into(),
             "Replied to Ana about the invoice.".into(),
         ],
@@ -538,7 +538,7 @@ fn sample_dashboards() -> (
     ironpet_shell_core::dashboards::DashboardView,
     ironpet_shell_core::dashboards::DashboardView,
 ) {
-    use ironpet_shell_core::dashboards::{Capability, Dashboard, DashboardView, ItemAction, Node};
+    use ironpet_shell_core::dashboards::{Capability, Dashboard, DashboardView, Node};
     let node = |kind: &str| Node { kind: kind.into(), ..Node::default() };
     let stat = |label: &str, value: &str, tone: &str| Node {
         label: Some(label.into()),
@@ -598,11 +598,7 @@ fn sample_dashboards() -> (
         symbol: Some("circle.fill".into()),
         ..node("item")
     };
-    let mut fix = needs("Fix the flaky login test", "Claude Code in ironpet", "Input");
-    fix.actions = vec![
-        ItemAction { label: "Done".into(), tone: Some("good".into()), action: Some("done".into()), ..ItemAction::default() },
-        ItemAction { label: "Delete".into(), tone: Some("bad".into()), action: Some("delete".into()), ..ItemAction::default() },
-    ];
+    let fix = needs("Fix the flaky login test", "Claude Code in ironpet", "Input");
     let root = Node {
         children: vec![
             Node { text: Some("Work".into()), style: Some("title".into()), ..node("text") },
@@ -887,6 +883,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30,
                           "excludedApps": ["com.1password.1password", "com.apple.keychainaccess"]},
         "desktopControl": {"enabled": false},
+        "chat": {"background": "paws", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60},
         "journal": {"enabled": true, "retentionDays": 365},
         "meetings": {"enabled": true, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
                      "recogniseSpeakers": true, "summaryAgent": "claude", "summaryModel": null, "transcriptCharacters": 200000},
@@ -1047,7 +1044,24 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-14T07:42:30Z"),
         device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-13T15:43:00Z"),
     ]);
-    PagesModel { form, prompts, writing, connections, usage, data, devices, pets: Default::default(), memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: true, screen_recording: true, capture_count: 3, ..Default::default() })), telegram: Default::default(), voice: Default::default(), models: Default::default() }
+    PagesModel { form, prompts, writing, connections, usage, data, devices, pets: {
+        use ironpet_shell_core::pet_records::{PetRecord, PetRecordsModel};
+        let pet = |id: &str, number: i64, name: &str, pet: Option<&str>, agent: &str, enabled: bool| PetRecord {
+            id: id.into(),
+            number,
+            name: name.into(),
+            pet: pet.map(String::from),
+            agent_cli: agent.into(),
+            model: None,
+            instructions: String::new(),
+            enabled,
+        };
+        PetRecordsModel::with_records(vec![
+            pet("pet-1", 1, "Ghost", None, "cursor", true),
+            pet("pet-2", 2, "Bunny", Some("bunny"), "claude", true),
+            pet("pet-3", 3, "Cat", Some("cat"), "codex", false),
+        ])
+    }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: true, screen_recording: true, capture_count: 3, ..Default::default() })), telegram: Default::default(), voice: Default::default(), models: Default::default() }
 }
 
 /// The setup screens read their data through the same models the app uses. With a host they read it from the host.
@@ -2399,7 +2413,7 @@ fn sample_transcripts(case: Option<u8>) -> (ironpet_shell_core::transcripts::Lib
         id: "2026-11-16-0930".into(),
         date: "2026-11-16T09:30:00Z".into(),
         preview: "Ship the one-window layout on Friday; Settings stays its own window.".into(),
-        r#ref: Some("meeting_5f3a91c2d07b".into()),
+        r#ref: None,
         has_summary: true,
         has_transcript: true,
         device: Some(Device { name: "iPhone".into(), symbol: "iphone".into() }),
@@ -2447,22 +2461,21 @@ fn sample_memory_page(which: u8) -> ironpet_shell_core::memory::Page {
     };
     match which {
         0 => Page {
-            id: "page_maya".into(),
+            id: "page_36ece4c5db37".into(),
             kind: "person".into(),
             type_label: "Person".into(),
             title: "Maya Chen".into(),
-            identifiers: vec!["maya@northwind.example".into()],
             facts: vec![
                 fact("c1", "Maya is working with the team to track Lighthouse work as issues instead of a board.", "2026-12-13", false, &["chat:1"]),
-                fact("c2", "Maya wants a weekly digest of open issues.", "2026-12-12", false, &["meeting:standup"]),
-                fact("c3", "Maya reviews the migrations.", "2026-12-11", false, &["chat:2"]),
+                fact("c2", "Asked that whoever picks up a Lighthouse issue assigns it to themselves.", "2026-12-13", false, &["screen"]),
+                fact("c3", "Owns the Lighthouse repository and reviews every release build.", "2026-12-12", false, &["tasks"]),
             ],
             link_groups: vec![LinkGroup {
                 title: "Works on".into(),
                 links: vec![Link { id: "page_lh".into(), name: "Lighthouse".into(), kind: "project".into(), type_label: "Project".into(), mentions: 1, last_seen: "2026-12-14T08:00:00Z".into() }],
             }],
             updated: Some("2026-12-13T09:00:00Z".into()),
-            first_seen: Some("2026-12-11T09:00:00Z".into()),
+            first_seen: Some("2026-12-12T09:00:00Z".into()),
             ..Default::default()
         },
         1 => Page {

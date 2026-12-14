@@ -66,14 +66,8 @@ impl TimelineView {
     ) -> Self {
         let mut view = Self::new(state, cx);
         // Icons as the host would serve them: PNG bytes that go through the same decoder.
-        for (id, rgb) in [("com.apple.Safari", [30u8, 144, 255]), ("com.apple.dt.Xcode", [24, 120, 230]), ("com.apple.mail", [60, 150, 250])] {
-            let mut img = image::RgbaImage::new(32, 32);
-            for (x, y, px) in img.enumerate_pixels_mut() {
-                let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
-                let inside = dx * dx + dy * dy < 15.0 * 15.0;
-                let shade = (255.0 - y as f32 * 3.0).clamp(0.0, 255.0) / 255.0;
-                *px = image::Rgba(if inside { [(f32::from(rgb[0]) * shade) as u8, (f32::from(rgb[1]) * shade) as u8, (f32::from(rgb[2]) * shade) as u8, 255] } else { [0, 0, 0, 0] });
-            }
+        for id in ["com.apple.Safari", "com.apple.dt.Xcode", "com.apple.mail"] {
+            let img = sample_app_icon(id);
             let mut png = Vec::new();
             if img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
                 view.icons.insert(id.to_string(), crate::dashboards_view::decode_picture(&png));
@@ -405,6 +399,68 @@ impl TimelineView {
                 col.child(div().text_xs().text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(card.time_spent.clone())))
             })
     }
+}
+
+/// A 64 px stand-in for an app icon, in the look of the system one: Safari a blue disc with a compass needle, Xcode a light
+/// rounded square with a hammer, Mail a blue rounded square with an envelope. The preview feeds these through the real decoder.
+#[cfg(feature = "previews")]
+fn sample_app_icon(id: &str) -> image::RgbaImage {
+    const N: u32 = 64;
+    let mut img = image::RgbaImage::new(N, N);
+    let c = (N as f32 - 1.0) / 2.0;
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let (fx, fy) = (x as f32, y as f32);
+        let (dx, dy) = (fx - c, fy - c);
+        let t = fy / N as f32;
+        let mix = |top: [f32; 3], bottom: [f32; 3]| -> [u8; 4] {
+            [(top[0] + (bottom[0] - top[0]) * t) as u8, (top[1] + (bottom[1] - top[1]) * t) as u8, (top[2] + (bottom[2] - top[2]) * t) as u8, 255]
+        };
+        // Distance to a rounded square of half-size 29 and corner radius 13.
+        let (qx, qy) = (dx.abs() - 16.0, dy.abs() - 16.0);
+        let round = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - 13.0;
+        let colour = match id {
+            "com.apple.Safari" => {
+                if (dx * dx + dy * dy).sqrt() > 29.0 {
+                    [0, 0, 0, 0]
+                } else {
+                    // The needle: a thin diamond along the diagonal, red at the tip and white at the tail.
+                    let along = (dx - dy) / 1.414;
+                    let across = (dx + dy).abs() / 1.414;
+                    if across < 5.5 * (1.0 - along.abs() / 22.0).max(0.0) {
+                        if along < 0.0 { [236, 64, 56, 255] } else { [250, 250, 250, 255] }
+                    } else if (dx * dx + dy * dy).sqrt() > 25.0 {
+                        [235, 240, 250, 255]
+                    } else {
+                        mix([70.0, 190.0, 255.0], [10.0, 90.0, 230.0])
+                    }
+                }
+            }
+            "com.apple.dt.Xcode" => {
+                if round > 0.0 {
+                    [0, 0, 0, 0]
+                } else {
+                    // A hammer: a diagonal handle and a head across its top end.
+                    let along = (dx + dy) / 1.414;
+                    let across = (dx - dy) / 1.414;
+                    let handle = across.abs() < 4.0 && along.abs() < 22.0;
+                    let head = (along + 14.0).abs() < 5.0 && across.abs() < 15.0;
+                    if handle || head { [34, 110, 220, 255] } else { mix([225.0, 240.0, 255.0], [150.0, 195.0, 250.0]) }
+                }
+            }
+            _ => {
+                if round > 0.0 {
+                    [0, 0, 0, 0]
+                } else {
+                    // An envelope: a white body with a flap that meets at the middle.
+                    let inside = dx.abs() < 20.0 && dy > -13.0 && dy < 13.0;
+                    let flap = dy < -13.0 + (20.0 - dx.abs()) * 0.8 && dy > -13.0 && inside && dy < 1.0;
+                    if flap { [196, 222, 252, 255] } else if inside { [250, 252, 255, 255] } else { mix([90.0, 195.0, 255.0], [20.0, 110.0, 240.0]) }
+                }
+            }
+        };
+        *px = image::Rgba(colour);
+    }
+    img
 }
 
 /// A small coloured square with the first letter of an app's name, in place of the app's icon, which the host does not send.

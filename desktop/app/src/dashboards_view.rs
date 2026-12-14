@@ -557,7 +557,7 @@ fn badge(text: &str, tone: Tone) -> gpui::Div {
         .items_center()
         .rounded_full()
         .bg(rgb(p.field_bg))
-        .text_xs()
+        .text_size(px(10.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(colour))
         .child(SharedString::from(text.to_string()))
@@ -567,15 +567,15 @@ fn small_button(id: impl Into<gpui::ElementId>, label: &str) -> gpui::Stateful<g
     let p = ui::palette();
     div()
         .id(id)
-        .min_w(px(28.0))
-        .h(px(26.0))
+        .min_w(px(24.0))
+        .h(px(22.0))
         .px_2()
         .flex()
         .items_center()
         .justify_center()
         .rounded_md()
         .bg(rgb(p.field_bg))
-        .text_sm()
+        .text_size(px(12.0))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(p.field_hover)))
         .child(SharedString::from(label.to_string()))
@@ -618,7 +618,7 @@ impl DashboardsView {
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_sm()
+                                    .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(SharedString::from(node.text.clone().unwrap_or_default())),
                             )
@@ -642,11 +642,11 @@ impl DashboardsView {
                 let text = SharedString::from(node.text.clone().unwrap_or_default());
                 let base = div().whitespace_normal();
                 match node.style.as_deref() {
-                    Some("title") => base.text_xl().font_weight(gpui::FontWeight::BOLD).text_color(rgb(tone_colour(tone))),
-                    Some("heading") => base.text_sm().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(tone_colour(tone))),
-                    Some("caption") => base.text_xs().text_color(rgb(if tone == Tone::Neutral { p.muted } else { tone_colour(tone) })),
-                    Some("code") => base.text_xs().font_family(MONO).text_color(rgb(tone_colour(tone))),
-                    _ => base.text_sm().text_color(rgb(tone_colour(tone))),
+                    Some("title") => base.text_size(px(17.0)).font_weight(gpui::FontWeight::BOLD).text_color(rgb(tone_colour(tone))),
+                    Some("heading") => base.text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(tone_colour(tone))),
+                    Some("caption") => base.text_size(px(10.0)).text_color(rgb(if tone == Tone::Neutral { p.muted } else { tone_colour(tone) })),
+                    Some("code") => base.text_size(px(10.0)).font_family(MONO).text_color(rgb(tone_colour(tone))),
+                    _ => base.text_size(px(12.0)).text_color(rgb(tone_colour(tone))),
                 }
                 .child(text)
                 .into_any_element()
@@ -703,7 +703,7 @@ impl DashboardsView {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(12.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .whitespace_normal()
                                         .child(SharedString::from(item.text.clone().unwrap_or_default())),
@@ -742,8 +742,8 @@ impl DashboardsView {
                         .min_w(px(60.0))
                         .whitespace_normal()
                         .text_color(rgb(if head { p.muted } else { p.text }))
-                        .when(head, |c| c.font_weight(gpui::FontWeight::SEMIBOLD).text_xs())
-                        .when(!head, |c| c.text_xs())
+                        .when(head, |c| c.font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(10.0)))
+                        .when(!head, |c| c.text_size(px(10.0)))
                         .child(SharedString::from(text.to_string()))
                 };
                 let mut table = card_frame().p(px(10.0)).flex().flex_col().gap_1p5();
@@ -773,7 +773,7 @@ impl DashboardsView {
                     .flex_col()
                     .gap_1p5()
                     .when_some(node.text.clone(), |c, t| {
-                        c.child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(t)))
+                        c.child(div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(t)))
                     })
                     .child(
                         canvas(
@@ -785,7 +785,7 @@ impl DashboardsView {
                     )
                     .when(!node.labels.is_empty(), |c| {
                         c.child(div().flex().children(node.labels.iter().map(|l| {
-                            div().flex_1().flex().justify_center().text_xs().text_color(rgb(p.muted)).child(SharedString::from(l.clone()))
+                            div().flex_1().flex().justify_center().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(l.clone()))
                         })))
                     })
                     .into_any_element()
@@ -816,17 +816,24 @@ impl DashboardsView {
                 }
             }
             "textfield" | "search" => match self.fields.get(path) {
-                Some(field) => div()
-                    .w_full()
-                    .px_2p5()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(crate::ui::card_fill())
-                    .border_1()
-                    .border_color(rgb(p.field_bg))
-                    .text_sm()
-                    .child(field.input.clone())
-                    .into_any_element(),
+                Some(field) => {
+                    let magnifier = node.kind == "search";
+                    div()
+                        .w_full()
+                        .px_2p5()
+                        .py_1()
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .bg(crate::ui::card_fill())
+                        .border_1()
+                        .border_color(rgb(p.field_bg))
+                        .text_size(px(12.0))
+                        .when(magnifier, |d| d.child(gpui::svg().path("icons/search.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted))))
+                        .child(div().flex_1().min_w_0().child(field.input.clone()))
+                        .into_any_element()
+                }
                 None => div().into_any_element(),
             },
             "image" => {
@@ -843,7 +850,7 @@ impl DashboardsView {
                         .py_1p5()
                         .rounded_md()
                         .bg(crate::ui::card_fill())
-                        .text_xs()
+                        .text_size(px(10.0))
                         .text_color(rgb(p.muted))
                         .child(SharedString::from(format!("Image: {alt}")))
                         .into_any_element(),
@@ -880,7 +887,7 @@ impl DashboardsView {
         let id = |what: &str| SharedString::from(format!("dc-{what}-{path}"));
         let handler = node.action.clone();
         let label = node.label.clone().unwrap_or_default();
-        let row = || div().flex().items_center().gap_2().text_sm();
+        let row = || div().flex().items_center().gap_2().text_size(px(12.0));
         match node.kind.as_str() {
             "toggle" => {
                 let on = value == "true";

@@ -68,8 +68,6 @@ impl Render for ActionsView {
                     .gap_1p5()
                     .rounded_lg()
                     .bg(gpui::rgba((p.field_bg << 8) | 0x99))
-                    .border_1()
-                    .border_color(ui::divider())
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(p.field_hover)))
                     .on_click(cx.listener(move |this, _, _, cx| this.perform(name, cx)))

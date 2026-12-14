@@ -124,14 +124,14 @@ pub struct Recent {
 }
 
 impl Recent {
-    /// "Nothing captured yet." or "3 captures stored, the last one 5 min. ago".
-    pub fn summary(&self, now: i64) -> String {
-        Status { capture_count: self.count, last_capture: self.last_capture.clone(), ..Status::default() }.summary(now)
+    /// "Nothing captured yet." or "3 captures stored", as the Mac's Screen list says it.
+    pub fn summary(&self, _now: i64) -> String {
+        Status { capture_count: self.count, ..Status::default() }.summary(0)
     }
 
-    /// The footer: "Text is stored on this Mac with secrets redacted, and is deleted after 30 days."
+    /// The footer: "Text is stored on this PC with secrets redacted, and is deleted after 30 days."
     pub fn footer(&self) -> String {
-        format!("Text is stored on this Mac with secrets redacted, and is deleted after {} days.", if self.retention_days > 0 { self.retention_days } else { 30 })
+        format!("Text is stored on this PC with secrets redacted, and is deleted after {} days.", if self.retention_days > 0 { self.retention_days } else { 30 })
     }
 }
 
@@ -712,7 +712,7 @@ mod tests {
         model.apply_load(load(&client));
         assert_eq!(model.status().unwrap().capture_count, 12);
         assert_eq!(model.recent().unwrap().captures.len(), 1);
-        assert_eq!(model.recent().unwrap().footer(), "Text is stored on this Mac with secrets redacted, and is deleted after 14 days.");
+        assert_eq!(model.recent().unwrap().footer(), "Text is stored on this PC with secrets redacted, and is deleted after 14 days.");
         assert_eq!(model.empty_text(), None);
         assert_eq!(client.screen_search("q4 budget & more").unwrap().len(), 0);
         assert_eq!(client.screen_capture(3).unwrap().text.as_deref(), Some("Hello"));

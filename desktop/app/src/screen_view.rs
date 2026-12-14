@@ -164,7 +164,7 @@ impl ScreenView {
             .items_center()
             .gap_3()
             .px_3()
-            .py_2()
+            .py_1()
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
             .cursor_pointer()

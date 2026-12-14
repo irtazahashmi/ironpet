@@ -836,7 +836,8 @@ impl TranscriptsView {
         let failed = if let Audio::Failed(e) = &self.audio { Some(e.clone()) } else { None };
         const SEGMENTS: usize = 48;
         let filled = if duration > 0.0 { ((position / duration) * SEGMENTS as f64) as usize } else { 0 };
-        let mut bar = div().flex_1().h(px(14.0)).flex().items_center().gap(px(1.0));
+        let fraction = if duration > 0.0 { (position / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let mut bar = div().relative().flex_1().h(px(14.0)).flex().items_center().gap(px(1.0));
         for i in 0..SEGMENTS {
             bar = bar.child(
                 div()
@@ -846,7 +847,7 @@ impl TranscriptsView {
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .child(div().w_full().h(px(3.0)).rounded_full().bg(if i < filled { rgb(p.accent) } else { rgb(p.field_hover) }))
+                    .child(div().w_full().h(px(3.0)).rounded_full().bg(if i < filled { rgb(p.accent).into() } else { gpui::rgba((p.muted << 8) | 0x55) }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Audio::Ready(pl) = &this.audio {
                             pl.seek(i as f64 / SEGMENTS as f64);
@@ -855,6 +856,17 @@ impl TranscriptsView {
                     })),
             );
         }
+        // The knob sits at the playing position over the track, as the Mac's slider does.
+        let bar = bar.child(
+            div()
+                .absolute()
+                .top(px(2.0))
+                .left(gpui::relative(fraction))
+                .ml(px(-5.0 * fraction - 5.0 * (1.0 - fraction)))
+                .size(px(10.0))
+                .rounded_full()
+                .bg(rgb(p.muted)),
+        );
         Some(
             div()
                 .p_3()
@@ -871,17 +883,19 @@ impl TranscriptsView {
                         .child(
                             div()
                                 .id("audio-toggle")
-                                .size(px(24.0))
+                                .w(px(30.0))
+                                .h(px(20.0))
+                                .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_md()
-                                .bg(rgb(p.field_bg))
+                                .rounded_full()
+                                .bg(gpui::rgba((p.muted << 8) | 0x99))
                                 .cursor_pointer()
                                 .child(if loading {
                                     div().text_size(px(10.0)).child("...").into_any_element()
                                 } else {
-                                    gpui::svg().path(if playing { "icons/pause.svg" } else { "icons/play.svg" }).size(px(12.0)).text_color(rgb(p.text)).into_any_element()
+                                    gpui::svg().path(if playing { "icons/pause.svg" } else { "icons/play.svg" }).size(px(12.0)).text_color(gpui::white()).into_any_element()
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_audio(cx))),
                         )
