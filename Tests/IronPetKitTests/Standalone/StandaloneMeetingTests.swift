@@ -24,6 +24,11 @@ private struct TwoSentenceTranscriber: SpeechTranscribing {
     }
 }
 
+/// A speech model that cannot run, for example because it failed to load.
+private struct FailingTranscriber: SpeechTranscribing {
+    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] { throw AgentError("The speech model failed.") }
+}
+
 private let summaryReply = """
     data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"Ship Friday. Notes by the second speaker."},"finish_reason":"stop"}]}
 
@@ -58,6 +63,7 @@ final class StandaloneMeetingTests: XCTestCase {
 
     private func processor(transport: ScriptedTransport? = nil, routing: ModelRouting = ModelRouting(chat: AgentConfig(provider: .anthropic, model: "chat-model")),
                            diarizer: (any SpeakerDiarizing)? = nil, voices: Bool = false,
+                           transcriber: any SpeechTranscribing = TwoSentenceTranscriber(),
                            keepingAudio: Bool = false,
                            place: MeetingProcessingSetting.Choice = .thisPhone,
                            live: (@Sendable () async -> MeetingProcessingSetting.Choice)? = nil) -> (LocalMeetingProcessor, LocalMeetingStore) {
@@ -70,7 +76,7 @@ final class StandaloneMeetingTests: XCTestCase {
         let work = directory.appendingPathComponent("work")
         let useDiarizer: any SpeakerDiarizing = diarizer ?? TwoVoiceDiarizer(first: voiceA, second: voiceB)
         let processor = LocalMeetingProcessor(
-            directory: work, meetings: store, transcriber: TwoSentenceTranscriber(),
+            directory: work, meetings: store, transcriber: transcriber,
             diarizer: useDiarizer,
             makeSummarizer: { () -> MeetingSummarizer? in
                 guard let transport else { return nil }
@@ -80,6 +86,18 @@ final class StandaloneMeetingTests: XCTestCase {
             audio: keepingAudio ? PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: database) : nil,
             audioEncoder: keepingAudio ? AACMeetingAudio() : nil, place: live ?? { place })
         return (processor, store)
+    }
+
+    /// #929 S9: a speech model that throws never loses the audio. The recording stays queued with every chunk, and no meeting is saved.
+    func testATranscriberThatFailsLeavesTheRecordingAudioQueuedForLater() async throws {
+        let (queue, id) = try recording(chunks: 2)
+        let (processor, store) = processor(transcriber: FailingTranscriber())
+        let completed = await queue.drain(using: processor)
+        XCTAssertEqual(completed, 0)
+        XCTAssertEqual(queue.pending.map(\.id), [id], "the recording waits for a later try")
+        XCTAssertEqual(queue.unconfirmed(id), [0, 1], "no chunk was deleted")
+        XCTAssertNil(queue.pending.first?.failure, "the recording is not marked failed")
+        XCTAssertTrue(store.meetings().isEmpty)
     }
 
     /// #886: the text of a meeting chunk loses fillers, and a segment that was only a filler is dropped.
