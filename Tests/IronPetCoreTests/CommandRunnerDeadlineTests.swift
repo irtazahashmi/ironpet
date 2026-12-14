@@ -29,6 +29,53 @@ private struct StuckSpawner: ProcessSpawner {
     func shell(command: String, environment: [String: String]?) throws -> RunningProcess { process }
 }
 
+#if os(Windows)
+/// The same deadline guarantees on Windows, where the pipe readers block on a read instead of polling and there are no process groups.
+final class CommandRunnerDeadlineTests: XCTestCase {
+    private func run(_ command: String, timeout: TimeInterval, maxBytes: Int = CommandRunner.maxOutput) -> (CommandResult, TimeInterval) {
+        let shell = ProcessSpec.shellInvocation(command)
+        let start = Date()
+        let result = CommandRunner.runBlocking(executable: shell.executable, arguments: shell.arguments, spawner: POSIXProcessSpawner(), timeout: timeout,
+                                               environment: nil, stdin: nil, maxBytes: maxBytes)
+        return (result, Date().timeIntervalSince(start))
+    }
+
+    func testACommandsOutputAndExitCodeAreCollected() {
+        let (result, _) = run("echo hello& exit 3", timeout: 20)
+        XCTAssertEqual(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "hello")
+        XCTAssertEqual(result.code, 3)
+        XCTAssertFalse(result.timedOut)
+        XCTAssertFalse(result.truncated)
+    }
+
+    func testACommandThatNeverFinishesEndsAtTheDeadline() {
+        let (result, seconds) = run("ping -n 60 127.0.0.1 > nul", timeout: 1)
+        XCTAssertTrue(result.timedOut)
+        XCTAssertGreaterThanOrEqual(seconds, 0.9)
+        XCTAssertLessThan(seconds, 1 + CommandRunner.killGrace + CommandRunner.reapGrace + 2)
+    }
+
+    func testOutputPastTheCapStopsTheCommand() {
+        let (result, seconds) = run("for /l %i in (1,1,2000000) do @echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", timeout: 20, maxBytes: 1024)
+        XCTAssertTrue(result.truncated)
+        XCTAssertFalse(result.timedOut)
+        XCTAssertEqual(result.stdout.utf8.count, 1024)
+        XCTAssertLessThan(seconds, 15)
+    }
+
+    func testAnExitThatIsNeverObservedStillReturnsAfterTheKill() {
+        let process = StuckProcess()
+        let start = Date()
+        let result = CommandRunner.runBlocking(executable: "cmd.exe", arguments: [], spawner: StuckSpawner(process: process), timeout: 0.5,
+                                               environment: nil, stdin: nil, maxBytes: 1024)
+        let seconds = Date().timeIntervalSince(start)
+        XCTAssertTrue(result.timedOut)
+        XCTAssertNil(result.code)
+        XCTAssertLessThan(seconds, 0.5 + CommandRunner.killGrace + CommandRunner.reapGrace + 1.5)
+        XCTAssertEqual(process.signals.last, SIGKILL)
+    }
+}
+#else
 final class CommandRunnerDeadlineTests: XCTestCase {
     private func run(_ command: String, timeout: TimeInterval) -> (CommandResult, TimeInterval) {
         let start = Date()
@@ -154,3 +201,4 @@ final class CommandRunnerDeadlineTests: XCTestCase {
         return found
     }
 }
+#endif

@@ -100,6 +100,21 @@ package enum CommandRunner {
             group.enter()
             let thread = Thread { [self] in
                 defer { group.leave() }
+#if os(Windows)
+                // Windows has no poll(). A read on the pipe blocks until data or the end of the pipe, and a process kill closes
+                // the pipe, so the runner's kill path ends the read. A child that outlives the shell and keeps the pipe open leaves
+                // this thread parked, and `wait(until:)` times out on it like it does for the polling reader.
+                while !isStopped {
+                    guard let chunk = try? handle.read(upToCount: 16 * 1024), !chunk.isEmpty else { break }
+                    let tooMuch = lock.withLock { () -> Bool in
+                        let room = maxBytes - data.count
+                        data.append(chunk.prefix(max(0, room)))
+                        if chunk.count > room { overflowed = true }
+                        return chunk.count > room
+                    }
+                    if tooMuch { onOverflow(); break }
+                }
+#else
                 let fd = handle.fileDescriptor
                 var buffer = [UInt8](repeating: 0, count: 16 * 1024)
                 while !isStopped {
@@ -118,6 +133,7 @@ package enum CommandRunner {
                     }
                     if tooMuch { onOverflow(); break }
                 }
+#endif
             }
             thread.stackSize = 128 * 1024
             thread.name = "ironpet.pipe"
