@@ -1153,7 +1153,7 @@ final class RemoteTelegramRouteTests: XCTestCase {
                            offset: { 0 }, setOffset: { _ in }),
             voiceEnabled: { false }, transcribe: { _, _ in "" })
         h.api.attach(telegram: bridge)
-        bridge.showPairingRequests(in: h.bubbles, petName: { "Ghost" })
+        bridge.showPairingRequests(show: { self.h.bubbles.show($0) }, dismiss: { self.h.bubbles.dismiss($0) }, petName: { "Ghost" })
         self.bridge = bridge
     }
 

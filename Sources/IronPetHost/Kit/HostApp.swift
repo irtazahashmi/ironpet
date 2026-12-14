@@ -162,7 +162,7 @@ package final class HostApp {
             },
             petName: { config.config.pet.name })
         api.attach(telegram: telegram)
-        telegram.showPairingRequests(in: bubbleStore, petName: { config.config.pet.name })
+        telegram.showPairingRequests(show: { bubbleStore.show($0) }, dismiss: { bubbleStore.dismiss($0) }, petName: { config.config.pet.name })
         if config.config.telegram.enabled { telegram.setEnabled(true) }
         ACPBackend.defaultMCPServers = { MainActor.assumeIsolated { composio.mcpServers } }
         ACPBackend.prepareMCPServers = { _ = await composio.renewIfNeeded() }

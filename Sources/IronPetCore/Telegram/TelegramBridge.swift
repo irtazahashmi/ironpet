@@ -71,13 +71,13 @@ package final class TelegramBridge: ObservableObject {
                            actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)], macOnly: true)
     }
 
-    /// Shows each pairing request as a bubble in `store` and takes it away when the request is answered, here or in Settings. For a host
-    /// with no Announcer of its own.
-    package func showPairingRequests(in store: BubbleStore, petName: @escaping () -> String) {
+    /// Shows each pairing request as a bubble through `show` and takes it away with `dismiss` when the request is answered, here or in
+    /// Settings. For a host with no Announcer of its own.
+    package func showPairingRequests(show: @escaping (BubbleDraft) -> Void, dismiss: @escaping (String) -> Void, petName: @escaping () -> String) {
         onPairingRequest = { [weak self] request in
-            store.show(Self.pairingBubble(request, petName: petName(), allow: { self?.allow(request.id) }, deny: { self?.deny(request.id) }))
+            show(Self.pairingBubble(request, petName: petName(), allow: { self?.allow(request.id) }, deny: { self?.deny(request.id) }))
         }
-        onPairingResolved = { id in store.dismiss(Self.pairingBubbleID(id)) }
+        onPairingResolved = { id in dismiss(Self.pairingBubbleID(id)) }
     }
 
     package static let maxPending = 3
