@@ -131,6 +131,25 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertTrue((found.json["path"] as? String)?.hasPrefix("/") == true)
     }
 
+    func testTheJournalServesTheIconOfAnAppItNamesAndNothingElse() async throws {
+        let store = JournalStore(database: h.database)
+        store.save(JournalEntry(day: "2026-12-12", body: "- Fixed", finalized: true, updated: Date(), screenRecorded: false,
+                                topApps: [JournalApp(bundleId: "com.apple.Terminal", name: "Terminal"), JournalApp(bundleId: "com.example.NoIcon", name: "NoIcon")]))
+        h.api.attach(journal: JournalAPI(store: store))
+        h.service.store.setScope(RemoteScope.screen, granted: true, device: desktopID)
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+        h.api.appIcons = { $0 == "com.apple.Terminal" ? png : nil }
+        let ok = try await call("GET", "/v1/journal/apps/icon?id=com.apple.Terminal", as: desktop)
+        XCTAssertEqual(ok.status, 200)
+        XCTAssertEqual(ok.data, png)
+        let none = try await call("GET", "/v1/journal/apps/icon?id=com.example.NoIcon", as: desktop)
+        XCTAssertEqual(none.status, 404)
+        let unnamed = try await call("GET", "/v1/journal/apps/icon?id=com.apple.Safari", as: desktop)
+        XCTAssertEqual(unnamed.status, 404)
+        let phoneWithout = try await call("GET", "/v1/journal/apps/icon?id=com.apple.Terminal", as: phone)
+        XCTAssertEqual(phoneWithout.status, 403)
+    }
+
     func testOnlyTheDesktopWritesAJournalDayAgain() async throws {
         h.api.attach(journal: JournalAPI(store: JournalStore(database: h.database)))
         let denied = try await call("POST", "/v1/journal/2026-12-12/regenerate", as: phone, [:])

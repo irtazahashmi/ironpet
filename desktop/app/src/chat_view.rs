@@ -31,7 +31,7 @@ pub(crate) const MONO: &str = "Consolas";
 pub(crate) const MONO: &str = "monospace";
 
 /// Text in runs: plain, bold, italic and code, laid out and wrapped as one piece.
-fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool) -> StyledText {
+pub(crate) fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool) -> StyledText {
     let p = ui::palette();
     let mut text = String::new();
     let mut runs = Vec::new();
@@ -41,10 +41,12 @@ fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool) -> Styled
         }
         let mut font = base.clone();
         let mut background = None;
+        let mut link = false;
         match span.style {
             Style::Plain => {}
             Style::Bold => font.weight = FontWeight::BOLD,
             Style::Italic => font.style = gpui::FontStyle::Italic,
+            Style::Link => link = true,
             Style::Code => {
                 font.family = MONO.into();
                 background = Some(Hsla::from(rgb(p.field_bg)));
@@ -57,7 +59,7 @@ fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool) -> Styled
         runs.push(TextRun {
             len: span.text.len(),
             font,
-            color: colour,
+            color: if link { Hsla::from(rgb(p.accent)) } else { colour },
             background_color: background,
             underline: None,
             strikethrough: None,

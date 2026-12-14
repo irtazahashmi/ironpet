@@ -129,6 +129,9 @@ package final class IronPetAPI {
     package private(set) var desktop: DesktopAPI?
     /// The daily journal. Set once the app has opened its database.
     package private(set) var journal: JournalAPI?
+    /// The icon of an installed app as PNG bytes, by bundle id. Only a host that can look an app up sets it: the Mac does, from the app
+    /// bundle. Without it the Timeline's app icons are not served and a client draws initials.
+    package var appIcons: (@MainActor (String) -> Data?)?
     package private(set) var assistant: AssistantAPI?
     package private(set) var memory: MemoryAPI?
     /// The change log exchange with a paired phone. Set once the app has opened its database. Remote routes only: not in `session.hello`.

@@ -65,7 +65,7 @@ enum Picture {
 }
 
 /// Decodes the bytes of a picture into what GPUI draws. A picture with more pixels than the limit fails instead of filling memory.
-fn decode_picture(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+pub(crate) fn decode_picture(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);

@@ -699,6 +699,16 @@ impl Client {
             .map(|_| ())
     }
 
+    /// `GET /v1/journal/apps/icon?id=`: the PNG of an app a journal entry names. An error (404) when the host has no icon for it.
+    pub fn journal_app_icon(&self, bundle_id: &str) -> Result<Vec<u8>, ClientError> {
+        let path = format!("/v1/journal/apps/icon?id={}", path_segment(bundle_id));
+        let response = Self::finish(self.request("GET", &path).call())?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), 1024 * 1024), &mut bytes)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        Ok(bytes)
+    }
+
     /// `POST /v1/journal/:day/regenerate`: writes the day's entry again now. Answers the outcome and the host's reason, if any.
     pub fn regenerate_journal_day(&self, day: &str) -> Result<(String, Option<String>), ClientError> {
         let v: serde_json::Value = self.post(&format!("/v1/journal/{}/regenerate", path_segment(day)), json!({}))?;

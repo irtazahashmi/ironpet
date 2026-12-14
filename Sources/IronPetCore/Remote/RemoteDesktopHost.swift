@@ -81,6 +81,16 @@ package struct RemoteDesktopHost {
         return Self.entry(entry, withBody: true)
     }
 
+    /// `GET /v1/journal/apps/icon?id=<bundle id>`: the PNG of an app the journal names, for the Timeline's badges. Only the apps of journal
+    /// entries are served, so the route does not list the machine's apps. 404 when the host has no icon for it.
+    package func journalAppIcon(_ id: String) throws -> Data {
+        guard let journal = api.journal, journal.days().contains(where: { $0.topApps.contains { $0.bundleId == id } }),
+              let png = api.appIcons?(id) else {
+            throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no icon for \(id)")
+        }
+        return png
+    }
+
     /// `POST /v1/journal/:day/regenerate`: writes the day's entry again now, as the Mac's "Write again" does. Desktop only, because it spends
     /// the host's agent quota. Answers `{outcome}`, one of `written`, `unchanged`, `empty`, `skipped` and `failed`, with a `message` for the last two.
     package func regenerateJournalDay(_ day: String) async throws -> [String: Any] {

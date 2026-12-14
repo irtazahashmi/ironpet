@@ -2144,10 +2144,8 @@ pub fn run(dir: PathBuf) {
                 .iter()
                 .map(|shot| {
                     let host = host_args.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
-                    let own = match shot.chat {
-                        Some(case) => sample_state(cx, sample_host.clone(), lists.clone(), case, theme),
-                        None => state.clone(),
-                    };
+                    // Every shot has its own state: the windows draw after all of them are opened, so a shared one would show the last shot's settings.
+                    let own = sample_state(cx, sample_host.clone(), lists.clone(), shot.chat.unwrap_or(ChatCase::Done), theme);
                     (shot.name, open_shot(cx, &own, shot, host))
                 })
                 .collect();

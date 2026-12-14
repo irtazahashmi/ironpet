@@ -550,6 +550,18 @@ package final class RemoteServer {
         return await desktopHost(context, body)
     }
 
+    /// The PNG of an app the journal names, behind the same gate as the journal's reads.
+    @MainActor private func journalIcon(_ id: String, _ context: RemoteContext) -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        if let refused = screenGate(device, context) { return refused }
+        do {
+            let png = try RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)).journalAppIcon(id)
+            return Response(status: .ok, headers: [.cacheControl: "private, max-age=3600", .contentType: "image/png"], body: .init(byteBuffer: ByteBuffer(bytes: png)))
+        } catch {
+            return Self.errorResponse(RemoteFailure(error))
+        }
+    }
+
     /// Checks the device's `screen` scope (403) and its hourly limit (429), then runs the call on the main actor.
     private func screenCall(_ context: RemoteContext, _ body: @MainActor (ScreenAPI) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
@@ -808,6 +820,11 @@ package final class RemoteServer {
     private func addDesktopHostRoutes(to router: Router) {
         // The journal summarises screen activity, so its reads need the device's `screen` scope like `/v1/screen/*`.
         router.get("/v1/journal/days") { [self] _, context in await self.journalCall(context) { $0.journalDays() } }
+        // Before `:day`, which would take "apps" for a day.
+        router.get("/v1/journal/apps/icon") { [self] request, context in
+            let id = Self.query(request)["id"]?.first ?? ""
+            return await self.journalIcon(id, context)
+        }
         router.get("/v1/journal/:day") { [self] _, context in
             let day = Self.parameter(context, "day")
             return await self.journalCall(context) { try $0.journalDay(day) }

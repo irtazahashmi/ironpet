@@ -146,6 +146,8 @@ pub enum Style {
     Bold,
     Italic,
     Code,
+    /// The label of a link, drawn in the accent colour.
+    Link,
 }
 
 /// A block of a reply.

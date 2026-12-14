@@ -5,7 +5,7 @@
 use serde::Deserialize;
 
 use crate::client::{host_message, Client};
-use crate::transcript::{self, Block, Style};
+use crate::transcript::{self, Block, Span, Style};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct App {
@@ -154,6 +154,8 @@ pub struct Card {
     pub live: bool,
     pub finalized: bool,
     pub apps: Vec<String>,
+    /// The bundle ids of `apps`, in the same order.
+    pub app_ids: Vec<String>,
     /// "ironpet 2 h 10 m · Mail 40 m", the three longest.
     pub time_spent: String,
     /// The preview bullets, each as pieces of text, where a piece is a link when the flag is set.
@@ -205,6 +207,7 @@ pub fn card(day: &Day, today: &str) -> Card {
         live: day.day == today && !day.finalized,
         finalized: day.finalized,
         apps: day.top_apps.iter().take(MAX_APPS).map(|a| a.name.clone()).collect(),
+        app_ids: day.top_apps.iter().take(MAX_APPS).map(|a| a.bundle_id.clone()).collect(),
         time_spent: times.iter().take(3).map(|t| time_text(t)).collect::<Vec<_>>().join(" \u{b7} "),
         bullets: day.preview.iter().map(|l| link_pieces(l)).collect(),
         more: day.more,
@@ -266,8 +269,11 @@ pub fn links(body: &str) -> Vec<Link> {
     found
 }
 
-/// The body with each `[label](url)` replaced by its label, so a screen never shows the raw link.
-fn without_links(body: &str) -> String {
+const LINK_OPEN: char = '\u{E000}';
+const LINK_CLOSE: char = '\u{E001}';
+
+/// `[label](url)` replaced by its label between two private markers, so Markdown parsing leaves it whole.
+fn mark_links(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
     while let Some(open) = rest.find('[') {
@@ -281,7 +287,9 @@ fn without_links(body: &str) -> String {
         match link {
             Some((label, used)) => {
                 out.push_str(&rest[..open]);
+                out.push(LINK_OPEN);
                 out.push_str(label);
+                out.push(LINK_CLOSE);
                 rest = &after[used..];
             }
             None => {
@@ -294,13 +302,38 @@ fn without_links(body: &str) -> String {
     out
 }
 
+/// Cuts each span at the link markers and gives what lies between them the link look.
+fn split_links(spans: Vec<Span>) -> Vec<Span> {
+    let mut out = Vec::new();
+    for span in spans {
+        let mut inside = false;
+        let mut current = String::new();
+        for c in span.text.chars() {
+            if c == LINK_OPEN || c == LINK_CLOSE {
+                if !current.is_empty() {
+                    out.push(Span { text: std::mem::take(&mut current), style: if inside { Style::Link } else { span.style } });
+                }
+                inside = c == LINK_OPEN;
+            } else {
+                current.push(c);
+            }
+        }
+        if !current.is_empty() {
+            out.push(Span { text: current, style: if inside { Style::Link } else { span.style } });
+        }
+    }
+    out
+}
+
 /// The body as the day view draws it. A line that is all bold is a section name, as on the Mac. Bullets and `#` headings are the
-/// chat's Markdown.
+/// chat's Markdown. A link shows as its label with the link look.
 pub fn entry_blocks(body: &str) -> Vec<Block> {
-    transcript::markdown(&without_links(body))
+    transcript::markdown(&mark_links(body))
         .into_iter()
         .map(|block| match block {
             Block::Paragraph(spans) if spans.len() == 1 && spans[0].style == Style::Bold => Block::Heading(spans),
+            Block::Paragraph(spans) => Block::Paragraph(split_links(spans)),
+            Block::Bullet(spans) => Block::Bullet(split_links(spans)),
             other => other,
         })
         .collect()
@@ -566,6 +599,19 @@ mod tests {
 
     fn day(key: &str, finalized: bool) -> Day {
         Day { day: key.into(), finalized, updated: "2026-12-03T17:30:00Z".into(), ..Day::default() }
+    }
+
+    #[test]
+    fn a_body_link_becomes_a_link_span() {
+        let blocks = entry_blocks("- Filed [#628](https://x/628) today");
+        assert_eq!(
+            blocks,
+            vec![Block::Bullet(vec![
+                Span { text: "Filed ".into(), style: Style::Plain },
+                Span { text: "#628".into(), style: Style::Link },
+                Span { text: " today".into(), style: Style::Plain },
+            ])]
+        );
     }
 
     #[test]

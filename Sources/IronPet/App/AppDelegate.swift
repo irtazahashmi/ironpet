@@ -932,6 +932,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         journal = service
         let journalAPI = JournalAPI(store: store, service: service)
         api.attach(journal: journalAPI)
+        api.appIcons = { bundleId in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return nil }
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let size = NSSize(width: 64, height: 64)
+            let image = NSImage(size: size)
+            image.lockFocus()
+            icon.draw(in: NSRect(origin: .zero, size: size))
+            image.unlockFocus()
+            guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+            return rep.representation(using: .png, properties: [:])
+        }
         pet.journal = JournalTimelineModel(api: journalAPI)
         settingsModel.journal = journalAPI
         pet.onJournalSummary = { [weak self] text in self?.sendToChat(text, show: true, title: "Journal", busyBody: "Send the summary request to the chat?") }

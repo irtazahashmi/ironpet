@@ -7,7 +7,13 @@ use ironpet_shell_core::timeline::{self, Card, Range, TimelineModel};
 
 use gpui::{div, prelude::*, px, rgb, Context, EventEmitter, Entity, FocusHandle, Focusable, SharedString, Window};
 
-use crate::chat_view::blocks_view_sized;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::RenderImage;
+
+use crate::chat_view::{blocks_view_sized, styled};
+use ironpet_shell_core::transcript::{Span, Style};
 use crate::state::AppState;
 use crate::tasks_view::open_in_browser;
 use crate::ui;
@@ -23,6 +29,8 @@ pub struct TimelineView {
     menu: bool,
     /// The Jump to a day menu is open.
     jump: bool,
+    /// The icon of each app the list names, by bundle id. None is an app the host has no icon for, drawn as its initial.
+    icons: HashMap<String, Option<Arc<RenderImage>>>,
     /// Seconds since 1970 and the zone, so the previews are the same on every run.
     now: Option<i64>,
     offset_secs: Option<i32>,
@@ -39,6 +47,7 @@ impl TimelineView {
             focus: cx.focus_handle(),
             menu: false,
             jump: false,
+            icons: HashMap::new(),
             now: None,
             offset_secs: None,
         };
@@ -56,6 +65,20 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::new(state, cx);
+        // Icons as the host would serve them: PNG bytes that go through the same decoder.
+        for (id, rgb) in [("com.apple.Safari", [30u8, 144, 255]), ("com.apple.dt.Xcode", [24, 120, 230]), ("com.apple.mail", [60, 150, 250])] {
+            let mut img = image::RgbaImage::new(32, 32);
+            for (x, y, px) in img.enumerate_pixels_mut() {
+                let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
+                let inside = dx * dx + dy * dy < 15.0 * 15.0;
+                let shade = (255.0 - y as f32 * 3.0).clamp(0.0, 255.0) / 255.0;
+                *px = image::Rgba(if inside { [(f32::from(rgb[0]) * shade) as u8, (f32::from(rgb[1]) * shade) as u8, (f32::from(rgb[2]) * shade) as u8, 255] } else { [0, 0, 0, 0] });
+            }
+            let mut png = Vec::new();
+            if img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
+                view.icons.insert(id.to_string(), crate::dashboards_view::decode_picture(&png));
+            }
+        }
         view.model = TimelineModel::with_list(list);
         if let Some(entry) = open {
             view.model.open(&entry.day);
@@ -103,10 +126,36 @@ impl TimelineView {
         self.on_host(
             cx,
             |client| client.journal_days().map_err(|e| host_message(&e)),
-            |this, list, _| this.model.apply_list(list),
+            |this, list, cx| {
+                this.model.apply_list(list);
+                this.load_icons(cx);
+            },
         );
         if let Some(day) = self.model.open_day().map(str::to_string) {
             self.read_day(day, cx);
+        }
+    }
+
+    /// Asks the host for the icon of each app the list names that is not loaded yet.
+    fn load_icons(&mut self, cx: &mut Context<Self>) {
+        let mut wanted: Vec<String> = Vec::new();
+        for day in self.model.days() {
+            for app in day.top_apps.iter().take(5) {
+                if !self.icons.contains_key(&app.bundle_id) && !wanted.contains(&app.bundle_id) {
+                    wanted.push(app.bundle_id.clone());
+                }
+            }
+        }
+        for id in wanted {
+            self.icons.insert(id.clone(), None);
+            let key = id.clone();
+            self.on_host(
+                cx,
+                move |client| client.journal_app_icon(&key).ok().and_then(|bytes| crate::dashboards_view::decode_picture(&bytes)),
+                move |this, image, _| {
+                    this.icons.insert(id, image);
+                },
+            );
         }
     }
 
@@ -302,7 +351,7 @@ impl TimelineView {
             })
     }
 
-    fn card_view(&self, ix: usize, card: Card, cx: &mut Context<Self>) -> impl IntoElement {
+    fn card_view(&self, ix: usize, card: Card, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         let day = card.day.clone();
         let status = if card.live {
@@ -328,25 +377,25 @@ impl TimelineView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_size(px(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(card.weekday)))
-                    .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(card.date)))
+                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(card.weekday)))
+                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(card.date)))
                     .when_some(status, |row, text| row.child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(text)))
                     .child(div().flex_1())
-                    .child(div().flex().gap_1().children(card.apps.iter().map(|name| app_badge(name)))),
+                    .child(div().flex().gap_1().children(card.apps.iter().zip(&card.app_ids).map(|(name, id)| app_badge(name, self.icons.get(id).and_then(Option::as_ref))))),
             )
             .children(card.bullets.iter().map(|pieces| {
+                let spans: Vec<Span> = pieces
+                    .iter()
+                    .map(|(text, link)| Span { text: text.clone(), style: if *link { Style::Link } else { Style::Plain } })
+                    .collect();
+                let base = window.text_style().font();
                 div()
                     .flex()
                     .gap_2()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
+                    .line_height(px(20.0))
                     .child(div().flex_none().text_color(rgb(p.muted)).child("\u{2022}"))
-                    .child(
-                        div().flex_1().min_w_0().flex().flex_wrap().children(pieces.iter().flat_map(|(text, link)| {
-                            text.split_inclusive(' ').map(|word| {
-                                div().when(*link, |d| d.text_color(rgb(p.accent))).child(SharedString::from(word.to_string()))
-                            })
-                        })),
-                    )
+                    .child(div().flex_1().min_w_0().whitespace_normal().child(styled(&spans, &base, gpui::Hsla::from(rgb(p.text)), false)))
                     .into_any_element()
             }))
             .when(card.more > 0, |col| {
@@ -359,7 +408,10 @@ impl TimelineView {
 }
 
 /// A small coloured square with the first letter of an app's name, in place of the app's icon, which the host does not send.
-fn app_badge(name: &str) -> gpui::Div {
+fn app_badge(name: &str, icon: Option<&Arc<RenderImage>>) -> gpui::AnyElement {
+    if let Some(icon) = icon {
+        return gpui::img(icon.clone()).size(px(14.0)).flex_none().into_any_element();
+    }
     let hue = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b))) % 360;
     let colour = gpui::hsla(hue as f32 / 360.0, 0.55, 0.45, 1.0);
     div()
@@ -373,6 +425,7 @@ fn app_badge(name: &str) -> gpui::Div {
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(gpui::white())
         .child(SharedString::from(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()))
+        .into_any_element()
 }
 
 impl Focusable for TimelineView {
@@ -530,7 +583,7 @@ impl Render for TimelineView {
                 list = list.child(div().text_sm().text_color(rgb(p.muted)).child("Loading"));
             }
             for (ix, card) in cards.into_iter().enumerate() {
-                list = list.child(self.card_view(ix, card, cx));
+                list = list.child(self.card_view(ix, card, window, cx));
             }
             div()
                 .flex_1()
