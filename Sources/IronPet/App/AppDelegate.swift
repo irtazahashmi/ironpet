@@ -295,6 +295,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         LoginShell.prepare(spawner: platform.processes)
         BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets)
         BuiltinAgentSetup.shared.spawner = platform.processes
+        ChatGPTAccount.shared.configure(
+            store: ChatGPTCredentialStore(store: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets),
+            browser: { ChatGPTBrowserSignIn.browser() }
+        )
+        Task { await ChatGPTAccount.shared.loadCredential() }
         ClaudeAgentSetup.shared.spawner = platform.processes
         // Keeps IronPet-managed agents current: one release check a day, before any chat has started them.
         Task { await BuiltinAgentSetup.shared.updateIfDue() }

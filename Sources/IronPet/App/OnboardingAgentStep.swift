@@ -379,12 +379,14 @@ private struct OnboardingClaudeAgent: View {
     }
 }
 
-/// The built-in agent: its download starts at once and goes on while the user picks a provider and pastes a key.
+/// The built-in agent: its download starts at once and goes on while the user picks a provider and pastes a key or signs in with ChatGPT.
 private struct OnboardingBuiltinAgent: View {
     @ObservedObject var settings: SettingsAPI
     @ObservedObject private var setup = BuiltinAgentSetup.shared
+    @ObservedObject private var chatGPT = ChatGPTAccount.shared
 
     private var provider: BuiltinAgentProvider { BuiltinAgentProvider.resolve(settings.config.chat.builtinProvider) }
+    private var openAIAuth: BuiltinOpenAIAuth { BuiltinOpenAIAuth.resolve(settings.config.chat.builtinOpenAIAuth) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -393,26 +395,47 @@ private struct OnboardingBuiltinAgent: View {
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
                 .padding(.leading, 40)
-            PetBubble { Text("Which AI model should I use? You bring the key, and you pay the provider for what I use.") }
+            PetBubble { Text("Which AI model should I use? Bring an API key, or sign in with your ChatGPT Plus or Pro subscription under OpenAI.") }
             Picker("Provider", selection: Binding(get: { provider }, set: { value in
                 settings.update { $0.chat.builtinProvider = value.rawValue }
             })) {
                 ForEach(BuiltinAgentProvider.allCases) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360).padding(.leading, 40)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("\(provider.displayName) API key").font(.system(size: 12)).foregroundStyle(.secondary)
-                BuiltinKeyField(provider: provider)
-                Label("I keep the key in your macOS Keychain, not in a file. Only the model provider ever sees it.", systemImage: "lock")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            if provider == .openai {
+                Picker("OpenAI authentication", selection: Binding(get: { openAIAuth }, set: { value in
+                    settings.update { $0.chat.builtinOpenAIAuth = value.rawValue }
+                })) {
+                    ForEach(BuiltinOpenAIAuth.allCases) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360).padding(.leading, 40)
+                .accessibilityIdentifier("onboarding.builtin.openaiAuth")
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if provider == .openai && openAIAuth == .chatGPT {
+                    Text("ChatGPT subscription (Plus or Pro)").font(.system(size: 12)).foregroundStyle(.secondary)
+                    BuiltinChatGPTAuthControls(account: chatGPT, prominent: true, allowSignOut: true)
+                    Label("Sign-in happens in your browser on openai.com. I keep your OAuth tokens in your macOS Keychain, never in a file.", systemImage: "lock")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                } else {
+                    Text("\(provider.displayName) API key").font(.system(size: 12)).foregroundStyle(.secondary)
+                    BuiltinKeyField(provider: provider)
+                    if provider == .anthropic {
+                        BuiltinAnthropicCreditsNote()
+                    }
+                    Label("I keep the key in your macOS Keychain, not in a file. Only the model provider ever sees it.", systemImage: "lock")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
             }
             .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
             .padding(.leading, 40)
         }
         .task {
             setup.refresh()
             await setup.loadOffer()
+            await chatGPT.loadCredential()
             if !setup.isReady, !setup.isInstalling { _ = await setup.install() }
         }
     }

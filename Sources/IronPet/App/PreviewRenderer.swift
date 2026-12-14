@@ -82,6 +82,10 @@ enum PreviewRenderer {
             renderOnboarding(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "chatgpt-signin" {
+            renderChatGPTSignIn(to: dir)
+            return
+        }
 
         let spriteB = arguments.firstIndex(of: "--sprite-b").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
         renderSeveralAgents(to: dir, spriteA: sprite, spriteB: spriteB)
@@ -738,6 +742,49 @@ enum PreviewRenderer {
                                             userExecutableLookup: { URL(fileURLWithPath: "/usr/local/bin/claude") })
         bunOnlySetup.loadPreview(.ready(""), offer: nil, source: .userInstalled("/usr/local/bin/claude"), needsCLIInstall: false)
         render(ClaudeAgentCard(session: model, setup: bunOnlySetup).padding(16).frame(width: 520).panel(), to: dir, "claude-agent-bun-only")
+    }
+
+    private static func renderChatGPTSignIn(to dir: URL) {
+        let store = ConfigStore.shared
+        let savedConfig = store.config
+        defer { store.usePreview(savedConfig) }
+
+        let builtinSetup = BuiltinAgentSetup()
+        builtinSetup.loadPreview(.ready("0.65.2"))
+
+        // Settings → General: OpenAI + Sign in with ChatGPT (signed in) & Anthropic (Max/Ultra credits note).
+        for (suffix, scheme) in [("-dark", ColorScheme.dark), ("-light", .light)] {
+            var openaiCfg = savedConfig
+            openaiCfg.chat.builtinProvider = BuiltinAgentProvider.openai.rawValue
+            openaiCfg.chat.builtinOpenAIAuth = BuiltinOpenAIAuth.chatGPT.rawValue
+            store.usePreview(openaiCfg)
+
+            let signedIn = ChatGPTAccount(store: .unsupported, deferringLoad: true)
+            signedIn.loadPreview(.signedIn(account: "alex@example.com"))
+            render(Form { BuiltinAgentSection(setup: builtinSetup, chatGPT: signedIn) }
+                .formStyle(.grouped).frame(width: 580, height: 360).panel(),
+                   to: dir, "settings-builtin-chatgpt-signed-in" + suffix, scheme: scheme)
+
+            let signedOut = ChatGPTAccount(store: .unsupported, deferringLoad: true)
+            signedOut.loadPreview(.signedOut)
+            render(Form { BuiltinAgentSection(setup: builtinSetup, chatGPT: signedOut) }
+                .formStyle(.grouped).frame(width: 580, height: 360).panel(),
+                   to: dir, "settings-builtin-chatgpt-signed-out" + suffix, scheme: scheme)
+
+            let expired = ChatGPTAccount(store: .unsupported, deferringLoad: true)
+            expired.loadPreview(.expired(account: "alex@example.com"),
+                                error: "Your ChatGPT sign-in expired. Sign in again.")
+            render(Form { BuiltinAgentSection(setup: builtinSetup, chatGPT: expired) }
+                .formStyle(.grouped).frame(width: 580, height: 360).panel(),
+                   to: dir, "settings-builtin-chatgpt-expired" + suffix, scheme: scheme)
+
+            var anthropicCfg = savedConfig
+            anthropicCfg.chat.builtinProvider = BuiltinAgentProvider.anthropic.rawValue
+            store.usePreview(anthropicCfg)
+            render(Form { BuiltinAgentSection(setup: builtinSetup, chatGPT: signedOut) }
+                .formStyle(.grouped).frame(width: 580, height: 360).panel(),
+                   to: dir, "settings-builtin-anthropic-credits" + suffix, scheme: scheme)
+        }
     }
 
     /// Made-up reply hotkey runs: a written draft, a no-reply and a failure.

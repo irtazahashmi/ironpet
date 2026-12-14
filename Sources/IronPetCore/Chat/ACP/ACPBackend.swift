@@ -243,6 +243,7 @@ package final class ACPBackend {
 
     private var client: ACPClient?
     private var transport: ACPProcessTransport?
+    private var chatGPTAccessTokenUsed: String?
     private var sessionReady = false
     private var freshSession = false
     private var replaying = false
@@ -321,12 +322,35 @@ package final class ACPBackend {
             emit(.finished(error: result["stopReason"] as? String == "refusal" ? "The agent declined this request." : nil))
         } catch ACPLaunchError.runtimeMissing {
             emit(.needsRuntime)
+        } catch BuiltinAgentError.chatGPTSignInRequired {
+            emit(.needsSignIn([BuiltinAgent.chatGPTAuthMethod()]))
+        } catch BuiltinAgentError.chatGPTSignInExpired {
+            ChatGPTAccount.shared.markExpired()
+            emit(.needsSignIn([BuiltinAgent.chatGPTAuthMethod(detail: "Your ChatGPT sign-in expired. Sign in again.")]))
         } catch let error as ACPError where error.isAuthRequired {
             emit(.needsSignIn(authMethods))
         } catch {
             // A turn that failed after the prompt went out still counts, and may have cost something.
             if let started { recordUsage([:], started: started) }
-            emit(.finished(error: describe(error)))
+            let raw = describe(error)
+            if agent.builtin {
+                let config = Config.load().config
+                let provider = BuiltinAgent.provider(config: config)
+                let openAIAuth = BuiltinAgent.openAIAuth(config: config)
+                if let friendly = BuiltinAgent.friendlyError(for: raw, provider: provider, openAIAuth: openAIAuth) {
+                    if friendly.needsReauth {
+                        ChatGPTAccount.shared.markExpired(message: friendly.message)
+                        client?.close()
+                        client = nil
+                        chatGPTAccessTokenUsed = nil
+                        emit(.needsSignIn([BuiltinAgent.chatGPTAuthMethod(detail: friendly.message)]))
+                        return
+                    }
+                    emit(.finished(error: friendly.message))
+                    return
+                }
+            }
+            emit(.finished(error: raw))
         }
     }
 
@@ -524,7 +548,22 @@ package final class ACPBackend {
     }
 
     private func connect(_ workspace: URL?) async throws {
-        if let client, !client.isClosed { return }
+        let config = Config.load().config
+        let builtinProvider = BuiltinAgent.provider(config: config)
+        let builtinOpenAIAuth = BuiltinAgent.openAIAuth(config: config)
+        let usesChatGPT = agent.builtin && builtinProvider == .openai && builtinOpenAIAuth == .chatGPT
+        let chatGPTCredential: ChatGPTCredential? = usesChatGPT ? await ChatGPTAccount.shared.renewIfNeeded() : nil
+
+        if let client, !client.isClosed {
+            // If ChatGPT OAuth rotated or expired while the Pi process was idle, restart Pi with the fresh token.
+            if usesChatGPT && chatGPTCredential?.accessToken != chatGPTAccessTokenUsed {
+                client.close()
+                self.client = nil
+                self.chatGPTAccessTokenUsed = nil
+            } else {
+                return
+            }
+        }
         client = nil
         sessionReady = false
         timedOut = false
@@ -532,7 +571,11 @@ package final class ACPBackend {
         let programs = programs()
         // `launch` runs `node --version`, which must not block the main actor.
         let servers = sessionMCPServers
-        let launch = try await Task.detached { try Self.launch(for: agent, spawner: spawner, programs: programs, servers: servers) }.value
+        let launch = try await Task.detached {
+            try Self.launch(for: agent, spawner: spawner, programs: programs, servers: servers,
+                            builtinProvider: builtinProvider, builtinOpenAIAuth: builtinOpenAIAuth,
+                            chatGPTCredential: chatGPTCredential)
+        }.value
         let transport = ACPProcessTransport(executable: launch.executable, arguments: launch.arguments, environment: launch.environment,
                                             directory: workspace, spawner: spawner)
         let client = ACPClient(transport: transport)
@@ -548,6 +591,7 @@ package final class ACPBackend {
         ChatLog.note("agent process \(agent.id) started")
         self.client = client
         self.transport = transport
+        self.chatGPTAccessTokenUsed = usesChatGPT ? chatGPTCredential?.accessToken : nil
         logCLIVersion(programs: programs)
         do {
             let result = try await guarded(client, seconds: 60) {
@@ -595,15 +639,21 @@ package final class ACPBackend {
                                           programs: [String: String] = Config.load().config.chat.agentPrograms,
                                           path: String = LoginShell.path,
                                           servers: [JSON] = [], builtinProvider: BuiltinAgentProvider = BuiltinAgent.provider(),
-                                          keys: BuiltinAgentKeys = BuiltinAgent.keys, builtinRoot: URL? = nil) throws -> Launch {
+                                          builtinOpenAIAuth: BuiltinOpenAIAuth = BuiltinAgent.openAIAuth(),
+                                          keys: BuiltinAgentKeys = BuiltinAgent.keys,
+                                          chatGPTCredential: ChatGPTCredential? = nil,
+                                          builtinRoot: URL? = nil) throws -> Launch {
         var env = LoginShell.environment()
         // Cursor and Claude Code run ironpet's status hooks for chats started here too. The hook script skips this run.
         env["IRONPET_ACP_RUN"] = "1"
         if agent.builtin {
             // Not downloaded yet (or its runtime is gone): the chat offers the download.
             guard agent.executable(programs: programs, path: path) != nil else { throw ACPLaunchError.runtimeMissing }
-            let folder = try BuiltinAgent.prepareConfig(provider: builtinProvider, servers: servers, root: builtinRoot)
-            env.merge(try BuiltinAgent.environment(provider: builtinProvider, keys: keys, configDirectory: folder)) { _, new in new }
+            let folder = try BuiltinAgent.prepareConfig(provider: builtinProvider, openAIAuth: builtinOpenAIAuth,
+                                                        servers: servers, root: builtinRoot)
+            env.merge(try BuiltinAgent.environment(provider: builtinProvider, openAIAuth: builtinOpenAIAuth,
+                                                   keys: keys, chatGPTCredential: chatGPTCredential,
+                                                   configDirectory: folder)) { _, new in new }
         }
         guard let cli = agent.executable(programs: programs, path: path) else {
             if let value = ACPAgent.configuredProgram(for: agent.id, programs: programs) { throw ACPLaunchError.programInvalid(value) }
