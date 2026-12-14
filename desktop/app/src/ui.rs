@@ -116,10 +116,18 @@ pub fn palette_for(mode: Mode) -> Palette {
 }
 
 /// The fill of a card or row: white at low opacity over the backdrop, so the pattern shows faintly through, as on the Mac.
+/// The fill of a button or pill: white with a thin border in the light theme, as on the Mac.
+pub fn button_fill() -> u32 {
+    match mode() {
+        Mode::Dark => palette().field_bg,
+        Mode::Light => 0xffffff,
+    }
+}
+
 pub fn card_fill() -> gpui::Rgba {
     match mode() {
         Mode::Dark => gpui::rgba(0xffffff17),
-        Mode::Light => gpui::rgba(0xffffffa6),
+        Mode::Light => gpui::rgba(0xdce8e0b8),
     }
 }
 
@@ -153,14 +161,14 @@ pub fn view_header(title: impl Into<SharedString>) -> Div {
         .gap_3()
         .h(px(44.0))
         .px_4()
+        .overflow_hidden()
         .border_b_1()
         .border_color(divider())
         .child(
+            // The title keeps its width. The toolbar controls after it shrink first.
             div()
-                .min_w(px(36.0))
-                .overflow_hidden()
+                .flex_none()
                 .whitespace_nowrap()
-                .text_ellipsis()
                 .text_size(px(15.0))
                 .font_weight(gpui::FontWeight::BOLD)
                 .child(title.into()),
@@ -171,8 +179,10 @@ pub fn view_header(title: impl Into<SharedString>) -> Div {
 pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
     let p = palette();
     div()
-        .flex_none()
+        .flex_shrink(1.0)
         .w(px(180.0))
+        .min_w(px(48.0))
+        .overflow_hidden()
         .h(px(26.0))
         .px_2()
         .flex()
@@ -218,7 +228,8 @@ pub fn button(
         .px_3()
         .py_1()
         .rounded_md()
-        .bg(rgb(palette().field_bg))
+        .bg(rgb(button_fill()))
+        .when(mode() == Mode::Light, |s| s.border_1().border_color(gpui::rgba(0x00000026)))
         .text_size(px(12.0))
         .text_color(rgb(colour))
         .cursor_pointer()
@@ -248,7 +259,8 @@ pub fn pill(text: impl Into<SharedString>, colour: u32) -> Div {
         .flex()
         .items_center()
         .rounded_full()
-        .bg(rgb(palette().field_bg))
+        .bg(rgb(button_fill()))
+        .when(mode() == Mode::Light, |s| s.border_1().border_color(gpui::rgba(0x00000026)))
         .text_xs()
         .text_color(rgb(colour))
         .child(text.into())
