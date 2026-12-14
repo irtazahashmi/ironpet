@@ -9,6 +9,8 @@ use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
 
+mod memory;
+
 use crate::state::AppState;
 use crate::text_input::TextInput;
 use crate::ui;
@@ -27,6 +29,15 @@ pub struct BrowseView {
     detail: Option<(String, Option<Result<String, String>>)>,
     /// The chip of the Memory list.
     filter: browse::MemoryFilter,
+    /// The pages opened from the Memory list, as (id, name). Empty while the list shows.
+    trail: Vec<(String, String)>,
+    page: Option<Result<ironpet_shell_core::memory::Page, String>>,
+    /// The field of the fact being added.
+    adding: Option<Entity<TextInput>>,
+    /// The trash button was pressed once.
+    confirm_forget: bool,
+    /// The Clean up sheet.
+    cleanup: Option<memory::Cleanup>,
     /// Today shows the recap of the day instead of the morning brief.
     recap: bool,
     /// Seconds since 1970 for "5 min. ago". The previews fix it.
@@ -51,6 +62,11 @@ impl BrowseView {
             focus: cx.focus_handle(),
             detail: None,
             recap: false,
+            trail: Vec::new(),
+            page: None,
+            adding: None,
+            confirm_forget: false,
+            cleanup: None,
             filter: browse::MemoryFilter::All,
             now: None,
         };
@@ -70,6 +86,19 @@ impl BrowseView {
         let mut view = Self::new(state, kind, window, cx);
         view.rows = Some(Ok(rows));
         view
+    }
+
+    /// A Memory view with one page open, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_page(&mut self, page: ironpet_shell_core::memory::Page) {
+        self.trail = vec![(page.id.clone(), page.title.clone())];
+        self.page = Some(Ok(page));
+    }
+
+    /// A Memory view with the Clean up sheet showing what it found, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_cleanup(&mut self, run: ironpet_shell_core::memory::CleanupRun) {
+        self.cleanup = Some(memory::Cleanup { running: false, run: Some(run), message: None });
     }
 
     fn now(&self) -> i64 {
@@ -192,7 +221,22 @@ impl BrowseView {
                     })),
             );
         }
-        row
+        row.child(
+            div()
+                .id("memory-cleanup")
+                .h(px(22.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .rounded_md()
+                .bg(rgb(p.field_bg))
+                .text_size(px(11.0))
+                .cursor_pointer()
+                .child(gpui::svg().path("icons/wand.svg").size(px(11.0)).text_color(rgb(p.text)))
+                .child("Clean up")
+                .on_click(cx.listener(|this, _, _, cx| this.start_cleanup(cx))),
+        )
     }
 
     fn dismiss_all(&mut self, cx: &mut Context<Self>) {
@@ -424,6 +468,7 @@ fn agent_card(row: &Row, card: browse::AgentCard) -> impl IntoElement {
         .py_2()
         .rounded(px(8.0))
         .bg(crate::ui::card_fill())
+        .cursor_pointer()
         .child(div().pt_0p5().child(gpui::svg().path(icon).size(px(16.0)).flex_none().text_color(rgb(colour))))
         .child(
             div()
@@ -482,7 +527,7 @@ fn symbol_icon(symbol: &str) -> gpui::Svg {
 }
 
 /// A memory page as the Mac lists it: a kind icon, the name with a coloured kind tag, the summary, and the fact count over the date.
-fn memory_card(ix: usize, row: &Row) -> impl IntoElement {
+fn memory_card(ix: usize, row: &Row) -> gpui::Stateful<gpui::Div> {
     let p = ui::palette();
     let kind = row.symbol.clone().unwrap_or_default();
     let icon = match kind.as_str() {
@@ -553,7 +598,17 @@ fn tone_colour(tone: Tone) -> u32 {
 }
 
 impl Render for BrowseView {
-    fn render(&mut self, __window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.kind == Kind::Memory && !self.trail.is_empty() {
+            return self.render_page(window, cx);
+        }
+        let sheet = self.cleanup_sheet(cx);
+        self.render_list(sheet, cx).into_any_element()
+    }
+}
+
+impl BrowseView {
+    fn render_list(&mut self, sheet: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let p = ui::palette();
         let _ = self.now();
         let query = self.search.read(cx).text().to_string();
@@ -652,7 +707,8 @@ impl Render for BrowseView {
                 continue;
             }
             if self.kind == Kind::Memory {
-                list = list.child(memory_card(ix, &row));
+                let (id, name) = (row.id.clone(), row.title.clone());
+                list = list.child(memory_card(ix, &row).on_click(cx.listener(move |this, _, _, cx| this.open_page(id.clone(), name.clone(), cx))));
                 continue;
             }
             if row.id.starts_with("line-") {
@@ -772,6 +828,7 @@ impl Render for BrowseView {
         div()
             .id("browse")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -807,5 +864,6 @@ impl Render for BrowseView {
                     .text_color(rgb(p.bad))
                     .child(SharedString::from(error.unwrap_or_else(|| notice.to_string()))),
             )
+            .children(sheet)
     }
 }

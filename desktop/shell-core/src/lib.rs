@@ -18,6 +18,7 @@ pub mod events;
 pub mod host_parts;
 pub mod hotkey;
 pub mod inbox;
+pub mod memory;
 pub mod menu;
 pub mod models;
 pub mod nav;

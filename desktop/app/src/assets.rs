@@ -6,7 +6,7 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: [(&str, &str); 59] = [
+const ICONS: [(&str, &str); 64] = [
     ("icons/agent-hand.svg", include_str!("../assets/icons/agent-hand.svg")),
     ("icons/agent-spinner.svg", include_str!("../assets/icons/agent-spinner.svg")),
     ("icons/agent-check.svg", include_str!("../assets/icons/agent-check.svg")),
@@ -16,6 +16,10 @@ const ICONS: [(&str, &str); 59] = [
     ("icons/refresh.svg", include_str!("../assets/icons/refresh.svg")),
     ("icons/folder.svg", include_str!("../assets/icons/folder.svg")),
     ("icons/person-circle.svg", include_str!("../assets/icons/person-circle.svg")),
+    ("icons/pin.svg", include_str!("../assets/icons/pin.svg")),
+    ("icons/pin-fill.svg", include_str!("../assets/icons/pin-fill.svg")),
+    ("icons/trash.svg", include_str!("../assets/icons/trash.svg")),
+    ("icons/wand.svg", include_str!("../assets/icons/wand.svg")),
     ("icons/chat.svg", include_str!("../assets/icons/chat.svg")),
     ("icons/alert-x.svg", include_str!("../assets/icons/alert-x.svg")),
     ("icons/alert-eye.svg", include_str!("../assets/icons/alert-eye.svg")),
@@ -73,6 +77,7 @@ const ICONS: [(&str, &str); 59] = [
     ("icons/arrow-up-right.svg", include_str!("../assets/icons/arrow-up-right.svg")),
     ("icons/ellipsis-circle.svg", include_str!("../assets/icons/ellipsis-circle.svg")),
     ("icons/laptop.svg", include_str!("../assets/icons/laptop.svg")),
+    ("icons/chevron-right.svg", include_str!("../assets/icons/chevron-right.svg")),
     ("icons/chevron-left.svg", include_str!("../assets/icons/chevron-left.svg")),
     ("icons/copy.svg", include_str!("../assets/icons/copy.svg")),
     ("icons/power.svg", include_str!("../assets/icons/power.svg")),

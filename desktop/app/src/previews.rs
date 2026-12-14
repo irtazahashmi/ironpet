@@ -1094,6 +1094,10 @@ struct Shot {
 #[derive(Clone, Copy)]
 enum PanelCase {
     None,
+    /// A memory page open: 0 a person, 1 a project, 2 About me.
+    MemoryPage(u8),
+    /// The Clean up sheet with two proposals.
+    MemoryCleanup,
     /// The New automation form, after the host refused a time in the past.
     NewAutomation,
     /// The host's automations as read-only JSON.
@@ -1135,7 +1139,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 60] = [
+const SHOTS: [Shot; 64] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1618,6 +1622,58 @@ const SHOTS: [Shot; 60] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-memory-person",
+        item: NavItem::Memory,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::MemoryPage(0),
+    },
+    Shot {
+        name: "main-memory-project",
+        item: NavItem::Memory,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::MemoryPage(1),
+    },
+    Shot {
+        name: "main-memory-about-me",
+        item: NavItem::Memory,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::MemoryPage(2),
+    },
+    Shot {
+        name: "main-memory-cleanup",
+        item: NavItem::Memory,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::MemoryCleanup,
+    },
+    Shot {
         name: "main-timeline",
         item: NavItem::Timeline,
         collapsed: false,
@@ -1998,6 +2054,11 @@ fn open_shot(
     let height = 560.0;
     let mut opts = options(780.0, height, false);
     opts.titlebar = None;
+    let memory_page = match shot.panel {
+        PanelCase::MemoryPage(n) => Some(n),
+        _ => None,
+    };
+    let memory_cleanup = matches!(shot.panel, PanelCase::MemoryCleanup);
     cx.open_window(opts, move |window, cx| {
         let screens = Screens {
             chat: cx.new(|cx| {
@@ -2086,13 +2147,99 @@ fn open_shot(
                 .map(|kind| {
                     let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
                     let rows = sample_browse(kind, now);
-                    (kind, cx.new(|cx| crate::browse_view::BrowseView::for_preview(state.clone(), kind, rows, window, cx)))
+                    let page = if kind == BrowseKind::Memory { memory_page.map(sample_memory_page) } else { None };
+                    let cleanup = kind == BrowseKind::Memory && memory_cleanup;
+                    (kind, cx.new(|cx| {
+                        let mut view = crate::browse_view::BrowseView::for_preview(state.clone(), kind, rows, window, cx);
+                        if let Some(page) = page {
+                            view.preview_page(page);
+                        }
+                        if cleanup {
+                            view.preview_cleanup(sample_cleanup());
+                        }
+                        view
+                    }))
                 })
                 .collect(),
             onboarding: cx.new(|cx| OnboardingView::with_model(state.clone(), onboarding, other, cx)),
         };
         cx.new(|cx| MainView::from_screens(state, nav, screens, window, cx))
     })
+}
+
+/// The pages of the Mac's memory screenshots.
+fn sample_memory_page(which: u8) -> ironpet_shell_core::memory::Page {
+    use ironpet_shell_core::memory::{Fact, Link, LinkGroup, Page};
+    let fact = |id: &str, text: &str, date: &str, pinned: bool, sources: &[&str]| Fact {
+        id: id.into(),
+        text: text.into(),
+        date: date.into(),
+        pinned,
+        sources: sources.iter().map(|s| s.to_string()).collect(),
+    };
+    match which {
+        0 => Page {
+            id: "page_maya".into(),
+            kind: "person".into(),
+            type_label: "Person".into(),
+            title: "Maya Chen".into(),
+            identifiers: vec!["maya@northwind.example".into()],
+            facts: vec![
+                fact("c1", "Maya is working with the team to track Lighthouse work as issues instead of a board.", "2026-12-13", false, &["chat:1"]),
+                fact("c2", "Maya wants a weekly digest of open issues.", "2026-12-12", false, &["meeting:standup"]),
+                fact("c3", "Maya reviews the migrations.", "2026-12-11", false, &["chat:2"]),
+            ],
+            link_groups: vec![LinkGroup {
+                title: "Works on".into(),
+                links: vec![Link { id: "page_lh".into(), name: "Lighthouse".into(), kind: "project".into(), type_label: "Project".into(), mentions: 1, last_seen: "2026-12-14T08:00:00Z".into() }],
+            }],
+            updated: Some("2026-12-13T09:00:00Z".into()),
+            first_seen: Some("2026-12-11T09:00:00Z".into()),
+            ..Default::default()
+        },
+        1 => Page {
+            id: "page_dcbe83cea3fc".into(),
+            kind: "project".into(),
+            type_label: "Project".into(),
+            title: "Lighthouse".into(),
+            identifiers: vec!["git.northwind.example/lighthouse".into()],
+            facts: vec![
+                fact("c1", "Database migrations are one-way: after a build with new migrations is installed, older builds refuse the database.", "2026-12-10", true, &["chat:1"]),
+                fact("c2", "Auto-update for the desktop app is tracked in LH-283.", "2026-12-12", false, &["tasks"]),
+                fact("c3", "The CI size limit for the app bundle is 64 MB. Size is measured on CI, since local builds come out larger.", "2026-12-11", false, &["screen"]),
+            ],
+            link_groups: vec![LinkGroup {
+                title: "Worked on by".into(),
+                links: vec![Link { id: "page_maya".into(), name: "Maya Chen".into(), kind: "person".into(), type_label: "Person".into(), mentions: 1, last_seen: "2026-12-14T08:00:00Z".into() }],
+            }],
+            updated: Some("2026-12-12T09:00:00Z".into()),
+            first_seen: Some("2026-12-10T09:00:00Z".into()),
+            ..Default::default()
+        },
+        _ => Page {
+            id: "page_72bc62be3b87".into(),
+            kind: "me".into(),
+            type_label: "Me".into(),
+            title: "About me".into(),
+            aliases: vec!["A. Morgan".into()],
+            identifiers: vec!["alex@example.com".into(), "alex@northwind.example".into()],
+            facts: vec![fact("c1", "Works from Lisbon, one hour behind Berlin.", "2026-12-10", false, &["chat:1"])],
+            updated: Some("2026-12-10T09:00:00Z".into()),
+            first_seen: Some("2026-12-10T09:00:00Z".into()),
+            ..Default::default()
+        },
+    }
+}
+
+fn sample_cleanup() -> ironpet_shell_core::memory::CleanupRun {
+    use ironpet_shell_core::memory::{CleanupRun, Proposal};
+    CleanupRun {
+        proposals: vec![
+            Proposal { id: "p1".into(), title: "Merge Maya Cheng into Maya Chen".into(), detail: "Both pages name the same person. The facts and links move to Maya Chen.".into() },
+            Proposal { id: "p2".into(), title: "Move 1 note from About me to Lighthouse".into(), detail: "\"The CI size limit is 64 MB\" is about a project.".into() },
+        ],
+        model_failed: false,
+    }
 }
 
 /// `--host <url> --token <token>` takes the pet and its sheet from a host. Without them the preview uses a made-up sheet.

@@ -666,6 +666,33 @@ impl Client {
         )
     }
 
+    /// `GET /v1/memory/pages/:ref`: one page with its facts and links.
+    pub fn memory_page(&self, id: &str) -> Result<crate::memory::Page, ClientError> {
+        self.get(&format!("/v1/memory/pages/{}", path_segment(id)))
+    }
+
+    /// `POST /v1/memory/facts/:ref/pin`.
+    pub fn pin_fact(&self, fact_ref: &str, pinned: bool) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/memory/facts/{}/pin", path_segment(fact_ref)), json!({ "pinned": pinned })).map(|_| ())
+    }
+
+    /// `DELETE /v1/memory/pages/:ref`: forgets the page with its facts and links.
+    pub fn forget_memory_page(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/memory/pages/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `POST /v1/memory/cleanup`: what the Mac's "Clean up" would change. Nothing changes until a proposal is approved.
+    pub fn memory_cleanup(&self) -> Result<crate::memory::CleanupRun, ClientError> {
+        self.post("/v1/memory/cleanup", json!({}))
+    }
+
+    /// `POST /v1/memory/cleanup/apply` or `/skip` with the proposal's id. Answers the host's message for an approval.
+    pub fn memory_cleanup_answer(&self, id: &str, apply: bool) -> Result<String, ClientError> {
+        let path = if apply { "/v1/memory/cleanup/apply" } else { "/v1/memory/cleanup/skip" };
+        let v: serde_json::Value = self.post(path, json!({ "id": id }))?;
+        Ok(v["message"].as_str().unwrap_or_default().to_string())
+    }
+
     /// `POST /v1/memory/facts`: adds a fact to a memory page (`me` is the person's own). Returns the fact's ref.
     pub fn add_fact(&self, page: &str, text: &str) -> Result<String, ClientError> {
         let answer: serde_json::Value =
