@@ -60,14 +60,21 @@ final class ClaudeOnboardingTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeClaude.path)
         ClaudeAgent.directoryOverride = agentDir
 
+        // Direct native CLI Terminal command works with no JS runtime or bundled adapter at all.
+        let direct = try XCTUnwrap(TerminalLauncher.claudeSignInCommand(programs: [:], path: "/nonexistent"))
+        XCTAssertEqual(direct, "'\(fakeClaude.path)' 'auth' 'login' '--claudeai'")
+
+        // Adapter-based shellCommand also propagates CLAUDE_CODE_EXECUTABLE pointing to the managed binary when adapter + runtime exist.
         let method = AuthMethod(json: [
             "id": "claude-ai-login",
             "name": "Claude Subscription",
             "type": "terminal",
             "args": ["--cli", "auth", "login", "--claudeai"],
         ])
-        if let command = TerminalLauncher.shellCommand(agent: agent("claude"), method: method, spawner: POSIXProcessSpawner()) {
-            XCTAssertTrue(command.contains("CLAUDE_CODE_EXECUTABLE="), "expected CLAUDE_CODE_EXECUTABLE in: \(command)")
+        if let command = TerminalLauncher.shellCommand(agent: agent("claude"), method: method, spawner: POSIXProcessSpawner(),
+                                                       programs: [:], path: "/nonexistent") {
+            XCTAssertTrue(command.contains("CLAUDE_CODE_EXECUTABLE='\(fakeClaude.path)'"),
+                          "expected CLAUDE_CODE_EXECUTABLE pointing to managed binary in: \(command)")
         }
     }
 }

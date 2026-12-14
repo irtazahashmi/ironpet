@@ -190,4 +190,154 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertEqual(ClaudeAgent.installedVersion, "2.1.2")
         XCTAssertEqual(setup.state, .ready("2.1.2"))
     }
+
+    func testCancelSignInFollowedByImmediateRestartDoesNotLetCancelledAttemptClobberNewSignIn() async {
+        let fakeExe = dir.appendingPathComponent("claude")
+        let gate = SignInRaceGate()
+        let setup = ClaudeAgentSetup(
+            executableLookup: { fakeExe },
+            userExecutableLookup: { fakeExe },
+            authSignIn: { _, _ in
+                let attempt = gate.nextAttempt()
+                if attempt == 1 {
+                    // Wait until the test releases attempt 1 after attempt 2 has already started.
+                    await gate.waitForFirstRelease()
+                    throw ClaudeAgentError.signInCancelled
+                }
+                return await gate.waitForSecondResult()
+            }
+        )
+        setup.spawner = spawner
+
+        // Start attempt 1 and wait until it is inside authSignIn.
+        let firstTask = Task { await setup.signIn() }
+        await gate.waitUntilFirstEntered()
+        XCTAssertEqual(setup.authState, .signingIn)
+
+        // Cancel attempt 1, then immediately start attempt 2 while attempt 1 has not unwound yet.
+        setup.cancelSignIn()
+        XCTAssertEqual(setup.authState, .signedOut)
+
+        let secondTask = Task { await setup.signIn() }
+        await gate.waitUntilSecondEntered()
+        XCTAssertEqual(setup.authState, .signingIn)
+
+        // Let attempt 1 unwind with .signInCancelled: it must NOT overwrite attempt 2's .signingIn state!
+        gate.releaseFirst()
+        let firstResult = await firstTask.value
+        XCTAssertFalse(firstResult)
+        XCTAssertEqual(setup.authState, .signingIn)
+
+        // Now let attempt 2 succeed.
+        gate.finishSecond(with: .subscription(label: "Claude Max", email: "alex@example.com"))
+        let secondResult = await secondTask.value
+        XCTAssertTrue(secondResult)
+        XCTAssertEqual(setup.authState, .signedIn(.subscription(label: "Claude Max", email: "alex@example.com")))
+    }
+
+    func testRefreshPopulatesUserInstalledSourceAndNeedsCLIInstallOffMainThread() async {
+        let fakeExe = dir.appendingPathComponent("claude")
+        let setup = ClaudeAgentSetup(
+            executableLookup: { fakeExe },
+            userExecutableLookup: { fakeExe }
+        )
+        // Before refresh(), init() did not touch userExecutableLookup.
+        XCTAssertEqual(setup.source, .notInstalled)
+        XCTAssertTrue(setup.needsCLIInstall)
+
+        await setup.refresh()
+        XCTAssertEqual(setup.source, .userInstalled(fakeExe.path))
+        XCTAssertFalse(setup.needsCLIInstall)
+        XCTAssertTrue(setup.isReady)
+    }
+}
+
+private final class SignInRaceGate: @unchecked Sendable { // Synchronized by `lock`.
+    private let lock = NSLock()
+    private var attempts = 0
+    private var firstEntered = false
+    private var secondEntered = false
+    private var firstEnteredCont: CheckedContinuation<Void, Never>?
+    private var secondEnteredCont: CheckedContinuation<Void, Never>?
+    private var firstReleaseCont: CheckedContinuation<Void, Never>?
+    private var firstReleased = false
+    private var secondResultCont: CheckedContinuation<ClaudeAuthStatus, Never>?
+    private var secondResult: ClaudeAuthStatus?
+
+    func nextAttempt() -> Int {
+        lock.withLock {
+            attempts += 1
+            return attempts
+        }
+    }
+
+    func waitForFirstRelease() async {
+        await withCheckedContinuation { cont in
+            let alreadyReleased: Bool = lock.withLock {
+                firstEntered = true
+                firstEnteredCont?.resume()
+                firstEnteredCont = nil
+                if firstReleased { return true }
+                firstReleaseCont = cont
+                return false
+            }
+            if alreadyReleased { cont.resume() }
+        }
+    }
+
+    func waitUntilFirstEntered() async {
+        await withCheckedContinuation { cont in
+            let done: Bool = lock.withLock {
+                if firstEntered { return true }
+                firstEnteredCont = cont
+                return false
+            }
+            if done { cont.resume() }
+        }
+    }
+
+    func releaseFirst() {
+        let cont: CheckedContinuation<Void, Never>? = lock.withLock {
+            firstReleased = true
+            let c = firstReleaseCont
+            firstReleaseCont = nil
+            return c
+        }
+        cont?.resume()
+    }
+
+    func waitForSecondResult() async -> ClaudeAuthStatus {
+        await withCheckedContinuation { cont in
+            let result: ClaudeAuthStatus? = lock.withLock {
+                secondEntered = true
+                secondEnteredCont?.resume()
+                secondEnteredCont = nil
+                if let r = secondResult { return r }
+                secondResultCont = cont
+                return nil
+            }
+            if let result { cont.resume(returning: result) }
+        }
+    }
+
+    func waitUntilSecondEntered() async {
+        await withCheckedContinuation { cont in
+            let done: Bool = lock.withLock {
+                if secondEntered { return true }
+                secondEnteredCont = cont
+                return false
+            }
+            if done { cont.resume() }
+        }
+    }
+
+    func finishSecond(with status: ClaudeAuthStatus) {
+        let cont: CheckedContinuation<ClaudeAuthStatus, Never>? = lock.withLock {
+            secondResult = status
+            let c = secondResultCont
+            secondResultCont = nil
+            return c
+        }
+        cont?.resume(returning: status)
+    }
 }

@@ -12,7 +12,7 @@ struct ClaudeAgentCard: View {
             Label(setup.needsCLIInstall ? "Download Claude Code" : "Claude Code needs a JavaScript runtime",
                   systemImage: "arrow.down.circle")
                 .scaledFont(13, weight: .semibold)
-            ClaudeAgentStatus(setup: setup, idleText: introText)
+            ClaudeAgentStatus(setup: setup, idleText: introText, showIdleWhenReady: !setup.needsCLIInstall)
             HStack {
                 Button { session.installRuntime() } label: {
                     Text(buttonTitle).frame(minWidth: 110)
@@ -29,7 +29,10 @@ struct ClaudeAgentCard: View {
         .padding(12)
         .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.4)))
-        .task { await setup.loadOffer() }
+        .task {
+            await setup.refresh()
+            await setup.loadOffer()
+        }
     }
 
     private var introText: String {
@@ -52,6 +55,9 @@ struct ClaudeAgentCard: View {
 struct ClaudeAgentStatus: View {
     @ObservedObject var setup: ClaudeAgentSetup
     let idleText: String
+    /// When `claude` is already installed but the chat card is asking to download Bun, show `idleText` (which
+    /// discloses Bun's source, size, SHA-256 and destination) instead of the "Using your installed Claude Code" line.
+    var showIdleWhenReady: Bool = false
 
     var body: some View {
         switch setup.state {
@@ -67,15 +73,19 @@ struct ClaudeAgentStatus: View {
         case .failed(let message):
             Text(message).scaledFont(12).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
         case .ready(let version):
-            switch setup.source {
-            case .userInstalled(let path):
-                Text("Using your installed Claude Code (\(path)).").scaledFont(12).foregroundStyle(.secondary)
-            case .managed(let installed):
-                let tag = installed.isEmpty ? version : installed
-                Text(tag.isEmpty ? "Downloaded to ~/.ironpet/agents/claude." : "Downloaded Claude Code \(tag).")
-                    .scaledFont(12).foregroundStyle(.secondary)
-            case .notInstalled:
-                Text(version.isEmpty ? "Downloaded." : "Downloaded Claude Code \(version).").scaledFont(12).foregroundStyle(.secondary)
+            if showIdleWhenReady {
+                Text(idleText).scaledFont(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                switch setup.source {
+                case .userInstalled(let path):
+                    Text("Using your installed Claude Code (\(path)).").scaledFont(12).foregroundStyle(.secondary)
+                case .managed(let installed):
+                    let tag = installed.isEmpty ? version : installed
+                    Text(tag.isEmpty ? "Downloaded to ~/.ironpet/agents/claude." : "Downloaded Claude Code \(tag).")
+                        .scaledFont(12).foregroundStyle(.secondary)
+                case .notInstalled:
+                    Text(version.isEmpty ? "Downloaded." : "Downloaded Claude Code \(version).").scaledFont(12).foregroundStyle(.secondary)
+                }
             }
         case .notInstalled:
             Text(idleText).scaledFont(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -109,17 +119,20 @@ struct ClaudeAuthControls: View {
                 terminalFallbackButton
             case .signedIn(let status):
                 HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text(status.displaySummary).font(.system(size: 12.5, weight: .medium))
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text(status.displaySummary).font(.system(size: 12.5, weight: .medium))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Signed in: \(status.displaySummary)")
                     Spacer(minLength: 8)
                     if allowSignOut {
                         Button("Sign out") { Task { await setup.signOut() } }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            .accessibilityIdentifier("claude.signOut")
                     }
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Signed in: \(status.displaySummary)")
             case .failed(let message):
                 Text(message).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
@@ -158,15 +171,7 @@ struct ClaudeAuthControls: View {
     }
 
     private func openInTerminal() {
-        guard let agent = AgentCatalog.agent(id: ClaudeAgent.id) else { return }
-        let method = AuthMethod(json: [
-            "id": "claude-ai-login",
-            "name": "Claude Subscription",
-            "description": "Use Claude subscription",
-            "type": "terminal",
-            "args": ["--cli", "auth", "login", "--claudeai"],
-        ])
-        TerminalLauncher.open(agent: agent, method: method, spawner: setup.spawner)
+        TerminalLauncher.openClaudeSignIn(spawner: setup.spawner)
     }
 }
 
@@ -203,11 +208,12 @@ struct ClaudeSignInCard: View {
                     .buttonStyle(.bordered)
                     .pointerCursor()
                     .disabled(setup.authState.isSigningIn)
-                if let subscription = session.signInOptions.first(where: { $0.id == "claude-ai-login" }) {
-                    Button("Sign in in Terminal") { session.signInInTerminal(subscription) }
-                        .buttonStyle(.link)
-                        .scaledFont(12)
-                }
+            }
+            if let subscription = session.signInOptions.first(where: { $0.id == "claude-ai-login" }) {
+                Button("Sign in in Terminal") { session.signInInTerminal(subscription) }
+                    .buttonStyle(.link)
+                    .scaledFont(12)
+                    .accessibilityIdentifier("claude.signInTerminal")
             }
         }
         .padding(12)
@@ -247,7 +253,7 @@ struct ClaudeAgentSection: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .task {
-            setup.refresh()
+            await setup.refresh()
             if setup.isReady {
                 await setup.refreshAuth()
             } else {

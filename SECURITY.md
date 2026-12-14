@@ -79,6 +79,7 @@ On the iPhone, a tapped record id asks the paired Mac for that record over the s
 | Keychain item `ironpet.telegram` | Only if you save a bot token in Settings → Integrations | Remove in Settings → Integrations, or `security delete-generic-password -s ironpet.telegram` |
 | Keychain item `ironpet.builtin-agent` | Only if you save a provider key for the built-in agent in Settings → General | Remove in Settings → General → Built-in agent, or `security delete-generic-password -s ironpet.builtin-agent` |
 | `~/.ironpet/agents/builtin/` | Only if you download the built-in agent | Delete the folder |
+| `~/.ironpet/agents/claude/` | Only if you download managed Claude Code | Delete the folder |
 | Keychain item `ironpet.voice` | Only if you save an API key in Settings → Voice, or enter one in the onboarding Voice step and the API accepts it | Remove in Settings → Voice, or `security delete-generic-password -s ironpet.voice` |
 | Keychain item `ironpet.composio` | Only if you sign in to Composio or save a Composio API key in Settings → Connections | Sign out in Settings → Connections, or `security delete-generic-password -s ironpet.composio` |
 | Keychain item `ironpet.sync-peer` | Only if you pair this Mac with another Mac in Settings → Devices, on either Mac. One item per paired Mac | `security delete-generic-password -s ironpet.sync-peer`, once per item |
@@ -86,6 +87,7 @@ On the iPhone, a tapped record id asks the paired Mac for that record over the s
 
 ## What ironpet reads
 
+- `/Applications/Claude.app` (existence check only, read-only), during onboarding to preselect Claude Code when no coding-agent CLI is installed. Nothing inside the app bundle or its data folders is read.
 - `~/.config/gh/hosts.yml` and the `gh` CLI, only with GitHub alerts on (off by default).
 - The `gh` CLI, `hc` and `herdr-app`, for the Needs you list in the Inbox, only while the Inbox is open and without a setting. `hc ls --label hr.status=needs-you --json` runs every 5 seconds and lists Herdr terminals. One `gh api graphql` call at most every 60 seconds asks GitHub, as the account `gh` is signed in to, for the titles, links and check state of your open pull requests and of those that request your review. Nothing is stored, and the pull request link opens only when it starts with `https`. Focus runs `herdr-app do agent.focus --terminal <address>` with an address of letters and digits as one argument and no shell.
 - `~/.ironpet/sentry.json` and its Keychain token, only after you've configured Sentry.

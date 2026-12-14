@@ -304,6 +304,31 @@ final class ClaudeAgentTests: XCTestCase {
         XCTAssertEqual(afterSignOut, .signedOut)
     }
 
+    func testClaudeAuthSignInThrowsWhenPostLoginStatusReportsSignedOut() async throws {
+        let cli = dir.appendingPathComponent("fake-claude-still-out")
+        let script = """
+        #!/bin/sh
+        if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
+          echo '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'
+          exit 0
+        fi
+        if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
+          exit 0
+        fi
+        exit 1
+        """
+        try script.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+
+        do {
+            _ = try await ClaudeAuth.signIn(executable: cli, spawner: spawner)
+            XCTFail("expected signIn to throw when post-login status explicitly reports signedOut")
+        } catch let error as ClaudeAgentError {
+            if case .signInFailed = error { return }
+            XCTFail("expected signInFailed, got \(error)")
+        }
+    }
+
     func testStripANSIRemovesEscapeCodes() {
         XCTAssertEqual(ClaudeAuth.stripANSI("\u{001B}[31mLogin failed\u{001B}[0m"), "Login failed")
     }

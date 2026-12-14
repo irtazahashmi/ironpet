@@ -25,7 +25,13 @@ package final class ClaudeAgentSetup {
         self.authStatusCheck = authStatusCheck
         self.authSignIn = authSignIn
         self.authSignOut = authSignOut
-        state = Self.initialState(userExecutable: userExecutableLookup())
+        // Never touch LoginShell.path or Config.load() synchronously in init(): launch runs LoginShell.prepare() off the
+        // main thread, and callers refresh user-installed state asynchronously via `refresh()`.
+        let installed = ClaudeAgent.isInstalled
+        let version = installed ? (ClaudeAgent.installedVersion ?? "") : ""
+        state = installed ? .ready(version) : .notInstalled
+        cachedSource = installed ? .managed(version) : .notInstalled
+        cachedNeedsCLIInstall = !installed
     }
 
     package static let shared = ClaudeAgentSetup()
@@ -97,6 +103,8 @@ package final class ClaudeAgentSetup {
     package private(set) var authState: AuthState = .unknown { willSet { changes.send() } }
     package private(set) var offer: Offer? { willSet { changes.send() } }
     package private(set) var sourceOverride: Source? { willSet { changes.send() } }
+    private var cachedSource: Source { willSet { changes.send() } }
+    private var cachedNeedsCLIInstall: Bool { willSet { changes.send() } }
 
     private let fetcher: ReleaseFetcher
     private let releaseBaseURL: URL
@@ -110,37 +118,43 @@ package final class ClaudeAgentSetup {
     private let authSignOut: @Sendable (URL, ProcessSpawner) async throws -> Void
     private var installTask: Task<Void, Never>?
     private var signInTask: Task<Bool, Never>?
+    private var signInGeneration: UInt64 = 0
 
     private var directory: URL { ClaudeAgent.directory }
 
     package var isInstalling: Bool { if case .installing = state { return true } else { return false } }
     package var isReady: Bool { if case .ready = state { return true } else { return false } }
 
-    package var source: Source {
-        if let sourceOverride { return sourceOverride }
-        if let user = userExecutableLookup() { return .userInstalled(user.path) }
-        if ClaudeAgent.isInstalled { return .managed(ClaudeAgent.installedVersion ?? "") }
-        return .notInstalled
-    }
+    /// Cached install source; refreshed asynchronously off the main thread so SwiftUI `body` never does disk or PATH I/O.
+    package var source: Source { sourceOverride ?? cachedSource }
 
     /// True when no usable `claude` binary exists yet (neither user-installed nor IronPet-managed).
-    package var needsCLIInstall: Bool { executableLookup() == nil }
+    package var needsCLIInstall: Bool { cachedNeedsCLIInstall }
 
-    private static func initialState(userExecutable: URL?) -> State {
-        if userExecutable != nil { return .ready("") }
-        if ClaudeAgent.isInstalled { return .ready(ClaudeAgent.installedVersion ?? "") }
-        return .notInstalled
-    }
-
-    /// Reads the install state from disk without disturbing a running download or a preview snapshot.
-    package func refresh() {
+    /// Reads the install state off the main thread without disturbing a running download or a preview snapshot.
+    package func refresh() async {
         guard sourceOverride == nil, !isInstalling else { return }
-        if userExecutableLookup() != nil {
+        let userLookup = userExecutableLookup
+        let execLookup = executableLookup
+        let directory = directory
+        let snapshot = await Task.detached(priority: .userInitiated) { () -> (user: URL?, any: URL?, managed: Bool, version: String) in
+            let user = userLookup()
+            let any = user ?? execLookup()
+            let managed = ClaudeAgent.isInstalled(in: directory)
+            let version = managed ? (ClaudeAgent.installedVersion(in: directory) ?? "") : ""
+            return (user, any, managed, version)
+        }.value
+        guard sourceOverride == nil, !isInstalling else { return }
+        cachedNeedsCLIInstall = snapshot.any == nil
+        if let user = snapshot.user {
+            cachedSource = .userInstalled(user.path)
             state = .ready("")
-        } else if ClaudeAgent.isInstalled {
-            state = .ready(ClaudeAgent.installedVersion ?? "")
-        } else if case .ready = state {
-            state = .notInstalled
+        } else if snapshot.managed {
+            cachedSource = .managed(snapshot.version)
+            state = .ready(snapshot.version)
+        } else {
+            cachedSource = .notInstalled
+            if case .ready = state { state = .notInstalled }
         }
     }
 
@@ -172,7 +186,9 @@ package final class ClaudeAgentSetup {
     private func runInstall(spawner: ProcessSpawner) async {
         state = .installing(Progress(phase: "Looking up Claude Code", fraction: nil, detail: ""))
         do {
-            let needsCLI = executableLookup() == nil
+            let execLookup = executableLookup
+            let needsCLI = await Task.detached(priority: .userInitiated) { execLookup() == nil }.value
+            cachedNeedsCLIInstall = needsCLI
             let needsRuntime: Bool
             let release: ClaudeAgentRelease?
             if needsCLI {
@@ -193,7 +209,10 @@ package final class ClaudeAgentSetup {
             let report: @Sendable (Int64, Int64, String) -> Void = { [weak self] done, offset, phase in
                 let overall = min(1, Double(done + offset) / Double(max(total, 1)))
                 let detail = "\(Self.megabytes(done + offset)) of \(Self.megabytes(total))"
-                Task { @MainActor in self?.state = .installing(Progress(phase: phase, fraction: overall, detail: detail)) }
+                Task { @MainActor in
+                    guard let self, self.isInstalling else { return }
+                    self.state = .installing(Progress(phase: phase, fraction: overall, detail: detail))
+                }
             }
             if let release {
                 try await ClaudeAgent.install(release: release, spawner: spawner, directory: directory, fetcher: fetcher) { done, _ in
@@ -211,7 +230,12 @@ package final class ClaudeAgentSetup {
                 }
             }
             offer = nil
-            state = .ready(release?.version ?? ClaudeAgent.installedVersion ?? "")
+            let installedVersion = release?.version ?? ClaudeAgent.installedVersion ?? ""
+            cachedNeedsCLIInstall = false
+            if release != nil {
+                cachedSource = .managed(installedVersion)
+            }
+            state = .ready(installedVersion)
             await refreshAuth()
         } catch {
             state = .failed(ClaudeAgentError.wrap(error).localizedDescription)
@@ -223,7 +247,8 @@ package final class ClaudeAgentSetup {
     /// Probes `claude auth status --json` using whichever `claude` executable is active.
     package func refreshAuth() async {
         guard sourceOverride == nil, !authState.isSigningIn else { return }
-        guard let executable = executableLookup() else {
+        let execLookup = executableLookup
+        guard let executable = await Task.detached(priority: .userInitiated, operation: { execLookup() }).value else {
             authState = .signedOut
             return
         }
@@ -246,34 +271,43 @@ package final class ClaudeAgentSetup {
     @discardableResult
     package func signIn() async -> Bool {
         if let signInTask { return await signInTask.value }
-        guard let executable = executableLookup() else {
+        let execLookup = executableLookup
+        guard let executable = await Task.detached(priority: .userInitiated, operation: { execLookup() }).value else {
             authState = .failed(ClaudeAgentError.notInstalled.localizedDescription)
             return false
         }
         let spawner = spawner
         let runner = authSignIn
+        signInGeneration &+= 1
+        let generation = signInGeneration
         authState = .signingIn
         let task = Task<Bool, Never> { [weak self] in
             do {
                 let status = try await runner(executable, spawner)
-                self?.authState = .signedIn(status)
+                guard let self, self.signInGeneration == generation else { return false }
+                self.authState = .signedIn(status)
                 return true
             } catch let error as ClaudeAgentError where error == .signInCancelled {
-                self?.authState = .signedOut
+                guard let self, self.signInGeneration == generation else { return false }
+                self.authState = .signedOut
                 return false
             } catch {
-                self?.authState = .failed(ClaudeAgentError.wrap(error).localizedDescription)
+                guard let self, self.signInGeneration == generation else { return false }
+                self.authState = .failed(ClaudeAgentError.wrap(error).localizedDescription)
                 return false
             }
         }
         signInTask = task
         let ok = await task.value
-        signInTask = nil
+        if signInGeneration == generation {
+            signInTask = nil
+        }
         return ok
     }
 
     /// Cancels an in-flight browser sign-in and terminates the child `claude auth login` process.
     package func cancelSignIn() {
+        signInGeneration &+= 1
         signInTask?.cancel()
         signInTask = nil
         if case .signingIn = authState { authState = .signedOut }
@@ -281,7 +315,8 @@ package final class ClaudeAgentSetup {
 
     /// Signs out via `claude auth logout` and refreshes the status.
     package func signOut() async {
-        guard let executable = executableLookup() else {
+        let execLookup = executableLookup
+        guard let executable = await Task.detached(priority: .userInitiated, operation: { execLookup() }).value else {
             authState = .signedOut
             return
         }
@@ -297,16 +332,30 @@ package final class ClaudeAgentSetup {
 
     // MARK: Preview, Dismissal, Daily Update
 
-    package func loadPreview(_ state: State, auth: AuthState = .signedOut, offer: Offer? = nil, source: Source? = nil) {
+    package func loadPreview(_ state: State, auth: AuthState = .signedOut, offer: Offer? = nil,
+                             source: Source? = nil, needsCLIInstall: Bool? = nil) {
         self.offer = offer
         self.state = state
         self.authState = auth
         self.sourceOverride = source
+        if let source { self.cachedSource = source }
+        if let needsCLIInstall {
+            self.cachedNeedsCLIInstall = needsCLIInstall
+        } else if case .ready = state {
+            self.cachedNeedsCLIInstall = false
+        } else {
+            self.cachedNeedsCLIInstall = true
+        }
     }
 
     package func dismissFailure() {
         if case .failed = state {
-            state = Self.initialState(userExecutable: userExecutableLookup())
+            if !cachedNeedsCLIInstall {
+                let version = ClaudeAgent.isInstalled ? (ClaudeAgent.installedVersion ?? "") : ""
+                state = .ready(version)
+            } else {
+                state = .notInstalled
+            }
         }
     }
 

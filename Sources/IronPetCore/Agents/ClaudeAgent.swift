@@ -125,10 +125,17 @@ package enum ClaudeAgent {
     package static var versionFile: URL { directory.appendingPathComponent("version") }
     package static var checkedFile: URL { directory.appendingPathComponent("checked") }
 
-    package static var isInstalled: Bool { FileManager.default.isExecutableFile(atPath: executable.path) }
+    package static var isInstalled: Bool { isInstalled(in: directory) }
 
-    package static var installedVersion: String? {
-        guard isInstalled, let text = try? String(contentsOf: versionFile, encoding: .utf8) else { return nil }
+    package static func isInstalled(in directory: URL) -> Bool {
+        FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("claude").path)
+    }
+
+    package static var installedVersion: String? { installedVersion(in: directory) }
+
+    package static func installedVersion(in directory: URL) -> String? {
+        guard isInstalled(in: directory),
+              let text = try? String(contentsOf: directory.appendingPathComponent("version"), encoding: .utf8) else { return nil }
         let tag = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return tag.isEmpty ? nil : tag
     }
@@ -371,39 +378,43 @@ package enum ClaudeAuthStatus: Equatable, Sendable {
     }
 }
 
-/// Runs `claude auth status`, `claude auth login --claudeai` and `claude auth logout` off the main thread.
+/// Runs `claude auth status`, `claude auth login --claudeai` and `claude auth logout` on a GCD queue so blocking pipe
+/// reads and process waits never pin Swift's cooperative thread pool.
 package enum ClaudeAuth {
     /// Checks whether the Claude CLI at `executable` is currently signed in. Returns `.unknown` on timeout or launch error.
     package static func status(executable: URL, spawner: ProcessSpawner, timeout: TimeInterval = 5) async -> ClaudeAuthStatus {
-        await Task.detached {
-            let env = LoginShell.environment()
-            guard let process = try? spawner.spawn(ProcessSpec(
-                executable: executable.path,
-                arguments: ["auth", "status", "--json"],
-                environment: env,
-                input: .null,
-                output: .pipe,
-                error: .null,
-                ownProcessGroup: true
-            )) else {
-                return .unknown
-            }
-            let finished = DispatchSemaphore(value: 0)
-            let timer = Thread {
-                if finished.wait(timeout: .now() + timeout) == .timedOut, process.isRunning {
-                    process.signalGroup(SIGKILL)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let env = LoginShell.environment()
+                guard let process = try? spawner.spawn(ProcessSpec(
+                    executable: executable.path,
+                    arguments: ["auth", "status", "--json"],
+                    environment: env,
+                    input: .null,
+                    output: .pipe,
+                    error: .null,
+                    ownProcessGroup: true
+                )) else {
+                    continuation.resume(returning: .unknown)
+                    return
                 }
+                let finished = DispatchSemaphore(value: 0)
+                let timer = Thread {
+                    if finished.wait(timeout: .now() + timeout) == .timedOut, process.isRunning {
+                        process.signalGroup(SIGKILL)
+                    }
+                }
+                timer.start()
+                let data = process.output?.readDataToEndOfFile() ?? Data()
+                process.waitUntilExit()
+                finished.signal()
+                continuation.resume(returning: ClaudeAuthStatus.parse(jsonData: data))
             }
-            timer.start()
-            let data = process.output?.readDataToEndOfFile() ?? Data()
-            process.waitUntilExit()
-            finished.signal()
-            return ClaudeAuthStatus.parse(jsonData: data)
-        }.value
+        }
     }
 
     /// Runs `claude auth login --claudeai`, which opens the user's browser for Claude subscription OAuth and exits when done.
-    /// Cancelling the surrounding Swift Task terminates the child process group immediately.
+    /// Cancelling the surrounding Swift Task terminates the child process group (SIGTERM, then SIGKILL after 0.5 s).
     package static func signIn(executable: URL, spawner: ProcessSpawner, timeout: TimeInterval = 300) async throws -> ClaudeAuthStatus {
         let holder = ActiveProcess()
         return try await withTaskCancellationHandler {
@@ -416,6 +427,10 @@ package enum ClaudeAuth {
             }
             let current = await status(executable: executable, spawner: spawner)
             if current.isSignedIn { return current }
+            if case .signedOut = current {
+                throw ClaudeAgentError.signInFailed("Claude Code reported that sign-in did not complete.")
+            }
+            // Older or unexpected `claude auth status --json` shapes fall back to a generic signed-in label once login exited 0.
             return .subscription(label: "Claude subscription", email: nil)
         } onCancel: {
             holder.cancel()
@@ -435,47 +450,62 @@ package enum ClaudeAuth {
 
     private static func runInteractive(executable: URL, arguments: [String], spawner: ProcessSpawner,
                                        timeout: TimeInterval, holder: ActiveProcess) async throws -> (ProcessExit, String) {
-        try await Task.detached {
-            let env = LoginShell.environment()
-            let process: RunningProcess
-            do {
-                process = try spawner.spawn(ProcessSpec(
-                    executable: executable.path,
-                    arguments: arguments,
-                    environment: env,
-                    input: .null,
-                    output: .pipe,
-                    error: .mergedIntoOutput,
-                    ownProcessGroup: true
-                ))
-            } catch {
-                throw ClaudeAgentError.signInFailed(error.localizedDescription)
-            }
-            holder.set(process)
-            defer { holder.clear() }
-            if holder.wasCancelled {
-                process.terminate()
-                throw ClaudeAgentError.signInCancelled
-            }
-            let finished = DispatchSemaphore(value: 0)
-            let timedOut = LockedFlag()
-            let timer = Thread {
-                if finished.wait(timeout: .now() + timeout) == .timedOut, process.isRunning {
-                    timedOut.set()
-                    process.terminate()
-                    Thread.sleep(forTimeInterval: 0.5)
-                    if process.isRunning { process.signalGroup(SIGKILL) }
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let env = LoginShell.environment()
+                let process: RunningProcess
+                do {
+                    process = try spawner.spawn(ProcessSpec(
+                        executable: executable.path,
+                        arguments: arguments,
+                        environment: env,
+                        input: .null,
+                        output: .pipe,
+                        error: .mergedIntoOutput,
+                        ownProcessGroup: true
+                    ))
+                } catch {
+                    continuation.resume(throwing: ClaudeAgentError.signInFailed(error.localizedDescription))
+                    return
                 }
+                holder.set(process)
+                defer { holder.clear() }
+                if holder.wasCancelled {
+                    Self.terminateWithEscalation(process)
+                    continuation.resume(throwing: ClaudeAgentError.signInCancelled)
+                    return
+                }
+                let finished = DispatchSemaphore(value: 0)
+                let timedOut = LockedFlag()
+                let timer = Thread {
+                    if finished.wait(timeout: .now() + timeout) == .timedOut, process.isRunning {
+                        timedOut.set()
+                        Self.terminateWithEscalation(process)
+                    }
+                }
+                timer.start()
+                let data = process.output?.readDataToEndOfFile() ?? Data()
+                process.waitUntilExit()
+                finished.signal()
+                if holder.wasCancelled {
+                    continuation.resume(throwing: ClaudeAgentError.signInCancelled)
+                    return
+                }
+                if timedOut.isSet {
+                    continuation.resume(throwing: ClaudeAgentError.signInTimedOut)
+                    return
+                }
+                let exit = process.exit ?? .code(process.terminationStatus)
+                continuation.resume(returning: (exit, String(decoding: data, as: UTF8.self)))
             }
-            timer.start()
-            let data = process.output?.readDataToEndOfFile() ?? Data()
-            process.waitUntilExit()
-            finished.signal()
-            if holder.wasCancelled { throw ClaudeAgentError.signInCancelled }
-            if timedOut.isSet { throw ClaudeAgentError.signInTimedOut }
-            let exit = process.exit ?? .code(process.terminationStatus)
-            return (exit, String(decoding: data, as: UTF8.self))
-        }.value
+        }
+    }
+
+    fileprivate static func terminateWithEscalation(_ process: RunningProcess) {
+        process.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+            if process.isRunning { process.signalGroup(SIGKILL) }
+        }
     }
 
     /// Removes terminal escape sequences so CLI errors read cleanly in UI banners.
@@ -484,7 +514,7 @@ package enum ClaudeAuth {
     }
 }
 
-/// Bridges task cancellation onto a `RunningProcess` started on a detached thread. Protected by `lock`.
+/// Bridges task cancellation onto a `RunningProcess` started on a background queue. Protected by `lock`.
 private final class ActiveProcess: @unchecked Sendable { // Protected by `lock`.
     private let lock = NSLock()
     private var process: RunningProcess?
@@ -497,7 +527,7 @@ private final class ActiveProcess: @unchecked Sendable { // Protected by `lock`.
             self.process = process
             return cancelled
         }
-        if shouldTerminate { process.terminate() }
+        if shouldTerminate { ClaudeAuth.terminateWithEscalation(process) }
     }
 
     func clear() { lock.withLock { process = nil } }
@@ -507,7 +537,7 @@ private final class ActiveProcess: @unchecked Sendable { // Protected by `lock`.
             cancelled = true
             return process
         }
-        current?.terminate()
+        if let current { ClaudeAuth.terminateWithEscalation(current) }
     }
 }
 

@@ -730,9 +730,14 @@ enum PreviewRenderer {
         ]
         for (name, state, offer) in states {
             let setup = ClaudeAgentSetup(executableLookup: { nil }, userExecutableLookup: { nil })
-            setup.loadPreview(state, offer: offer, source: .notInstalled)
+            setup.loadPreview(state, offer: offer, source: .notInstalled, needsCLIInstall: true)
             render(ClaudeAgentCard(session: model, setup: setup).padding(16).frame(width: 520).panel(), to: dir, "claude-agent-\(name)")
         }
+        // User already has `claude`, but lacks Node 22+: the card must disclose Bun (source, size, SHA-256, destination).
+        let bunOnlySetup = ClaudeAgentSetup(executableLookup: { URL(fileURLWithPath: "/usr/local/bin/claude") },
+                                            userExecutableLookup: { URL(fileURLWithPath: "/usr/local/bin/claude") })
+        bunOnlySetup.loadPreview(.ready(""), offer: nil, source: .userInstalled("/usr/local/bin/claude"), needsCLIInstall: false)
+        render(ClaudeAgentCard(session: model, setup: bunOnlySetup).padding(16).frame(width: 520).panel(), to: dir, "claude-agent-bun-only")
     }
 
     /// Made-up reply hotkey runs: a written draft, a no-reply and a failure.

@@ -593,6 +593,7 @@ package final class ACPBackend {
     /// servers from a file and ignores the ones an ACP client sends.
     nonisolated package static func launch(for agent: ACPAgent, spawner: ProcessSpawner,
                                           programs: [String: String] = Config.load().config.chat.agentPrograms,
+                                          path: String = LoginShell.path,
                                           servers: [JSON] = [], builtinProvider: BuiltinAgentProvider = BuiltinAgent.provider(),
                                           keys: BuiltinAgentKeys = BuiltinAgent.keys, builtinRoot: URL? = nil) throws -> Launch {
         var env = LoginShell.environment()
@@ -600,11 +601,11 @@ package final class ACPBackend {
         env["IRONPET_ACP_RUN"] = "1"
         if agent.builtin {
             // Not downloaded yet (or its runtime is gone): the chat offers the download.
-            guard agent.executable(programs: programs) != nil else { throw ACPLaunchError.runtimeMissing }
+            guard agent.executable(programs: programs, path: path) != nil else { throw ACPLaunchError.runtimeMissing }
             let folder = try BuiltinAgent.prepareConfig(provider: builtinProvider, servers: servers, root: builtinRoot)
             env.merge(try BuiltinAgent.environment(provider: builtinProvider, keys: keys, configDirectory: folder)) { _, new in new }
         }
-        guard let cli = agent.executable(programs: programs) else {
+        guard let cli = agent.executable(programs: programs, path: path) else {
             if let value = ACPAgent.configuredProgram(for: agent.id, programs: programs) { throw ACPLaunchError.programInvalid(value) }
             // Claude Code can be downloaded on request into `~/.ironpet/agents/claude`, so the chat offers the download card.
             if agent.id == ClaudeAgent.id { throw ACPLaunchError.runtimeMissing }

@@ -358,7 +358,7 @@ private struct OnboardingClaudeAgent: View {
             .padding(.leading, 40)
         }
         .task {
-            setup.refresh()
+            await setup.refresh()
             if setup.isReady {
                 if case .unknown = setup.authState { await setup.refreshAuth() }
             } else if setup.offer == nil, case .notInstalled = setup.state {

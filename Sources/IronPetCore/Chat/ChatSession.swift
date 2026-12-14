@@ -1820,7 +1820,11 @@ package final class ChatSession {
             return
         }
         if method.type == "terminal" || inTerminal {
-            TerminalLauncher.open(agent: agent, method: method, spawner: spawner)
+            if agent.id == ClaudeAgent.id, method.id == "claude-ai-login" {
+                TerminalLauncher.openClaudeSignIn(spawner: spawner)
+            } else {
+                TerminalLauncher.open(agent: agent, method: method, spawner: spawner)
+            }
             return
         }
         Task {

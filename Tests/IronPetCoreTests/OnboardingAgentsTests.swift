@@ -65,12 +65,11 @@ final class OnboardingAgentsTests: XCTestCase {
         let prev = ClaudeAgent.directoryOverride
         ClaudeAgent.directoryOverride = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)")
         defer { ClaudeAgent.directoryOverride = prev }
-        do {
-            _ = try ACPBackend.launch(for: agent("claude"), spawner: POSIXProcessSpawner(), programs: [:])
-            // If the test host has `claude` on LoginShell.path, launch may succeed or throw runtimeMissing (no node/bun).
-        } catch let error as ACPLaunchError {
-            if case .cliMissing = error { XCTFail("missing claude should throw runtimeMissing, not cliMissing") }
-        } catch {}
+        XCTAssertThrowsError(try ACPBackend.launch(for: agent("claude"), spawner: POSIXProcessSpawner(), programs: [:], path: "/nonexistent")) { error in
+            guard let launchError = error as? ACPLaunchError, case .runtimeMissing = launchError else {
+                return XCTFail("expected ACPLaunchError.runtimeMissing, got \(error)")
+            }
+        }
     }
 
     // MARK: S3 model lists
