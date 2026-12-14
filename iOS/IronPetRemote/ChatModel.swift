@@ -1190,6 +1190,7 @@ final class ChatModel: SocketModel {
             // The phone could not reach the Mac while it recorded. The recording waits like a typed message.
             guard let at = index(id), let uuid = UUID(uuidString: id) else { return }
             outbox[at].audio = audio
+            outbox[at].spoken = isVoiceMode()
             // Content added to the composer while it recorded goes with the message too.
             if !outbox[at].local { takeComposer(into: &outbox[at]) }
             outbox[at].local = true
@@ -1205,6 +1206,13 @@ final class ChatModel: SocketModel {
             outbox[at].state = .failed(reason)
         case .discarded(let id):
             outbox.removeAll { $0.id == UUID(uuidString: id) }
+        case .lost(let id):
+            // One state: the message waits and goes out again on its own, in order. It never shows as failed.
+            guard let at = index(id), let uuid = UUID(uuidString: id), !outbox[at].text.isEmpty else { return }
+            outbox[at].local = true
+            outbox[at].spoken = isVoiceMode()
+            enqueue(uuid)
+            kickFlush()
         }
     }
 

@@ -55,8 +55,10 @@ private final class Idle: IdleTimerControl { var isIdleTimerDisabled = false }
 private final class FakeActivity: VoiceActivityControlling {
     var starts = 0
     var ends = 0
+    var connecting: [Bool] = []
     var onStart: () -> Void = {}
     func start() -> Bool { starts += 1; onStart(); return true }
+    func update(connecting: Bool) { self.connecting.append(connecting) }
     func end() { ends += 1 }
 }
 
@@ -135,7 +137,10 @@ final class StartVoiceModeIntentTests: XCTestCase {
         useModel(sockets: [stale, fresh])
         let failure = await VoiceLaunch.shared.start()
         XCTAssertNil(failure)
-        XCTAssertEqual(fresh.starts, 1)
+        let deadline = Date().addingTimeInterval(5)
+        while fresh.starts == 0, Date() < deadline { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(fresh.starts, 1, "the phone listens at once and the new socket gets the start when it replaces the closed one")
+        await VoiceLaunch.shared.stop()
     }
 
     // S3
@@ -242,11 +247,14 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertEqual(failure, .notPaired)
     }
 
-    // S4
-    func testAMacThatDoesNotAnswerSaysItIsNotReachable() async {
+    // S1 (#932)
+    func testAMacThatDoesNotAnswerStillListensAndTheLiveActivityShowsConnecting() async {
         useModel(sockets: [FakeChannel(dead: true)])
         let failure = await VoiceLaunch.shared.start()
-        XCTAssertEqual(failure, .macUnreachable)
+        XCTAssertNil(failure)
+        XCTAssertEqual(activity.connecting, [true])
+        XCTAssertEqual(activity.ends, 0)
+        await VoiceLaunch.shared.stop()
     }
 
     // S4
@@ -344,7 +352,6 @@ final class StartVoiceModeIntentTests: XCTestCase {
     func testATapThatCannotStartShowsTheReasonAndNeverListening() async {
         let cases: [(VoiceStartFailure, () -> Void)] = [
             (.microphoneDenied, { self.useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.denied)) }),
-            (.macUnreachable, { self.useModel(sockets: [FakeChannel(dead: true)]) }),
             (.notPaired, { VoiceLaunch.shared.credentials = { nil } }),
         ]
         for (expected, arrange) in cases {
