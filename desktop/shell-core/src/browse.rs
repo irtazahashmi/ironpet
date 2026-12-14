@@ -72,6 +72,8 @@ pub struct Row {
     pub agent: Option<AgentCard>,
     /// The host's SF Symbol name, drawn as the row's icon.
     pub symbol: Option<String>,
+    /// A memory page's "3 facts".
+    pub count_label: Option<String>,
 }
 
 /// The group a session belongs to, as the Mac lists them.
@@ -131,6 +133,7 @@ impl Row {
             alert: None,
             agent: None,
             symbol: None,
+            count_label: None,
         }
     }
 }
@@ -203,6 +206,9 @@ pub struct Today {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct MemoryPage {
     pub id: String,
+    /// `me`, `person`, `project`, `org`, `tool` or `topic`.
+    #[serde(default, rename = "type")]
+    pub kind: String,
     #[serde(default)]
     pub type_label: String,
     #[serde(default)]
@@ -408,16 +414,74 @@ pub fn today_rows(brief: &Today) -> Vec<Row> {
     rows
 }
 
+/// The chips above the Memory list. A page belongs to one, and All holds every page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryFilter {
+    All,
+    People,
+    Projects,
+    Organizations,
+    Topics,
+    Tools,
+}
+
+impl MemoryFilter {
+    pub const ALL: [MemoryFilter; 6] = [Self::All, Self::People, Self::Projects, Self::Organizations, Self::Topics, Self::Tools];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::People => "People",
+            Self::Projects => "Projects",
+            Self::Organizations => "Organizations",
+            Self::Topics => "Topics",
+            Self::Tools => "Tools",
+        }
+    }
+
+    /// Whether a page of this type (`person`, `me` and so on) is in the chip. The user's own page is under People, as on the Mac.
+    pub fn holds(self, kind: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::People => matches!(kind, "person" | "me"),
+            Self::Projects => kind == "project",
+            Self::Organizations => kind == "org",
+            Self::Topics => kind == "topic",
+            Self::Tools => kind == "tool",
+        }
+    }
+}
+
+/// The rows of one chip.
+pub fn memory_filter(rows: &[Row], filter: MemoryFilter) -> Vec<Row> {
+    rows.iter().filter(|r| filter.holds(r.symbol.as_deref().unwrap_or_default())).cloned().collect()
+}
+
+/// "Today", "Yesterday" or "10. Dec": when a page was last written, as the Mac words it.
+pub fn memory_date(iso: &str, now: i64, offset_secs: i32) -> Option<String> {
+    let at = crate::inbox::epoch(iso)?;
+    let (day, today) = (crate::timeline::day_key(at, offset_secs), crate::timeline::day_key(now, offset_secs));
+    if day == today {
+        return Some("Today".into());
+    }
+    if crate::timeline::shift_day(&today, -1).as_deref() == Some(day.as_str()) {
+        return Some("Yesterday".into());
+    }
+    let long = crate::inbox::long_time(iso, offset_secs, false);
+    let (date, _) = long.split_once(" at ")?;
+    let (day_month, _year) = date.rsplit_once(' ')?;
+    Some(day_month.to_string())
+}
+
 pub fn memory_rows(pages: &[MemoryPage], now: i64) -> Vec<Row> {
     pages
         .iter()
         .map(|p| Row {
             subtitle: p.summary.clone(),
-            badge: Some((
-                format!("{} · {}", p.type_label, if p.fact_count == 1 { "1 fact".to_string() } else { format!("{} facts", p.fact_count) }),
-                Tone::Neutral,
-            )),
-            when: p.updated.as_deref().and_then(|u| ago(u, now)),
+            badge: Some((p.type_label.clone(), Tone::Neutral)),
+            count_label: Some(if p.fact_count == 1 { "1 fact".to_string() } else { format!("{} facts", p.fact_count) }),
+            when: p.updated.as_deref().and_then(|u| memory_date(u, now, 0)),
+            symbol: Some(p.kind.clone()),
             ..Row::new(&p.id, &p.name)
         })
         .collect()
@@ -557,8 +621,25 @@ mod tests {
     fn memory_rows_count_facts_with_the_right_plural() {
         let page = |facts| MemoryPage { id: "p".into(), type_label: "Person".into(), name: "Sam".into(), fact_count: facts, ..Default::default() };
         let rows = memory_rows(&[page(1), page(3)], now());
-        assert_eq!(rows[0].badge.as_ref().unwrap().0, "Person · 1 fact");
-        assert_eq!(rows[1].badge.as_ref().unwrap().0, "Person · 3 facts");
+        assert_eq!(rows[0].count_label.as_deref(), Some("1 fact"));
+        assert_eq!(rows[1].count_label.as_deref(), Some("3 facts"));
+        assert_eq!(rows[1].badge.as_ref().unwrap().0, "Person");
+    }
+
+    #[test]
+    fn chips_split_pages_by_type_and_dates_read_today_yesterday_or_day_and_month() {
+        let page = |id: &str, kind: &str| MemoryPage { id: id.into(), kind: kind.into(), name: id.into(), ..Default::default() };
+        let rows = memory_rows(&[page("me", "me"), page("sam", "person"), page("lh", "project"), page("acme", "org")], now());
+        let ids = |f| memory_filter(&rows, f).into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(MemoryFilter::All).len(), 4);
+        assert_eq!(ids(MemoryFilter::People), ["me", "sam"]);
+        assert_eq!(ids(MemoryFilter::Projects), ["lh"]);
+        assert_eq!(ids(MemoryFilter::Organizations), ["acme"]);
+        assert!(ids(MemoryFilter::Tools).is_empty());
+        let at = |iso: &str| memory_date(iso, now(), 0).unwrap();
+        assert_eq!(at("2026-12-13T01:00:00Z"), "Today");
+        assert_eq!(at("2026-12-12T23:00:00Z"), "Yesterday");
+        assert_eq!(at("2026-12-10T09:00:00Z"), "10. Dec");
     }
 
     #[test]

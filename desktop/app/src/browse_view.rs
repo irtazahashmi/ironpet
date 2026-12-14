@@ -13,6 +13,9 @@ use crate::state::AppState;
 use crate::text_input::TextInput;
 use crate::ui;
 
+/// The Memory list's empty state asks for the Memory settings.
+pub struct OpenMemorySettings;
+
 pub struct BrowseView {
     state: Entity<AppState>,
     kind: Kind,
@@ -22,6 +25,8 @@ pub struct BrowseView {
     focus: FocusHandle,
     /// The transcript the person opened: the meeting's title and its text, or why it could not be read.
     detail: Option<(String, Option<Result<String, String>>)>,
+    /// The chip of the Memory list.
+    filter: browse::MemoryFilter,
     /// Today shows the recap of the day instead of the morning brief.
     recap: bool,
     /// Seconds since 1970 for "5 min. ago". The previews fix it.
@@ -46,6 +51,7 @@ impl BrowseView {
             focus: cx.focus_handle(),
             detail: None,
             recap: false,
+            filter: browse::MemoryFilter::All,
             now: None,
         };
         view.reload(cx);
@@ -158,6 +164,35 @@ impl BrowseView {
             .bg(rgb(p.field_bg))
             .child(part("brief", "Brief", !self.recap, false, cx))
             .child(part("recap", "Recap", self.recap, true, cx))
+    }
+
+    /// The chips of the Memory list: All, People, Projects, Organizations, Topics and Tools.
+    fn filter_chips(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let p = ui::palette();
+        let mut row = div().flex().items_center().gap_1p5();
+        for (ix, chip) in browse::MemoryFilter::ALL.into_iter().enumerate() {
+            let on = self.filter == chip;
+            row = row.child(
+                div()
+                    .id(("chip", ix))
+                    .h(px(22.0))
+                    .px_2p5()
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .text_size(px(12.0))
+                    .font_weight(if on { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
+                    .bg(if on { rgb(p.accent) } else { gpui::rgba((p.field_bg << 8) | 0xff) })
+                    .text_color(if on { gpui::white() } else { rgb(p.text).into() })
+                    .cursor_pointer()
+                    .child(chip.title())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filter = chip;
+                        cx.notify();
+                    })),
+            );
+        }
+        row
     }
 
     fn dismiss_all(&mut self, cx: &mut Context<Self>) {
@@ -304,6 +339,8 @@ impl BrowseView {
     }
 }
 
+impl gpui::EventEmitter<OpenMemorySettings> for BrowseView {}
+
 impl Focusable for BrowseView {
     fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
         self.focus.clone()
@@ -444,6 +481,67 @@ fn symbol_icon(symbol: &str) -> gpui::Svg {
     gpui::svg().path(path).size(px(16.0)).flex_none().text_color(rgb(colour))
 }
 
+/// A memory page as the Mac lists it: a kind icon, the name with a coloured kind tag, the summary, and the fact count over the date.
+fn memory_card(ix: usize, row: &Row) -> impl IntoElement {
+    let p = ui::palette();
+    let kind = row.symbol.clone().unwrap_or_default();
+    let icon = match kind.as_str() {
+        "me" => "icons/person-circle.svg",
+        "project" => "icons/folder.svg",
+        _ => "icons/person.svg",
+    };
+    div()
+        .id(("memory", ix))
+        .flex_none()
+        .flex()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded(px(8.0))
+        .bg(crate::ui::card_fill())
+        .child(div().pt_0p5().child(gpui::svg().path(icon).size(px(14.0)).flex_none().text_color(rgb(p.accent))))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
+                        .children(row.badge.as_ref().map(|(label, _)| {
+                            div()
+                                .px_1p5()
+                                .h(px(16.0))
+                                .flex()
+                                .items_center()
+                                .rounded_md()
+                                .bg(gpui::rgba((p.accent << 8) | 0x2e))
+                                .text_size(px(10.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(p.accent))
+                                .child(SharedString::from(label.clone()))
+                        })),
+                )
+                .child(div().text_size(px(11.0)).line_height(px(14.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone()))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap_0p5()
+                .text_size(px(11.0))
+                .child(div().child(SharedString::from(row.count_label.clone().unwrap_or_default())))
+                .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(row.when.clone().unwrap_or_default()))),
+        )
+}
+
 fn tone_colour(tone: Tone) -> u32 {
     let p = ui::palette();
     match tone {
@@ -466,6 +564,7 @@ impl Render for BrowseView {
             .unwrap_or_default()
             .into();
         let (rows, error) = match &self.rows {
+            Some(Ok(rows)) if self.kind == Kind::Memory => (browse::search(&browse::memory_filter(rows, self.filter), &query), None),
             Some(Ok(rows)) => (browse::search(rows, &query), None),
             Some(Err(e)) => (vec![], Some(e.clone())),
             None => (vec![], None),
@@ -481,7 +580,46 @@ impl Render for BrowseView {
             .flex()
             .flex_col()
             .gap_2();
-        if rows.is_empty() {
+        let nothing_yet = self.kind == Kind::Memory && matches!(&self.rows, Some(Ok(r)) if r.is_empty());
+        if nothing_yet {
+            list = list.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .child(gpui::svg().path("icons/memory.svg").size(px(24.0)).text_color(rgb(p.muted)))
+                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("No pages yet"))
+                    .child(
+                        div()
+                            .max_w(px(360.0))
+                            .text_size(px(11.0))
+                            .text_color(rgb(p.muted))
+                            .text_center()
+                            .whitespace_normal()
+                            .child("Ghost writes a page for each person, project and tool it learns about from your chats and meetings. Pages appear after the first learning pass."),
+                    )
+                    .child(
+                        div()
+                            .id("memory-settings")
+                            .mt_1()
+                            .h(px(20.0))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .rounded_md()
+                            .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+                            .text_size(px(11.0))
+                            .cursor_pointer()
+                            .child(gpui::svg().path("icons/settings.svg").size(px(11.0)).text_color(rgb(p.text)))
+                            .child("Memory settings")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenMemorySettings))),
+                    ),
+            );
+        } else if rows.is_empty() {
             let text = match (&self.rows, &error) {
                 (None, _) => "Loading".to_string(),
                 (_, Some(_)) => String::new(),
@@ -511,6 +649,10 @@ impl Render for BrowseView {
                             )
                         }),
                 );
+                continue;
+            }
+            if self.kind == Kind::Memory {
+                list = list.child(memory_card(ix, &row));
                 continue;
             }
             if row.id.starts_with("line-") {
@@ -638,6 +780,7 @@ impl Render for BrowseView {
             .child(
                 ui::view_header(self.kind.title())
                     .child(div().flex_1())
+                    .when(self.kind == Kind::Memory, |h| h.child(self.filter_chips(cx)))
                     .when(self.kind == Kind::Today, |h| h.child(self.brief_switch(cx)))
                     .when(self.kind == Kind::Agents, |h| h.child(count_dots(self.rows.as_ref().and_then(|r| r.as_ref().ok()))))
                     .when(self.kind == Kind::Alerts, |h| {

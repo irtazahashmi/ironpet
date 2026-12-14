@@ -445,9 +445,11 @@ fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::
         }),
         BrowseKind::Memory => memory_rows(
             &[
-                MemoryPage { id: "m1".into(), type_label: "Person".into(), name: "Sam".into(), summary: "Owns the Q4 budget. Prefers short mails.".into(), fact_count: 4, updated: Some("2026-12-14T08:43:00Z".into()) },
-                MemoryPage { id: "m2".into(), type_label: "Project".into(), name: "ironpet".into(), summary: "A desktop pet that watches coding agents.".into(), fact_count: 12, updated: Some("2026-12-13T09:43:00Z".into()) },
-                MemoryPage { id: "m3".into(), type_label: "Person".into(), name: "Priya".into(), summary: "Staging access.".into(), fact_count: 1, updated: None },
+                MemoryPage { id: "m0".into(), kind: "me".into(), type_label: "Me".into(), name: "About me".into(), summary: "Works from Lisbon, one hour behind Berlin.".into(), fact_count: 1, updated: Some("2026-12-10T09:00:00Z".into()) },
+                MemoryPage { id: "m1".into(), kind: "project".into(), type_label: "Project".into(), name: "Lighthouse".into(), summary: "Database migrations are one-way: after a build with new migrations is installed, older builds refuse the database.".into(), fact_count: 3, updated: Some("2026-12-12T09:00:00Z".into()) },
+                MemoryPage { id: "m2".into(), kind: "person".into(), type_label: "Person".into(), name: "Maya Chen".into(), summary: "Maya is working with the team to track Lighthouse work as issues instead of a board.".into(), fact_count: 3, updated: Some("2026-12-13T09:00:00Z".into()) },
+                MemoryPage { id: "m3".into(), kind: "person".into(), type_label: "Person".into(), name: "Maya Cheng".into(), summary: "Said overlapping intents caused most of the misclassification.".into(), fact_count: 1, updated: Some("2026-12-14T08:00:00Z".into()) },
+                MemoryPage { id: "m4".into(), kind: "person".into(), type_label: "Person".into(), name: "Sam Rivera".into(), summary: "Wrote the retry queue for failed uploads (LH-412).".into(), fact_count: 1, updated: Some("2026-12-14T07:00:00Z".into()) },
             ],
             now,
         ),

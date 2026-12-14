@@ -52,6 +52,7 @@ pub struct MainView {
     _settings: Subscription,
     _summary: Subscription,
     _dashboard_chat: Subscription,
+    _memory_settings: Option<Subscription>,
 }
 
 impl MainView {
@@ -154,6 +155,13 @@ impl MainView {
         let dashboard_chat = cx.subscribe_in(&screens.dashboards, window, |this, _, _: &OpenChat, window, cx| {
             this.select(NavItem::Chat, window, cx);
         });
+        // The Memory list's empty state opens the Memory tab of Settings.
+        let memory_settings = screens.browse.iter().find(|(k, _)| *k == Kind::Memory).map(|(_, view)| {
+            cx.subscribe_in(view, window, |this, _, _: &crate::browse_view::OpenMemorySettings, window, cx| {
+                this.select(NavItem::Settings, window, cx);
+                this.screens.settings.update(cx, |v, cx| v.open_memory_tab(cx));
+            })
+        });
         let view = Self {
             state,
             nav,
@@ -162,6 +170,7 @@ impl MainView {
             _settings: settings,
             _summary: summary,
             _dashboard_chat: dashboard_chat,
+            _memory_settings: memory_settings,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);

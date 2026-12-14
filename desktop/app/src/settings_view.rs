@@ -217,6 +217,11 @@ impl SettingsView {
         self.load_tab(cx);
     }
 
+    /// Shows the Memory tab, for the Memory list's empty state.
+    pub fn open_memory_tab(&mut self, cx: &mut Context<Self>) {
+        self.open_tab(SettingsTab::Memory, cx);
+    }
+
     /// Opens a tab and reads what it shows from the host.
     fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.tab = tab;
