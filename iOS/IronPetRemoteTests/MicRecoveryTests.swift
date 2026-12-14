@@ -12,6 +12,10 @@ private final class FakeSession: MicAudioSession, @unchecked Sendable {
     /// The next activations throw these, in order.
     func failNext(_ errors: [Error]) { lock.withLock { _failures = errors } }
 
+    private var _deactivations = 0
+    var deactivations: Int { lock.withLock { _deactivations } }
+    func deactivate() async { lock.withLock { _deactivations += 1 } }
+
     func activate(voiceProcessing: Bool) async throws {
         let failure: Error? = lock.withLock {
             _activations += 1
@@ -100,8 +104,10 @@ final class MicRecoveryTests: XCTestCase {
                         rebuildDelay: delay, silenceTimeout: silence)
     }
 
-    private func interruption(_ type: AVAudioSession.InterruptionType) {
-        center.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+    private func interruption(_ type: AVAudioSession.InterruptionType, shouldResume: Bool = true) {
+        var info: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+        if type == .ended, shouldResume { info[AVAudioSessionInterruptionOptionKey] = AVAudioSession.InterruptionOptions.shouldResume.rawValue }
+        center.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: info)
     }
 
     private func until(_ what: String, timeout: TimeInterval = 3, _ condition: () -> Bool) async {
@@ -150,6 +156,52 @@ final class MicRecoveryTests: XCTestCase {
         interruption(.ended)
         await until("a second engine") { engines.all.count == 2 && engines.all[1].starts == 1 }
         XCTAssertEqual(session.activations, 2)
+        mic.stop()
+    }
+
+    // S1
+    func testAnInterruptionThatEndsWithoutShouldResumeEndsTheMicWithANotice() async throws {
+        let session = FakeSession(), engines = Engines()
+        let mic = source(session, engines)
+        let failures = Notices()
+        mic.onFailure = { failures.add($0) }
+        let stream = try await mic.start()
+        defer { withExtendedLifetime(stream) {} }
+        interruption(.began)
+        await until("the engine to stop") { engines.all[0].stops >= 1 }
+        interruption(.ended, shouldResume: false)
+        await until("a notice") { failures.first != nil }
+        XCTAssertEqual(engines.all.count, 1, "no rebuild without shouldResume")
+        await until("the session to be released") { session.deactivations >= 1 }
+    }
+
+    // S2
+    func testStoppingTheMicDeactivatesTheSessionSoTheNextStartIsNotBusy() async throws {
+        let session = FakeSession(), engines = Engines()
+        let mic = source(session, engines)
+        _ = try await mic.start()
+        mic.stop()
+        await until("the session to be released") { session.deactivations >= 1 }
+    }
+
+    // S2
+    func testAFailedEngineStartReleasesTheSession() async {
+        let session = FakeSession(), engines = Engines()
+        let mic = EngineMicSource(voiceProcessing: true, session: session, makeEngine: { let e = engines.make(); e.startError = MicError.busy; return e },
+                                  requestPermission: { true }, center: center)
+        _ = try? await mic.start()
+        await until("the session to be released") { session.deactivations >= 1 }
+    }
+
+    // S4
+    func testARouteChangeThatRemovesTheInputRebuildsOnTheNewRoute() async throws {
+        let session = FakeSession(), engines = Engines()
+        let mic = source(session, engines)
+        let stream = try await mic.start()
+        defer { withExtendedLifetime(stream) {} }
+        center.post(name: AVAudioSession.routeChangeNotification, object: nil,
+                    userInfo: [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue])
+        await until("a second engine") { engines.all.count == 2 && engines.all[1].starts == 1 }
         mic.stop()
     }
 

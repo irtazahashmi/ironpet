@@ -176,6 +176,7 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
             try startEngine()
         } catch {
             locked { self.continuation = nil }
+            releaseSession()
             throw Self.micError(forStart: error)
         }
         locked { state = .running }
@@ -274,7 +275,9 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
                 let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
                 switch raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) {
                 case .began: source.interruptionBegan()
-                case .ended: source.interruptionEnded()
+                case .ended:
+                    let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:))
+                    source.interruptionEnded(shouldResume: options?.contains(.shouldResume) ?? false)
                 default: break
                 }
             },
@@ -282,7 +285,14 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
                 MicLog.session.error("media services were reset")
                 source.scheduleRebuild(after: source.rebuildDelay)
             },
-            observe(AVAudioSession.routeChangeNotification) { _, note in MicLog.routeChange(note) },
+            observe(AVAudioSession.routeChangeNotification) { source, note in
+                MicLog.routeChange(note)
+                // The input went away (headset unplugged). A rebuild continues on the new input, or ends with a notice when none is left.
+                let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                if raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:)) == .oldDeviceUnavailable {
+                    source.scheduleRebuild(after: source.rebuildDelay)
+                }
+            },
         ].compactMap { $0 }
         locked { observers = added }
     }
@@ -300,9 +310,11 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
         stopEngine()
     }
 
-    private func interruptionEnded() {
-        let resume = locked { state == .interrupted }
-        guard resume else { return }
+    /// Without `.shouldResume` the system does not hand the microphone back, so the recording ends with a notice instead of waiting.
+    private func interruptionEnded(shouldResume: Bool) {
+        let waiting = locked { state == .interrupted }
+        guard waiting else { return }
+        guard shouldResume else { return die(MicError.interrupted) }
         scheduleRebuild(after: .zero, resumingInterruption: true)
     }
 
@@ -393,6 +405,13 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
         task?.cancel()
         old.forEach(center.removeObserver)
         stopEngine()
+        releaseSession()
+    }
+
+    /// Deactivates the session after the engine stopped, so the next start does not find the microphone busy.
+    private func releaseSession() {
+        let session = session
+        Task { await session.deactivate() }
     }
 }
 
