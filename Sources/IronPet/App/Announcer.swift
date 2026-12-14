@@ -196,7 +196,8 @@ final class Announcer {
             }
         }
         return BubbleDraft(id: notice.id, symbol: notice.symbol, tint: tint, title: notice.title, subtitle: notice.subtitle, body: notice.body,
-                      actions: actions, onTap: open, expires: notice.expires.map { Date().addingTimeInterval($0) }, macOnly: notice.macOnly)
+                      actions: actions, onTap: open, expires: notice.expires.map { Date().addingTimeInterval($0) }, macOnly: notice.macOnly,
+                      notificationID: notice.notificationID)
     }
 
     func chat(_ title: String, detail: String = "Click to open the chat.") {

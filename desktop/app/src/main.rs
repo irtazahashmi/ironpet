@@ -116,7 +116,10 @@ fn main() {
                     while let Ok(update) = updates.try_recv() {
                         poll_state.update(cx, |state, cx| state.apply(update, cx));
                     }
-                    while let Ok(target) = clicks_rx.try_recv() {
+                    while let Ok((target, notification)) = clicks_rx.try_recv() {
+                        if notification.is_some() {
+                            poll_state.update(cx, |s, _| s.pending_notification = notification);
+                        }
                         open_target(cx, &poll_state, &poll_windows, target);
                     }
                     #[cfg(any(windows, target_os = "macos"))]

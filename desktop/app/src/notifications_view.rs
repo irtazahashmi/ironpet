@@ -129,6 +129,13 @@ impl NotificationsView {
         );
     }
 
+    /// Opens one notification, as a click on its toast does. The filters are cleared first so it is in the list.
+    pub fn show(&mut self, id: String, cx: &mut Context<Self>) {
+        self.kind = None;
+        self.source = None;
+        self.select(id, cx);
+    }
+
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
         self.open = Some((id.clone(), None));
         let key = id.clone();

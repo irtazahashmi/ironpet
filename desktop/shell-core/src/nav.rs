@@ -120,6 +120,7 @@ impl NavItem {
             Target::Chat => Self::Chat,
             Target::Tasks => Self::Tasks,
             Target::Automations => Self::Automations,
+            Target::Notifications => Self::Notifications,
         }
     }
 

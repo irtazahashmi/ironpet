@@ -41,6 +41,8 @@ pub struct AppState {
     pub setup: Option<Setup>,
     /// A hotkey the person saved in Settings. The loop that owns the OS registration takes it and registers it.
     pub pending_hotkey: Option<String>,
+    /// The notification a toast click asked to open. The Notifications screen takes it when it is shown.
+    pub pending_notification: Option<String>,
     /// What the person chose in Settings. The main window resolves it against the system appearance.
     pub theme: ThemeChoice,
     /// The background, the pet's name and the journal switch, read from the host's settings.
@@ -65,6 +67,7 @@ impl AppState {
             unpaired: false,
             setup: None,
             pending_hotkey: None,
+            pending_notification: None,
             theme: ThemeChoice::System,
             chrome: Chrome::default(),
             counts: Badges::default(),

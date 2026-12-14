@@ -49,7 +49,7 @@ package struct RemoteResources {
             RemoteBubble(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
                          lines: bubble.lines.map(\.text),
                          actions: bubble.macOnly ? [] : bubble.actions.map { RemoteBubbleAction(id: $0.id, title: $0.title, style: $0.style) },
-                         macOnly: bubble.macOnly, expires: bubble.expires)
+                         macOnly: bubble.macOnly, expires: bubble.expires, notificationID: bubble.notificationID)
         }))
     }
 

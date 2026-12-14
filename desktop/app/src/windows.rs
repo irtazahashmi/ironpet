@@ -174,6 +174,7 @@ mod tests {
             (Target::Chat, NavItem::Chat),
             (Target::Tasks, NavItem::Tasks),
             (Target::Automations, NavItem::Automations),
+            (Target::Notifications, NavItem::Notifications),
             (Target::Tasks, NavItem::Tasks),
         ] {
             cx.update(|cx| open_target(cx, &state, &windows, target));

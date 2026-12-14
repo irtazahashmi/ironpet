@@ -307,6 +307,9 @@ pub struct Bubble {
     pub body: Option<String>,
     #[serde(default)]
     pub lines: Vec<String>,
+    /// The stored notification the bubble announces. A click on its toast opens that entry.
+    #[serde(default)]
+    pub notification_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

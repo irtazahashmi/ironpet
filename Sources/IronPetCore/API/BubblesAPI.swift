@@ -40,7 +40,8 @@ package struct BubbleInfo: Codable, Equatable, Identifiable {
         actions: [BubbleActionInfo],
         expires: Date? = nil,
         tappable: Bool,
-        macOnly: Bool = false
+        macOnly: Bool = false,
+        notificationID: String? = nil
     ) {
         self.id = id
         self.symbol = symbol
@@ -52,6 +53,7 @@ package struct BubbleInfo: Codable, Equatable, Identifiable {
         self.expires = expires
         self.tappable = tappable
         self.macOnly = macOnly
+        self.notificationID = notificationID
     }
 
     package var id: String
@@ -66,6 +68,8 @@ package struct BubbleInfo: Codable, Equatable, Identifiable {
     package var tappable: Bool
     /// The buttons are for the Mac alone. A remote client leaves them out and refuses a press.
     package var macOnly: Bool = false
+    /// The notification the bubble announces. A client opens it when the bubble is clicked, as the Mac does.
+    package var notificationID: String?
 }
 
 /// Presses one control of a bubble. With neither `action` nor `line`, it presses the bubble itself.
@@ -110,7 +114,7 @@ package final class BubblesAPI {
             BubbleInfo(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
                        lines: bubble.lines.map { BubbleLineInfo(id: $0.id, symbol: $0.symbol, text: $0.text) },
                        actions: bubble.actions.map { BubbleActionInfo(id: $0.id, title: $0.title, style: Self.name($0.style)) },
-                       expires: bubble.expires, tappable: bubble.tappable, macOnly: bubble.macOnly)
+                       expires: bubble.expires, tappable: bubble.tappable, macOnly: bubble.macOnly, notificationID: bubble.notificationID)
         }
     }
 

@@ -498,7 +498,7 @@ The speech bubbles the pet shows.
 | `bubbles.dismiss` | `ID` | `null` | none |
 | `bubbles.list` | none | `[BubbleInfo]` | `GET /v1/bubbles` |
 
-`bubbles.press` is not on the wire yet.
+`bubbles.press` is not on the wire yet. A `BubbleInfo` of a bubble that announces a stored notification (an automation's reminder or result) carries `notification_id`. A click on the bubble opens that notification on the Mac, and the desktop app opens it from the OS notification it shows for the bubble.
 
 ### `notifications`
 
