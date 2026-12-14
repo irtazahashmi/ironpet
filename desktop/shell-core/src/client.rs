@@ -850,6 +850,21 @@ impl Client {
             .rules)
     }
 
+    /// `GET /v1/writing-style/drafts`: the latest runs of the reply shortcut.
+    pub fn writing_drafts(&self) -> Result<crate::writing_style::DraftList, ClientError> {
+        self.get("/v1/writing-style/drafts")
+    }
+
+    /// `GET /v1/screen/apps`: the apps capture has stored text of.
+    pub fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Apps {
+            #[serde(default)]
+            apps: Vec<crate::screen::SeenApp>,
+        }
+        Ok(self.get::<Apps>("/v1/screen/apps")?.apps)
+    }
+
     /// `POST /v1/writing-style`.
     pub fn add_writing_rule(
         &self,

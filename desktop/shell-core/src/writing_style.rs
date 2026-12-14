@@ -116,6 +116,69 @@ pub fn website_scope(typed: &str) -> Option<String> {
         .then(|| format!("site:{host}"))
 }
 
+/// One run of the reply shortcut, as `GET /v1/writing-style/drafts` lists it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Draft {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub app_name: String,
+    #[serde(default)]
+    pub time: String,
+    #[serde(default)]
+    pub prompt: String,
+    pub answer: Option<String>,
+    pub draft: Option<String>,
+    /// `written`, `no_reply` or `error`.
+    #[serde(default)]
+    pub outcome: String,
+    pub detail: Option<String>,
+}
+
+impl Draft {
+    /// The row's text: the draft, "No reply needed", or "Failed: why".
+    pub fn summary(&self) -> String {
+        match self.outcome.as_str() {
+            "no_reply" => "No reply needed".into(),
+            "error" => self.detail.as_ref().map_or_else(|| "Failed".to_string(), |d| format!("Failed: {d}")),
+            _ => self.draft.clone().unwrap_or_else(|| "Draft written".into()),
+        }
+    }
+
+    /// The row's second line: "Slack \u{b7} 2 minutes ago".
+    pub fn details(&self, now: i64) -> String {
+        let when = relative(&self.time, now);
+        if when.is_empty() { self.app_name.clone() } else { format!("{} \u{b7} {when}", self.app_name) }
+    }
+
+    /// What the details page shows for the agent's answer.
+    pub fn answer_text(&self) -> String {
+        self.answer.clone().or_else(|| self.detail.clone()).unwrap_or_else(|| "The agent gave no answer.".into())
+    }
+}
+
+/// "2 minutes ago", "1 hour ago", "yesterday", "3 days ago".
+pub fn relative(iso: &str, now: i64) -> String {
+    let Some(at) = crate::inbox::epoch(iso) else { return String::new() };
+    let seconds = (now - at).max(0);
+    let plural = |n: i64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
+    match seconds {
+        0..=59 => "now".into(),
+        60..=3599 => plural(seconds / 60, "minute"),
+        3600..=86_399 => plural(seconds / 3600, "hour"),
+        86_400..=172_799 => "yesterday".into(),
+        _ => plural(seconds / 86_400, "day"),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DraftList {
+    #[serde(default)]
+    pub drafts: Vec<Draft>,
+    #[serde(default)]
+    pub limit: i64,
+}
+
 /// Which rules the filter pop-up of Settings, Writing style shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Filter {
@@ -188,6 +251,10 @@ pub struct WritingModel {
     rules: Vec<Rule>,
     message: Option<String>,
     loaded: bool,
+    /// The recent drafts, or why the host lists none. Empty until the page has read them.
+    pub drafts: Vec<Draft>,
+    pub drafts_limit: i64,
+    pub drafts_error: Option<String>,
 }
 
 impl WritingModel {
@@ -201,6 +268,7 @@ impl WritingModel {
             rules,
             message: None,
             loaded: true,
+            ..Self::default()
         }
     }
 
@@ -233,6 +301,14 @@ impl WritingModel {
     }
 
     pub fn load(&mut self, host: &dyn PagesHost) {
+        match host.writing_drafts() {
+            Ok(list) => {
+                self.drafts = list.drafts;
+                self.drafts_limit = list.limit;
+                self.drafts_error = None;
+            }
+            Err(e) => self.drafts_error = Some(e),
+        }
         match host.writing_rules() {
             Ok(rules) => {
                 self.rules = rules;
@@ -389,6 +465,29 @@ mod tests {
         let choices = filter_choices(&rules[..1], &Filter::Scope("app:zed".into()));
         assert_eq!(choices.len(), 1);
         assert_eq!(choices[0].name, "zed");
+    }
+
+    #[test]
+    fn a_draft_row_says_what_came_of_the_run_and_when() {
+        let run = |outcome: &str, draft: Option<&str>, detail: Option<&str>| Draft {
+            app_name: "Slack".into(),
+            time: "2026-12-14T09:38:00Z".into(),
+            outcome: outcome.into(),
+            draft: draft.map(str::to_string),
+            detail: detail.map(str::to_string),
+            ..Default::default()
+        };
+        let now = crate::inbox::epoch("2026-12-14T09:40:00Z").unwrap();
+        assert_eq!(run("written", Some("Sounds good."), None).summary(), "Sounds good.");
+        assert_eq!(run("written", None, None).summary(), "Draft written");
+        assert_eq!(run("no_reply", None, None).summary(), "No reply needed");
+        assert_eq!(run("error", None, Some("the agent did not answer in time")).summary(), "Failed: the agent did not answer in time");
+        assert_eq!(run("error", None, None).summary(), "Failed");
+        assert_eq!(run("written", None, None).details(now), "Slack \u{b7} 2 minutes ago");
+        assert_eq!(relative("2026-12-14T08:40:00Z", now), "1 hour ago");
+        assert_eq!(relative("2026-12-13T09:00:00Z", now), "yesterday");
+        assert_eq!(relative("2026-12-10T09:00:00Z", now), "4 days ago");
+        assert_eq!(run("error", None, None).answer_text(), "The agent gave no answer.");
     }
 
     #[test]

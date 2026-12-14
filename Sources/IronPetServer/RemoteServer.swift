@@ -594,6 +594,7 @@ package final class RemoteServer {
             let limit = Self.query(request)["limit"]?.first.flatMap { Int($0) } ?? 50
             return await self.journalCall(context) { try await $0.screenRecent(limit: limit) }
         }
+        router.get("/v1/screen/apps") { [self] _, context in await self.journalCall(context) { try $0.screenApps() } }
         router.post("/v1/screen/pause") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.screenCall(context) { try await RemoteScreen(screen: $0).pause(body) }
@@ -1128,6 +1129,7 @@ package final class RemoteServer {
             }
         }
         router.get("/v1/writing-style") { [self] _, context in await self.desktopHost(context) { $0.writingRules() } }
+        router.get("/v1/writing-style/drafts") { [self] _, context in await self.desktopHost(context) { try $0.writingDrafts() } }
         router.post("/v1/writing-style") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.addWritingRule(body) }

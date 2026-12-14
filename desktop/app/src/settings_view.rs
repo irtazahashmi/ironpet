@@ -96,6 +96,11 @@ pub struct OpenMemory;
 
 impl gpui::EventEmitter<OpenMemory> for SettingsView {}
 
+/// The person pressed Open Screen: the main window shows the Screen view.
+pub struct OpenScreen;
+
+impl gpui::EventEmitter<OpenScreen> for SettingsView {}
+
 pub struct SettingsView {
     state: Entity<AppState>,
     model: SettingsModel,
@@ -112,6 +117,8 @@ pub struct SettingsView {
     /// The filter pop-up of Writing style, and whether the Add Rule card is open.
     rule_filter: ironpet_shell_core::writing_style::Filter,
     adding_rule: bool,
+    /// The recent draft whose details are open.
+    draft_open: Option<i64>,
     /// What the Usage chart plots, and the column the pointer is over.
     usage_metric: ironpet_shell_core::usage::Metric,
     usage_hover: Option<usize>,
@@ -217,6 +224,7 @@ impl SettingsView {
             inputs: Self::page_inputs(cx),
             add_scope: AddScope::All,
             rule_filter: Default::default(),
+            draft_open: None,
             usage_metric: Default::default(),
             usage_hover: None,
             adding_rule: false,
@@ -272,6 +280,7 @@ impl SettingsView {
             inputs: Self::page_inputs(cx),
             add_scope: AddScope::All,
             rule_filter: Default::default(),
+            draft_open: None,
             usage_metric: Default::default(),
             usage_hover: None,
             adding_rule: false,
@@ -334,6 +343,12 @@ impl SettingsView {
     #[cfg(feature = "previews")]
     pub fn preview_scroll(&mut self, pixels: f32) {
         self.scroll.set_offset(gpui::point(px(0.0), px(-pixels)));
+    }
+
+    /// Opens the details of a recent draft, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_draft(&mut self, id: i64) {
+        self.draft_open = Some(id);
     }
 
     /// Writing style filtered to one scope and the Add Rule card open or closed, for previews.

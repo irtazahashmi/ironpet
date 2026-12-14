@@ -634,7 +634,13 @@ private final class TwoCaptures: CaptureControl, @unchecked Sendable { // Touche
     }
     func searchCaptures(_ query: String, app: String?, since: Date?, until: Date?, limit: Int) -> [CaptureHit] { [] }
     func captureText(_ id: Int64) -> String? { nil }
-    func seenApps() -> [(bundleId: String, name: String, captures: Int)] { [] }
+    func seenApps() -> [(bundleId: String, name: String, captures: Int)] { [("com.tinyspeck.slackmacgap", "Slack", 2), ("com.apple.Safari", "Safari", 1)] }
+    func replyRuns() -> [StoredReplyRun] {
+        [StoredReplyRun(id: 1, app: "com.tinyspeck.slackmacgap", appName: "Slack", title: "Ana (DM)", at: Date(timeIntervalSince1970: 1_800_000_100),
+                        prompt: "Write the reply.", answer: "Sounds good.", draft: "Sounds good.", outcome: .written, detail: nil),
+         StoredReplyRun(id: 2, app: "com.apple.mail", appName: "Mail", title: "", at: Date(timeIntervalSince1970: 1_800_000_000),
+                        prompt: "Write the reply.", answer: nil, draft: nil, outcome: .error, detail: "the agent did not answer in time")]
+    }
     func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure> { .success("ok") }
 }
 
@@ -739,6 +745,31 @@ final class RemoteDesktopActionTests: XCTestCase {
         XCTAssertEqual(captures[0]["text"] as? String, "Can you review PR 4649 before lunch?", "the first line only")
         XCTAssertNotNil(list.json["enabled"] as? Bool)
         XCTAssertNotNil(list.json["retention_days"] as? Int)
+    }
+
+    func testTheDesktopListsTheAppsCaptureSawAndTheRecentDraftsAndNobodyElseCan() async throws {
+        h.api.attach(capture: TwoCaptures())
+        for path in ["/v1/screen/apps", "/v1/writing-style/drafts"] {
+            let denied = try await call("GET", path, as: phone)
+            XCTAssertEqual(denied.status, 403, path)
+        }
+        let apps = try await call("GET", "/v1/screen/apps", as: desktop)
+        XCTAssertEqual(apps.status, 200, String(decoding: apps.data, as: UTF8.self))
+        let list = try XCTUnwrap(apps.json["apps"] as? [[String: Any]])
+        XCTAssertEqual(list.first?["id"] as? String, "com.tinyspeck.slackmacgap")
+        XCTAssertEqual(list.first?["name"] as? String, "Slack")
+        XCTAssertEqual(list.first?["captures"] as? Int, 2)
+        let drafts = try await call("GET", "/v1/writing-style/drafts", as: desktop)
+        XCTAssertEqual(drafts.status, 200, String(decoding: drafts.data, as: UTF8.self))
+        let runs = try XCTUnwrap(drafts.json["drafts"] as? [[String: Any]])
+        XCTAssertEqual(runs.count, 2)
+        XCTAssertEqual(runs[0]["app_name"] as? String, "Slack")
+        XCTAssertEqual(runs[0]["draft"] as? String, "Sounds good.")
+        XCTAssertEqual(runs[0]["outcome"] as? String, "written")
+        XCTAssertEqual(runs[1]["outcome"] as? String, "error")
+        XCTAssertEqual(runs[1]["detail"] as? String, "the agent did not answer in time")
+        XCTAssertNil(runs[1]["draft"])
+        XCTAssertNotNil(drafts.json["limit"] as? Int)
     }
 
     func testADashboardCanBeDeletedAndItsCodeLocatedByTheDesktopOnly() async throws {

@@ -56,6 +56,12 @@ pub trait PagesHost {
     fn screen_status(&self) -> Result<crate::screen::Status, String> {
         Err("Screen capture is not available on this host.".into())
     }
+    fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
+    fn writing_drafts(&self) -> Result<crate::writing_style::DraftList, String> {
+        Err("Recent drafts are not available on this host.".into())
+    }
     fn screen_pause(&self, _pause: crate::screen::Pause) -> Result<crate::screen::Status, String> {
         Err("Screen capture is not available on this host.".into())
     }
@@ -248,6 +254,12 @@ impl PagesHost for Client {
     fn screen_status(&self) -> Result<crate::screen::Status, String> {
         Client::screen_status(self).map_err(|e| host_message(&e))
     }
+    fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, String> {
+        Client::screen_apps(self).map_err(|e| host_message(&e))
+    }
+    fn writing_drafts(&self) -> Result<crate::writing_style::DraftList, String> {
+        Client::writing_drafts(self).map_err(|e| host_message(&e))
+    }
     fn screen_pause(&self, pause: crate::screen::Pause) -> Result<crate::screen::Status, String> {
         Client::screen_pause(self, pause).map_err(|e| host_message(&e))
     }
@@ -378,6 +390,8 @@ pub struct PagesModel {
     pub models: crate::speech_models::ModelsModel,
     /// The capture status of the Screen tab, or the host's refusal.
     pub screen: Option<Result<crate::screen::Status, String>>,
+    /// The apps capture has stored text of, for the Add app menu. Empty when the host lists none.
+    pub screen_apps: Vec<crate::screen::SeenApp>,
 }
 
 impl PagesModel {
@@ -419,6 +433,7 @@ impl PagesModel {
                 self.form.load(host);
                 if tab == SettingsTab::Screen {
                     self.screen = Some(host.screen_status());
+                    self.screen_apps = host.screen_apps().unwrap_or_default();
                 }
             }
             SettingsTab::Prompts => self.prompts.load(host),

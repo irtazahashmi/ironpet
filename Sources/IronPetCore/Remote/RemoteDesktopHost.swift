@@ -154,6 +154,30 @@ package struct RemoteDesktopHost {
     /// `GET /v1/writing-style`.
     package func writingRules() -> [String: Any] { ["rules": api.writingStyle.list().map(Self.rule)] }
 
+    /// `GET /v1/writing-style/drafts`: the latest runs of the reply shortcut, newest first, as Settings, Writing style lists them.
+    /// `{drafts: [{id, app, app_name, title, time, prompt, answer?, draft?, outcome, detail?}], limit}`. `outcome` is `written`, `no_reply` or
+    /// `error`. Empty with screen capture off, and on a host that stores no captures.
+    package func writingDrafts() throws -> [String: Any] {
+        try requireDesktop()
+        let drafts = api.writingStyle.recentDrafts().map { run -> [String: Any] in
+            var row: [String: Any] = ["id": run.id, "app": run.app, "app_name": run.appName, "title": run.title, "time": Self.iso(run.at),
+                                      "prompt": run.prompt, "outcome": run.outcome.rawValue]
+            if let answer = run.answer { row["answer"] = answer }
+            if let draft = run.draft { row["draft"] = draft }
+            if let detail = run.detail { row["detail"] = detail }
+            return row
+        }
+        return ["drafts": drafts, "limit": WritingStyleAPI.recentDraftLimit]
+    }
+
+    /// `GET /v1/screen/apps`: the apps screen capture has stored text of, most captured first, for the Add app menu of Never capture.
+    /// `{apps: [{id, name, captures}]}`.
+    package func screenApps() throws -> [String: Any] {
+        try requireDesktop()
+        guard let screen = api.screen else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "screen capture is not available on this host") }
+        return ["apps": screen.seenApps().map { ["id": $0.bundleId, "name": $0.name, "captures": $0.captures] as [String: Any] }]
+    }
+
     /// `POST /v1/writing-style` with `{text, scope?, scope_name?}`. The scope is `all`, `app:<bundle id>` or `site:<host>`.
     package func addWritingRule(_ body: [String: Any]) throws -> [String: Any] {
         try requireDesktop()

@@ -60,6 +60,7 @@ pub struct MainView {
     _transcripts_ask: Option<Subscription>,
     _screen_settings: Subscription,
     _open_memory: Subscription,
+    _open_screen: Subscription,
     _notification_links: Subscription,
     _dashboards: Vec<Subscription>,
 }
@@ -200,6 +201,9 @@ impl MainView {
         let open_memory = cx.subscribe_in(&screens.settings, window, |this, _, _: &crate::settings_view::OpenMemory, window, cx| {
             this.select(NavItem::Memory, window, cx);
         });
+        let open_screen = cx.subscribe_in(&screens.settings, window, |this, _, _: &crate::settings_view::OpenScreen, window, cx| {
+            this.select(NavItem::Screen, window, cx);
+        });
         // The sidebar lists the dashboards, so it redraws when they change, and a deleted one is left.
         let dashboards_watch = vec![
             cx.observe(&screens.dashboards, |_, _, cx| cx.notify()),
@@ -224,6 +228,7 @@ impl MainView {
             _transcripts_ask: transcripts_ask,
             _screen_settings: screen_settings,
             _open_memory: open_memory,
+            _open_screen: open_screen,
             _notification_links: notification_links,
             _dashboards: dashboards_watch,
         };

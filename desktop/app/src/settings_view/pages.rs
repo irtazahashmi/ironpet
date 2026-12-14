@@ -18,7 +18,7 @@ use ironpet_shell_core::theme::ThemeChoice;
 use ironpet_shell_core::usage::{self, Range};
 use ironpet_shell_core::writing_style::website_scope;
 
-use super::{AddScope, Effect, Field, OpenMemory, PageInputs, SettingsView, Synced};
+use super::{AddScope, Effect, Field, OpenMemory, OpenScreen, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui::{self, button, framed, heading, muted, pill};
 use ironpet_shell_core::shortcuts::{self, Shortcut};
@@ -40,7 +40,7 @@ const SCREEN_NOTE: &str = "Off by default. When on, ironpet reads the text of th
 const JOURNAL_NOTE: &str = "Once an hour while you are active, and once more when the day ends, your active agent writes a few lines about what you did, from your screen captures (when capture is on), meetings, tasks, chat and agent runs. Only text ironpet already keeps is sent, only to that agent, and the entries stay in ~/.ironpet/ironpet.db on the host. Excluded apps, private windows and denied sites never reach it. Your pets can read it with the journal_get tool.";
 const OCR_NOTE: &str = "Some windows (a canvas, a remote desktop, a game) expose no text to Accessibility. With this on, ironpet takes a screenshot of that window, reads its text on the host, and drops the image. The image is never saved to disk. With it off, such windows are skipped.";
 const EXCLUDE_NOTE: &str = "These apps are not read at all. Password managers, authenticator apps and private browser windows are always excluded and do not need to be listed.";
-const DESKTOP_NOTE: &str = "Off by default. When on, your pets can read and operate other apps through Accessibility with the desktop_* tools, using the Accessibility access ironpet has. They press buttons, set text, pick options, tick boxes, expand rows and focus elements, open web addresses, and can press keys in one app. They send no mouse events. Password fields, password managers, the apps you excluded from screen capture and private browser windows are never read or operated, and nothing works while capture is paused. An action on an element or window that says send, pay, delete, submit or buy waits for your Approve. So does a key press of Cmd+Return, Cmd+Q or Cmd+W, or of Return or a Cmd combo in such a window.";
+const DESKTOP_NOTE: &str = "Off by default. When on, your pets can read and operate other apps through Accessibility with the desktop_* tools, using the Accessibility access ironpet has. They press buttons, set text, pick options, tick boxes, expand rows and focus elements, open web addresses, and can press keys in one app. They send no mouse events. Password fields, password managers, the apps you excluded from screen capture and private browser windows are never read or operated, and nothing works while capture is paused. An action on an element or window that says send, pay, delete, submit or buy waits for your Approve. So does a key press of Cmd+Return, Cmd+Q or Cmd+W, or of Return or a Cmd combo in such a window. A window picture needs Screen Recording access.";
 const USAGE_NOTE: &str = "Only what ironpet runs itself: chat (Telegram included), automation prompts, meeting summaries and transcription. Band sessions and Claude Code or Codex sessions started elsewhere are not counted. Numbers come from the harness or provider, never estimated, and stay on the host.";
 const AUTO_APPROVE_NOTE: &str = "Scripts a pet writes can run shell commands without review. A command, script or prompt a pet writes waits for your Approve first, unless auto-approve is on.";
 const AUTO_FIX_NOTE: &str = "When a poll, script, shell command or prompt fails, ironpet sends the error to the current chat and asks your pet to fix it with the automation tools. Changes to a command, script or prompt still wait for your Approve. At most one request per automation every 6 hours, and only after it has run fine since the last one.";
@@ -219,6 +219,9 @@ impl SettingsView {
         let (sc_voice, sc_dictation, sc_spoken) = (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
+        for input in [&rule_pattern, &rule_project, &exclude_app] {
+            cx.observe(input, |_, _, cx| cx.notify()).detach();
+        }
         let pair_code = cx.new(|cx| TextInput::new("123456 or the link on the phone", cx));
         let pair_link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
         let speech_model = plain("mlx-community/Kokoro-82M-bf16", cx);
@@ -469,7 +472,7 @@ impl SettingsView {
         });
     }
 
-    /// Capture status with the pause buttons the Mac has in Settings > Screen, and the permission lines.
+    /// The Mac's Status section: the Accessibility permission, what capture is doing, the pause buttons and a link to the Screen view.
     fn screen_status_group(&self, status: &Result<ironpet_shell_core::screen::Status, String>, cx: &mut Context<Self>) -> Div {
         use ironpet_shell_core::screen::{Pause, State};
         let p = ui::palette();
@@ -481,32 +484,40 @@ impl SettingsView {
             use chrono::Offset;
             chrono::Local::now().offset().fix().local_minus_utc()
         };
-        let colour = match status.state() {
-            State::Capturing => p.good,
-            State::Paused => p.warn,
-            State::Off => p.muted,
+        // The permission belongs to the host, so a person cannot grant it from here.
+        let accessibility = if status.accessibility {
+            div().flex().items_center().gap_1().text_size(px(12.0)).text_color(rgb(p.good)).child(glyph("icons/check.svg", 11.0, p.good)).child("Allowed")
+        } else {
+            div().text_size(px(12.0)).text_color(rgb(p.warn)).child("Not allowed. Allow it in the host's system settings.")
         };
-        let mut rows = vec![line("Status", None, div().text_size(px(12.0)).text_color(rgb(colour)).child(status.headline(offset)))];
-        if status.running || status.paused {
-            let permission = |ok: bool| div().text_size(px(12.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(if ok { "Granted" } else { "Not granted" });
-            rows.push(line("Accessibility", None, permission(status.accessibility)));
-            rows.push(line("Screen recording", None, permission(status.screen_recording)));
+        let capture = match status.state() {
+            State::Paused => status.headline(offset),
+            State::Capturing => "Running".to_string(),
+            State::Off => "Starting\u{2026}".to_string(),
+        };
+        let mut buttons = div().flex().flex_wrap().gap_2().py_2();
+        for pause in Pause::ALL {
+            buttons = buttons.child(
+                button(SharedString::from(format!("pause-{}", pause.label())), pause.label(), p.text)
+                    .on_click(cx.listener(move |this, _, _, cx| this.pause_screen(pause, cx))),
+            );
         }
-        if status.shows_resume() {
-            let mut buttons = div().flex().flex_wrap().gap_2().py_2();
-            if status.can_pause() {
-                for pause in Pause::ALL {
-                    buttons = buttons.child(
-                        button(SharedString::from(format!("pause-{}", pause.label())), pause.label(), p.text)
-                            .on_click(cx.listener(move |this, _, _, cx| this.pause_screen(pause, cx))),
-                    );
-                }
-            }
-            if status.can_resume() {
-                buttons = buttons.child(button("resume-screen", "Resume", p.text).on_click(cx.listener(|this, _, _, cx| this.resume_screen(cx))));
-            }
-            rows.push(buttons);
+        let mut resume = button("resume-screen", "Resume", if status.can_resume() { p.text } else { p.muted });
+        if status.can_resume() {
+            resume = resume.on_click(cx.listener(|this, _, _, cx| this.resume_screen(cx)));
         }
+        let rows = vec![
+            line("Accessibility", None, accessibility),
+            line("Capture", None, muted_value(capture)),
+            buttons.child(resume),
+            div()
+                .py_2()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().child(muted("Recent captures and search are in the main window under Screen.")))
+                .child(button("open-screen", "Open Screen", p.text).on_click(cx.listener(|_, _, _, cx| cx.emit(OpenScreen)))),
+        ];
         group(Some("Status"), rows, None)
     }
 
@@ -792,23 +803,43 @@ impl SettingsView {
         });
         let up = cx.listener(|this, _, _, cx| this.step_review_time(true, cx));
         let down = cx.listener(|this, _, _, cx| this.step_review_time(false, cx));
+        // The Mac's time field: the time in a rounded box with the stepper beside it.
         let time = div()
             .flex()
             .items_center()
-            .gap_2()
-            .child(div().text_size(px(12.0)).child(format!("{hour:02}:{minute:02}")))
+            .gap_1p5()
+            .child(
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(5.0))
+                    .bg(rgb(ui::palette().field_bg))
+                    .text_size(px(12.0))
+                    .child(format!("{hour:02}:{minute:02}")),
+            )
             .child(stepper(SharedString::from("review-time"), on, up, down));
-        let status = if on { format!("Runs on {} at {hour:02}:{minute:02}", DAYS[(weekday - 1) as usize]) } else { "Off".to_string() };
-        group(
-            Some("Weekly review"),
-            vec![
-                self.toggle_row("review.enabled", cx),
-                line("Day", None, day),
-                line("Time", None, time),
-                line("Status", None, muted(status)),
-            ],
-            Some(WEEKLY_REVIEW_NOTE.to_string()),
-        )
+        let capture = form.bool("screenCapture.enabled");
+        let status = if !on {
+            "Off".to_string()
+        } else if !capture {
+            "Waiting for screen capture".to_string()
+        } else {
+            format!("Runs on {} at {hour:02}:{minute:02}", DAYS[(weekday - 1) as usize])
+        };
+        let mut rows = vec![self.toggle_row("review.enabled", cx)];
+        if on {
+            rows.push(line("Day", None, day));
+            rows.push(line("Time", None, time));
+            rows.push(line("Status", None, muted_value(status)));
+            if !capture {
+                rows.push(
+                    div().py_2().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(
+                        "The review needs screen capture. Without it ironpet has no record of where your time went, so the review does not run. Turn on screen capture above.",
+                    ),
+                );
+            }
+        }
+        group(Some("Weekly review"), rows, Some(WEEKLY_REVIEW_NOTE.to_string()))
     }
 
     /// Project rules: the patterns that file time under a project, and the fields that add one.
@@ -819,20 +850,36 @@ impl SettingsView {
         if rules.is_empty() {
             rows.push(muted("No rules. Time is grouped by app.").py_2());
         }
+        let typed_pattern = self.inputs.rule_pattern.read(cx).text().trim().to_string();
+        let typed_project = self.inputs.rule_project.read(cx).text().trim().to_string();
+        // The Mac adds a rule only when both fields are filled, the pattern is new (ignoring case) and the list has room.
+        let can_add = !typed_pattern.is_empty()
+            && !typed_project.is_empty()
+            && rules.len() < 50
+            && !rules.iter().any(|(pattern, _)| pattern.eq_ignore_ascii_case(&typed_pattern));
         for (index, (pattern, project)) in rules.into_iter().enumerate() {
             rows.push(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .py_2()
-                    .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).child(pattern))
-                    .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(project))
+                    .child(div().text_size(px(12.0)).child(pattern))
+                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child("\u{2192}"))
+                    .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).child(project))
                     .child(
-                        button(id("remove-rule", &index.to_string()), "Remove", p.text)
+                        div()
+                            .id(id("remove-rule", &index.to_string()))
+                            .px_1()
+                            .cursor_pointer()
+                            .child(glyph("icons/minus-circle.svg", 14.0, p.muted))
                             .on_click(cx.listener(move |this, _, _, cx| this.remove_project_rule(index, cx))),
                     ),
             );
+        }
+        let mut add = button("add-project-rule", "Add", if can_add { p.text } else { p.muted });
+        if can_add {
+            add = add.on_click(cx.listener(|this, _, _, cx| this.add_project_rule(cx)));
         }
         rows.push(
             div()
@@ -842,7 +889,7 @@ impl SettingsView {
                 .py_2()
                 .child(framed(self.inputs.rule_pattern.clone()))
                 .child(div().w(px(130.0)).flex_none().flex().child(framed(self.inputs.rule_project.clone())))
-                .child(button("add-rule", "Add", p.text).on_click(cx.listener(|this, _, _, cx| this.add_project_rule(cx)))),
+                .child(add),
         );
         group(Some("Project rules"), rows, Some(PROJECT_RULES_NOTE.to_string()))
     }
@@ -2293,6 +2340,14 @@ impl SettingsView {
         });
     }
 
+    /// Never capture an app that the Add app menu named.
+    fn exclude_entry(&mut self, entry: String, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.form.exclude_app(client, &entry);
+            Effect::None
+        });
+    }
+
     fn include_app(&mut self, entry: String, cx: &mut Context<Self>) {
         self.run_pages(cx, move |pages, client| {
             pages.form.include_app(client, &entry);
@@ -2332,6 +2387,24 @@ impl SettingsView {
             Err(reason) => vec![muted(reason).py_2()],
             Ok(press) => {
                 let mut rows = vec![line(help, None, press)];
+                rows.extend(self.data_followups(action, cx));
+                rows
+            }
+        }
+    }
+
+    /// A row with a caption at the left and the button of a data action at the right, as the Mac's "Delete the journal" row.
+    fn data_caption_row(&self, action: Action, caption: &str, colour: u32, cx: &mut Context<Self>) -> Vec<Div> {
+        match self.data_button(action, colour, cx) {
+            Err(reason) => vec![muted(reason).py_2()],
+            Ok(press) => {
+                let mut rows = vec![div()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().flex_1().min_w(px(0.0)).child(muted(caption.to_string())))
+                    .child(press)];
                 rows.extend(self.data_followups(action, cx));
                 rows
             }
@@ -2921,6 +2994,108 @@ impl SettingsView {
             );
         }
         sections.push(group(None, rows, None));
+        sections.extend(self.recent_drafts(cx));
+        sections
+    }
+
+    /// The Mac's Recent drafts section: the latest runs of the reply shortcut, and the details of the one that was pressed.
+    fn recent_drafts(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = ui::palette();
+        let writing = &self.pages.writing;
+        let now = self.now.unwrap_or_else(ironpet_shell_core::inbox::now);
+        let offset = {
+            use chrono::Offset;
+            chrono::Local::now().offset().fix().local_minus_utc()
+        };
+        let mut sections = Vec::new();
+        if let Some(open) = self.draft_open.and_then(|id| writing.drafts.iter().find(|d| d.id == id)) {
+            let block = |title: &'static str, text: String| {
+                div()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(p.field_bg))
+                            .text_size(px(11.0))
+                            .font_family(crate::chat_view::MONO)
+                            .whitespace_normal()
+                            .child(text),
+                    )
+            };
+            let title = format!(
+                "{} \u{b7} {}",
+                open.app_name,
+                ironpet_shell_core::inbox::long_time(&open.time, offset, false)
+            );
+            sections.push(group_with(
+                Some(SharedString::from(title)),
+                vec![
+                    block("Prompt", open.prompt.clone()),
+                    block("Answer", open.answer_text()),
+                    div().py_2().flex().justify_end().child(button("draft-done", "Done", p.text).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.draft_open = None;
+                            cx.notify();
+                        },
+                    ))),
+                ],
+                None,
+            ));
+        }
+        let mut rows: Vec<Div> = Vec::new();
+        if let Some(reason) = &writing.drafts_error {
+            rows.push(div().py_2().text_size(px(12.0)).text_color(rgb(p.muted)).child(reason.clone()));
+        } else if writing.drafts.is_empty() {
+            rows.push(div().py_2().text_size(px(12.0)).text_color(rgb(p.muted)).child(
+                "No drafts kept. With screen capture on, each run of the reply shortcut shows up here.",
+            ));
+        }
+        for draft in &writing.drafts {
+            let id = draft.id;
+            let written = draft.outcome == "written";
+            rows.push(
+                pressable(
+                    SharedString::from(format!("draft-{id}")),
+                    div()
+                        .py_2()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .text_color(rgb(if written { p.text } else { p.muted }))
+                                        .child(draft.summary()),
+                                )
+                                .child(muted(draft.details(now))),
+                        )
+                        .child(glyph("icons/chevron-right.svg", 11.0, p.muted)),
+                    cx.listener(move |this, _, _, cx| {
+                        this.draft_open = Some(id);
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        let note = (writing.drafts_error.is_none()).then(|| {
+            format!(
+                "The latest {} runs, with the prompt ironpet sent and the agent's answer. They are stored on the host with the screen capture data, and follow its retention and Delete all.",
+                if writing.drafts_limit > 0 { writing.drafts_limit } else { 50 }
+            )
+        });
+        sections.push(group(Some("Recent drafts"), rows, note));
         sections
     }
 
@@ -3358,6 +3533,7 @@ impl SettingsView {
         }
         let p = ui::palette();
         let form = &self.pages.form;
+        let capture_on = form.bool("screenCapture.enabled");
         let mut sections = vec![group(
             None,
             vec![self.toggle_row("screenCapture.enabled", cx)],
@@ -3366,60 +3542,91 @@ impl SettingsView {
         let mut journal = vec![self.toggle_row("journal.enabled", cx)];
         if form.bool("journal.enabled") {
             journal.push(self.stepper_row("journal.retentionDays", cx));
-        }
-        if form.bool("journal.enabled") {
-            journal.extend(self.data_rows(Action::ClearJournal, "Deletes every entry the host has written.", p.bad, cx));
+            journal.extend(self.data_caption_row(
+                Action::ClearJournal,
+                "Entries are in the main window under Timeline.",
+                p.text,
+                cx,
+            ));
         }
         sections.push(group(Some("Journal"), journal, Some(JOURNAL_NOTE.to_string())));
         sections.push(self.weekly_review_group(cx));
         sections.push(self.project_rules_group(cx));
-        // The switches still save. A host with no capture says so where the Mac shows the capture status, and the controls that
-        // need capture (pause, permission, the capture count) are not offered.
-        if let Some(reason) = form.host_parts().reason(Control::ScreenStatus) {
-            sections.push(group(Some("Status"), vec![muted(reason).py_2()], None));
-        } else if let Some(status) = &self.pages.screen {
-            sections.push(self.screen_status_group(status, cx));
-        }
-        if form.bool("screenCapture.enabled") {
-            sections.push(group(
-                Some("Screenshot fallback"),
-                vec![self.toggle_row("screenCapture.ocr", cx)],
-                Some(OCR_NOTE.to_string()),
-            ));
+        // As on the Mac, the rest shows only while capture is on. A host with no capture says so where the Mac shows the status.
+        if capture_on {
+            if let Some(reason) = form.host_parts().reason(Control::ScreenStatus) {
+                sections.push(group(Some("Status"), vec![muted(reason).py_2()], None));
+            } else if let Some(status) = &self.pages.screen {
+                sections.push(self.screen_status_group(status, cx));
+            }
+            let mut ocr = vec![self.toggle_row("screenCapture.ocr", cx)];
+            if form.bool("screenCapture.ocr") {
+                if let Some(Ok(status)) = &self.pages.screen {
+                    let value = if status.screen_recording {
+                        div().flex().items_center().gap_1().text_size(px(12.0)).text_color(rgb(p.good)).child(glyph("icons/check.svg", 11.0, p.good)).child("Allowed")
+                    } else {
+                        div().text_size(px(12.0)).text_color(rgb(p.warn)).child("Not allowed. Allow it in the host's system settings.")
+                    };
+                    ocr.push(line("Screen Recording", None, value));
+                }
+            }
+            sections.push(group(Some("Screenshot fallback"), ocr, Some(OCR_NOTE.to_string())));
             let apps = form.list("screenCapture.excludedApps");
             let mut rows: Vec<Div> = Vec::new();
             if apps.is_empty() {
                 rows.push(muted("No apps excluded.").py_2());
             }
-            for (ix, entry) in apps.into_iter().enumerate() {
+            for (ix, entry) in apps.iter().enumerate() {
                 let removed = entry.clone();
+                // "Name (bundle id)" when capture has seen the app.
+                let shown = match self.pages.screen_apps.iter().find(|a| &a.id == entry) {
+                    Some(app) => format!("{} ({entry})", app.name),
+                    None => entry.clone(),
+                };
                 rows.push(line(
-                    entry,
+                    shown,
                     None,
-                    button(SharedString::from(format!("include-{ix}")), "Capture again", p.text)
+                    div()
+                        .id(SharedString::from(format!("include-{ix}")))
+                        .px_1()
+                        .cursor_pointer()
+                        .child(glyph("icons/minus-circle.svg", 14.0, p.muted))
                         .on_click(cx.listener(move |this, _, _, cx| this.include_app(removed.clone(), cx))),
                 ));
             }
-            rows.push(stacked(
-                "Add app",
-                None,
+            let typed = !self.inputs.exclude_app.read(cx).text().trim().is_empty();
+            let options: Vec<(String, String)> = self
+                .pages
+                .screen_apps
+                .iter()
+                .filter(|a| !apps.contains(&a.id))
+                .map(|a| (a.id.clone(), a.name.clone()))
+                .collect();
+            let menu = self.select(SharedString::from("select-exclude-app"), "Add app", options, true, cx, |this, value, cx| {
+                this.exclude_entry(value, cx)
+            });
+            let mut add = button("exclude-app", "Add", if typed { p.text } else { p.muted });
+            if typed {
+                add = add.on_click(cx.listener(|this, _, _, cx| this.exclude_app(cx)));
+            }
+            rows.push(
                 div()
+                    .py_2()
                     .flex()
+                    .items_center()
                     .gap_2()
+                    .child(div().flex_none().child(menu))
                     .child(framed(self.inputs.exclude_app.clone()))
-                    .child(
-                        button("exclude-app", "Add", p.text)
-                            .on_click(cx.listener(|this, _, _, cx| this.exclude_app(cx))),
-                    ),
-            ));
+                    .child(add),
+            );
             sections.push(group(Some("Never capture"), rows, Some(EXCLUDE_NOTE.to_string())));
             let mut data = vec![self.stepper_row("screenCapture.retentionDays", cx)];
-            data.extend(self.data_rows(Action::DeleteCaptures, "Deletes every capture the host has stored.", p.bad, cx));
-            sections.push(group(
-                Some("Data"),
-                data,
-                Some("Older captures are deleted automatically.".to_string()),
-            ));
+            let stored = match &self.pages.screen {
+                Some(Ok(status)) => format!("{} {} stored", status.capture_count, if status.capture_count == 1 { "capture" } else { "captures" }),
+                _ => String::new(),
+            };
+            data.extend(self.data_caption_row(Action::DeleteCaptures, &stored, p.text, cx));
+            sections.push(group(Some("Data"), data, Some("Older captures are deleted automatically.".to_string())));
         }
         sections.push(group(
             Some("Desktop control"),
@@ -3686,6 +3893,11 @@ fn chip_text(text: &str) -> String {
             other => other.to_uppercase(),
         })
         .collect()
+}
+
+/// A read-only value at the right of a row, in the secondary text colour.
+fn muted_value(text: impl Into<SharedString>) -> Div {
+    div().text_size(px(12.0)).text_color(rgb(ui::palette().muted)).child(text.into())
 }
 
 fn qr_block(link: &str) -> Div {

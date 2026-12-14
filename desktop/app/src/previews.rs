@@ -1050,7 +1050,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
                    "reflectAgent": null, "reflectModel": null},
         "tasks": {"inboxScan": INBOX_ON, "inboxScanMinutes": 30, "inboxScanScreen": INBOX_ON, "inboxScanBubbles": true,
                   "inboxReview": INBOX_ON, "inboxReviewMinutes": 60, "meetingSuggestions": true},
-        "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30,
+        "screenCapture": {"enabled": CAPTURE_ON, "ocr": false, "retentionDays": 30,
                           "excludedApps": ["com.1password.1password", "com.apple.keychainaccess"]},
         "desktopControl": {"enabled": false},
         "review": {"enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": []},
@@ -1065,6 +1065,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "host": {"memory": true, "journal": true, "screen": HAS_CAPTURE, "meeting_recording": HAS_CAPTURE}
     }"#
     .replace("HAS_CAPTURE", if matches!(case, PagesCase::NoCapture) { "false" } else { "true" })
+    .replace("CAPTURE_ON", if matches!(case, PagesCase::ScreenOff) { "false" } else { "true" })
     .replace("INBOX_ON", if matches!(case, PagesCase::InboxOff) { "false" } else { "true" }),
     );
 
@@ -1145,7 +1146,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         edited,
     };
     let slack = "app:com.tinyspeck.slackmacgap";
-    let writing = WritingModel::with_rules(vec![
+    let mut writing = WritingModel::with_rules(vec![
         rule("r1", "Write in English with colleagues", "all", None, "user", true, false),
         rule("r2", "No em dashes", "all", None, "user", true, false),
         rule("r3", "Open with \"Hi\" and the first name", "site:mail.example.com", None, "sent", true, false),
@@ -1155,6 +1156,22 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         rule("r7", "Answer in one or two lines, then ask a question if one is needed", slack, Some("Slack"), "edits", true, true),
         rule("r8", "Lowercase is fine", slack, Some("Slack"), "sent", false, false),
     ]);
+    let draft = |id: i64, app: &str, time: &str, outcome: &str, text: Option<&str>, detail: Option<&str>| ironpet_shell_core::writing_style::Draft {
+        id,
+        app_name: app.into(),
+        time: time.into(),
+        prompt: "Write the reply the user would send to the last message in the conversation below.\n\nWho is who: the user is Alex. If the last message is the user's own, do not answer it.\n\nConversation in Slack, window \"Ana (DM)\":\nAna: Can you send the slides tomorrow?\nAlex: Sure, will do.\nAna: Great, thanks! Anything I should know before the call?\n\nAnswer with the reply only, or NO_REPLY when there is nothing to answer.".into(),
+        answer: text.map(str::to_string),
+        draft: text.map(str::to_string),
+        outcome: outcome.into(),
+        detail: detail.map(str::to_string),
+    };
+    writing.drafts = vec![
+        draft(1, "Slack", "2026-12-14T07:41:00Z", "written", Some("Just the budget numbers on slide 4. I'll flag them in the call."), None),
+        draft(2, "Mail", "2026-12-14T06:43:00Z", "no_reply", None, None),
+        draft(3, "Slack", "2026-12-13T07:43:00Z", "error", None, Some("the agent did not answer in time")),
+    ];
+    writing.drafts_limit = 50;
 
     let app = |slug: &str, name: &str, account: Option<&str>| ComposioApp {
         slug: slug.into(),
@@ -1222,7 +1239,10 @@ fn sample_pages(case: PagesCase) -> PagesModel {
             pet("pet-2", 2, "Bunny", Some("bunny"), "claude", true),
             pet("pet-3", 3, "Cat", Some("cat"), "codex", false),
         ])
-    }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: true, screen_recording: true, capture_count: 3, ..Default::default() })), telegram: Default::default(), voice: Default::default(), models: Default::default() }
+    }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
+        let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
+        vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
+    }, telegram: Default::default(), voice: Default::default(), models: Default::default() }
 }
 
 /// The setup screens read their data through the same models the app uses. With a host they read it from the host.
@@ -1417,6 +1437,12 @@ enum PagesCase {
     WritingSlack,
     /// Writing style with the Add Rule card open.
     WritingAdd,
+    /// Writing style with the details of the first recent draft open.
+    WritingDraft,
+    /// Screen with capture off, as the Mac's `settings-window-screen` shows it: no Status, Screenshot fallback, Never capture or Data.
+    ScreenOff,
+    /// Screen with capture on, scrolled to the Status, Never capture and Data sections.
+    ScreenBottom,
     /// Usage for Today by the hour, charted as cost.
     UsageToday,
     /// Usage for 7 days, charted as cost.
@@ -1445,7 +1471,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 87] = [
+const SHOTS: [Shot; 90] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1759,6 +1785,19 @@ const SHOTS: [Shot; 87] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-writing-style-draft",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::WritingStyle,
+        pages: PagesCase::WritingDraft,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-connections",
         item: NavItem::Settings,
         collapsed: false,
@@ -1873,6 +1912,32 @@ const SHOTS: [Shot; 87] = [
         open_tools: &[],
         settings_tab: SettingsTab::Screen,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-screen-off",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Screen,
+        pages: PagesCase::ScreenOff,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-screen-bottom",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Screen,
+        pages: PagesCase::ScreenBottom,
         panel: PanelCase::None,
     },
     Shot {
@@ -2561,6 +2626,11 @@ fn open_shot(
                     PagesCase::NoCapture => view.preview_scroll(if settings_tab == SettingsTab::Screen { 560.0 } else { 0.0 }),
                     PagesCase::WritingSlack => view.preview_writing(Some("app:com.tinyspeck.slackmacgap"), false),
                     PagesCase::WritingAdd => view.preview_writing(None, true),
+                    PagesCase::ScreenBottom => view.preview_scroll(640.0),
+                    PagesCase::WritingDraft => {
+                        view.preview_draft(1);
+                        view.preview_scroll(300.0);
+                    }
                     PagesCase::UsageToday | PagesCase::UsageWeek => view.preview_usage(ironpet_shell_core::usage::Metric::Cost, None),
                     PagesCase::UsageWeekHover => view.preview_usage(ironpet_shell_core::usage::Metric::Cost, Some(0)),
                     _ => {}

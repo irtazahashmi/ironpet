@@ -25,6 +25,15 @@ pub struct Status {
     pub last_capture: Option<String>,
 }
 
+/// An app screen capture has stored text of, for the Add app menu of Never capture.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SeenApp {
+    pub id: String,
+    pub name: String,
+    pub captures: i64,
+}
+
 /// How the status line reads, as a state the screen colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
