@@ -5,6 +5,32 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::{div, prelude::*, px, rgb, Div, Entity, SharedString, Stateful};
 use ironpet_shell_core::theme::Mode;
 
+/// The small box a hover help shows in, as the Mac shows a control's help.
+pub struct TextTip(SharedString);
+
+impl gpui::Render for TextTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let p = palette();
+        div()
+            .max_w(px(320.0))
+            .px_2()
+            .py_1()
+            .rounded(px(6.0))
+            .bg(rgb(p.sidebar_bg))
+            .border_1()
+            .border_color(divider())
+            .shadow_md()
+            .text_size(px(12.0))
+            .text_color(rgb(p.text))
+            .child(self.0.clone())
+    }
+}
+
+/// A builder for `.tooltip(...)`: the text shows when the pointer rests on the element.
+pub fn tooltip(text: &'static str) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    move |_, cx| cx.new(|_| TextTip(text.into())).into()
+}
+
 /// One set of colours. The dark set follows the Mac app's dark theme, the light set its light theme.
 #[derive(Clone, Copy)]
 pub struct Palette {

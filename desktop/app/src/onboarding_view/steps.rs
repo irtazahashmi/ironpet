@@ -213,8 +213,7 @@ impl OnboardingView {
                         div()
                             .flex()
                             .gap(px(14.0))
-                            .child(link("recheck", "Check again").on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
-                            .child(link("acp", copy::AGENT_ACP).on_click(cx.listener(|_, _, _, _| open_in_browser(copy::AGENT_ACP_URL)))),
+                            .child(link("acp", copy::AGENT_ACP).on_click(cx.listener(|this, _, _, cx| this.open_agent_settings(cx)))),
                     ),
             );
             chat = chat.child(indent(list));
@@ -513,13 +512,13 @@ impl OnboardingView {
                 .cursor_pointer()
                 .child(div().text_size(px(13.5)).child(copy::LOGIN_SWITCH))
                 .child(ui::switch(("login", 1usize), login.enabled, true))
+                .tooltip(ui::tooltip(login_item::how_it_works(platform)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let on = !this.model.login().enabled;
                     this.model.set_login(on);
                     cx.notify();
                 })),
         );
-        card_el = card_el.child(div().text_size(px(11.5)).text_color(dim_text()).whitespace_normal().child(login_item::how_it_works(platform)));
         if let Some(error) = login.error.clone() {
             card_el = card_el.child(div().text_size(px(12.5)).text_color(rgb(p.bad)).whitespace_normal().child(error));
             if let (Some(label), Some(url)) = (login_item::settings_label(platform), login_item::settings_url(platform)) {

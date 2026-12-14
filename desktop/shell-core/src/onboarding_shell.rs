@@ -36,7 +36,6 @@ pub const AGENT_ORDER: [&str; 4] = ["claude", "codex", "gemini", "cursor"];
 pub const AGENT_NOTE: &str = "You can switch agents any time in Settings, and add more for background work.";
 pub const AGENT_NONE_NOTE: &str = "Install one later and I'll offer to switch.";
 pub const AGENT_ACP: &str = "+ Another ACP agent";
-pub const AGENT_ACP_URL: &str = "https://ironpet.ai/docs/agents";
 pub const BUILTIN_TITLE: &str = "Built-in agent";
 pub const BUILTIN_BADGE: &str = "Only if you have nothing else";
 pub const BUILTIN_DETAIL: &str = "I download a small agent and you add an API key for the AI model.";

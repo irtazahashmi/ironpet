@@ -115,6 +115,12 @@ impl OnboardingView {
     ) -> Self {
         let mut view = Self::build(state, model, cx);
         view.paw_only = true;
+        // The sample carries a sheet for every pet, so each tile shows a pet's idle frame, as the host's sheets do.
+        let frame = crate::previews::sample_sheet().frames(&AtlasRow::idle()).and_then(|f| f.first().cloned());
+        let ids: Vec<String> = view.model.pets().iter().map(|p| p.id.clone()).collect();
+        for id in ids {
+            view.pet_pictures.insert(id, frame.clone());
+        }
         view.seed_voice(cx);
         if view.model.voice_choice() == Some(VoiceChoice::Server) {
             view.voice_key.update(cx, |i, cx| i.set_text("sk-preview-key", cx));
@@ -264,6 +270,15 @@ impl OnboardingView {
             });
         })
         .detach();
+    }
+
+    /// "+ Another ACP agent": the Mac opens Settings, General. This app has one window, and Settings shows in it once the first run is
+    /// over, so the first run ends here. The agent, models and every other step already saved their choices when they were confirmed.
+    fn open_agent_settings(&mut self, cx: &mut Context<Self>) {
+        self.model.leave();
+        cx.emit(OnboardingDone);
+        cx.emit(OnboardingSettings(SettingsTab::General));
+        cx.notify();
     }
 
     fn continue_agent(&mut self, cx: &mut Context<Self>) {
