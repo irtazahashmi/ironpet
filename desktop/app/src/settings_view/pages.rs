@@ -1127,7 +1127,7 @@ impl SettingsView {
         });
         let refresh = button("refresh-network", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx)));
         let mut rows = vec![
-            line("Name", None, div().w(px(280.0)).flex().justify_end().text_size(px(12.0)).child(self.inputs.machine_name.input.clone())),
+            line("Name", None, div().w(px(280.0)).flex().justify_end().text_size(px(12.0)).text_color(rgb(p.text)).child(self.inputs.machine_name.input.clone())),
             line("Network", None, div().flex().items_center().gap_2().child(network).child(refresh)),
         ];
         if self.custom_address {

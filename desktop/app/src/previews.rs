@@ -762,7 +762,7 @@ struct PillPreview {
 impl Render for PillPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().size_full().flex().items_center().justify_center().bg(rgb(0x5b6b7a)).child(
-            div().w(px(crate::pill::WIDTH)).h(px(crate::pill::HEIGHT)).child(crate::pill::capsule(&self.bar, crate::ui::palette().accent, |_, _| {})),
+            div().w(px(crate::pill::WIDTH)).child(crate::pill::capsule(&self.bar, crate::ui::palette().accent, |_, _| {})),
         )
     }
 }
@@ -899,6 +899,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "review": {"enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": []},
         "voiceMode": {"silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false},
         "chat": {"background": "paws", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60},
+        "remote": {"machineName": "Studio PC"},
         "journal": {"enabled": true, "retentionDays": 365},
         "meetings": {"enabled": true, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
                      "recogniseSpeakers": true, "summaryAgent": "claude", "summaryModel": null, "transcriptCharacters": 200000},

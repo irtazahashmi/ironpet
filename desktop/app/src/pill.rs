@@ -11,7 +11,9 @@ use crate::dictator::Dictator;
 use crate::ui;
 
 pub const WIDTH: f32 = 230.0;
-pub const HEIGHT: f32 = 52.0;
+pub const HEIGHT: f32 = 44.0;
+/// The dots of the dictation bar: the Mac's lighter blue.
+const DOT: u32 = 0x0a9cff;
 /// How many dots the bar draws.
 pub const DOTS: usize = 12;
 
@@ -91,9 +93,9 @@ pub fn capsule(bar: &Bar, accent: u32, on_close: impl Fn(&mut Window, &mut App) 
             for i in 0..DOTS {
                 let level = levels.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
                 let side = 3.0 + 4.0 * level;
-                dots = dots.child(div().size(px(side)).rounded_full().bg(rgb(accent)));
+                dots = dots.child(div().size(px(side)).rounded_full().bg(rgb(DOT)));
             }
-            div().flex_1().flex().items_center().gap_2().child(div().flex_none().size(px(10.0)).rounded_full().bg(rgb(accent))).child(dots)
+            div().flex_1().flex().items_center().gap_2().child(div().flex_none().size(px(10.0)).rounded_full().bg(rgb(DOT))).child(dots)
         }
         Bar::Transcribing => div().flex_1().flex().items_center().text_size(px(12.0)).text_color(rgb(0xe5e5e7)).child("Transcribing..."),
         Bar::Note(text) => div().flex_1().min_w(px(0.0)).flex().items_center().text_size(px(11.0)).text_color(rgb(0xe5e5e7)).child(text.clone()),
@@ -113,8 +115,10 @@ pub fn capsule(bar: &Bar, accent: u32, on_close: impl Fn(&mut Window, &mut App) 
         }
         Bar::Hidden => div().flex_1(),
     };
+    let height = if matches!(bar, Bar::Pill { subtitle: Some(_), .. }) { 44.0 } else { 36.0 };
     div()
-        .size_full()
+        .w_full()
+        .h(px(height))
         .flex()
         .items_center()
         .gap_2()
@@ -132,10 +136,10 @@ impl Render for PillView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bar = current(self.dictator.read(cx));
         let dictator = self.dictator.clone();
-        capsule(&bar, ui::palette().accent, move |_, cx| {
+        div().size_full().flex().items_center().child(capsule(&bar, ui::palette().accent, move |_, cx| {
             conversation().cancel = true;
             dictator.update(cx, |d, cx| d.cancel(cx));
-        })
+        }))
     }
 }
 
