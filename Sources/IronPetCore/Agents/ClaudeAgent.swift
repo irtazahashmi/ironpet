@@ -56,7 +56,8 @@ package enum ClaudeAgentError: LocalizedError, Equatable {
             case .checksumMismatch: return .checksumMismatch
             case .unpackFailed(let why): return .installFailed(why)
             case .notInstalled: return .notInstalled
-            case .keyMissing: return .installFailed(builtin.localizedDescription)
+            case .keyMissing, .chatGPTSignInRequired, .chatGPTSignInExpired:
+                return .installFailed(builtin.localizedDescription)
             }
         }
         if let url = error as? URLError {

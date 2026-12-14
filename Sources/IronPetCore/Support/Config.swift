@@ -817,6 +817,8 @@ package struct Config: Codable, Equatable {
         package var agentPrograms: [String: String] = [:]
         /// The model provider the built-in agent uses: `anthropic`, `openai` or `openrouter`. Its API key is in the Keychain.
         package var builtinProvider = BuiltinAgentProvider.defaultProvider.rawValue
+        /// How the built-in agent authenticates with OpenAI: `apiKey` (Keychain API key) or `chatgpt` (Sign in with ChatGPT).
+        package var builtinOpenAIAuth = BuiltinOpenAIAuth.defaultMethod.rawValue
         /// File name of the imported image in `~/.ironpet/backgrounds`.
         package var customImage: String?
         /// A paste over this many characters becomes a `pasted-text.txt` attachment.
@@ -1109,6 +1111,7 @@ package struct Config: Codable, Equatable {
         }
         if c.chat.background == ChatBackground.customID, c.chat.customImage == nil { c.chat.background = ChatBackground.defaultID }
         c.chat.builtinProvider = BuiltinAgentProvider.resolve(c.chat.builtinProvider).rawValue
+        c.chat.builtinOpenAIAuth = BuiltinOpenAIAuth.resolve(c.chat.builtinOpenAIAuth).rawValue
         c.chat.agentPrograms = c.chat.agentPrograms.compactMapValues { value in
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed

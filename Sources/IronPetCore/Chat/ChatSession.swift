@@ -1810,6 +1810,15 @@ package final class ChatSession {
     }
 
     package func signIn(_ method: AuthMethod, inTerminal: Bool = false) {
+        if method.id == BuiltinAgent.chatGPTAuthMethodID {
+            Task {
+                if await ChatGPTAccount.shared.signIn() {
+                    signInOptions = []
+                    retryAfterFix()
+                }
+            }
+            return
+        }
         if !inTerminal, agent.id == ClaudeAgent.id, method.id == "claude-ai-login" {
             Task {
                 if await ClaudeAgentSetup.shared.signIn() {
