@@ -2392,8 +2392,7 @@ impl SettingsView {
                     Ok(Ok(Some(paths))) => {
                         if let Some(file) = paths.into_iter().next() {
                             this.run_pages(cx, move |pages, client| {
-                                let answer = std::fs::read(&file)
-                                    .map_err(|e| format!("Cannot read the image: {e}"))
+                                let answer = ironpet_shell_core::chat::read_upload_file(&file)
                                     .and_then(|bytes| PagesHost::upload_background(client, &bytes));
                                 pages.form.adopt(answer);
                                 Effect::None

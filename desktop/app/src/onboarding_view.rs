@@ -10,7 +10,9 @@ use gpui::{
 use ironpet_shell_core::atlas::AtlasRow;
 use ironpet_shell_core::connections::Account;
 use ironpet_shell_core::onboarding_shell::privacy_line;
-use ironpet_shell_core::onboarding_steps::{Question, VoiceChoice};
+use ironpet_shell_core::onboarding_steps::Question;
+#[cfg(feature = "previews")]
+use ironpet_shell_core::onboarding_steps::VoiceChoice;
 use ironpet_shell_core::setup::{AgentScreen, OnboardingModel, Platform, SettingsTab, Step};
 
 use crate::state::AppState;

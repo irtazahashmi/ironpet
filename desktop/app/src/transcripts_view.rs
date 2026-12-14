@@ -300,7 +300,7 @@ impl TranscriptsView {
             move |client| {
                 for path in files {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {name}: {e}"))?;
+                    let bytes = ironpet_shell_core::chat::read_upload_file(&path)?;
                     client
                         .import_meeting_audio(&ironpet_shell_core::chat::new_client_id(), &name, &bytes, |_| {})
                         .map_err(|e| host_message(&e))?;

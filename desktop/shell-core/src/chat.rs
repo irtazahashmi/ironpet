@@ -282,6 +282,14 @@ pub fn check_file(name: &str, size: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Reads a picked file for an upload, checking its size first so a huge file is never loaded into memory.
+pub fn read_upload_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let size = std::fs::metadata(path).map_err(|e| format!("Cannot read {name}: {e}"))?.len();
+    check_file(&name, size)?;
+    std::fs::read(path).map_err(|e| format!("Cannot read {name}: {e}"))
+}
+
 /// `512 B`, `240 KB`, `1.2 MB`.
 pub fn format_size(bytes: u64) -> String {
     const KB: u64 = 1024;
@@ -710,6 +718,16 @@ mod tests {
             "big.mov is larger than 20 MB."
         );
         assert_eq!(check_file("e.txt", 0).unwrap_err(), "e.txt is empty.");
+    }
+
+    #[test]
+    fn read_upload_file_refuses_an_empty_file_before_reading_it() {
+        let path = std::env::temp_dir().join(format!("ironpet-empty-{}.txt", std::process::id()));
+        std::fs::write(&path, b"").unwrap();
+        let err = read_upload_file(&path).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.ends_with("is empty."), "{err}");
+        assert!(read_upload_file(std::path::Path::new("/nonexistent/x.bin")).unwrap_err().starts_with("Cannot read x.bin"));
     }
 
     #[test]
