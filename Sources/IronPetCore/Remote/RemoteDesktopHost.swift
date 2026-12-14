@@ -254,6 +254,7 @@ package struct RemoteDesktopHost {
         "chat.pasteAttachmentChars": .int(Config.Chat.pasteCharsRange), "chat.pasteAttachmentLines": .int(Config.Chat.pasteLinesRange),
         "automations.autoApprove": .bool, "automations.autoApproveBubbles": .bool, "automations.autoFix": .bool,
         "automations.logRetentionDays": .int(1...365),
+        "integrations.shareMCPSignIns": .bool, "telegram.enabled": .bool,
     ]
 
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {
@@ -332,9 +333,88 @@ package struct RemoteDesktopHost {
                       "provider": c.voice.provider.rawValue, "key_set": voiceKeySet, "removeFillerWords": c.voice.removeFillerWords],
             "speech": ["model": c.speech.model, "speed": c.speech.speed],
             "chat": ["pasteAttachmentChars": c.chat.pasteAttachmentChars, "pasteAttachmentLines": c.chat.pasteAttachmentLines],
+            "integrations": ["shareMCPSignIns": c.integrations.shareMCPSignIns],
+            "telegram": ["enabled": c.telegram.enabled],
             "automations": ["autoApprove": c.automations.autoApprove, "autoApproveBubbles": c.automations.autoApproveBubbles,
                             "autoFix": c.automations.autoFix, "logRetentionDays": c.automations.logRetentionDays],
         ]
+    }
+
+    // MARK: Telegram
+
+    private func telegramBridge() throws -> TelegramBridge {
+        guard let bridge = api.telegram else { throw Self.unavailable("Telegram") }
+        return bridge
+    }
+
+    private static func telegramUser(_ id: Int64, _ name: String, _ username: String?) -> [String: Any] {
+        ["id": id, "name": name, "username": username ?? NSNull()]
+    }
+
+    /// `GET /v1/settings/telegram`: what the Mac's Telegram accordion shows. The token is never in it, only whether one is saved.
+    package func telegramState() throws -> [String: Any] {
+        try requireDesktop()
+        let bridge = try telegramBridge()
+        let config = api.settings.config.telegram
+        var status: [String: Any]
+        switch bridge.status {
+        case .off: status = ["state": "off"]
+        case .connecting: status = ["state": "connecting"]
+        case .polling(let bot): status = ["state": "connected", "bot": bot]
+        case .error(let message, let date): status = ["state": "failed", "message": message, "at": Int(date.timeIntervalSince1970)]
+        }
+        return ["enabled": config.enabled, "status": status, "has_token": bridge.hasToken, "keychain_access_needed": bridge.keychainAccessNeeded,
+                "pending": bridge.pending.map { Self.telegramUser($0.user.id, $0.user.displayName, $0.user.username) },
+                "users": config.allowedUsers.map { Self.telegramUser($0.id, $0.name, $0.username) }]
+    }
+
+    /// `PUT /v1/settings/telegram/token` with `{token}`: stores the bot token in the host's secret store. An empty token removes it.
+    package func telegramSaveToken(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let bridge = try telegramBridge()
+        guard let token = body["token"] as? String, token.count <= 512 else { throw RemoteFailure.invalid("token must be text of up to 512 characters") }
+        guard bridge.saveToken(token) else { throw RemoteFailure(status: 500, code: APIError.Code.failed.rawValue, message: "the host could not store the token") }
+        return try telegramState()
+    }
+
+    /// `POST /v1/settings/telegram/test`: asks Telegram who the saved token belongs to.
+    package func telegramTest() async throws -> [String: Any] {
+        try requireDesktop()
+        switch await (try telegramBridge()).test() {
+        case .success(let name): return ["ok": true, "message": "Connected as \(name)"]
+        case .failure(let error): return ["ok": false, "message": error.localizedDescription]
+        }
+    }
+
+    /// `POST /v1/settings/telegram/pending/:id/allow` and `/deny`.
+    package func telegramDecide(_ id: String, allow: Bool) throws -> [String: Any] {
+        try requireDesktop()
+        let bridge = try telegramBridge()
+        guard let user = Int64(id), bridge.pending.contains(where: { $0.id == user }) else {
+            throw RemoteFailure(status: 404, code: "not_found", message: "no pairing request from \"\(id)\"")
+        }
+        if allow { bridge.allow(user) } else { bridge.deny(user) }
+        return try telegramState()
+    }
+
+    /// `POST /v1/settings/telegram/users` with `{id}`: allows a user by their Telegram id.
+    package func telegramAddUser(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let bridge = try telegramBridge()
+        guard let number = body["id"] as? NSNumber, !number.isJSONBoolean, number.int64Value > 0, number.doubleValue == Double(number.int64Value) else {
+            throw RemoteFailure.invalid("id must be a Telegram user id, a whole number above 0")
+        }
+        bridge.addUser(id: number.int64Value)
+        return try telegramState()
+    }
+
+    /// `DELETE /v1/settings/telegram/users/:id`.
+    package func telegramRemoveUser(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        let bridge = try telegramBridge()
+        guard let user = Int64(id) else { throw RemoteFailure.invalid("id must be a Telegram user id") }
+        bridge.removeUser(id: user)
+        return try telegramState()
     }
 
     /// Adds the desktop sections to the phone's settings object. A section both have, such as `tasks`, keeps the phone's keys and gains the others.

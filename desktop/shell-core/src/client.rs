@@ -499,6 +499,41 @@ impl Client {
         Self::decode(Self::finish(request.send_bytes(bytes))?)
     }
 
+    /// `GET /v1/settings/telegram`: the bot's state. The token is never in it.
+    pub fn telegram_state(&self) -> Result<crate::telegram::TelegramState, ClientError> {
+        self.get("/v1/settings/telegram")
+    }
+
+    /// `PUT /v1/settings/telegram/token`. An empty token removes it.
+    pub fn telegram_token(&self, token: &str) -> Result<crate::telegram::TelegramState, ClientError> {
+        self.put("/v1/settings/telegram/token", json!({ "token": token }))
+    }
+
+    /// `POST /v1/settings/telegram/test`: whether the saved token reaches a bot, and the words to show.
+    pub fn telegram_test(&self) -> Result<(bool, String), ClientError> {
+        let answer: serde_json::Value = self.post("/v1/settings/telegram/test", json!({}))?;
+        Ok((
+            answer.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
+            answer.get("message").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        ))
+    }
+
+    /// `POST /v1/settings/telegram/pending/:id/allow` or `/deny`.
+    pub fn telegram_decide(&self, id: i64, allow: bool) -> Result<crate::telegram::TelegramState, ClientError> {
+        let verb = if allow { "allow" } else { "deny" };
+        self.post(&format!("/v1/settings/telegram/pending/{id}/{verb}"), json!({}))
+    }
+
+    /// `POST /v1/settings/telegram/users`.
+    pub fn telegram_add_user(&self, id: i64) -> Result<crate::telegram::TelegramState, ClientError> {
+        self.post("/v1/settings/telegram/users", json!({ "id": id }))
+    }
+
+    /// `DELETE /v1/settings/telegram/users/:id`.
+    pub fn telegram_remove_user(&self, id: i64) -> Result<crate::telegram::TelegramState, ClientError> {
+        self.delete(&format!("/v1/settings/telegram/users/{id}"))
+    }
+
     /// `GET /v1/settings/file`: where `config.json` is on the host's computer.
     pub fn settings_file(&self) -> Result<String, ClientError> {
         let answer: serde_json::Value = self.get("/v1/settings/file")?;

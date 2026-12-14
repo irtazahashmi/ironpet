@@ -248,7 +248,7 @@ final class RemoteDesktopHostTests: XCTestCase {
             let reply = try await patch(bad, as: desktop)
             XCTAssertEqual(reply.status, 400, "\(bad)")
         }
-        for forbidden: [String: Any] in [["pet": ["sprite": "../../etc/passwd"]], ["remote": ["port": 2000]], ["integrations": ["trackAgents": false]], ["telegram": ["enabled": true]]] {
+        for forbidden: [String: Any] in [["pet": ["sprite": "../../etc/passwd"]], ["remote": ["port": 2000]], ["integrations": ["trackAgents": false]], ["telegram": ["allowedUsers": []]]] {
             let reply = try await patch(forbidden, as: desktop)
             XCTAssertEqual(reply.status, 403, "\(forbidden)")
         }
@@ -799,3 +799,112 @@ final class RemoteDesktopActionTests: XCTestCase {
         XCTAssertFalse(String(decoding: reply.data, as: UTF8.self).contains("sk-test-secret-123"))
     }
 }
+
+/// The Telegram routes of the desktop app, over a bridge whose bot is a stand-in.
+@MainActor
+final class RemoteTelegramRouteTests: XCTestCase {
+    private var h: RemoteServerHarness!
+    private var config: ConfigStore!
+    private var desktop = ""
+    private var phone = ""
+    private var tokens: MemoryTokenStore!
+
+    override func setUp() async throws {
+        TestMemory.isolate()
+        config = ConfigStore(memory: Config())
+        h = RemoteServerHarness(config: config)
+        try await h.start()
+        // The controller closes a listener the settings do not ask for, and every settings change makes it look. Ask for this one.
+        config.update { $0.remote.enabled = true; $0.remote.port = h.port }
+        await h.controller.settled()
+        desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
+        phone = try await h.pairDevice(name: "Phone").token
+        tokens = MemoryTokenStore()
+    }
+
+    override func tearDown() async throws { await h.stop() }
+
+    private func attach() {
+        let config = config!
+        let bridge = TelegramBridge(
+            client: FakeTelegram(), host: h.api.chat, tokens: tokens,
+            storage: .init(users: { config.config.telegram.allowedUsers },
+                           add: { user in config.update { $0.telegram.allowedUsers.append(user) } },
+                           remove: { id in config.update { $0.telegram.allowedUsers.removeAll { $0.id == id } } },
+                           offset: { 0 }, setOffset: { _ in }),
+            voiceEnabled: { false }, transcribe: { _, _ in "" })
+        h.api.attach(telegram: bridge)
+    }
+
+    private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil) async throws -> RemoteReply {
+        try await h.request(method, path, token: token, body: body)
+    }
+
+    func testAPhoneCannotUseTheRoutes() async throws {
+        attach()
+        for (method, path) in [("GET", "/v1/settings/telegram"), ("POST", "/v1/settings/telegram/test"), ("DELETE", "/v1/settings/telegram/users/5")] {
+            let denied = try await call(method, path, as: phone)
+            XCTAssertEqual(denied.status, 403, "\(method) \(path)")
+        }
+    }
+
+    func testAHostWithoutABridgeAnswers503() async throws {
+        let reply = try await call("GET", "/v1/settings/telegram", as: desktop)
+        XCTAssertEqual(reply.status, 503)
+        XCTAssertEqual((reply.json["error"] as? [String: Any])?["message"] as? String, "Telegram is not available on this host")
+    }
+
+    func testTheStateTokenAndUsersFollowTheMacsAccordion() async throws {
+        attach()
+        var state = try await call("GET", "/v1/settings/telegram", as: desktop)
+        XCTAssertEqual(state.status, 200)
+        XCTAssertEqual(state.json["has_token"] as? Bool, false)
+        XCTAssertEqual((state.json["status"] as? [String: Any])?["state"] as? String, "off")
+
+        let saved = try await call("PUT", "/v1/settings/telegram/token", as: desktop, ["token": "123:SECRET"])
+        XCTAssertEqual(saved.status, 200)
+        XCTAssertEqual(saved.json["has_token"] as? Bool, true)
+        XCTAssertFalse(String(decoding: saved.data, as: UTF8.self).contains("SECRET"), "the token never comes back")
+        XCTAssertEqual(tokens.read(allowingPrompt: false), .found("123:SECRET"))
+
+        let wrong = try await call("POST", "/v1/settings/telegram/users", as: desktop, ["id": "abc"])
+        XCTAssertEqual(wrong.status, 400)
+        let added = try await call("POST", "/v1/settings/telegram/users", as: desktop, ["id": 4242])
+        XCTAssertEqual(added.status, 200)
+        XCTAssertEqual((added.json["users"] as? [[String: Any]])?.first?["id"] as? Int, 4242)
+        XCTAssertEqual(config.config.telegram.allowedUsers.map(\.id), [4242])
+
+        let removed = try await call("DELETE", "/v1/settings/telegram/users/4242", as: desktop)
+        XCTAssertEqual((removed.json["users"] as? [Any])?.count, 0)
+
+        let missing = try await call("POST", "/v1/settings/telegram/pending/99/allow", as: desktop)
+        XCTAssertEqual(missing.status, 404)
+
+        let cleared = try await call("PUT", "/v1/settings/telegram/token", as: desktop, ["token": ""])
+        XCTAssertEqual(cleared.json["has_token"] as? Bool, false)
+        state = try await call("GET", "/v1/settings/telegram", as: desktop)
+        XCTAssertEqual(state.json["has_token"] as? Bool, false)
+    }
+
+    func testTheTestRouteAsksTheBot() async throws {
+        attach()
+        let reply = try await call("POST", "/v1/settings/telegram/test", as: desktop)
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertEqual(reply.json["ok"] as? Bool, true)
+        XCTAssertEqual(reply.json["message"] as? String, "Connected as @ghost_bot")
+    }
+
+    func testTheSwitchAndTheMCPKeyArePatchableAndTheSectionsCarryThem() async throws {
+        attach()
+        let patch = try await call("PATCH", "/v1/settings", as: desktop, ["telegram": ["enabled": true], "integrations": ["shareMCPSignIns": true]])
+        XCTAssertEqual(patch.status, 200)
+        XCTAssertEqual((patch.json["telegram"] as? [String: Any])?["enabled"] as? Bool, true)
+        XCTAssertEqual((patch.json["integrations"] as? [String: Any])?["shareMCPSignIns"] as? Bool, true)
+        // Without a token the bridge cannot poll, and the state says so rather than hiding it.
+        let state = try await call("GET", "/v1/settings/telegram", as: desktop)
+        XCTAssertEqual(state.json["enabled"] as? Bool, true)
+        let users = try await call("PATCH", "/v1/settings", as: desktop, ["telegram": ["allowedUsers": []]])
+        XCTAssertEqual(users.status, 403, "the allowed users change only through their own routes")
+    }
+}
+

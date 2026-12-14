@@ -63,6 +63,8 @@ enum Field {
     VoiceKey,
     ComposioKey,
     ExcludeApp,
+    TelegramToken,
+    TelegramUser,
 }
 
 /// Where a new writing rule applies.
@@ -103,6 +105,10 @@ pub struct SettingsView {
     /// The pet whose details are open on General, and the pet whose Remove was pressed once.
     pet_open: Option<String>,
     pet_confirm: Option<String>,
+    /// The Telegram accordion is open.
+    tg_open: bool,
+    /// Turning on MCP sign-in sharing waits for the person's go.
+    mcp_confirm: bool,
     /// The idle frame of each pet's sheet by the sheet's hash, and the hash of each pet by its id.
     thumbs: HashMap<String, Arc<gpui::RenderImage>>,
     thumb_of: HashMap<String, String>,
@@ -137,6 +143,8 @@ struct PageInputs {
     paste_lines: Synced,
     work_start: Synced,
     work_end: Synced,
+    tg_token: Entity<TextInput>,
+    tg_user: Entity<TextInput>,
 }
 
 impl SettingsView {
@@ -164,6 +172,8 @@ impl SettingsView {
             menu: None,
             pet_open: None,
             pet_confirm: None,
+            tg_open: false,
+            mcp_confirm: false,
             thumbs: HashMap::new(),
             thumb_of: HashMap::new(),
             thumbs_busy: false,
@@ -200,6 +210,8 @@ impl SettingsView {
             menu: None,
             pet_open: None,
             pet_confirm: None,
+            tg_open: false,
+            mcp_confirm: false,
             thumbs: HashMap::new(),
             thumb_of: HashMap::new(),
             thumbs_busy: false,

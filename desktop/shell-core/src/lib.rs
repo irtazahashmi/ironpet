@@ -34,6 +34,7 @@ pub mod secret;
 pub mod settings_form;
 pub mod setup;
 pub mod tasks;
+pub mod telegram;
 pub mod theme;
 pub mod timeline;
 pub mod tricks;

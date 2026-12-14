@@ -63,6 +63,27 @@ pub trait PagesHost {
     fn memory_counts(&self) -> Result<(usize, usize), String> {
         Err("Memory is not available on this host.".into())
     }
+    /// The Telegram bot's state.
+    fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    /// Saves the bot token. An empty one removes it.
+    fn telegram_token(&self, _token: &str) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    /// Asks Telegram who the saved token belongs to.
+    fn telegram_test(&self) -> Result<(bool, String), String> {
+        Err(NO_TELEGRAM.into())
+    }
+    fn telegram_decide(&self, _id: i64, _allow: bool) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    fn telegram_add_user(&self, _id: i64) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    fn telegram_remove_user(&self, _id: i64) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
     /// Where `config.json` is on the host's computer.
     fn settings_file(&self) -> Result<String, String> {
         Err("config.json is not available on this host.".into())
@@ -166,6 +187,24 @@ impl PagesHost for Client {
     fn upload_background(&self, bytes: &[u8]) -> Result<serde_json::Value, String> {
         Client::upload_background(self, bytes).map_err(|e| host_message(&e))
     }
+    fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_state(self).map_err(|e| host_message(&e))
+    }
+    fn telegram_token(&self, token: &str) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_token(self, token).map_err(|e| host_message(&e))
+    }
+    fn telegram_test(&self) -> Result<(bool, String), String> {
+        Client::telegram_test(self).map_err(|e| host_message(&e))
+    }
+    fn telegram_decide(&self, id: i64, allow: bool) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_decide(self, id, allow).map_err(|e| host_message(&e))
+    }
+    fn telegram_add_user(&self, id: i64) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_add_user(self, id).map_err(|e| host_message(&e))
+    }
+    fn telegram_remove_user(&self, id: i64) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_remove_user(self, id).map_err(|e| host_message(&e))
+    }
     fn memory_counts(&self) -> Result<(usize, usize), String> {
         let pages = Client::memory(self).map_err(|e| host_message(&e))?;
         Ok((pages.iter().map(|p| p.fact_count).sum(), pages.len()))
@@ -174,6 +213,8 @@ impl PagesHost for Client {
         Client::settings_file(self).map_err(|e| host_message(&e))
     }
 }
+
+const NO_TELEGRAM: &str = "Telegram is not available on this host.";
 
 /// What the Data section of Memory says: "6 facts on 4 pages".
 pub fn memory_summary(facts: usize, pages: usize) -> String {
@@ -194,6 +235,7 @@ pub struct PagesModel {
     pub pets: PetRecordsModel,
     /// "6 facts on 4 pages", once the Memory tab has read it.
     pub memory_summary: Option<String>,
+    pub telegram: crate::telegram::TelegramModel,
 }
 
 impl PagesModel {
@@ -223,7 +265,10 @@ impl PagesModel {
             SettingsTab::Connections => self.connections.load(host, false),
             SettingsTab::Usage => self.usage.load(host),
             SettingsTab::Devices => self.devices.load(host),
-            SettingsTab::Integrations => {}
+            SettingsTab::Integrations => {
+                self.form.load(host);
+                self.telegram.load(host);
+            }
         }
     }
 }

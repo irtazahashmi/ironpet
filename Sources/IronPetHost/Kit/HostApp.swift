@@ -111,6 +111,25 @@ package final class HostApp {
         })
         server.composio = composio
         server.reviewInbox = { [reviewer] in reviewer.reviewAllNow() }
+        // Telegram runs on this host too, so the desktop app's Integrations page has a bot to set up. The pairing request has no bubble here;
+        // the page lists it under "Waiting for approval".
+        let telegramTokens = TelegramToken(secrets: secrets)
+        let offsetFile = Paths.root.appendingPathComponent("telegram-offset")
+        let telegram = TelegramBridge(
+            client: TelegramAPI(token: { telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
+            storage: .init(
+                users: { config.config.telegram.allowedUsers },
+                add: { user in config.update { $0.telegram.allowedUsers.append(user) } },
+                remove: { id in config.update { $0.telegram.allowedUsers.removeAll { $0.id == id } } },
+                offset: { (try? String(contentsOf: offsetFile, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0 },
+                setOffset: { try? String($0).write(to: offsetFile, atomically: true, encoding: .utf8) }),
+            voiceEnabled: { config.config.voice.enabled },
+            transcribe: { [api] audio, name in
+                try await api.voice.transcribe(TranscribeRequest(audio: audio, fileName: name, mime: TelegramVoice.mime(for: name)))
+            },
+            petName: { config.config.pet.name })
+        api.attach(telegram: telegram)
+        if config.config.telegram.enabled { telegram.setEnabled(true) }
         ACPBackend.defaultMCPServers = { MainActor.assumeIsolated { composio.mcpServers } }
         ACPBackend.prepareMCPServers = { _ = await composio.renewIfNeeded() }
         Task { await composio.loadCredential(); composio.scheduleRenewal() }

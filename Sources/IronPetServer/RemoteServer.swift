@@ -850,6 +850,8 @@ package final class RemoteServer {
                 _ = try api.settings.patch(PatchSettingsRequest(patch: text))
                 // Turning auto-approve on approves what already waits, as the Mac's switch does.
                 if (body["automations"] as? [String: Any])?["autoApprove"] as? Bool == true { api.automations.reviewApprovals() }
+                // The Telegram switch starts or stops the polling, as the Mac's does.
+                if let on = (body["telegram"] as? [String: Any])?["enabled"] as? Bool { api.telegram?.setEnabled(on) }
                 var result = RemotePhoneSettings(api: api).get()
                 result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, desktop: true).settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
                 return result
@@ -1000,6 +1002,28 @@ package final class RemoteServer {
         }
         // The Mac's Test connection: one second of a quiet tone sent to the saved voice server. The key is read from the secret store and
         // is in neither the answer nor a log line.
+        router.get("/v1/settings/telegram") { [self] _, context in await self.desktopHost(context) { try $0.telegramState() } }
+        router.put("/v1/settings/telegram/token") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.telegramSaveToken(body) }
+        }
+        router.post("/v1/settings/telegram/test") { [self] _, context in await self.desktopHost(context) { try await $0.telegramTest() } }
+        router.post("/v1/settings/telegram/pending/:id/allow") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.telegramDecide(id, allow: true) }
+        }
+        router.post("/v1/settings/telegram/pending/:id/deny") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.telegramDecide(id, allow: false) }
+        }
+        router.post("/v1/settings/telegram/users") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.telegramAddUser(body) }
+        }
+        router.delete("/v1/settings/telegram/users/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.telegramRemoveUser(id) }
+        }
         router.post("/v1/settings/voice-test") { [self] _, context in
             await self.desktopHost(context) { host in
                 guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
