@@ -86,6 +86,7 @@ public enum SpeechModelID: String, CaseIterable, Codable, Sendable, Identifiable
     case kokoro = "kokoro-82m"
     case speakerLabels = "speaker-labels"
     case whisperTurbo = "whisper-turbo"
+    case whisperLargeV3 = "whisper-large-v3"
     case supertonic3 = "supertonic-3"
 
     public var id: String { rawValue }
@@ -150,6 +151,18 @@ public enum SpeechModelCatalog {
             werByLanguage: ["en": 7.83],
             speed: nil,
             license: "MIT"),
+        SpeechModel(
+            id: .whisperLargeV3, kind: .transcription, name: "Whisper Large v3",
+            detail: "Hears 99 languages, including Serbian. The most accurate Whisper, but slower than Turbo and it uses more memory.",
+            // The 626 MB compressed build of the 2024-09-30 weights in argmaxinc/whisperkit-coreml.
+            estimatedBytes: 626_000_000,
+            languages: whisperLanguages, languageCount: 99,
+            // English WER 7.44 % is the Open ASR leaderboard mean for openai/whisper-large-v3 ("Mean Wer" under Evaluation results on
+            // https://huggingface.co/openai/whisper-large-v3, the same source as turbo's 7.83). No speed number is published on
+            // Apple silicon, so it is not rated.
+            werByLanguage: ["en": 7.44],
+            speed: nil,
+            license: "Apache 2.0"),
         SpeechModel(
             id: .kokoro, kind: .speech, name: "Kokoro 82M",
             detail: "Natural English voices and the quickest to start. English only.",

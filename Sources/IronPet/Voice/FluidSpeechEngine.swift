@@ -23,7 +23,8 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     init(speakers: [SpeechModelID: any SpeechSynthesizing]? = nil) {
         let relay = preparing, parakeet = parakeet
         transcribers = SwitchingTranscriber(
-            engines: [.parakeetUltra: parakeet, .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) })],
+            engines: [.parakeetUltra: parakeet, .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) }),
+                      .whisperLargeV3: WhisperTranscriber(store: .largeV3, onPreparing: { relay.report($0) })],
             model: { .parakeetUltra })
         self.speakers = SwitchingSynthesizer(engines: speakers ?? [.kokoro: kokoro, .supertonic3: SupertonicSynthesizer()], model: { .kokoro })
     }
@@ -45,7 +46,8 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
 
     /// Whisper when it is downloaded, Parakeet otherwise, so a removed model never leaves dictation failing with "not set up".
     private static func usable(_ model: SpeechModelID) -> SpeechModelID {
-        model == .whisperTurbo && !WhisperModelStore.isDownloaded() ? .parakeetUltra : model
+        guard let store = WhisperModelStore.store(for: model) else { return model }
+        return store.isDownloaded() ? model : .parakeetUltra
     }
 
     /// Called when a speech model cannot run, with the model and the reason, so Settings shows it as failed with Retry.

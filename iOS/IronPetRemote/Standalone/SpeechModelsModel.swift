@@ -15,7 +15,10 @@ final class SpeechModelsModel {
     }
 
     private(set) var states: [SpeechModelID: State] = [:] {
-        didSet { selection.whisperReady = states[.whisperTurbo] == .ready }
+        didSet {
+            selection.whisperReady = states[.whisperTurbo] == .ready
+            selection.largeV3Ready = states[.whisperLargeV3] == .ready
+        }
     }
     @ObservationIgnored let provider: any SpeechModelProviding
     /// The transcription engines. Parakeet is the default. Choosing Whisper in Settings loads it on the next message and releases Parakeet.
@@ -40,7 +43,8 @@ final class SpeechModelsModel {
         let selection = selection, relay = preparingRelay
         synthesizer = SwitchingSynthesizer(engines: speakers ?? [.kokoro: KokoroSynthesizer(), .supertonic3: SupertonicSynthesizer()], model: { selection.speech })
         transcriber = SwitchingTranscriber(
-            engines: engines ?? [.parakeetUltra: ParakeetTranscriber(), .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) })],
+            engines: engines ?? [.parakeetUltra: ParakeetTranscriber(), .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) }),
+                                   .whisperLargeV3: WhisperTranscriber(store: .largeV3, onPreparing: { relay.report($0) })],
             model: { selection.engine })
         refresh()
         relay.handler = { [weak self] preparing in Task { @MainActor in self?.whisperPreparing = preparing } }
@@ -137,7 +141,7 @@ final class SpeechModelsModel {
         guard !isInUse(id) else { return }
         tasks[id]?.cancel()
         switch id {
-        case .parakeetUltra, .whisperTurbo: await transcriber.unload()
+        case .parakeetUltra, .whisperTurbo, .whisperLargeV3: await transcriber.unload()
         // Removing one text-to-speech model leaves the other one loaded and its files alone.
         case .kokoro: await synthesizer.release(except: .supertonic3)
         case .supertonic3: await synthesizer.release(except: .kokoro)
@@ -166,6 +170,7 @@ final class EngineSelection: @unchecked Sendable {
     private let lock = NSLock()
     private var chosenModel = SpeechModelID.parakeetUltra
     private var whisperDownloaded = false
+    private var largeV3Downloaded = false
     private var speechModel = SpeechModelID.kokoro
 
     /// The text-to-speech model the user chose. Only Settings changes it.
@@ -184,6 +189,19 @@ final class EngineSelection: @unchecked Sendable {
         set { lock.withLock { whisperDownloaded = newValue } }
     }
 
-    /// Whisper when the user chose it and it is on disk, Parakeet otherwise.
-    var engine: SpeechModelID { lock.withLock { chosenModel == .whisperTurbo && whisperDownloaded ? .whisperTurbo : .parakeetUltra } }
+    var largeV3Ready: Bool {
+        get { lock.withLock { largeV3Downloaded } }
+        set { lock.withLock { largeV3Downloaded = newValue } }
+    }
+
+    /// The Whisper model the user chose when it is on disk, Parakeet otherwise.
+    var engine: SpeechModelID {
+        lock.withLock {
+            switch chosenModel {
+            case .whisperTurbo where whisperDownloaded: .whisperTurbo
+            case .whisperLargeV3 where largeV3Downloaded: .whisperLargeV3
+            default: .parakeetUltra
+            }
+        }
+    }
 }

@@ -197,6 +197,25 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertTrue(models.transcriptionReady)
     }
 
+    /// Whisper Large v3 is a row with a size, Download and Remove, is chosen only while downloaded, and falls back to Parakeet otherwise.
+    func testWhisperLargeV3DownloadsIsChosenAndFallsBackToParakeet() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels(present: [.parakeetUltra, .whisperTurbo], steps: 1, delay: .milliseconds(1)))
+        XCTAssertTrue(models.sizeText(.whisperLargeV3).contains("626"), "the size is shown before the download")
+        XCTAssertTrue(SpeechModelCatalog.model(.whisperLargeV3).detail.contains("slower"))
+        XCTAssertTrue(SpeechModelCatalog.model(.whisperLargeV3).detail.contains("memory"))
+        models.choose(.whisperLargeV3)
+        XCTAssertEqual(models.engine, .parakeetUltra, "not downloaded, so Parakeet transcribes")
+        models.download(.whisperLargeV3)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.engine, .whisperLargeV3)
+        XCTAssertEqual(VoiceSettingsRows.pickable(models, chosen: .whisperLargeV3).map(\.id), [.parakeetUltra, .whisperTurbo, .whisperLargeV3])
+        models.choose(.whisperTurbo)
+        XCTAssertEqual(models.engine, .whisperTurbo, "switching to turbo uses turbo")
+        await models.remove(.whisperLargeV3)
+        XCTAssertEqual(models.state(.whisperLargeV3), .notDownloaded)
+        XCTAssertEqual(models.state(.whisperTurbo), .ready, "Remove on large-v3 leaves turbo")
+    }
+
     func testTheAgentPassesTheSettingsChoiceToTheSpeechModels() async throws {
         let agent = agent(models: [.parakeetUltra, .whisperTurbo])
         XCTAssertEqual(agent.speech.engine, .parakeetUltra)

@@ -20,9 +20,12 @@ Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is ope
 | Parakeet TDT 0.6B v3 | Speech to text. The same model as the default mlx-audio server | About 500 MB |
 | Kokoro 82M | Text to speech, with 28 American and British English voices | About 110 MB |
 | Whisper Large v3 Turbo (optional) | Speech to text, better for Serbian and Croatian | About 630 MB |
+| Whisper Large v3 (optional) | Speech to text, the full Whisper model | About 626 MB |
 | Supertonic-3 (optional) | Text to speech, speaks 31 languages including German and Croatian | About 175 MB |
 
 Nothing downloads until you press **Download**, and the button shows the size. Each model row says "Not downloaded" until its files are on disk, and has its own **Download** button, progress and size on disk. ironpet checks the disk each time the pane opens, so a model whose files were deleted shows as not downloaded again. If a download fails or is interrupted, the row shows the error with a **Retry** button, and **Retry download** retries every missing model: files already fetched are kept and continue where they stopped. A long reply is read in pieces, cut at sentence ends and then at commas, with emoji, links and code left out. If one piece fails, the others still play and the log names the length of the piece that failed. If the speech model cannot run even a short plain sentence, such as after a truncated download, its row shows as failed with **Retry**, and Retry downloads it again. **Remove** deletes both models and frees the space, and voice shows as not set up until you download them again.
+
+**Whisper Large v3** is the full model that Turbo is distilled from. Its row works like Turbo's, with its own **Download**, size on disk and **Remove**, in its own folder, `~/Library/Application Support/IronPet/WhisperKit-large-v3`. It is slower than Turbo and holds more memory, and it follows **Dictation language** like Turbo, detecting the language when that is Automatic. Choosing one Whisper model unloads the other.
 
 **Whisper Large v3 Turbo** is a second speech-to-text engine. Parakeet stays the default, and the main **Download** button never fetches Whisper. Its row has its own **Download**, progress, size on disk and **Remove**. Once it is downloaded, **Speech to text engine** offers it next to Parakeet, and **Dictation language** (Automatic, English, Serbian (Latin script) or Croatian) tells it what you speak. Serbian text always comes back in Latin script. Voice notes, dictation, spoken messages and meeting transcripts use the engine you pick, and the next one after a switch does. Switching back to Parakeet releases Whisper's memory. The wake word keeps using Parakeet. The first time Whisper loads on a Mac, Core ML compiles it for that chip, which takes a minute or more, and Settings shows "Preparing Whisper for this device…". ironpet loads the chosen engine when it opens and when it comes to the front, so a dictation does not wait for it. The files are in `~/Library/Application Support/IronPet/WhisperKit`, from `argmaxinc/whisperkit-coreml` on Hugging Face, and loading them needs no network.
 
@@ -37,7 +40,7 @@ Choosing **A speech server** keeps everything below as it was. Existing configs 
 | Setting | `config.json` key | Notes |
 | --- | --- | --- |
 | Voice runs on | `voice.provider` | `server` (default) or `onDevice`. With `onDevice`, the base URL, models and API key are ignored |
-| Speech to text engine | `voice.transcriptionModel` | `parakeet-ultra` (default) or `whisper-turbo`, which counts only once it is downloaded. Used with `onDevice` |
+| Speech to text engine | `voice.transcriptionModel` | `parakeet-ultra` (default), `whisper-turbo` or `whisper-large-v3`, which count only once downloaded. Used with `onDevice` |
 | Dictation language | `voice.dictationLanguage` | `automatic` (default), `english`, `serbian` or `croatian`. Used with `onDevice` |
 
 ## Voice notes

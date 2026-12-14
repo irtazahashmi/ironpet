@@ -2,61 +2,85 @@
 import Foundation
 import WhisperKit
 
-/// Where Whisper Large v3 Turbo lives on disk and how it is fetched. One folder holds everything, so Remove deletes one folder and
-/// the size on disk counts all of it.
-public enum WhisperModelStore {
-    /// The compressed Large v3 Turbo in argmaxinc's Core ML repository, about 630 MB.
-    static let variant = "openai_whisper-large-v3-v20240930_turbo_632MB"
+/// Where one Whisper model lives on disk and how it is fetched. Each model has its own folder, so Remove deletes one model and the size on
+/// disk counts only that one.
+public struct WhisperModelStore: Sendable {
+    /// The model in the catalog this store holds.
+    public let model: SpeechModelID
+    /// The folder name of the WhisperKit variant in `repository`.
+    let variant: String
+    /// The folder under `Application Support/IronPet` that holds the model and its tokenizer.
+    let folderName: String
+
     static let repository = "argmaxinc/whisperkit-coreml"
 
-    /// `Application Support/IronPet/WhisperKit`. Core ML recompiles a model it cannot find compiled, so the files stay out of Caches.
-    public static var root: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("IronPet", isDirectory: true).appendingPathComponent("WhisperKit", isDirectory: true)
+    /// The compressed Large v3 Turbo in argmaxinc's Core ML repository, about 630 MB. Its folder keeps the name earlier versions used.
+    public static let turbo = WhisperModelStore(model: .whisperTurbo, variant: "openai_whisper-large-v3-v20240930_turbo_632MB", folderName: "WhisperKit")
+    /// The compressed full Large v3 (the 2024-09-30 weights), about 626 MB. It sits beside the turbo folder, not inside it.
+    public static let largeV3 = WhisperModelStore(model: .whisperLargeV3, variant: "openai_whisper-large-v3-v20240930_626MB", folderName: "WhisperKit-large-v3")
+
+    /// The store of a Whisper model, or nil for a model that is not a Whisper one.
+    public static func store(for model: SpeechModelID) -> WhisperModelStore? {
+        switch model {
+        case .whisperTurbo: turbo
+        case .whisperLargeV3: largeV3
+        default: nil
+        }
     }
 
-    private static var hub: HubApiWrapper { HubApiWrapper(downloadBase: root) }
+    /// `Application Support/IronPet/<folder>`. Core ML recompiles a model it cannot find compiled, so the files stay out of Caches.
+    public var root: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("IronPet", isDirectory: true).appendingPathComponent(folderName, isDirectory: true)
+    }
+
+    private var hub: HubApiWrapper { HubApiWrapper(downloadBase: root) }
 
     /// The Core ML files, in the folder layout WhisperKit's downloader writes.
-    static var modelFolder: URL { hub.localRepoLocation(HubApiWrapper.Repo(id: repository)).appendingPathComponent(variant, isDirectory: true) }
+    var modelFolder: URL { hub.localRepoLocation(HubApiWrapper.Repo(id: Self.repository)).appendingPathComponent(variant, isDirectory: true) }
 
-    /// The tokenizer is a separate repository (`openai/whisper-large-v3`). Fetching it at download time is what lets a load need no network.
-    static var tokenizerFile: URL { hub.localRepoLocation(HubApiWrapper.Repo(id: "openai/whisper-large-v3")).appendingPathComponent("tokenizer.json") }
+    /// Both models use the tokenizer of `openai/whisper-large-v3`, a separate repository. Fetching it at download time is what lets a
+    /// load need no network.
+    var tokenizerFile: URL { hub.localRepoLocation(HubApiWrapper.Repo(id: "openai/whisper-large-v3")).appendingPathComponent("tokenizer.json") }
 
     static let requiredFolders = ["AudioEncoder.mlmodelc", "MelSpectrogram.mlmodelc", "TextDecoder.mlmodelc"]
 
     /// Whether the model and the tokenizer are on disk, and the model is at least half its expected size, which a download cut short is not.
-    public static func isDownloaded() -> Bool {
+    public func isDownloaded() -> Bool {
         let fileManager = FileManager.default
-        guard requiredFolders.allSatisfy({ fileManager.fileExists(atPath: modelFolder.appendingPathComponent($0).path) }),
+        guard Self.requiredFolders.allSatisfy({ fileManager.fileExists(atPath: modelFolder.appendingPathComponent($0).path) }),
               fileManager.fileExists(atPath: tokenizerFile.path) else { return false }
-        return FluidSpeechModelProvider.directoryBytes(modelFolder) >= SpeechModelCatalog.model(.whisperTurbo).estimatedBytes / 2
+        return FluidSpeechModelProvider.directoryBytes(modelFolder) >= SpeechModelCatalog.model(model).estimatedBytes / 2
     }
 
-    public static func download(progress: @escaping @Sendable (Double) -> Void) async throws {
+    public func download(progress: @escaping @Sendable (Double) -> Void) async throws {
         progress(0)
-        _ = try await WhisperKit.download(variant: variant, downloadBase: root, from: repository) { progress($0.fractionCompleted * 0.97) }
+        _ = try await WhisperKit.download(variant: variant, downloadBase: root, from: Self.repository) { progress($0.fractionCompleted * 0.97) }
         _ = try await ModelUtilities.loadTokenizer(for: .largev3, tokenizerFolder: root)
         progress(1)
     }
 
-    public static func remove() throws {
+    public func remove() throws {
         if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
     }
 
-    public static func bytesOnDisk() -> Int64 { FluidSpeechModelProvider.directoryBytes(root) }
+    public func bytesOnDisk() -> Int64 { FluidSpeechModelProvider.directoryBytes(root) }
 }
 
-/// Whisper Large v3 Turbo on this device. It loads from the files `WhisperModelStore` downloaded and never fetches anything. It loads on
-/// first use or at `warmUp`, once for any number of callers, and stays loaded until `unload`.
+/// One Whisper model on this device, Large v3 Turbo or the full Large v3. It loads from the files its `WhisperModelStore` downloaded and
+/// never fetches anything. It loads on first use or at `warmUp`, once for any number of callers, and stays loaded until `unload`.
 public actor WhisperTranscriber: SpeechTranscribing {
     private var kit: WhisperKit?
     private var loading: Task<WhisperKit, Error>?
     private let onPreparing: @Sendable (Bool) -> Void
+    private let store: WhisperModelStore
 
     /// `onPreparing` is called with true when a load starts and false when it ends. The first load of a model on a device includes Core
     /// ML's one-time compile, which takes a minute or more, and the app shows "Preparing Whisper for this device…" meanwhile.
-    public init(onPreparing: @escaping @Sendable (Bool) -> Void = { _ in }) { self.onPreparing = onPreparing }
+    public init(store: WhisperModelStore = .turbo, onPreparing: @escaping @Sendable (Bool) -> Void = { _ in }) {
+        self.store = store
+        self.onPreparing = onPreparing
+    }
 
     public func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
         let kit = try await loadedKit()
@@ -97,11 +121,11 @@ public actor WhisperTranscriber: SpeechTranscribing {
     private func loadedKit() async throws -> WhisperKit {
         if let kit { return kit }
         if let loading { return try await loading.value }
-        let onPreparing = onPreparing
+        let onPreparing = onPreparing, store = store
         let task = Task { () -> WhisperKit in
             onPreparing(true)
             defer { onPreparing(false) }
-            return try await Self.load()
+            return try await Self.load(store)
         }
         loading = task
         do {
@@ -120,10 +144,10 @@ public actor WhisperTranscriber: SpeechTranscribing {
         }
     }
 
-    private static func load() async throws -> WhisperKit {
-        guard WhisperModelStore.isDownloaded() else { throw OnDeviceSpeechError.notSetUp }
+    private static func load(_ store: WhisperModelStore) async throws -> WhisperKit {
+        guard store.isDownloaded() else { throw OnDeviceSpeechError.notSetUp }
         // `download: false` and a model folder keep WhisperKit off the network. The tokenizer is found under `tokenizerFolder`.
-        let config = WhisperKitConfig(modelFolder: WhisperModelStore.modelFolder.path, tokenizerFolder: WhisperModelStore.root,
+        let config = WhisperKitConfig(modelFolder: store.modelFolder.path, tokenizerFolder: store.root,
                                       verbose: false, logLevel: .none, prewarm: false, load: true, download: false)
         do {
             return try await WhisperKit(config)
