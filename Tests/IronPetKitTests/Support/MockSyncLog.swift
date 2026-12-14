@@ -1,0 +1,121 @@
+import Foundation
+import IronPetKit
+
+/// The change log of the mock Mac, for the routes `POST /v1/sync/changes` and `POST /v1/sync/push`. It holds the Mac's own changes (the
+/// sessions a test adds, with the Mac's name and open chat) and the changes phones pushed, and answers pages and pushes the way the
+/// Mac's `SyncAPI` does: per stream and per node, in sequence order. It uses only the public types of IronPetKit, because the same file
+/// is compiled into the iOS test targets, which cannot see the package-level sync code.
+final class MockSyncLog: @unchecked Sendable {
+    struct Line: Equatable {
+        enum Role: String { case user, assistant }
+        var role: Role
+        var text: String
+        var id = UUID().uuidString
+    }
+
+    /// The record types of the `chats` stream. Every other type is in `records`.
+    private static let chatTypes: Set<String> = ["chat_thread", "chat_current", "device"]
+
+    let node: String
+    private let lock = NSLock()
+    private var changes: [Change] = []
+    private var sequence: Int64 = 0
+    private var wall: Int64 = 1_800_000_000_000
+    private var counter = 0
+
+    init(node: String) { self.node = node }
+
+    // MARK: What the Mac has
+
+    /// Names the Mac, as a Mac logs its own `device` record, so the phone labels its sessions with it.
+    func logDevice(name: String) {
+        lock.lock(); defer { lock.unlock() }
+        append("device", node, [("name", json(name)), ("kind", json("mac"))])
+    }
+
+    /// A session the Mac runs, with its lines in order. With `current` it is also the chat the Mac has open for `agent`.
+    func addSession(id: String, title: String, lines: [Line], agent: String = "agent_default", current: Bool = true) {
+        lock.lock(); defer { lock.unlock() }
+        append("chat_thread", id, [("title", json(title)), ("owner", json(node)), ("agent_id", json(agent))])
+        for line in lines {
+            changes.append(make("chat_thread", id, "items", .append, entry: line.id, value: item(line)))
+        }
+        if current { append("chat_current", node, [(agent, json(id))]) }
+    }
+
+    /// Adds a line to a session of the Mac, as a turn that ended there.
+    func addLine(_ line: Line, to session: String) {
+        lock.lock(); defer { lock.unlock() }
+        changes.append(make("chat_thread", session, "items", .append, entry: line.id, value: item(line)))
+    }
+
+    /// Every change the log holds, the Mac's and the phones'.
+    var all: [Change] { lock.lock(); defer { lock.unlock() }; return changes }
+
+    // MARK: Routes
+
+    func page(since: SyncVector, limit: Int?, stream: SyncStream) -> SyncPage {
+        lock.lock(); defer { lock.unlock() }
+        let limit = min(max(limit ?? 200, 1), 1000)
+        var page: [Change] = []
+        var vector = since
+        var more = false
+        for node in Set(changes.map(\.nodeID)).sorted() {
+            for change in changes where change.nodeID == node && Self.stream(of: change.recordType) == stream && (change.sequence ?? 0) > (since[node] ?? 0) {
+                if page.count >= limit { more = true; break }
+                page.append(change)
+                vector[node] = max(vector[node] ?? 0, change.sequence ?? 0)
+            }
+        }
+        return SyncPage(changes: page, vector: vector, more: more, have: have(stream), node: node, stream: stream)
+    }
+
+    /// Takes the changes of a push that follow on the log. Nil when the batch would leave a gap, which the route answers with 409.
+    func push(_ push: SyncPush) -> SyncPushResult? {
+        lock.lock(); defer { lock.unlock() }
+        let stream = push.stream ?? .records
+        let held = have(stream)
+        if Set(push.changes.map(\.nodeID)).contains(where: { (push.since[$0] ?? 0) > (held[$0] ?? 0) }) { return nil }
+        var accepted = 0
+        for change in push.changes where change.nodeID != node {
+            guard let sequence = change.sequence, sequence > (have(stream)[change.nodeID] ?? 0) else { continue }
+            changes.append(change)
+            accepted += 1
+        }
+        return SyncPushResult(accepted: accepted, have: have(stream))
+    }
+
+    // MARK: Building changes
+
+    private static func stream(of type: String) -> SyncStream { chatTypes.contains(type) ? .chats : .records }
+
+    private func have(_ stream: SyncStream) -> SyncVector {
+        var vector: SyncVector = [:]
+        for change in changes where Self.stream(of: change.recordType) == stream {
+            vector[change.nodeID] = max(vector[change.nodeID] ?? 0, change.sequence ?? 0)
+        }
+        return vector
+    }
+
+    private func append(_ type: String, _ id: String, _ fields: [(String, String)]) {
+        for (field, value) in fields { changes.append(make(type, id, field, .set, value: value)) }
+    }
+
+    private func make(_ type: String, _ id: String, _ field: String, _ op: Change.Op, entry: String? = nil, value: String) -> Change {
+        sequence += 1
+        counter += 1
+        wall += 1
+        return Change(id: Change.id(node: node, sequence: sequence), recordType: type, recordID: id, field: field, op: op, entry: entry, value: value,
+                      version: FieldVersion(wallMs: wall, counter: counter, node: node), nodeID: node, agentID: nil)
+    }
+
+    private func json(_ text: String) -> String {
+        String(data: (try? JSONEncoder().encode(text)) ?? Data("null".utf8), encoding: .utf8) ?? "null"
+    }
+
+    /// A line in the JSON shape of a Mac chat item.
+    private func item(_ line: Line) -> String {
+        let object: [String: Any] = ["id": line.id, "kind": [line.role.rawValue: ["_0": line.text]]]
+        return String(data: (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8), encoding: .utf8) ?? "{}"
+    }
+}
