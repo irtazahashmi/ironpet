@@ -604,7 +604,11 @@ impl OnboardingModel {
     pub fn enter(&mut self, host: &dyn PagesHost) {
         match self.step() {
             Step::Apps => self.connections.load(host, false),
-            Step::Voice => self.form.load(host),
+            Step::Voice => {
+                self.form.load(host);
+                self.read_speech(host);
+            }
+            Step::Ready if self.answers.get(&Step::Voice).is_some_and(|a| a == HOST_ANSWER) => self.read_speech(host),
             Step::Screen => {
                 self.form.load(host);
                 if self.form.loaded() {
@@ -612,6 +616,21 @@ impl OnboardingModel {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Reads the host's speech models, for the download rows and the voice line of the last step. A host without them leaves the last read.
+    fn read_speech(&mut self, host: &dyn PagesHost) {
+        if let Ok(state) = host.speech_models() {
+            self.speech = Some(state);
+        }
+    }
+
+    /// "Retry download": asks the host to fetch the speech models again.
+    pub fn download_speech(&mut self, host: &dyn PagesHost) {
+        match host.speech_models_download(None) {
+            Ok(state) => self.speech = Some(state),
+            Err(e) => self.error = Some(e),
         }
     }
 
@@ -706,6 +725,13 @@ impl OnboardingModel {
                 let changes = vec![("voice.provider", json!("onDevice")), ("voice.enabled", json!(true))];
                 if !self.form.set_many(host, changes) {
                     return false;
+                }
+                // The models download on the host while the person goes on. A refusal shows on the last step as a failed download.
+                let needs_download = !self.speech.as_ref().is_some_and(|s| s.ready || s.downloading);
+                if needs_download {
+                    if let Ok(state) = host.speech_models_download(None) {
+                        self.speech = Some(state);
+                    }
                 }
                 HOST_ANSWER.to_string()
             }

@@ -25,6 +25,7 @@ pub mod models;
 pub mod nav;
 pub mod notifications;
 pub mod notify;
+pub mod onboarding_shell;
 pub mod onboarding_steps;
 pub mod pages;
 pub mod pet_records;

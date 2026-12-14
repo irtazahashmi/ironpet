@@ -20,6 +20,10 @@ pub trait HostSetup {
     fn select_pet(&self, id: &str) -> Result<(), String>;
     fn unpair(&self) -> Result<(), String>;
     fn install_runtime(&self) -> Result<(), String>;
+    /// Asks the chat's agent to draw a new pet from a description. The agent works in the background.
+    fn create_pet(&self, _description: &str) -> Result<(), String> {
+        Err("This host cannot draw a pet from here.".into())
+    }
 }
 
 impl HostSetup for Client {
@@ -41,6 +45,27 @@ impl HostSetup for Client {
     fn install_runtime(&self) -> Result<(), String> {
         Client::install_runtime(self).map_err(|e| e.to_string())
     }
+    fn create_pet(&self, description: &str) -> Result<(), String> {
+        let text = format!("Create a new ironpet pet with your ironpet-pets skill: {description}");
+        Client::send_message(self, &text, &fresh_message_id(), &[])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// A random id in the shape of a UUID, for a message the first-run screen sends.
+fn fresh_message_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut bytes = [0u8; 16];
+    for chunk in bytes.chunks_mut(8) {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        chunk.copy_from_slice(&hasher.finish().to_le_bytes());
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +225,11 @@ impl Step {
         }
     }
 
+    /// "Agent \u{b7} 2 of 9", the line under the dots of the pager.
+    pub fn indicator(self) -> String {
+        format!("{} \u{b7} {} of {}", self.label(), self.number(), Self::total())
+    }
+
     /// "Agent, 2 of 9", as the Mac words the line over its progress bar.
     pub fn progress_label(self) -> String {
         format!("{}, {} of {}", self.label(), self.number(), Self::total())
@@ -212,19 +242,31 @@ impl Step {
 }
 
 /// The agent CLIs the desktop app knows. The ones the host did not find are listed as not installed.
-pub const KNOWN_AGENTS: [(&str, &str); 3] = [
+pub const KNOWN_AGENTS: [(&str, &str); 4] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),
+    ("gemini", "Gemini CLI"),
     ("cursor", "Cursor"),
 ];
 
-/// The names of the known agents that the host did not list.
-pub fn missing_agents(rows: &[AgentRow]) -> Vec<&'static str> {
+/// The ids and names of the known agents that the host did not list.
+pub fn missing_agents(rows: &[AgentRow]) -> Vec<(&'static str, &'static str)> {
     KNOWN_AGENTS
         .iter()
         .filter(|(id, _)| !rows.iter().any(|r| r.id == *id))
-        .map(|(_, name)| *name)
+        .copied()
         .collect()
+}
+
+/// What the "Create your own" card of the Pet step shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PetDraw {
+    #[default]
+    Idle,
+    /// The description was sent. The agent draws in the background.
+    Drawing(String),
+    /// The host refused the request.
+    Failed { description: String, reason: String },
 }
 
 #[derive(Clone)]
@@ -244,6 +286,10 @@ pub struct OnboardingModel {
     pub(crate) connections: ConnectionsModel,
     pub(crate) form: SettingsForm,
     pub(crate) screen: ScreenChoices,
+    /// The pet the person asked the agent to draw, as far as the screen knows.
+    pub(crate) pet_draw: PetDraw,
+    /// The host's speech models, as the Voice step and the last step last read them.
+    pub(crate) speech: Option<crate::speech_models::ModelsState>,
     pub(crate) voice_choice: Option<VoiceChoice>,
     pub(crate) about: AboutYou,
     /// The facts About you saved to the host, by question, so a changed answer replaces its fact instead of adding a second one.
@@ -272,6 +318,8 @@ impl OnboardingModel {
             connections: ConnectionsModel::new(),
             form: SettingsForm::new(),
             screen: ScreenChoices::default(),
+            pet_draw: PetDraw::Idle,
+            speech: None,
             voice_choice: None,
             about: AboutYou::new(),
             saved_facts: BTreeMap::new(),
@@ -298,6 +346,53 @@ impl OnboardingModel {
     /// Moves a preview to `step` without the host calls that reach it.
     pub fn show_step(&mut self, step: Step) {
         self.step = step;
+    }
+
+    /// Puts the host's speech models in, for previews.
+    pub fn with_speech(mut self, speech: crate::speech_models::ModelsState) -> Self {
+        self.speech = Some(speech);
+        self
+    }
+
+    /// Shows a refusal, for previews.
+    pub fn with_error(mut self, message: &str) -> Self {
+        self.error = Some(message.to_string());
+        self
+    }
+
+    pub fn speech(&self) -> Option<&crate::speech_models::ModelsState> {
+        self.speech.as_ref()
+    }
+
+    pub fn pet_draw(&self) -> &PetDraw {
+        &self.pet_draw
+    }
+
+    /// Shows a draw state, for previews.
+    pub fn with_pet_draw(mut self, draw: PetDraw) -> Self {
+        self.pet_draw = draw;
+        self
+    }
+
+    /// Sends the description to the agent. The pet the person picked stays until the agent is done.
+    pub fn create_pet(&mut self, host: &dyn HostSetup, description: &str) {
+        let description = description.trim();
+        if description.is_empty() || matches!(self.pet_draw, PetDraw::Drawing(_)) {
+            return;
+        }
+        self.pet_draw = match host.create_pet(description) {
+            Ok(()) => PetDraw::Drawing(description.to_string()),
+            Err(reason) => PetDraw::Failed { description: description.to_string(), reason },
+        };
+    }
+
+    /// The name of the pet that is picked now, for the lines that promise to keep it.
+    pub fn picked_pet_name(&self) -> String {
+        self.pets.iter().find(|p| p.selected).map_or_else(|| "Ghost".to_string(), |p| p.name.clone())
+    }
+
+    pub fn platform(&self) -> Platform {
+        self.platform
     }
 
     pub fn step(&self) -> Step {
@@ -358,19 +453,49 @@ impl OnboardingModel {
         self.loaded = true;
     }
 
-    /// Makes the agent the chat's agent and moves on to its sign-in steps.
-    pub fn choose_agent(&mut self, host: &dyn HostSetup, id: &str) {
+    /// Makes the agent the chat's agent and stays on the step, so the person can still pick another. Returns whether the host took it.
+    pub fn select_agent(&mut self, host: &dyn HostSetup, id: &str) -> bool {
         let Some(agent) = self.options.installed.iter().find(|a| a.id == id).cloned() else {
             self.error = Some("The host does not list that agent.".into());
-            return;
+            return false;
         };
         match host.set_agent(id) {
             Ok(()) => {
                 self.error = None;
+                self.options.current = Some(agent.clone());
+                self.rows = agent_rows(&self.options);
                 self.chosen = Some(agent);
-                self.step = Step::SignIn;
+                true
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Makes the agent the chat's agent and moves on to its sign-in steps.
+    pub fn choose_agent(&mut self, host: &dyn HostSetup, id: &str) {
+        if self.select_agent(host, id) {
+            self.step = Step::SignIn;
+        }
+    }
+
+    /// Whether Continue works on the Agent step: the host has an agent the chat uses.
+    pub fn agent_ready(&self) -> bool {
+        self.chosen.is_some() || self.options.current.is_some()
+    }
+
+    /// Continue on the Agent step: goes on with the agent that is picked, or the one the host already uses.
+    pub fn continue_agent(&mut self) {
+        if self.step != Step::Agent {
+            return;
+        }
+        if self.chosen.is_none() {
+            self.chosen = self.options.current.clone();
+        }
+        if self.chosen.is_some() {
+            self.step = Step::SignIn;
         }
     }
 
@@ -429,18 +554,41 @@ impl OnboardingModel {
         }
     }
 
-    /// Makes the pet the host's pet and shows the last step.
-    pub fn choose_pet(&mut self, host: &dyn HostSetup, id: &str) {
+    /// Makes the pet the host's pet and stays on the step, so the person can still pick another. Returns whether the host took it.
+    pub fn select_pet(&mut self, host: &dyn HostSetup, id: &str) -> bool {
         match host.select_pet(id) {
             Ok(()) => {
                 self.error = None;
                 for pet in &mut self.pets {
                     pet.selected = pet.id == id;
                 }
-                self.step = Step::Ready;
+                true
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
         }
+    }
+
+    /// Makes the pet the host's pet and shows the last step.
+    pub fn choose_pet(&mut self, host: &dyn HostSetup, id: &str) {
+        if self.select_pet(host, id) {
+            self.step = Step::Ready;
+        }
+    }
+
+    /// Continue and Not now on the Pet step: the pet that is picked stays, and the last step shows.
+    pub fn continue_pet(&mut self) {
+        if self.step == Step::Pet {
+            self.error = None;
+            self.step = Step::Ready;
+        }
+    }
+
+    /// "Not now" on the first screen: leaves the first run without answering anything else.
+    pub fn leave(&mut self) {
+        self.finished = true;
     }
 }
 
@@ -739,6 +887,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pet_request_the_host_refuses_shows_the_reason_and_keeps_the_pet() {
+        let host = FakeHost::new();
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.load(&host);
+        model.create_pet(&host, "  ");
+        assert_eq!(model.pet_draw(), &PetDraw::Idle);
+        model.create_pet(&host, "a red fox with a scarf");
+        assert!(matches!(model.pet_draw(), PetDraw::Failed { description, .. } if description == "a red fox with a scarf"));
+    }
+
+    #[test]
     fn the_list_shows_what_the_host_found_with_each_state() {
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
@@ -906,6 +1065,7 @@ mod tests {
         assert_eq!(Step::Welcome.progress_label(), "Welcome, 1 of 9");
         assert_eq!(Step::Agent.progress_label(), "Agent, 2 of 9");
         assert_eq!(Step::SignIn.progress_label(), "Sign in, 3 of 9");
+        assert_eq!(Step::Agent.indicator(), "Agent \u{b7} 2 of 9");
         assert_eq!(Step::Apps.progress_label(), "Apps, 4 of 9");
         assert_eq!(Step::Voice.progress_label(), "Voice, 5 of 9");
         assert_eq!(Step::Screen.progress_label(), "Screen, 6 of 9");
@@ -920,8 +1080,8 @@ mod tests {
     #[test]
     fn agents_the_host_did_not_find_are_listed_as_not_installed() {
         let rows = vec![AgentRow { id: "codex".into(), name: "Codex".into(), state: AgentState::Found, current: false }];
-        assert_eq!(missing_agents(&rows), ["Claude Code", "Cursor"]);
-        assert!(missing_agents(&[]).len() == 3);
+        assert_eq!(missing_agents(&rows), [("claude", "Claude Code"), ("gemini", "Gemini CLI"), ("cursor", "Cursor")]);
+        assert!(missing_agents(&[]).len() == 4);
     }
 
     #[test]
