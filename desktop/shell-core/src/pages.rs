@@ -83,6 +83,22 @@ pub trait PagesHost {
     fn word_remove(&self, _id: &str) -> Result<Vec<crate::voice_page::Word>, String> {
         Err(NO_VOICE.into())
     }
+    /// The on-device speech models of the host.
+    fn speech_models(&self) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    fn speech_models_download(&self, _id: Option<&str>) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    fn speech_models_cancel(&self) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    fn speech_models_remove(&self, _id: Option<&str>) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    fn speech_models_warm_up(&self, _engine: &str) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
     /// The Telegram bot's state.
     fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
         Err(NO_TELEGRAM.into())
@@ -225,6 +241,21 @@ impl PagesHost for Client {
     fn word_remove(&self, id: &str) -> Result<Vec<crate::voice_page::Word>, String> {
         Client::word_remove(self, id).map_err(|e| host_message(&e))
     }
+    fn speech_models(&self) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models(self).map_err(|e| host_message(&e))
+    }
+    fn speech_models_download(&self, id: Option<&str>) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models_post(self, "download", serde_json::json!({ "id": id }), id.is_some()).map_err(|e| host_message(&e))
+    }
+    fn speech_models_cancel(&self) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models_post(self, "cancel", serde_json::json!({}), false).map_err(|e| host_message(&e))
+    }
+    fn speech_models_remove(&self, id: Option<&str>) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models_post(self, "remove", serde_json::json!({ "id": id, "confirm": true }), id.is_some()).map_err(|e| host_message(&e))
+    }
+    fn speech_models_warm_up(&self, engine: &str) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models_post(self, "warm-up", serde_json::json!({ "engine": engine }), true).map_err(|e| host_message(&e))
+    }
     fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
         Client::telegram_state(self).map_err(|e| host_message(&e))
     }
@@ -252,6 +283,7 @@ impl PagesHost for Client {
     }
 }
 
+const NO_MODELS: &str = "On-device speech models are not available on this host.";
 const NO_VOICE: &str = "Voice is not available on this host.";
 const NO_TELEGRAM: &str = "Telegram is not available on this host.";
 
@@ -276,6 +308,7 @@ pub struct PagesModel {
     pub memory_summary: Option<String>,
     pub telegram: crate::telegram::TelegramModel,
     pub voice: crate::voice_page::VoiceModel,
+    pub models: crate::speech_models::ModelsModel,
 }
 
 impl PagesModel {
@@ -299,6 +332,7 @@ impl PagesModel {
                 self.form.load(host);
                 let on = self.form.bool("voice.enabled");
                 self.voice.load(host, on);
+                self.models.load(host);
             }
             SettingsTab::Automations
             | SettingsTab::Inbox

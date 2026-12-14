@@ -1018,6 +1018,20 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { try $0.removeWord(id) }
         }
+        router.get("/v1/settings/speech-models") { [self] _, context in await self.desktopHost(context) { try $0.speechModelsState() } }
+        router.post("/v1/settings/speech-models/download") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.speechModelsDownload(body) }
+        }
+        router.post("/v1/settings/speech-models/cancel") { [self] _, context in await self.desktopHost(context) { try $0.speechModelsCancel() } }
+        router.post("/v1/settings/speech-models/remove") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try await $0.speechModelsRemove(body) }
+        }
+        router.post("/v1/settings/speech-models/warm-up") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try await $0.speechModelsWarmUp(body) }
+        }
         router.get("/v1/settings/telegram") { [self] _, context in await self.desktopHost(context) { try $0.telegramState() } }
         router.put("/v1/settings/telegram/token") { [self] request, context in
             let body = try await Self.object(request, context)

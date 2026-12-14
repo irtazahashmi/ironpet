@@ -1021,3 +1021,98 @@ final class RemoteVoiceRouteTests: XCTestCase {
         XCTAssertEqual((preview.json["chunks"] as? [Any])?.count, 0)
     }
 }
+
+/// The on-device speech model routes, over a control that records what it was asked.
+@MainActor
+private final class FakeSpeechModels: SpeechModelsControl {
+    var supported = true
+    var unsupportedMessage = "On-device voice needs a Mac with Apple silicon. Use a speech server instead."
+    var preparing = false
+    var rows = [
+        SpeechModelRow(id: "transcription", title: "Speech to text", modelName: "Parakeet", state: "ready", bytesOnDisk: 500, estimatedBytes: 500, required: true),
+        SpeechModelRow(id: "speech", title: "Text to speech", modelName: "Kokoro", state: "notDownloaded", estimatedBytes: 110, required: true),
+        SpeechModelRow(id: "whisper", title: "Whisper", modelName: "Whisper", state: "notDownloaded", estimatedBytes: 632, required: false),
+    ]
+    var engines = [(id: "parakeet-ultra", name: "Parakeet Ultra")]
+    var calls: [String] = []
+
+    func download(_ id: String?) { calls.append("download \(id ?? "all")") }
+    func cancel() { calls.append("cancel") }
+    func remove(_ id: String?) async { calls.append("remove \(id ?? "all")") }
+    func warmUp(engine: String) async { calls.append("warm \(engine)") }
+}
+
+@MainActor
+final class RemoteSpeechModelsRouteTests: XCTestCase {
+    private var h: RemoteServerHarness!
+    private var config: ConfigStore!
+    private var desktop = ""
+    private var phone = ""
+    private var fake: FakeSpeechModels!
+
+    override func setUp() async throws {
+        TestMemory.isolate()
+        config = ConfigStore(memory: Config())
+        h = RemoteServerHarness(config: config)
+        try await h.start()
+        config.update { $0.remote.enabled = true; $0.remote.port = h.port }
+        await h.controller.settled()
+        desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
+        phone = try await h.pairDevice(name: "Phone").token
+        fake = FakeSpeechModels()
+    }
+
+    override func tearDown() async throws { await h.stop() }
+
+    private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil) async throws -> RemoteReply {
+        try await h.request(method, path, token: token, body: body)
+    }
+
+    func testAHostWithoutModelsAnswers503AndAPhoneIsRefused() async throws {
+        let none = try await call("GET", "/v1/settings/speech-models", as: desktop)
+        XCTAssertEqual(none.status, 503)
+        h.api.attach(speechModels: fake)
+        let denied = try await call("GET", "/v1/settings/speech-models", as: phone)
+        XCTAssertEqual(denied.status, 403)
+    }
+
+    func testTheStateListsTheModelsTheSizesTheEnginesAndTheLanguages() async throws {
+        h.api.attach(speechModels: fake)
+        let state = try await call("GET", "/v1/settings/speech-models", as: desktop)
+        XCTAssertEqual(state.status, 200)
+        XCTAssertEqual(state.json["supported"] as? Bool, true)
+        XCTAssertEqual((state.json["models"] as? [[String: Any]])?.map { $0["id"] as? String }, ["transcription", "speech", "whisper"])
+        XCTAssertEqual(state.json["ready"] as? Bool, false)
+        XCTAssertEqual(state.json["missing_bytes"] as? Int, 110, "only the required models that are missing count")
+        XCTAssertEqual(state.json["total_bytes"] as? Int, 500)
+        XCTAssertEqual((state.json["engines"] as? [[String: Any]])?.count, 1)
+        XCTAssertTrue((state.json["languages"] as? [[String: Any]])?.contains { $0["id"] as? String == "serbian" } ?? false)
+    }
+
+    func testDownloadCancelRemoveAndWarmUpReachTheControl() async throws {
+        h.api.attach(speechModels: fake)
+        _ = try await call("POST", "/v1/settings/speech-models/download", as: desktop, [:])
+        _ = try await call("POST", "/v1/settings/speech-models/download", as: desktop, ["id": "whisper"])
+        let bad = try await call("POST", "/v1/settings/speech-models/download", as: desktop, ["id": "nope"])
+        XCTAssertEqual(bad.status, 400)
+        _ = try await call("POST", "/v1/settings/speech-models/cancel", as: desktop)
+        let unconfirmed = try await call("POST", "/v1/settings/speech-models/remove", as: desktop, [:])
+        XCTAssertEqual(unconfirmed.status, 400)
+        _ = try await call("POST", "/v1/settings/speech-models/remove", as: desktop, ["confirm": true, "id": "whisper"])
+        _ = try await call("POST", "/v1/settings/speech-models/remove", as: desktop, ["confirm": true])
+        _ = try await call("POST", "/v1/settings/speech-models/warm-up", as: desktop, ["engine": "parakeet-ultra"])
+        let notReady = try await call("POST", "/v1/settings/speech-models/warm-up", as: desktop, ["engine": "whisper-turbo"])
+        XCTAssertEqual(notReady.status, 400)
+        XCTAssertEqual(fake.calls, ["download all", "download whisper", "cancel", "remove whisper", "remove all", "warm parakeet-ultra"])
+    }
+
+    func testTheEngineAndTheLanguageAreKeys() async throws {
+        let patch = try await call("PATCH", "/v1/settings", as: desktop, ["voice": ["transcriptionModel": "whisper-turbo", "dictationLanguage": "serbian"]])
+        XCTAssertEqual(patch.status, 200)
+        let voice = patch.json["voice"] as? [String: Any]
+        XCTAssertEqual(voice?["transcriptionModel"] as? String, "whisper-turbo")
+        XCTAssertEqual(voice?["dictationLanguage"] as? String, "serbian")
+        let bad = try await call("PATCH", "/v1/settings", as: desktop, ["voice": ["dictationLanguage": "klingon"]])
+        XCTAssertEqual(bad.status, 400)
+    }
+}

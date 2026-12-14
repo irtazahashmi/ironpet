@@ -424,6 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // These read `api`, which `setUpAutomations()` builds.
         settingsModel.voice = api.voice
         api.attach(telegram: telegram)
+        api.attach(speechModels: MacSpeechModels())
         telegram.onPairingRequest = { [weak self] request in
             self?.announcer.telegramPairing(request, allow: { self?.telegram.allow(request.id) },
                                             deny: { self?.telegram.deny(request.id) })

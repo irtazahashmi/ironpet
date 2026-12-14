@@ -499,6 +499,24 @@ impl Client {
         Self::decode(Self::finish(request.send_bytes(bytes))?)
     }
 
+    /// `GET /v1/settings/speech-models`.
+    pub fn speech_models(&self) -> Result<crate::speech_models::ModelsState, ClientError> {
+        self.get("/v1/settings/speech-models")
+    }
+
+    /// `POST /v1/settings/speech-models/<verb>`. `with_body` is false for a call with no id, which sends an empty object.
+    pub fn speech_models_post(&self, verb: &str, body: serde_json::Value, with_body: bool) -> Result<crate::speech_models::ModelsState, ClientError> {
+        let body = if with_body {
+            body
+        } else {
+            // No id means every model, and the host reads a missing id that way, not a null.
+            let mut object = body.as_object().cloned().unwrap_or_default();
+            object.remove("id");
+            serde_json::Value::Object(object)
+        };
+        self.post(&format!("/v1/settings/speech-models/{verb}"), body)
+    }
+
     /// `GET /v1/settings/voices`.
     pub fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, ClientError> {
         #[derive(serde::Deserialize)]

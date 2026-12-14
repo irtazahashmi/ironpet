@@ -113,6 +113,8 @@ pub struct SettingsView {
     pet_confirm: Option<String>,
     /// The Telegram accordion is open.
     tg_open: bool,
+    /// A refresh of the model downloads is running.
+    models_poll: bool,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
     speaker: Option<crate::voice_io::Speaker>,
     /// Turning on MCP sign-in sharing waits for the person's go.
@@ -187,6 +189,7 @@ impl SettingsView {
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
+            models_poll: false,
             speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
@@ -226,6 +229,7 @@ impl SettingsView {
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
+            models_poll: false,
             speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
@@ -367,6 +371,35 @@ impl SettingsView {
         .detach();
     }
 
+    /// While a model downloads on the host, reads its progress every two seconds. It stops when the downloads end or the tab changes.
+    fn poll_models(&mut self, cx: &mut Context<Self>) {
+        if self.models_poll || self.tab != SettingsTab::Voice || !self.pages.models.downloading() {
+            return;
+        }
+        self.models_poll = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    let keep = this.tab == SettingsTab::Voice && this.pages.models.downloading();
+                    if keep {
+                        this.run_pages(cx, |pages, client| {
+                            pages.models.load(client);
+                            Effect::None
+                        });
+                    } else {
+                        this.models_poll = false;
+                    }
+                    keep
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn play_preview(&mut self, wavs: Vec<Vec<u8>>) {
         if wavs.is_empty() {
             return;
@@ -440,6 +473,7 @@ impl SettingsView {
                     }
                 }
                 cx.notify();
+                this.poll_models(cx);
                 this.pump(cx);
             });
         })

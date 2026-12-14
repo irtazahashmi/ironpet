@@ -255,6 +255,8 @@ package struct RemoteDesktopHost {
         "automations.autoApprove": .bool, "automations.autoApproveBubbles": .bool, "automations.autoFix": .bool,
         "automations.logRetentionDays": .int(1...365),
         "integrations.shareMCPSignIns": .bool, "telegram.enabled": .bool,
+        "voice.transcriptionModel": .choice(SpeechModelID.allCases.map(\.rawValue)),
+        "voice.dictationLanguage": .choice(DictationLanguage.allCases.map(\.rawValue)),
     ]
 
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {
@@ -330,7 +332,8 @@ package struct RemoteDesktopHost {
                        "workHours": ["enabled": c.nudges.workHours.enabled, "start": c.nudges.workHours.start, "end": c.nudges.workHours.end,
                                      "weekdays": c.nudges.workHours.weekdays]],
             "voice": ["enabled": c.voice.enabled, "baseUrl": c.voice.baseUrl, "model": c.voice.model, "holdToTalk": c.voice.holdToTalk,
-                      "provider": c.voice.provider.rawValue, "key_set": voiceKeySet, "removeFillerWords": c.voice.removeFillerWords],
+                      "provider": c.voice.provider.rawValue, "key_set": voiceKeySet, "removeFillerWords": c.voice.removeFillerWords,
+                      "transcriptionModel": c.voice.transcriptionModel.rawValue, "dictationLanguage": c.voice.dictationLanguage.rawValue],
             "speech": ["model": c.speech.model, "voice": c.speech.voice, "speed": c.speech.speed],
             "chat": ["pasteAttachmentChars": c.chat.pasteAttachmentChars, "pasteAttachmentLines": c.chat.pasteAttachmentLines],
             "integrations": ["shareMCPSignIns": c.integrations.shareMCPSignIns],
@@ -409,6 +412,71 @@ package struct RemoteDesktopHost {
         try requireDesktop()
         VoiceVocabulary.shared.wordList.remove(id: id)
         return try wordList()
+    }
+
+    // MARK: Speech models
+
+    private func speechModels() throws -> any SpeechModelsControl {
+        guard let models = api.speechModels else { throw Self.unavailable("On-device speech") }
+        return models
+    }
+
+    /// `GET /v1/settings/speech-models`: the on-device models with their state and sizes, the engines that are ready and the languages.
+    package func speechModelsState() throws -> [String: Any] {
+        try requireDesktop()
+        let models = try speechModels()
+        let rows = models.rows
+        let missing = rows.filter { $0.required && $0.state != "ready" }
+        return [
+            "supported": models.supported, "message": models.supported ? NSNull() : models.unsupportedMessage as Any, "preparing": models.preparing,
+            "models": rows.map { ["id": $0.id, "title": $0.title, "model_name": $0.modelName, "state": $0.state, "fraction": $0.fraction,
+                                  "message": $0.message ?? NSNull(), "bytes_on_disk": $0.bytesOnDisk, "estimated_bytes": $0.estimatedBytes,
+                                  "required": $0.required] as [String: Any] },
+            "ready": missing.isEmpty, "downloading": rows.contains { $0.state == "downloading" },
+            "total_bytes": rows.reduce(Int64(0)) { $0 + $1.bytesOnDisk },
+            "missing_bytes": missing.reduce(Int64(0)) { $0 + $1.estimatedBytes },
+            "engines": models.engines.map { ["id": $0.id, "name": $0.name] },
+            "languages": DictationLanguage.allCases.map { ["id": $0.rawValue, "title": $0.title] },
+        ]
+    }
+
+    private func modelID(_ body: [String: Any], in models: any SpeechModelsControl) throws -> String? {
+        guard let id = body["id"] else { return nil }
+        guard let text = id as? String, models.rows.contains(where: { $0.id == text }) else { throw RemoteFailure.invalid("id must name one of the models") }
+        return text
+    }
+
+    /// `POST /v1/settings/speech-models/download` with an optional `{id}`: starts the download of that model, or of every missing one.
+    package func speechModelsDownload(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let models = try speechModels()
+        models.download(try modelID(body, in: models))
+        return try speechModelsState()
+    }
+
+    /// `POST /v1/settings/speech-models/cancel`: stops a running download. What was fetched stays, so the next one resumes.
+    package func speechModelsCancel() throws -> [String: Any] {
+        try requireDesktop()
+        try speechModels().cancel()
+        return try speechModelsState()
+    }
+
+    /// `POST /v1/settings/speech-models/remove` with `{confirm: true}` and an optional `{id}`: deletes that model, or all of them.
+    package func speechModelsRemove(_ body: [String: Any]) async throws -> [String: Any] {
+        try requireDesktop()
+        try Self.requireConfirm(body)
+        let models = try speechModels()
+        await models.remove(try modelID(body, in: models))
+        return try speechModelsState()
+    }
+
+    /// `POST /v1/settings/speech-models/warm-up` with `{engine}`: loads the engine, as the Mac does after the person picks it.
+    package func speechModelsWarmUp(_ body: [String: Any]) async throws -> [String: Any] {
+        try requireDesktop()
+        let models = try speechModels()
+        guard let engine = body["engine"] as? String, models.engines.contains(where: { $0.id == engine }) else { throw RemoteFailure.invalid("engine must be one that is ready") }
+        await models.warmUp(engine: engine)
+        return try speechModelsState()
     }
 
     // MARK: Telegram

@@ -131,6 +131,8 @@ package final class IronPetAPI {
     package private(set) var journal: JournalAPI?
     /// The Telegram bridge, when the app runs one. A desktop app reads and sets it through the host's `/v1/settings/telegram` routes.
     package private(set) var telegram: TelegramBridge?
+    /// The on-device speech models, on a host that can run them.
+    package private(set) var speechModels: (any SpeechModelsControl)?
     /// The icon of an installed app as PNG bytes, by bundle id. Only a host that can look an app up sets it: the Mac does, from the app
     /// bundle. Without it the Timeline's app icons are not served and a client draws initials.
     package var appIcons: (@MainActor (String) -> Data?)?
@@ -319,6 +321,8 @@ package final class IronPetAPI {
     package func attach(journal api: JournalAPI) { journal = api }
 
     package func attach(telegram bridge: TelegramBridge) { telegram = bridge }
+
+    package func attach(speechModels control: any SpeechModelsControl) { speechModels = control }
 
     package func attach(desktop service: DesktopService) { desktop = DesktopAPI(service: service, settings: settings) }
 
