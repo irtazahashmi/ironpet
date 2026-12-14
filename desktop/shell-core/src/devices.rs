@@ -36,6 +36,27 @@ pub struct Device {
     pub origin: Option<String>,
 }
 
+/// A machine that can run the background jobs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct JobHostChoice {
+    pub node: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub this_mac: bool,
+    #[serde(default)]
+    pub host: bool,
+}
+
+/// `GET /v1/settings/job-host`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct JobHosts {
+    #[serde(default)]
+    pub runs_jobs: bool,
+    #[serde(default)]
+    pub choices: Vec<JobHostChoice>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct DeviceList {
     #[serde(default)]
@@ -95,6 +116,10 @@ pub struct DevicesModel {
     /// The loopback link of the current pairing code, which the app turns into the link a phone scans.
     pub loopback: Option<String>,
     pub pairing_error: Option<String>,
+    /// The machines the Background jobs picker lists, or the host's refusal.
+    pub job_hosts: Option<Result<JobHosts, String>>,
+    /// The line under Pair with a code or Pair with another Mac.
+    pub pair_note: Option<(bool, String)>,
 }
 
 impl DevicesModel {
@@ -186,6 +211,34 @@ impl DevicesModel {
                 false
             }
         }
+    }
+
+    pub fn load_job_hosts(&mut self, host: &dyn PagesHost) {
+        self.job_hosts = Some(host.job_host());
+    }
+
+    /// Makes a machine the background jobs host.
+    pub fn pick_job_host(&mut self, host: &dyn PagesHost, node: &str) {
+        self.job_hosts = Some(host.set_job_host(node));
+    }
+
+    /// Hands a phone's six digits to the host. The line to show goes in `pair_note`, true when a phone matched.
+    pub fn submit_code(&mut self, host: &dyn PagesHost, code: &str) {
+        self.pair_note = Some(match host.devices_short_code(code.trim()) {
+            Ok((matched, message)) => (matched, message),
+            Err(e) => (false, e),
+        });
+    }
+
+    /// Pairs the host to another Mac with its pairing link. Blocks until the other Mac allows it or the host gives up.
+    pub fn pair_mac(&mut self, host: &dyn PagesHost, link: &str) {
+        self.pair_note = Some(match host.devices_pair_mac(link.trim()) {
+            Ok(name) => {
+                self.load(host);
+                (true, format!("Paired with {name}."))
+            }
+            Err(e) => (false, e),
+        });
     }
 
     /// Whether the list holds a device other than this app's own.
@@ -363,6 +416,18 @@ mod tests {
         model.load(&host);
         assert_eq!(model.rows(NOW).len(), 3);
         assert_eq!(model.message(), Some("The host is not reachable."));
+    }
+
+    #[test]
+    fn pairing_with_a_code_or_a_mac_and_the_job_host_show_the_hosts_refusals() {
+        let host = host();
+        let mut model = DevicesModel::new();
+        model.submit_code(&host, " 123456 ");
+        assert_eq!(model.pair_note, Some((false, "Pairing is not available on this host.".into())));
+        model.pair_mac(&host, "ironpet://pair?u=x");
+        assert_eq!(model.pair_note, Some((false, "Syncing with another Mac is not available on this host.".into())));
+        model.load_job_hosts(&host);
+        assert_eq!(model.job_hosts, Some(Err("The background jobs host is not available on this host.".into())));
     }
 
     #[test]

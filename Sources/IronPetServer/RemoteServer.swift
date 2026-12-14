@@ -398,6 +398,27 @@ package final class RemoteServer {
                 return ["revoked": count, "fingerprint": self.service.identity.fingerprint]
             }
         }
+        router.get("/v1/settings/job-host") { [self] _, context in await self.desktopHost(context) { try $0.jobHostState() } }
+        router.put("/v1/settings/job-host") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.jobHostSet(body) }
+        }
+        router.post("/v1/devices/pair-mac") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try await $0.pairWithMac(body) }
+        }
+        router.post("/v1/devices/short-code") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let code = body["code"] as? String else { throw RemoteFailure.invalid("code must be text") }
+                switch self.service.submitShortCode(code) {
+                case .matched(let name): return ["matched": true, "message": "\(name) asked to pair. Check the six digits on its screen, then press Allow."]
+                case .wrong: return ["matched": false, "message": "No phone is waiting with that code. Check it on the phone, which shows it while it waits."]
+                case .locked: return ["matched": false, "message": "Too many wrong codes. Wait a minute and try again."]
+                }
+            }
+        }
         router.put("/v1/devices/:id/screen") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)

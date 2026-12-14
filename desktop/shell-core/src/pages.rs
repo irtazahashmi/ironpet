@@ -53,6 +53,18 @@ pub trait PagesHost {
     fn devices_revoke_others(&self) -> Result<(), String> {
         Err("Devices cannot be revoked on this host.".into())
     }
+    fn devices_short_code(&self, _code: &str) -> Result<(bool, String), String> {
+        Err("Pairing is not available on this host.".into())
+    }
+    fn devices_pair_mac(&self, _link: &str) -> Result<String, String> {
+        Err("Syncing with another Mac is not available on this host.".into())
+    }
+    fn job_host(&self) -> Result<crate::devices::JobHosts, String> {
+        Err("The background jobs host is not available on this host.".into())
+    }
+    fn set_job_host(&self, _node: &str) -> Result<crate::devices::JobHosts, String> {
+        Err("The background jobs host is not available on this host.".into())
+    }
     fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
         Err("Pets are not available on this host.".into())
     }
@@ -221,6 +233,18 @@ impl PagesHost for Client {
     fn device_revoke(&self, id: &str) -> Result<(), String> {
         Client::device_revoke(self, id).map_err(|e| host_message(&e))
     }
+    fn devices_short_code(&self, code: &str) -> Result<(bool, String), String> {
+        Client::devices_short_code(self, code).map_err(|e| host_message(&e))
+    }
+    fn devices_pair_mac(&self, link: &str) -> Result<String, String> {
+        Client::devices_pair_mac(self, link).map_err(|e| host_message(&e))
+    }
+    fn job_host(&self) -> Result<crate::devices::JobHosts, String> {
+        Client::job_host(self).map_err(|e| host_message(&e))
+    }
+    fn set_job_host(&self, node: &str) -> Result<crate::devices::JobHosts, String> {
+        Client::set_job_host(self, node).map_err(|e| host_message(&e))
+    }
     fn devices_revoke_others(&self) -> Result<(), String> {
         Client::devices_revoke_others(self).map_err(|e| host_message(&e))
     }
@@ -361,7 +385,10 @@ impl PagesModel {
             SettingsTab::WritingStyle => self.writing.load(host),
             SettingsTab::Connections => self.connections.load(host, false),
             SettingsTab::Usage => self.usage.load(host),
-            SettingsTab::Devices => self.devices.load(host),
+            SettingsTab::Devices => {
+                self.devices.load(host);
+                self.devices.load_job_hosts(host);
+            }
             SettingsTab::Integrations => {
                 self.form.load(host);
                 self.telegram.load(host);

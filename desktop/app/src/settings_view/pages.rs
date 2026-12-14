@@ -43,6 +43,9 @@ const USAGE_NOTE: &str = "Only what ironpet runs itself: chat (Telegram included
 const AUTO_APPROVE_NOTE: &str = "Scripts a pet writes can run shell commands without review. A command, script or prompt a pet writes waits for your Approve first, unless auto-approve is on.";
 const AUTO_FIX_NOTE: &str = "When a poll, script, shell command or prompt fails, ironpet sends the error to the current chat and asks your pet to fix it with the automation tools. Changes to a command, script or prompt still wait for your Approve. At most one request per automation every 6 hours, and only after it has run fine since the last one.";
 const REMOTE_NOTE: &str = "Off by default. When on, this app listens on the address you pick below over HTTPS, so a phone can pair with the host. A paired device with its own token can read and change your Inbox, and anything else that reaches the port is refused without one. On a public Wi-Fi, others on that network can reach the pairing endpoint, so keep it off there. Turning it off closes the port and every open connection, and paired devices stay paired. Phones can reach the host only while this app runs.";
+const PAIR_CODE_NOTE: &str = "A phone that cannot scan shows six digits while it waits. Type them here and the phone gets its Allow request.";
+const PAIR_MAC_NOTE: &str = "On the other Mac, open Settings, Devices, press Copy pairing link and paste it here. The other Mac then shows an Allow request.";
+const JOB_HOST_NOTE: &str = "The inbox scan, inbox review, memory digest and writing style learning run on one machine. The others take the choice with their next sync.";
 const QR_NOTE: &str = "Scan this with the ironpet app on your phone. The code works once and expires in five minutes.";
 const CUSTOM_ADDRESS_NOTE: &str = "An IPv4 address of this computer makes phones connect to it over HTTPS. Use the address your phone can reach, such as a Tailscale one.";
 const NUDGES_NOTE: &str = "Quiet holds back the welcome-back summary and new task suggestions. Outside work hours, reminders and those bubbles also wait. Approvals, failures and automations you scheduled still come through.";
@@ -210,6 +213,8 @@ impl SettingsView {
         let tg_user = cx.new(|cx| TextInput::new("Add a Telegram user id", cx));
         let machine_name = plain("This PC", cx);
         let remote_custom = cx.new(|cx| TextInput::new("https://pc.tailnet.ts.net or 192.168.1.5", cx));
+        let pair_code = cx.new(|cx| TextInput::new("123456 or the link on the phone", cx));
+        let pair_link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
         let speech_model = plain("mlx-community/Kokoro-82M-bf16", cx);
         let speech_voice = plain("am_puck", cx);
         let new_word = cx.new(|cx| TextInput::new("New term", cx));
@@ -233,6 +238,8 @@ impl SettingsView {
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
+        on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
+        on_enter(cx, &pair_link, |t, cx| t.submit_pair_link(cx));
         on_enter(cx, &machine_name, |t, cx| t.save_text("remote.machineName", cx));
         on_enter(cx, &remote_custom, |t, cx| t.save_custom_address(cx));
         on_enter(cx, &speech_voice, |t, cx| t.save_text("speech.voice", cx));
@@ -274,6 +281,8 @@ impl SettingsView {
             speech_voice: Synced::new(speech_voice),
             machine_name: Synced::new(machine_name),
             remote_custom,
+            pair_code,
+            pair_link,
             new_word,
             new_misheard,
             words: Default::default(),
@@ -456,6 +465,38 @@ impl SettingsView {
         self.ensure_pairing(cx);
     }
 
+    fn submit_pair_code(&mut self, cx: &mut Context<Self>) {
+        let code = self.inputs.pair_code.read(cx).text().to_string();
+        if code.trim().is_empty() {
+            return;
+        }
+        self.run_pages(cx, move |pages, client| {
+            pages.devices.submit_code(client, &code);
+            Effect::None
+        });
+    }
+
+    fn submit_pair_link(&mut self, cx: &mut Context<Self>) {
+        let link = self.inputs.pair_link.read(cx).text().to_string();
+        if link.trim().is_empty() {
+            return;
+        }
+        self.pairing_busy = true;
+        self.pages.devices.pair_note = Some((true, "Waiting for the other Mac. Press Allow there.".into()));
+        cx.notify();
+        self.run_pages(cx, move |pages, client| {
+            pages.devices.pair_mac(client, &link);
+            Effect::PairDone
+        });
+    }
+
+    fn pick_job_host(&mut self, node: String, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.devices.pick_job_host(client, &node);
+            Effect::None
+        });
+    }
+
     fn revoke_device(&mut self, id: String, cx: &mut Context<Self>) {
         self.run_pages(cx, move |pages, client| {
             pages.devices.revoke(client, &id);
@@ -579,7 +620,62 @@ impl SettingsView {
             }
         }
         sections.push(group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string())));
+        sections.push(self.pair_other_group(cx));
+        if let Some(group) = self.job_host_group(cx) {
+            sections.push(group);
+        }
         sections
+    }
+
+    /// Pair with a code (a phone that waits with six digits) and Pair with another Mac (its pairing link).
+    fn pair_other_group(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let note = self.pages.devices.pair_note.clone();
+        let mut rows = vec![
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .py_2()
+                .child(div().text_sm().child("Pair with a code"))
+                .child(framed(self.inputs.pair_code.clone()))
+                .child(muted(PAIR_CODE_NOTE))
+                .child(div().flex().child(button("pair-code-go", "Pair", p.text).on_click(cx.listener(|this, _, _, cx| this.submit_pair_code(cx))))),
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .py_2()
+                .child(div().text_sm().child("Pair with another Mac"))
+                .child(framed(self.inputs.pair_link.clone()))
+                .child(muted(PAIR_MAC_NOTE))
+                .child(div().flex().child(button("pair-mac-go", if self.pairing_busy { "Waiting\u{2026}" } else { "Pair" }, p.text).on_click(
+                    cx.listener(|this, _, _, cx| if !this.pairing_busy { this.submit_pair_link(cx) }),
+                ))),
+        ];
+        if let Some((ok, text)) = note {
+            rows.push(div().py_1().text_xs().text_color(rgb(if ok { p.good } else { p.warn })).child(text));
+        }
+        group(Some("Pair another device"), rows, None)
+    }
+
+    /// Background jobs: which machine runs the inbox scan, memory digest and the like. Hidden when the host has no choices.
+    fn job_host_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let p = ui::palette();
+        let hosts = match self.pages.devices.job_hosts.as_ref()? {
+            Ok(hosts) => hosts,
+            Err(message) => return Some(group(Some("Background jobs"), vec![muted(message.clone()).py_2()], None)),
+        };
+        let chosen = hosts.choices.iter().find(|c| c.host).map(|c| c.node.clone()).unwrap_or_default();
+        let options: Vec<(String, String)> = hosts
+            .choices
+            .iter()
+            .map(|c| (c.node.clone(), if c.this_mac { format!("{} (this PC)", c.name) } else { c.name.clone() }))
+            .collect();
+        let picker = self.select(SharedString::from("select-job-host"), &chosen, options, true, cx, |this, node, cx| this.pick_job_host(node, cx));
+        let status = if hosts.runs_jobs { "This PC runs them." } else { "Another machine runs them." };
+        let _ = p;
+        Some(group(Some("Background jobs"), vec![line("Run on", None, picker), muted(status).py_1()], Some(JOB_HOST_NOTE.to_string())))
     }
 
     /// Pair this PC: the name, the address phones use, and the QR code with its buttons.

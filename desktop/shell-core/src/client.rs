@@ -515,6 +515,33 @@ impl Client {
         self.post::<serde_json::Value>("/v1/devices/revoke-others", json!({ "confirm": true })).map(|_| ())
     }
 
+    /// `POST /v1/devices/short-code`: the six digits a waiting phone shows. Answers whether a phone matched, with the line to show.
+    pub fn devices_short_code(&self, code: &str) -> Result<(bool, String), ClientError> {
+        let answer: serde_json::Value = self.post("/v1/devices/short-code", json!({ "code": code }))?;
+        Ok((
+            answer.get("matched").and_then(|m| m.as_bool()).unwrap_or(false),
+            answer.get("message").and_then(|m| m.as_str()).unwrap_or_default().to_string(),
+        ))
+    }
+
+    /// `POST /v1/devices/pair-mac`: pairs the host to another Mac. The host answers when the other Mac has allowed it, which may take
+    /// minutes, so this waits longer than other calls.
+    pub fn devices_pair_mac(&self, link: &str) -> Result<String, ClientError> {
+        let request = self.request("POST", "/v1/devices/pair-mac").timeout(std::time::Duration::from_secs(180));
+        let answer: serde_json::Value = Self::decode(Self::finish(request.send_json(json!({ "link": link })))?)?;
+        Ok(answer.get("name").and_then(|n| n.as_str()).unwrap_or("the other Mac").to_string())
+    }
+
+    /// `GET /v1/settings/job-host`.
+    pub fn job_host(&self) -> Result<crate::devices::JobHosts, ClientError> {
+        self.get("/v1/settings/job-host")
+    }
+
+    /// `PUT /v1/settings/job-host`.
+    pub fn set_job_host(&self, node: &str) -> Result<crate::devices::JobHosts, ClientError> {
+        self.put("/v1/settings/job-host", json!({ "node": node }))
+    }
+
     /// `GET /v1/settings/speech-models`.
     pub fn speech_models(&self) -> Result<crate::speech_models::ModelsState, ClientError> {
         self.get("/v1/settings/speech-models")

@@ -59,6 +59,8 @@ enum Effect {
     Play(Vec<Vec<u8>>),
     /// Empty the two fields of a new word.
     ClearBoth,
+    /// Pairing with another Mac ended.
+    PairDone,
     /// The pairing code is new: make the link a phone scans from it.
     MakeLink,
 }
@@ -167,6 +169,8 @@ struct PageInputs {
     speech_voice: Synced,
     machine_name: Synced,
     remote_custom: Entity<TextInput>,
+    pair_code: Entity<TextInput>,
+    pair_link: Entity<TextInput>,
     new_word: Entity<TextInput>,
     new_misheard: Entity<TextInput>,
     /// The term and the forms of each word of the list, by the word's id.
@@ -514,6 +518,7 @@ impl SettingsView {
                     Effect::OpenPath(path) => open_path(&path),
                     Effect::Play(wavs) => this.play_preview(wavs),
                     Effect::MakeLink => this.make_phone_link(cx),
+                    Effect::PairDone => this.pairing_busy = false,
                     Effect::ClearBoth => {
                         this.clear_field(Field::NewWord, cx);
                         this.clear_field(Field::NewMisheard, cx);

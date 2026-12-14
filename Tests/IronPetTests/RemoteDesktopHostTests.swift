@@ -264,6 +264,28 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(gone.status, 401)
     }
 
+    func testShortCodeJobHostAndMacPairingRoutes() async throws {
+        let denied = try await call("POST", "/v1/devices/short-code", as: phone, ["code": "123456"])
+        XCTAssertEqual(denied.status, 403)
+        let wrong = try await call("POST", "/v1/devices/short-code", as: desktop, ["code": "123456"])
+        XCTAssertEqual(wrong.status, 200)
+        XCTAssertEqual(wrong.json["matched"] as? Bool, false)
+        XCTAssertTrue((wrong.json["message"] as? String ?? "").contains("No phone is waiting"))
+        let noText = try await call("POST", "/v1/devices/short-code", as: desktop, [:])
+        XCTAssertEqual(noText.status, 400)
+
+        let jobs = try await call("GET", "/v1/settings/job-host", as: desktop)
+        XCTAssertEqual(jobs.status, 503, "the test host has no job host")
+        XCTAssertTrue(((jobs.json["error"] as? [String: Any])?["message"] as? String ?? "").contains("is not available on this host"))
+        let jobsPhone = try await call("PUT", "/v1/settings/job-host", as: phone, ["node": "n"])
+        XCTAssertEqual(jobsPhone.status, 403)
+
+        let noSync = try await call("POST", "/v1/devices/pair-mac", as: desktop, ["link": "ironpet://pair?u=https://10.0.0.2:1&c=x"])
+        XCTAssertEqual(noSync.status, 503)
+        let phonePair = try await call("POST", "/v1/devices/pair-mac", as: phone, ["link": "x"])
+        XCTAssertEqual(phonePair.status, 403)
+    }
+
     func testABadValueOrKeyChangesNothing() async throws {
         let before = h.api.settings.config
         for bad: [String: Any] in [

@@ -415,6 +415,52 @@ package struct RemoteDesktopHost {
         return try wordList()
     }
 
+    // MARK: Background jobs host and Mac pairing
+
+    private func jobHostAPI() throws -> JobHostAPI {
+        guard let jobHost = api.jobHost else { throw Self.unavailable("The background jobs host") }
+        return jobHost
+    }
+
+    /// `GET /v1/settings/job-host`: the machines that can run the background jobs and which one does.
+    package func jobHostState() throws -> [String: Any] {
+        try requireDesktop()
+        let jobHost = try jobHostAPI()
+        return ["runs_jobs": jobHost.runsJobs, "choices": jobHost.choices().map {
+            ["node": $0.node, "name": $0.name, "this_mac": $0.isThisMac, "host": $0.isHost] as [String: Any]
+        }]
+    }
+
+    /// `PUT /v1/settings/job-host` with `{node}`.
+    package func jobHostSet(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let jobHost = try jobHostAPI()
+        guard let node = body["node"] as? String, jobHost.choices().contains(where: { $0.node == node }) else {
+            throw RemoteFailure.invalid("node must name one of the listed machines")
+        }
+        _ = jobHost.setHost(node)
+        return try jobHostState()
+    }
+
+    /// `POST /v1/devices/pair-mac` with `{link}`: pairs to another Mac and starts syncing. Answers once the other Mac has allowed it.
+    package func pairWithMac(_ body: [String: Any]) async throws -> [String: Any] {
+        try requireDesktop()
+        guard let clients = api.syncClients else { throw Self.unavailable("Syncing with another Mac") }
+        guard let text = body["link"] as? String, let link = try? PairingLink(parsing: text) else {
+            throw RemoteFailure.invalid("That is not a pairing link. On the other Mac, open Settings, Devices and press Copy pairing link.")
+        }
+        if link.baseURL.scheme?.lowercased() == "http", !["127.0.0.1", "localhost", "::1"].contains(link.baseURL.host ?? "") {
+            throw RemoteFailure.invalid("That link is not encrypted. On the other Mac, set an https address in Settings, Devices, then copy the pairing link again.")
+        }
+        do {
+            let saved = api.settings.config.remote.machineName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let peer = try await clients.pair(link, deviceName: saved.isEmpty ? ProcessInfo.processInfo.hostName : saved)
+            return ["name": peer.name]
+        } catch let refused as SyncClients.Refused {
+            throw RemoteFailure.invalid(refused.message)
+        }
+    }
+
     // MARK: Speech models
 
     private func speechModels() throws -> any SpeechModelsControl {
