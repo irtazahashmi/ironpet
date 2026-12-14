@@ -28,6 +28,11 @@ name: Release macOS
 #            which starts the bundled adapters (third-party npm code), on a runner that never held a signing secret.
 #   publish  has contents: write, checks out nothing and runs no repository code. It only turns the artifact into a draft,
 #            and only after mac and check both passed.
+# Three more jobs add the unsigned Windows zip when a Windows app path changed since the previous release tag (see
+# desktop/release/windows_changed.sh). They hold no signing secret and use no environment:
+#   windows-changes  decides, from the git history, whether the release needs a Windows build.
+#   windows          calls release-windows.yml, which builds and checks IronPet-<version>-windows-x64-unsigned.zip.
+#   publish-windows  adds that zip to the draft release that publish made. The Mac jobs above do not wait for the Windows build.
 # It never runs for pull requests, so a fork cannot reach the secrets. The actions are pinned to commits, because these jobs
 # hold the secrets and the write token; ci.yml, which holds neither, uses tags.
 
@@ -335,3 +340,68 @@ jobs:
             exit 1
           fi
           echo "Draft release: $(gh release view "$TAG" --json url -q .url)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Whether a Windows app path changed since the previous release. It reads the git history only, so it runs after the version
+  # check and holds no secret.
+  windows-changes:
+    needs: mac
+    if: needs.mac.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # the history and every release tag
+          persist-credentials: false
+
+      - name: Compare with the previous release
+        id: changes
+        env:
+          VERSION: ${{ needs.mac.outputs.version }}
+        run: ./desktop/release/windows_changed.sh "$VERSION" | tee -a "$GITHUB_OUTPUT"
+
+  windows:
+    needs: [mac, windows-changes]
+    if: needs.windows-changes.outputs.build == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-windows.yml
+    with:
+      version: ${{ needs.mac.outputs.version }}
+
+  # Adds the zip to the draft that publish made, so it runs after publish. It checks out nothing and runs none of the repository's code.
+  publish-windows:
+    needs: [mac, publish, windows]
+    if: needs.publish.result == 'success' && needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-dist
+          path: dist
+
+      - name: Attach the Windows zip to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.mac.outputs.version }}
+          VERSION: ${{ needs.mac.outputs.version }}
+        run: |
+          set -euo pipefail
+          zip="dist/IronPet-$VERSION-windows-x64-unsigned.zip"
+          test -f "$zip"
+          # Only a draft takes the file. A release published in the meantime must not change.
+          state=$(gh release view "$TAG" --json isDraft -q .isDraft)
+          if [ "$state" != "true" ]; then
+            echo "error: release $TAG was published while the Windows build ran; bump the version" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "$zip" --clobber
+          echo "Windows zip attached to $(gh release view "$TAG" --json url -q .url)" | tee -a "$GITHUB_STEP_SUMMARY"

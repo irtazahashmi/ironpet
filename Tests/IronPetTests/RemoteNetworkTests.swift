@@ -198,7 +198,7 @@ final class RemoteSecureListenerTests: XCTestCase {
         let h = RemoteServerHarness()
         try await h.startSecure(loopback.ip)
         let fingerprint = h.service.newPairingCode().fingerprint
-        let keychain = try XCTUnwrap(h.controller.server?.keychain)
+        let keychain = try XCTUnwrap(h.controller.server?.tlsHandle as? RemoteTLSKeychain)
         let before = try await h.secureRequest("GET", address: loopback.ip, port: h.port, "/v1/suggestions", fingerprint: fingerprint)
         XCTAssertEqual(before.status, 401, "the TLS handshake works before the lock (no token, so the gate answers)")
         XCTAssertEqual(SecKeychainLock(keychain.keychain), errSecSuccess)

@@ -1,0 +1,171 @@
+import Foundation
+import IronPetCore
+import IronPetKit
+import IronPetServer
+
+/// What the host listens on.
+package struct HostSettings: Sendable {
+    package init(port: Int? = nil, bindAddress: String? = nil, name: String? = nil, autoAllowPairing: Bool = false) {
+        self.autoAllowPairing = autoAllowPairing || ProcessInfo.processInfo.environment["IRONPET_AUTO_ALLOW"] == "1"
+        self.port = port
+        self.bindAddress = bindAddress
+        self.name = name
+    }
+
+    /// The port of both listeners. Nil uses `remote.port` from the config, which is the Mac app's port when the user has not changed it.
+    package var port: Int?
+    /// The address the HTTPS listener binds for a phone to reach. Nil finds the machine's own network address, and "none" listens on
+    /// 127.0.0.1 only. `IRONPET_BIND` sets it from the environment.
+    package var bindAddress: String?
+    /// The name a paired device shows. Nil uses the machine's name.
+    package var name: String?
+    /// Allows every pairing request without asking. Smoke tests use it. `IRONPET_AUTO_ALLOW=1` sets it from the environment.
+    package var autoAllowPairing = false
+}
+
+/// IronPetCore without a Mac: the stores and the API on the data folder, a paired-devices service, and the remote server over them.
+/// The desktop shell, the iPhone app and the CLI all reach it through the API that `docs/protocol.md` describes.
+@MainActor
+package final class HostApp {
+    package let api: IronPetAPI
+    package let service: RemoteService
+    /// The agents the chat can start. A test points agent 1 at the stub CLI through it.
+    package let registry: AgentRegistry
+    package let server: RemoteServer
+    package let database: Database
+    package let settings: HostSettings
+    package let spawner: ProcessSpawner
+    /// The kind this host reports for itself to a client: `windows` on Windows, `mac` on macOS and `cli` elsewhere.
+    package nonisolated static var kind: ClientKind {
+        #if os(Windows)
+        return .windows
+        #elseif os(macOS)
+        return .mac
+        #else
+        return .cli
+        #endif
+    }
+
+    package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, now: @escaping () -> Date = Date.init) throws {
+        self.settings = settings
+        try Paths.ensureRoot()
+        let spawner = spawner ?? Self.defaultSpawner
+        self.spawner = spawner
+        let events = APIEventBus()
+        let clients = ClientRegistry()
+        database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
+        UsageStore.shared = UsageStore(database: database)
+        let config = ConfigStore.shared
+        config.events = events
+        let chat = ChatSession(restore: false, speech: UnsupportedSpeechOutput())
+        chat.spawner = spawner
+        let registry = AgentRegistry(database: database)
+        registry.adoptLegacySettings(pet: config.config.pet)
+        chat.attach(registry: registry)
+        // The desktop shell's first-run screen lists these, so the user picks an agent that is installed.
+        chat.listInstalledAgents()
+        let tasks = TaskStore(database: database)
+        let store = AutomationStore()
+        let engine = AutomationEngine(env: .init(spawner: spawner))
+        let automations = AutomationService(store: store, engine: engine, database: database)
+        let executableFolder = Bundle.main.executableURL?.deletingLastPathComponent()
+        api = IronPetAPI(stores: .init(
+            tasks: tasks, automations: automations, signals: SignalStore(), bubbles: BubbleStore(),
+            notifications: NotificationStore(database: database), sessions: SessionStore(), chat: chat,
+            meeting: UnsupportedMeetingRecorder(), meetingLibrary: MeetingLibrary(root: Paths.meetings), config: config,
+            speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
+            usage: UsageStore.shared, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
+            spawner: spawner), events: events, clients: clients)
+        api.session.serverVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        api.attach(sync: database)
+        let name = settings.name ?? ProcessInfo.processInfo.hostName
+        api.attach(jobHost: database, thisName: { name })
+        clients.registerLocal(name: name, kind: Self.kind, capabilities: [])
+
+        self.registry = registry
+        service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: FileKeyStorage()), now: now)
+        service.hostName = { name }
+        server = RemoteServer(api: api, service: service, transport: HostTransport.make())
+        if settings.autoAllowPairing {
+            service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
+        }
+    }
+
+    package static var defaultSpawner: ProcessSpawner {
+        POSIXProcessSpawner()
+    }
+
+    /// Where the host writes the certificate (DER) and private key (PEM) of its identity, for the desktop app or a TLS front to read.
+    package static var tlsFolder: URL { Paths.root.appendingPathComponent("tls", isDirectory: true) }
+
+    /// Starts listening: plain HTTP on 127.0.0.1 for the desktop shell and the CLI. The host has no TLS of its own, so it refuses any
+    /// other address. Returns the port.
+    @discardableResult
+    package func start() async throws -> Int {
+        let config = api.settings.config.remote
+        let port = settings.port ?? config.port
+        let address = settings.bindAddress ?? ProcessInfo.processInfo.environment["IRONPET_BIND"]
+        if let address, address != "none", address != "127.0.0.1" {
+            if settings.autoAllowPairing { throw HostError.autoAllowOnNetwork(address) }
+            throw HostError.loopbackOnly(address)
+        }
+        service.identity.ensure()
+        try writeIdentity()
+        try await server.start(port: port, secureAddress: nil)
+        return server.port ?? port
+    }
+
+    /// Writes `cert.der` and `key.pem` into `tlsFolder`. The key file is readable by this user only.
+    private func writeIdentity() throws {
+        let material = service.identity.material
+        try FileManager.default.createDirectory(at: Self.tlsFolder, withIntermediateDirectories: true)
+        try material.der.write(to: Self.tlsFolder.appendingPathComponent("cert.der"), options: .atomic)
+        let key = Self.tlsFolder.appendingPathComponent("key.pem")
+        // The file exists with mode 0600 before the key goes in, so the key is never readable by another user, not even briefly.
+        try? FileManager.default.removeItem(at: key)
+        guard FileManager.default.createFile(atPath: key.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try Data(material.key.pemRepresentation.utf8).write(to: key)
+    }
+
+    package func stop() async { await server.stop() }
+
+    /// A link that pairs a client with this host, with a new single-use code, over plain HTTP on 127.0.0.1. Nil while it does not listen.
+    package func pairingLink() -> PairingLink? {
+        guard let port = server.port, let url = URL(string: "http://127.0.0.1:\(port)") else { return nil }
+        return PairingLink(baseURL: url, code: service.newPairingCode().code)
+    }
+
+    /// The `ironpet://pair` text of a link, which the iPhone app scans or pastes.
+    package static func text(of link: PairingLink) -> String {
+        var parts = URLComponents()
+        parts.scheme = "ironpet"
+        parts.host = "pair"
+        parts.queryItems = [URLQueryItem(name: "u", value: link.baseURL.absoluteString), URLQueryItem(name: "c", value: link.code)]
+            + (link.fingerprint.map { [URLQueryItem(name: "f", value: $0)] } ?? [])
+        return parts.string ?? ""
+    }
+}
+
+package enum HostError: Error, LocalizedError, Equatable {
+    case autoAllowOnNetwork(String)
+    case loopbackOnly(String)
+
+    package var errorDescription: String? {
+        switch self {
+        case .autoAllowOnNetwork(let address):
+            return "--auto-allow would let any device on the network pair without an Allow, and \(address) is on the network. The host listens on 127.0.0.1 only."
+        case .loopbackOnly(let address):
+            return "the host listens on 127.0.0.1 only, so it cannot bind \(address). A phone on the network needs a TLS front."
+        }
+    }
+}
+
+/// The checks the host shares with the Mac app's address picker.
+enum RemoteEndpointText {
+    static func isIPv4(_ text: String) -> Bool {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { part in Int(part).map { (0...255).contains($0) && String($0) == part } ?? false }
+    }
+}

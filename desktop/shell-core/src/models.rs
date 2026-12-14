@@ -1,0 +1,301 @@
+//! The REST bodies the shell reads and writes. Keys are the snake_case ones the host sends.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PairRequest {
+    pub code: String,
+    pub device_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub device_kind: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct PairAccepted {
+    pub pairing_id: String,
+    pub secret: String,
+    #[serde(default = "default_expiry")]
+    pub expires_in: u64,
+}
+
+fn default_expiry() -> u64 {
+    300
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PairStatus {
+    Pending,
+    Denied,
+    Expired,
+    Allowed,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct PairPoll {
+    pub status: PairStatus,
+    pub token: Option<String>,
+    pub device_id: Option<String>,
+    pub node_id: Option<String>,
+    pub name: Option<String>,
+}
+
+/// `GET /v1/pet`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Pet {
+    pub name: String,
+    #[serde(default)]
+    pub mood: String,
+    #[serde(default)]
+    pub badge: i64,
+    #[serde(default)]
+    pub tricks: Vec<String>,
+    /// The asset id of the sprite sheet in the manifest, `pet.sprite` when there is one.
+    pub sprite: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct PetChoice {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub built_in: bool,
+    #[serde(default)]
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct PetChoiceList {
+    pub pets: Vec<PetChoice>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Asset {
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub content_type: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AssetManifest {
+    pub assets: Vec<Asset>,
+}
+
+/// One message of the chat. The host may add kinds, so `kind` stays a string.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ChatItem {
+    pub id: String,
+    /// `user`, `assistant`, `tool`, `error`, `screenshot` or `form` today.
+    pub kind: String,
+    pub order: Option<i64>,
+    pub text: Option<String>,
+}
+
+/// `GET /v1/chat/current`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ChatSnapshot {
+    #[serde(default)]
+    pub title: String,
+    /// `idle`, `running`, `done` or `failed`.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub running: bool,
+    pub activity: Option<String>,
+    pub notice: Option<String>,
+    #[serde(default)]
+    pub items: Vec<ChatItem>,
+    pub epoch: Option<String>,
+    pub seq: Option<i64>,
+    /// True when `items` holds only the messages that changed after the cursor sent.
+    #[serde(default)]
+    pub delta: bool,
+    /// True when the host could not honour the cursor and `items` is a fresh page.
+    #[serde(default)]
+    pub reset: bool,
+    /// Set while the chat waits for the runtime that runs the agent's adapter.
+    #[serde(default)]
+    pub runtime: Option<RuntimeOffer>,
+}
+
+/// The one-time download of the runtime that runs the agent's adapter when the machine has no Node new enough: Node.js on a
+/// Windows host, Bun on a Mac. The host names it and gives the real download size.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct RuntimeOffer {
+    /// The agent that waits for it, such as "Claude Code".
+    pub agent: String,
+    /// The runtime, "Node.js" or "Bun".
+    pub name: String,
+    /// The download, such as "38 MB, 94 MB once unpacked".
+    pub size: String,
+    #[serde(default)]
+    pub installing: bool,
+    /// Why Node was not used, such as "No Node 22 or newer was found: there is no node on this PC's PATH."
+    #[serde(default)]
+    pub reason: String,
+}
+
+impl RuntimeOffer {
+    /// The line above the Install button. It names the runtime, not the agent, as the thing that is missing.
+    pub fn prompt(&self) -> String {
+        let reason = if self.reason.is_empty() {
+            "No Node was found.".to_string()
+        } else {
+            self.reason.clone()
+        };
+        format!(
+            "{reason} {} can run on {} instead. The download is {}.",
+            self.agent, self.name, self.size
+        )
+    }
+
+    pub fn button(&self) -> String {
+        if self.installing {
+            format!("Installing {}...", self.name)
+        } else {
+            format!("Install {}", self.name)
+        }
+    }
+}
+
+/// `POST /v1/chat/current/messages`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct SendResult {
+    pub outcome: String,
+    pub item_id: Option<String>,
+}
+
+/// One inbox item, the host's task. `GET /v1/suggestions` answers `{"suggestions": [...]}` with these.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    /// Free text from a meeting ("Friday") or `yyyy-MM-dd`.
+    pub due: Option<String>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct TaskList {
+    pub suggestions: Vec<Task>,
+}
+
+/// The last run of an automation.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct AutomationRun {
+    /// `fired`, `ok`, `failed`, `baseline`, `skipped` or `waiting`.
+    pub outcome: String,
+}
+
+/// One automation, as `GET /v1/automations` lists it.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Automation {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+    /// One line about the trigger, such as "daily at 09:00".
+    #[serde(default)]
+    pub trigger: String,
+    /// The next run as an ISO 8601 time. The shell shows it as the host wrote it.
+    pub next_run: Option<String>,
+    pub last_run: Option<AutomationRun>,
+    /// `pending` or `rejected` while the host waits for the user to approve it.
+    pub approval: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AutomationList {
+    pub automations: Vec<Automation>,
+}
+
+/// One bubble the pet shows on the host. A new bubble is what the shell turns into an OS notification.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Bubble {
+    pub id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub body: Option<String>,
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct BubbleList {
+    pub bubbles: Vec<Bubble>,
+}
+
+/// One agent CLI the host can run.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct AgentChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The agent part of `GET /v1/chat/current`: the agent the chat uses, the agents the host found on its PATH, and the line the host
+/// shows while the chat waits for the user (a sign-in, a folder).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentOptions {
+    pub current: Option<AgentChoice>,
+    pub installed: Vec<AgentChoice>,
+    pub notice: Option<String>,
+    /// The agent has answered a message in this chat, so it is signed in.
+    pub has_answered: bool,
+    /// The runtime download the chat waits for, if it does.
+    pub runtime: Option<RuntimeOffer>,
+}
+
+impl AgentOptions {
+    /// The host's notice names a sign-in the user has to do.
+    pub fn needs_sign_in(&self) -> bool {
+        self.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("sign in"))
+    }
+
+    pub(crate) fn from_chat(value: &serde_json::Value) -> Self {
+        let choice = |v: &serde_json::Value| -> Option<AgentChoice> {
+            Some(AgentChoice {
+                id: v.get("id")?.as_str()?.to_string(),
+                name: v.get("name")?.as_str()?.to_string(),
+            })
+        };
+        Self {
+            current: value.get("agent").and_then(choice),
+            installed: value
+                .get("options")
+                .and_then(|o| o.get("agents"))
+                .and_then(|a| a.as_array())
+                .map(|list| list.iter().filter_map(choice).collect())
+                .unwrap_or_default(),
+            notice: value
+                .get("notice")
+                .and_then(|n| n.as_str())
+                .map(str::to_string),
+            runtime: value
+                .get("runtime")
+                .and_then(|r| serde_json::from_value(r.clone()).ok()),
+            has_answered: value
+                .get("items")
+                .and_then(|i| i.as_array())
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|i| i.get("kind").and_then(|k| k.as_str()) == Some("assistant"))
+                }),
+        }
+    }
+}

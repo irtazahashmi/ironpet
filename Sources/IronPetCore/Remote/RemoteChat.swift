@@ -200,6 +200,7 @@ package struct RemoteChat {
         if let activity = status.activity { object["activity"] = activity }
         if let started = status.runStartedAt { object["run_started"] = iso(started) }
         if let notice = notice(options) { object["notice"] = notice }
+        if let runtime = runtimeOffer(options) { object["runtime"] = runtime }
         object["options"] = json(options)
         return object
     }
@@ -272,11 +273,38 @@ package struct RemoteChat {
     }
 
     /// What the Mac chat waits for that only the Mac can do.
-    private nonisolated static func notice(_ options: ChatOptions) -> String? {
-        if options.needsFolder { return "Choose a folder for this chat on the Mac." }
-        if let offer = options.runtimeOffer { return "\(offer) needs a runtime. Install it on the Mac." }
-        if !options.signInMethods.isEmpty { return "\(options.agent.name) needs you to sign in. Do it on the Mac." }
+    package nonisolated static func notice(_ options: ChatOptions, platform: String = PlatformName.current) -> String? {
+        let machine = ThisMachine.phrase(platform: platform)
+        if options.needsFolder { return "Choose a folder for this chat on \(machine)." }
+        if let offer = options.runtimeOffer { return "\(offer) needs a runtime. Install it on \(machine)." }
+        if !options.signInMethods.isEmpty { return ThisMachine.signInNeeded(agent: options.agent.name, platform: platform) }
         return nil
+    }
+
+    /// The download the chat waits for, for a desktop app on this machine that can offer it. Nil when the chat waits for nothing.
+    /// `name` is the runtime (Node.js on Windows, Bun on a Mac), `agent` the agent that needs it, `size` the download, `reason` why Node was not used.
+    package nonisolated static func runtimeOffer(_ options: ChatOptions, platform: String = PlatformName.current) -> [String: Any]? {
+        guard let agent = options.runtimeOffer else { return nil }
+        let reason = ACPRuntime.nodeReport(adapter: options.agent.id, machine: ThisMachine.phrase(platform: platform))
+        return ["agent": agent, "name": DownloadedRuntime.name, "size": DownloadedRuntime.sizeDescription, "installing": options.installingRuntime, "reason": reason]
+    }
+
+    /// Only a desktop app on this machine's own host may approve the download: it is the same person at the same machine as the Mac
+    /// app's prompt. A phone is told to approve on the machine.
+    package nonisolated static func mayApproveRuntime(kind: String?) -> Bool { kind == SyncPeerKind.windows.rawValue }
+
+    /// `{action: "install" | "decline"}`. Install starts the one-time Bun download, and the chat sends the waiting message again when
+    /// it ends.
+    package func runtime(_ body: [String: Any]) async throws -> [String: Any] {
+        guard Self.mayApproveRuntime(kind: sender?.kind) else {
+            throw RemoteFailure(status: 403, code: "mac_only", message: "approve the runtime download on the machine that runs ironpet")
+        }
+        switch body["action"] as? String {
+        case "install": await chat.installRuntime()
+        case "decline": await chat.declineRuntime()
+        default: throw RemoteFailure.invalid("action must be install or decline")
+        }
+        return ["accepted": true]
     }
 
     package func message(_ id: String) async throws -> [String: Any] {

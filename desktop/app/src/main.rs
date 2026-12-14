@@ -1,0 +1,300 @@
+//! ironpet desktop shell. It shows a tray icon, the pet window and one main window, and talks to the host only through the API in
+//! `docs/protocol.md`. Run it once with `--pair <link>` (or `IRONPET_PAIR_LINK`); later starts use the stored pairing.
+
+mod assets;
+mod automations_view;
+mod backend;
+mod chat_view;
+#[cfg(any(windows, target_os = "macos"))]
+mod hotkey;
+mod main_window;
+mod notifier;
+mod onboarding_view;
+mod pet_frame;
+mod pet_view;
+mod phone;
+#[cfg(feature = "previews")]
+mod previews;
+mod settings_view;
+mod state;
+mod tasks_view;
+mod text_input;
+mod ui;
+mod windows;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc::channel;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{App, AppContext as _, QuitMode};
+use ironpet_shell_core::client::Client;
+use ironpet_shell_core::desktop_settings::SettingsStore;
+use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
+use ironpet_shell_core::notify::Target;
+use ironpet_shell_core::pairing::{self, Pairing, PairingLink, PairingStore, Reconnect};
+
+use crate::state::{AppState, Setup};
+use crate::windows::{open_pet, open_target, Windows};
+
+fn main() {
+    #[cfg(feature = "previews")]
+    if let Some(dir) = std::env::args()
+        .skip_while(|a| a != "--render-previews")
+        .nth(1)
+    {
+        return previews::run(std::path::PathBuf::from(dir));
+    }
+    if let Some(link) = std::env::args().skip_while(|a| a != "--phone-link").nth(1) {
+        std::process::exit(phone::print_phone_link(&link));
+    }
+    let Some(pairing) = connect_or_pair() else {
+        std::process::exit(2)
+    };
+    // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
+    let front = phone::start_front(&pairing.base_url);
+    // A click on a notification arrives on another thread. The loop below opens the window it names.
+    let (clicks_tx, clicks_rx) = channel();
+    let setup = Setup {
+        client: Arc::new(Client::new(&pairing.base_url, Some(pairing.token.clone()))),
+        settings: Arc::new(SettingsStore::new(
+            SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into()),
+        )),
+        host_name: pairing
+            .host_name
+            .clone()
+            .unwrap_or_else(|| pairing.base_url.clone()),
+    };
+    let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
+    let commands_for_state = backend.commands.clone();
+    let updates = backend.updates;
+
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            text_input::bind_keys(cx);
+            let first_run = !setup.settings.load().onboarding_done;
+            let saved_hotkey = setup.settings.load().hotkey;
+            let state = cx.new(|_| {
+                let mut state = AppState::new(commands_for_state);
+                state.setup = Some(setup);
+                state
+            });
+            let windows = Rc::new(RefCell::new(Windows::default()));
+            open_pet(cx, &state, &windows);
+            if first_run {
+                // The first start leads the person through choosing an agent and a pet.
+                open_target(cx, &state, &windows, Target::Chat);
+            }
+
+            #[cfg(any(windows, target_os = "macos"))]
+            let mut tray = tray::Tray::new(true);
+            #[cfg(any(windows, target_os = "macos"))]
+            let mut hotkey =
+                hotkey::GlobalHotkey::register(hotkey::setting().or(saved_hotkey).as_deref());
+
+            let poll_state = state.clone();
+            let poll_windows = windows.clone();
+            cx.spawn(async move |cx| loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
+                cx.update(|cx| {
+                    while let Ok(update) = updates.try_recv() {
+                        poll_state.update(cx, |state, cx| state.apply(update, cx));
+                    }
+                    while let Ok(target) = clicks_rx.try_recv() {
+                        open_target(cx, &poll_state, &poll_windows, target);
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    if let Some(text) = poll_state.update(cx, |s, _| s.pending_hotkey.take()) {
+                        // The old registration is released first, so a small change of the same combination is not refused.
+                        drop(hotkey.take());
+                        hotkey = hotkey::GlobalHotkey::register(Some(&text));
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    if hotkey.as_ref().is_some_and(|h| h.pressed()) {
+                        open_target(
+                            cx,
+                            &poll_state,
+                            &poll_windows,
+                            ironpet_shell_core::notify::Target::Chat,
+                        );
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    while let Some(action) = tray.poll() {
+                        run_action(action, cx, &poll_state, &poll_windows, &mut tray);
+                    }
+                });
+            })
+            .detach();
+        });
+    // `run` returns when the app quits. Closing the front here ends every phone connection.
+    drop(front);
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn run_action(
+    action: MenuAction,
+    cx: &mut App,
+    state: &gpui::Entity<AppState>,
+    windows: &Rc<RefCell<Windows>>,
+    tray: &mut tray::Tray,
+) {
+    match action {
+        MenuAction::TogglePet => {
+            let pet = windows.borrow_mut().pet.take();
+            match pet {
+                Some(handle) => {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    tray.set_pet_visible(false);
+                }
+                None => {
+                    open_pet(cx, state, windows);
+                    tray.set_pet_visible(true);
+                }
+            }
+        }
+        MenuAction::Quit => cx.quit(),
+        window => {
+            if let Some(target) = window.target() {
+                open_target(cx, state, windows, target);
+            }
+        }
+    }
+}
+
+/// The stored pairing when it works, or a new pairing from `--pair <link>` / `IRONPET_PAIR_LINK`.
+fn connect_or_pair() -> Option<Pairing> {
+    let Some(path) = PairingStore::default_path() else {
+        eprintln!("ironpet: cannot find the folder for the pairing file");
+        return None;
+    };
+    let store = PairingStore::new(path);
+    match pairing::reconnect(&store) {
+        Reconnect::Connected(p) => return Some(p),
+        // The host may still be starting. The windows show "cannot reach the host" until it answers.
+        Reconnect::Unreachable(e) => {
+            eprintln!("ironpet: {e}");
+            return store.load();
+        }
+        Reconnect::NeedsPairing => {}
+    }
+    let args: Vec<String> = std::env::args().collect();
+    let link = args
+        .iter()
+        .position(|a| a == "--pair")
+        .and_then(|i| args.get(i + 1).cloned())
+        .or_else(|| std::env::var("IRONPET_PAIR_LINK").ok());
+    let Some(link) = link else {
+        eprintln!("ironpet: not paired. Start it once with --pair <ironpet://pair?...> or set IRONPET_PAIR_LINK.");
+        return None;
+    };
+    let link = match PairingLink::parse(&link) {
+        Ok(link) => link,
+        Err(e) => {
+            eprintln!("ironpet: bad pairing link: {e:?}");
+            return None;
+        }
+    };
+    let name = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "Desktop".to_string());
+    match pairing::pair(&link, &name, &store, Duration::from_secs(1), || {
+        eprintln!("ironpet: waiting for you to allow this device on the host");
+    }) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            eprintln!("ironpet: {e}");
+            None
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+mod tray {
+    use super::*;
+    use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+    use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+    pub struct Tray {
+        _icon: TrayIcon,
+        items: Vec<(MenuId, MenuAction)>,
+        toggle: MenuItem,
+    }
+
+    impl Tray {
+        pub fn new(pet_visible: bool) -> Self {
+            let menu = Menu::new();
+            let mut items = Vec::new();
+            let mut toggle = None;
+            for entry in tray_menu(pet_visible) {
+                match entry {
+                    MenuEntry::Item { action, label } => {
+                        let item = MenuItem::new(label, true, None);
+                        let _ = menu.append(&item);
+                        items.push((item.id().clone(), action));
+                        if action == MenuAction::TogglePet {
+                            toggle = Some(item);
+                        }
+                    }
+                    MenuEntry::Separator => {
+                        let _ = menu.append(&PredefinedMenuItem::separator());
+                    }
+                }
+            }
+            let icon = TrayIconBuilder::new()
+                .with_menu(Box::new(menu))
+                .with_tooltip("ironpet")
+                .with_icon(icon())
+                .build()
+                .expect("cannot create the tray icon");
+            Self {
+                _icon: icon,
+                items,
+                toggle: toggle.expect("the menu has a pet toggle"),
+            }
+        }
+
+        pub fn poll(&mut self) -> Option<MenuAction> {
+            let event = MenuEvent::receiver().try_recv().ok()?;
+            self.items
+                .iter()
+                .find(|(id, _)| *id == event.id)
+                .map(|(_, action)| *action)
+        }
+
+        pub fn set_pet_visible(&mut self, visible: bool) {
+            let label = tray_menu(visible).into_iter().find_map(|e| match e {
+                MenuEntry::Item {
+                    action: MenuAction::TogglePet,
+                    label,
+                } => Some(label),
+                _ => None,
+            });
+            if let Some(label) = label {
+                self.toggle.set_text(label);
+            }
+        }
+    }
+
+    /// A 32x32 filled circle in the app's blue. The pet's own sprite is on the host, and the tray icon must exist before it loads.
+    fn icon() -> Icon {
+        let size = 32u32;
+        let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+        for y in 0..size {
+            for x in 0..size {
+                let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
+                let inside = dx.hypot(dy) <= 14.0;
+                rgba.extend(if inside {
+                    [0x7a, 0xa2, 0xf7, 0xff]
+                } else {
+                    [0, 0, 0, 0]
+                });
+            }
+        }
+        Icon::from_rgba(rgba, size, size).expect("valid icon")
+    }
+}

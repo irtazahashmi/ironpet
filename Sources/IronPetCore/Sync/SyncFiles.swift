@@ -637,6 +637,10 @@ package final class SyncFiles: @unchecked Sendable {
 
     /// A folder's path with every symbolic link resolved. `URL.resolvingSymlinksInPath` keeps `/var` for `/private/var`, so it is not used.
     static func real(_ path: String) -> String {
+        #if os(Windows)
+        // No realpath on Windows. Foundation resolves the links, and a folder that is gone keeps its own path.
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        #else
         guard let resolved = realpath(path, nil) else {
             // A folder that is gone (a deleted thread's) resolves through the nearest one that exists.
             let url = URL(fileURLWithPath: path)
@@ -646,6 +650,7 @@ package final class SyncFiles: @unchecked Sendable {
         }
         defer { free(resolved) }
         return String(cString: resolved)
+        #endif
     }
 
     /// A file's size and modification time, or `-` when it does not exist.

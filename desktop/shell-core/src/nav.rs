@@ -1,0 +1,256 @@
+//! Which screen the main window shows, and whether its sidebar is collapsed. No GUI code, so a test can drive it.
+
+use std::sync::Arc;
+
+use crate::desktop_settings::SettingsStore;
+use crate::menu::MenuAction;
+use crate::notify::Target;
+
+/// An entry of the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NavItem {
+    Chat,
+    Tasks,
+    Automations,
+    Settings,
+}
+
+/// What the content area of the main window draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Chat,
+    Tasks,
+    Automations,
+    Settings,
+    /// The first-run screens. They replace the sidebar and every item until they are finished.
+    Onboarding,
+}
+
+impl NavItem {
+    /// The entries above the divider, in order. Settings sits alone at the bottom.
+    pub const MAIN: [NavItem; 3] = [NavItem::Chat, NavItem::Tasks, NavItem::Automations];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chat => "Chat",
+            Self::Tasks => "Tasks",
+            Self::Automations => "Automations",
+            Self::Settings => "Settings",
+        }
+    }
+
+    pub fn screen(self) -> Screen {
+        match self {
+            Self::Chat => Screen::Chat,
+            Self::Tasks => Screen::Tasks,
+            Self::Automations => Screen::Automations,
+            Self::Settings => Screen::Settings,
+        }
+    }
+
+    /// The item a notification click, the hotkey or a window request opens.
+    pub fn for_target(target: Target) -> Self {
+        match target {
+            Target::Chat => Self::Chat,
+            Target::Tasks => Self::Tasks,
+            Target::Automations => Self::Automations,
+        }
+    }
+
+    /// The item a tray action opens. The pet toggle and Quit open none.
+    pub fn for_action(action: MenuAction) -> Option<Self> {
+        action.target().map(Self::for_target)
+    }
+}
+
+pub struct Nav {
+    selected: NavItem,
+    collapsed: bool,
+    onboarding: bool,
+    store: Option<Arc<SettingsStore>>,
+}
+
+impl Nav {
+    /// Reads the collapsed state and whether onboarding is finished from the store.
+    pub fn load(store: Arc<SettingsStore>) -> Self {
+        let saved = store.load();
+        Self {
+            selected: NavItem::Chat,
+            collapsed: saved.sidebar_collapsed,
+            onboarding: !saved.onboarding_done,
+            store: Some(store),
+        }
+    }
+
+    /// A model with no file, for previews and tests of the screens.
+    pub fn in_memory(collapsed: bool, onboarding: bool) -> Self {
+        Self {
+            selected: NavItem::Chat,
+            collapsed,
+            onboarding,
+            store: None,
+        }
+    }
+
+    pub fn selected(&self) -> NavItem {
+        self.selected
+    }
+
+    pub fn collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    pub fn screen(&self) -> Screen {
+        if self.onboarding {
+            Screen::Onboarding
+        } else {
+            self.selected.screen()
+        }
+    }
+
+    /// Picks an item. Onboarding keeps the window until it is finished, and the item is shown after it.
+    pub fn select(&mut self, item: NavItem) {
+        self.selected = item;
+    }
+
+    /// Opens the item a target names, as the tray, the hotkey and a notification click do.
+    pub fn open(&mut self, target: Target) {
+        self.select(NavItem::for_target(target));
+    }
+
+    pub fn toggle_collapsed(&mut self) {
+        self.set_collapsed(!self.collapsed);
+    }
+
+    pub fn set_collapsed(&mut self, collapsed: bool) {
+        self.collapsed = collapsed;
+        if let Some(store) = &self.store {
+            store.update(|s| s.sidebar_collapsed = collapsed);
+        }
+    }
+
+    pub fn onboarding(&self) -> bool {
+        self.onboarding
+    }
+
+    /// Ends the first-run screens for good.
+    pub fn finish_onboarding(&mut self) {
+        self.onboarding = false;
+        if let Some(store) = &self.store {
+            store.update(|s| s.onboarding_done = true);
+        }
+    }
+
+    /// The count badge of an item. Only Tasks has one, and zero shows none.
+    pub fn badge(item: NavItem, open_tasks: usize) -> Option<usize> {
+        (item == NavItem::Tasks && open_tasks > 0).then_some(open_tasks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop_settings::DesktopSettings;
+
+    fn finished(dir: &tempfile::TempDir) -> SettingsStore {
+        let store = SettingsStore::new(dir.path().join("s.json"));
+        store
+            .save(&DesktopSettings {
+                onboarding_done: true,
+                ..Default::default()
+            })
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn each_item_shows_its_own_screen() {
+        let screens: Vec<_> = [
+            NavItem::Chat,
+            NavItem::Tasks,
+            NavItem::Automations,
+            NavItem::Settings,
+        ]
+        .map(NavItem::screen)
+        .to_vec();
+        assert_eq!(
+            screens,
+            [
+                Screen::Chat,
+                Screen::Tasks,
+                Screen::Automations,
+                Screen::Settings
+            ]
+        );
+    }
+
+    #[test]
+    fn the_sidebar_lists_chat_tasks_and_automations_with_settings_apart() {
+        let labels: Vec<_> = NavItem::MAIN.iter().map(|i| i.label()).collect();
+        assert_eq!(labels, ["Chat", "Tasks", "Automations"]);
+        assert_eq!(NavItem::Settings.label(), "Settings");
+        assert!(!NavItem::MAIN.contains(&NavItem::Settings));
+    }
+
+    #[test]
+    fn tray_actions_open_the_item_they_name() {
+        assert_eq!(NavItem::for_action(MenuAction::Chat), Some(NavItem::Chat));
+        assert_eq!(NavItem::for_action(MenuAction::Tasks), Some(NavItem::Tasks));
+        assert_eq!(
+            NavItem::for_action(MenuAction::Automations),
+            Some(NavItem::Automations)
+        );
+        assert_eq!(NavItem::for_action(MenuAction::TogglePet), None);
+        assert_eq!(NavItem::for_action(MenuAction::Quit), None);
+    }
+
+    #[test]
+    fn a_target_opens_its_item_in_the_same_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut nav = Nav::load(Arc::new(finished(&dir)));
+        assert_eq!(nav.screen(), Screen::Chat);
+        nav.open(Target::Automations);
+        assert_eq!(nav.screen(), Screen::Automations);
+        nav.open(Target::Tasks);
+        assert_eq!(nav.selected(), NavItem::Tasks);
+    }
+
+    #[test]
+    fn onboarding_holds_the_window_until_it_is_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        let mut nav = Nav::load(Arc::new(SettingsStore::new(&path)));
+        assert_eq!(nav.screen(), Screen::Onboarding);
+        nav.open(Target::Tasks);
+        assert_eq!(nav.screen(), Screen::Onboarding);
+        nav.finish_onboarding();
+        assert_eq!(nav.screen(), Screen::Tasks);
+        // A later start does not show it again.
+        assert_eq!(
+            Nav::load(Arc::new(SettingsStore::new(&path))).screen(),
+            Screen::Chat
+        );
+    }
+
+    #[test]
+    fn the_collapsed_choice_persists_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        let mut nav = Nav::load(Arc::new(SettingsStore::new(&path)));
+        assert!(!nav.collapsed());
+        nav.toggle_collapsed();
+        assert!(nav.collapsed());
+        assert!(Nav::load(Arc::new(SettingsStore::new(&path))).collapsed());
+        let mut again = Nav::load(Arc::new(SettingsStore::new(&path)));
+        again.toggle_collapsed();
+        assert!(!Nav::load(Arc::new(SettingsStore::new(&path))).collapsed());
+    }
+
+    #[test]
+    fn only_tasks_has_a_badge_and_zero_hides_it() {
+        assert_eq!(Nav::badge(NavItem::Tasks, 44), Some(44));
+        assert_eq!(Nav::badge(NavItem::Tasks, 0), None);
+        assert_eq!(Nav::badge(NavItem::Chat, 5), None);
+        assert_eq!(Nav::badge(NavItem::Automations, 5), None);
+    }
+}

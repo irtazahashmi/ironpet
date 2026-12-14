@@ -28,14 +28,26 @@ package struct ACPRuntime {
         return Int(text.dropFirst().prefix { $0.isNumber })
     }
 
-    /// The user's `node` if it is new enough, else a Bun downloaded earlier, else nil.
-    package static func resolve(adapter: String, path: String = LoginShell.path, bun: URL = BunRuntime.executable,
-                        spawner: ProcessSpawner, versionTimeout: TimeInterval = 5) -> ACPRuntime? {
-        if let node = LoginShell.find("node", path: path), let major = major(of: node, spawner: spawner, timeout: versionTimeout), major >= minimumNodeMajor(adapter: adapter) {
-            return ACPRuntime(kind: .node, executable: node)
+    /// The first `node` on the PATH that is new enough, else the runtime ironpet downloaded earlier, else nil. A node that is too old
+    /// does not stop the search: the next one on the PATH may do.
+    package static func resolve(adapter: String, path: String = LoginShell.path, downloaded: URL = DownloadedRuntime.executable,
+                        downloadedKind: Kind = DownloadedRuntime.kind, spawner: ProcessSpawner, versionTimeout: TimeInterval = 5) -> ACPRuntime? {
+        for node in LoginShell.findAll("node", path: path) {
+            if let major = major(of: node, spawner: spawner, timeout: versionTimeout), major >= minimumNodeMajor(adapter: adapter) {
+                return ACPRuntime(kind: .node, executable: node)
+            }
         }
-        if FileManager.default.isExecutableFile(atPath: bun.path) { return ACPRuntime(kind: .bun, executable: bun) }
+        if FileManager.default.isExecutableFile(atPath: downloaded.path) { return ACPRuntime(kind: downloadedKind, executable: downloaded) }
         return nil
+    }
+
+    /// Why no Node was used, for the person who sees the download offer. It does not start Node: it only looks on `path`.
+    package static func nodeReport(adapter: String, path: String = LoginShell.path, machine: String) -> String {
+        let need = "Node \(minimumNodeMajor(adapter: adapter)) or newer"
+        let found = LoginShell.findAll("node", path: path)
+        guard let first = found.first else { return "No \(need) was found: there is no node on \(machine)'s PATH." }
+        if found.count == 1 { return "No \(need) was found: the node at \(first.path) is older or did not answer `node --version`." }
+        return "No \(need) was found: the \(found.count) nodes on \(machine)'s PATH (the first is \(first.path)) are older or did not answer `node --version`."
     }
 
     /// Runs `node --version`. A node that does not answer within `timeout` is killed and counts as unusable.
@@ -55,12 +67,16 @@ package struct ACPRuntime {
         return nodeMajor(fromVersionOutput: String(decoding: data, as: UTF8.self))
     }
 
-    /// Where the bundled adapters live: `IronPet.app/Contents/Resources/acp`, or `sidecar/out` when run from a checkout.
-    package static func adapterFile(_ adapter: String) -> URL? {
+    /// Where the bundled adapters live: `IronPet.app/Contents/Resources/acp`, an `acp` folder next to the executable (the Windows zip and
+    /// any other build without an app bundle), or `sidecar/out` when run from a checkout. `IRONPET_ACP_DIR` comes first.
+    package static func adapterFile(_ adapter: String, environment: [String: String] = ProcessInfo.processInfo.environment,
+                                    resources: URL? = Bundle.main.resourceURL, executableFolder: URL? = Bundle.main.executableURL?.deletingLastPathComponent(),
+                                    currentDirectory: String = FileManager.default.currentDirectoryPath) -> URL? {
         var candidates: [URL] = []
-        if let override = ProcessInfo.processInfo.environment["IRONPET_ACP_DIR"] { candidates.append(URL(fileURLWithPath: override)) }
-        if let resources = Bundle.main.resourceURL { candidates.append(resources.appendingPathComponent("acp")) }
-        candidates.append(URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("sidecar/out"))
+        if let override = environment["IRONPET_ACP_DIR"] { candidates.append(URL(fileURLWithPath: override)) }
+        if let resources { candidates.append(resources.appendingPathComponent("acp")) }
+        if let executableFolder { candidates.append(executableFolder.appendingPathComponent("acp")) }
+        candidates.append(URL(fileURLWithPath: currentDirectory).appendingPathComponent("sidecar/out"))
         return candidates.map { $0.appendingPathComponent("\(adapter).mjs") }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 }
@@ -89,7 +105,10 @@ package enum BunRuntime {
         return Paths.root.appendingPathComponent("runtime")
     }
 
-    package static var executable: URL { directory.appendingPathComponent("bun") }
+    package static var executable: URL { directory.appendingPathComponent(executableName) }
+
+    /// The file name of the Bun executable inside the archive and in `directory`.
+    package static var executableName: String { "bun" }
 
     package static var assetName: String {
         #if arch(arm64)
@@ -120,16 +139,140 @@ package enum BunRuntime {
     /// unless the checksum matches.
     package static func install(spawner: ProcessSpawner, directory: URL = BunRuntime.directory, asset: String = BunRuntime.assetName,
                         fetch: (URL) async throws -> Data = { try await URLSession.shared.data(from: $0).0 }) async throws {
-        let shasums = String(decoding: try await fetch(releaseURL("SHASUMS256.txt")), as: UTF8.self)
-        guard let expected = expectedChecksum(in: shasums, file: asset) else { throw Failure.checksumMissing(asset) }
-        let archive = try await fetch(releaseURL(asset))
-        guard sha256(archive) == expected else { throw Failure.checksumMismatch }
-        try unpack(archive, asset: asset, into: directory, spawner: spawner)
+        do {
+            try await RuntimeArchive.install(shasums: releaseURL("SHASUMS256.txt"), archive: releaseURL(asset), asset: asset,
+                                             member: asset.replacingOccurrences(of: ".zip", with: "") + "/" + executableName,
+                                             target: executableName, directory: directory, spawner: spawner, fetch: fetch)
+        } catch let failure as RuntimeArchive.Failure {
+            switch failure {
+            case .checksumMissing(let file): throw Failure.checksumMissing(file)
+            case .checksumMismatch: throw Failure.checksumMismatch
+            case .unpackFailed(let why): throw Failure.unpackFailed(why)
+            }
+        }
+    }
+}
+
+/// Node.js for Windows, downloaded once into the runtime folder after the user allows it. Only `node.exe` is kept.
+package enum NodeRuntime {
+    package static let version = "24.22.1"
+    /// The zip is 37.7 MB and `node.exe` is 93.9 MB once unpacked, as measured for this version.
+    package static let sizeDescription = "38 MB, 94 MB once unpacked"
+
+    package enum Failure: LocalizedError {
+        case checksumMissing(String)
+        case checksumMismatch
+        case unpackFailed(String)
+
+        package var errorDescription: String? {
+            switch self {
+            case .checksumMissing(let file): return "The Node.js release has no checksum for \(file), so ironpet did not use it."
+            case .checksumMismatch: return "The Node.js download did not match its published checksum, so ironpet did not use it."
+            case .unpackFailed(let why): return "Could not unpack Node.js: \(why)"
+            }
+        }
     }
 
-    private static func unpack(_ archive: Data, asset: String, into directory: URL, spawner: ProcessSpawner) throws {
+    package static var directory: URL { BunRuntime.directory }
+    package static var executableName: String {
+        #if os(Windows)
+        return "node.exe"
+        #else
+        return "node"
+        #endif
+    }
+    package static var executable: URL { directory.appendingPathComponent(executableName) }
+    package static var assetName: String { "node-v\(version)-win-x64.zip" }
+
+    package static func releaseURL(_ file: String) -> URL {
+        URL(string: "https://nodejs.org/dist/v\(version)/\(file)")!
+    }
+
+    /// Downloads the zip, checks it against the release's `SHASUMS256.txt`, and unpacks `node.exe` only. Nothing is written to
+    /// `directory` unless the checksum matches.
+    package static func install(spawner: ProcessSpawner, directory: URL = NodeRuntime.directory, asset: String = NodeRuntime.assetName,
+                        fetch: (URL) async throws -> Data = { try await URLSession.shared.data(from: $0).0 }) async throws {
+        do {
+            try await RuntimeArchive.install(shasums: releaseURL("SHASUMS256.txt"), archive: releaseURL(asset), asset: asset,
+                                             member: asset.replacingOccurrences(of: ".zip", with: "") + "/node.exe",
+                                             target: executableName, directory: directory, spawner: spawner, fetch: fetch,
+                                             onlyMember: true)
+        } catch let failure as RuntimeArchive.Failure {
+            switch failure {
+            case .checksumMissing(let file): throw Failure.checksumMissing(file)
+            case .checksumMismatch: throw Failure.checksumMismatch
+            case .unpackFailed(let why): throw Failure.unpackFailed(why)
+            }
+        }
+    }
+}
+
+/// The runtime the chat offers to download when the machine has no Node new enough: Node.js on Windows, Bun on a Mac.
+package enum DownloadedRuntime {
+    package static var name: String {
+        #if os(Windows)
+        return "Node.js"
+        #else
+        return "Bun"
+        #endif
+    }
+
+    package static var sizeDescription: String {
+        #if os(Windows)
+        return NodeRuntime.sizeDescription
+        #else
+        return BunRuntime.sizeDescription
+        #endif
+    }
+
+    package static var kind: ACPRuntime.Kind {
+        #if os(Windows)
+        return .node
+        #else
+        return .bun
+        #endif
+    }
+
+    package static var executable: URL {
+        #if os(Windows)
+        return NodeRuntime.executable
+        #else
+        return BunRuntime.executable
+        #endif
+    }
+
+    package static func install(spawner: ProcessSpawner) async throws {
+        #if os(Windows)
+        try await NodeRuntime.install(spawner: spawner)
+        #else
+        try await BunRuntime.install(spawner: spawner)
+        #endif
+    }
+}
+
+/// Download, verify and unpack one executable from a zip. The SHA-256 of the zip must match its line in the release's checksum list.
+package enum RuntimeArchive {
+    package enum Failure: Error {
+        case checksumMissing(String)
+        case checksumMismatch
+        case unpackFailed(String)
+    }
+
+    /// `member` is the executable's path inside the zip. `onlyMember` unpacks just that file, which `tar.exe` can do on Windows.
+    package static func install(shasums: URL, archive archiveURL: URL, asset: String, member: String, target targetName: String,
+                                directory: URL, spawner: ProcessSpawner, fetch: (URL) async throws -> Data,
+                                onlyMember: Bool = false) async throws {
+        let list = String(decoding: try await fetch(shasums), as: UTF8.self)
+        guard let expected = BunRuntime.expectedChecksum(in: list, file: asset) else { throw Failure.checksumMissing(asset) }
+        let archive = try await fetch(archiveURL)
+        guard BunRuntime.sha256(archive) == expected else { throw Failure.checksumMismatch }
+        try unpack(archive, asset: asset, member: member, target: targetName, into: directory, spawner: spawner, onlyMember: onlyMember)
+    }
+
+    private static func unpack(_ archive: Data, asset: String, member: String, target targetName: String, into directory: URL,
+                               spawner: ProcessSpawner, onlyMember: Bool) throws {
         let fm = FileManager.default
-        let work = fm.temporaryDirectory.appendingPathComponent("ironpet-bun-\(UUID().uuidString)")
+        let work = fm.temporaryDirectory.appendingPathComponent("ironpet-runtime-\(UUID().uuidString)")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
         let zip = work.appendingPathComponent(asset)
@@ -137,20 +280,23 @@ package enum BunRuntime {
         let unpacked = work.appendingPathComponent("out")
         #if canImport(Darwin)
         try run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path], spawner: spawner)
+        #elseif os(Windows)
+        // Windows 10 and later ship bsdtar as tar.exe, which also unpacks zip files.
+        try fm.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        try run("tar.exe", ["-xf", zip.path, "-C", unpacked.path] + (onlyMember ? [member] : []), spawner: spawner)
         #else
         try run("/usr/bin/unzip", ["-q", zip.path, "-d", unpacked.path], spawner: spawner)
         #endif
-        let folder = asset.replacingOccurrences(of: ".zip", with: "")
-        let bun = unpacked.appendingPathComponent(folder).appendingPathComponent("bun")
-        guard fm.isExecutableFile(atPath: bun.path) else { throw Failure.unpackFailed("the archive has no bun executable") }
-        // The checksum has passed, so the download is the release Oven published. Clear the quarantine flag.
+        let found = unpacked.appendingPathComponent(member)
+        guard fm.isExecutableFile(atPath: found.path) else { throw Failure.unpackFailed("the archive has no \(member)") }
+        // The checksum has passed, so the download is the release its publisher made. Clear the quarantine flag.
         #if canImport(Darwin)
-        _ = try? run("/usr/bin/xattr", ["-d", "com.apple.quarantine", bun.path], spawner: spawner)
+        _ = try? run("/usr/bin/xattr", ["-d", "com.apple.quarantine", found.path], spawner: spawner)
         #endif
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let target = directory.appendingPathComponent("bun")
+        let target = directory.appendingPathComponent(targetName)
         try? fm.removeItem(at: target)
-        try fm.moveItem(at: bun, to: target)
+        try fm.moveItem(at: found, to: target)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
     }
 

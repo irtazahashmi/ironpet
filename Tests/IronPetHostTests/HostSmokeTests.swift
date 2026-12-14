@@ -1,0 +1,175 @@
+import Foundation
+import IronPetKit
+import XCTest
+@testable import IronPetCore
+@testable import IronPetHostKit
+
+/// Starts the host in this process, pairs IronPetKit's client with it the way the iPhone app does, and sends a chat message to an
+/// agent CLI that is a stub on `PATH`. The same test runs on the Windows runner, which is the only Windows check there is.
+@MainActor
+final class HostSmokeTests: XCTestCase {
+    private static var root: URL = {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-host-\(UUID().uuidString)")
+        let bin = root.appendingPathComponent("bin")
+        try? FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        // `Paths.root` reads these once, so they are set before anything touches it.
+        if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil { setEnvironment("IRONPET_ROOT", root.appendingPathComponent("data").path) }
+        // The stub finds its runtime libraries on the PATH, so the folder is added to it rather than replacing it.
+        let separator = LoginShell.pathSeparator
+        setEnvironment("IRONPET_LOGIN_PATH", bin.path + String(separator) + LoginShell.processPath())
+        return root
+    }()
+
+    private var host: HostApp?
+
+    override func setUp() async throws {
+        let bin = Self.root.appendingPathComponent("bin")
+        #if os(Windows)
+        let name = "cursor-agent.exe", stubName = "IronPetStubAgent.exe"
+        #else
+        let name = "cursor-agent", stubName = "IronPetStubAgent"
+        #endif
+        // Next to the test bundle on macOS and Linux. On Windows the bundle is in the triple folder and the products in `debug` or `release`.
+        let folder = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let candidates = [folder, folder.appendingPathComponent("debug"), folder.appendingPathComponent("release")].map { $0.appendingPathComponent(stubName) }
+        let stub = try XCTUnwrap(candidates.first { FileManager.default.fileExists(atPath: $0.path) }, "build IronPetStubAgent first: \(candidates.map(\.path))")
+        let target = bin.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: target.path) { try FileManager.default.copyItem(at: stub, to: target) }
+    }
+
+    override func tearDown() async throws {
+        await host?.stop()
+        host = nil
+        // The host's API registers its agent registry as the process-wide one, which a later test in this process must not inherit.
+        AgentRegistry.live = nil
+    }
+
+    private func startHost(bind: String) async throws -> HostApp {
+        let app = try HostApp(settings: HostSettings(port: 0, bindAddress: bind, name: "Smoke host", autoAllowPairing: true))
+        try await app.start()
+        _ = try app.registry.update(AgentRegistry.chatAgentID, AgentRecordPatch(agentCli: "cursor"))
+        app.api.chat.chatSession.attach(registry: app.registry)
+        host = app
+        return app
+    }
+
+    private func pair(_ app: HostApp) async throws -> PairedDevice {
+        let link = try XCTUnwrap(app.pairingLink())
+        return try await PairingFlow(link: link, deviceName: "Smoke client", nodeID: nil, kind: .windows, pollInterval: .milliseconds(50)).run()
+    }
+
+    func testDataFolderIsCreatedAndTheHostListensOnLoopback() async throws {
+        let app = try await startHost(bind: "none")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: Paths.root.appendingPathComponent("ironpet.db").path))
+        // Another test class may have read `Paths.root` first, so the folder is whichever it chose.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: Paths.root.path))
+        XCTAssertNotNil(app.server.port)
+        XCTAssertNil(app.server.secureAddress)
+    }
+
+    func testAutoAllowIsRefusedForANetworkAddress() async throws {
+        let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "192.0.2.5", autoAllowPairing: true))
+        do {
+            try await app.start()
+            XCTFail("the host started with auto-allow on a network address")
+        } catch {
+            XCTAssertEqual(error as? HostError, .autoAllowOnNetwork("192.0.2.5"))
+        }
+        XCTAssertNil(app.server.port)
+    }
+
+    func testTheHostRefusesANetworkAddressWithoutAutoAllowToo() async throws {
+        let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "192.0.2.5"))
+        do {
+            try await app.start()
+            XCTFail("the host started on a network address")
+        } catch {
+            XCTAssertEqual(error as? HostError, .loopbackOnly("192.0.2.5"))
+        }
+    }
+
+    func testTheHostWritesItsCertificateAndKeyForTheDesktopApp() async throws {
+        _ = try await startHost(bind: "none")
+        let cert = HostApp.tlsFolder.appendingPathComponent("cert.der"), key = HostApp.tlsFolder.appendingPathComponent("key.pem")
+        XCTAssertGreaterThan((try Data(contentsOf: cert)).count, 100)
+        XCTAssertTrue(String(decoding: try Data(contentsOf: key), as: UTF8.self).contains("PRIVATE KEY"))
+    }
+
+    /// S2: the pairing response has the shape the Mac app gives, and the host records the client as a Windows device.
+    func testAClientPairsOverHTTPAndTheHostRecordsItsKind() async throws {
+        let app = try await startHost(bind: "none")
+        let paired = try await pair(app)
+        XCTAssertFalse(paired.token.isEmpty)
+        XCTAssertFalse(paired.deviceID.isEmpty)
+        XCTAssertEqual(paired.name, "Smoke host")
+        let device = try XCTUnwrap(app.service.devices.first { $0.id == paired.deviceID })
+        XCTAssertEqual(device.kind, .windows)
+        XCTAssertEqual(HostApp.kind, ClientKind.currentHost)
+    }
+
+    /// S3: a message sent through the API starts the agent CLI found on PATH, and its reply arrives on the event socket.
+    func testAChatMessageRunsTheAgentAndTheReplyStreamsOverTheSocket() async throws {
+        let app = try await startHost(bind: "none")
+        let paired = try await pair(app)
+        let client = IronPetClient(endpoint: paired.endpoint, token: paired.token)
+        let port = try XCTUnwrap(app.server.port)
+
+        let socket = try await TestSocket.connect(port: port, path: "/v1/events", token: paired.token)
+        defer { socket.drop() }
+        let sent = try await client.sendMessage(text: "hello from the smoke test", clientID: UUID().uuidString)
+        XCTAssertFalse(sent.outcome.isEmpty)
+
+        let arrived = await socket.wait(seconds: 60) { $0.texts.contains { $0.contains("stub reply") } }
+        // The reply arrives in two chunks, and the event for the first can come before the second is in the transcript.
+        var snapshot = try await client.chat()
+        for _ in 0..<50 where !snapshot.items.contains(where: { Self.isStubReply($0.text, to: "hello from the smoke test") }) {
+            try await Task.sleep(for: .milliseconds(200))
+            snapshot = try await client.chat()
+        }
+        XCTAssertTrue(arrived, "no event carried the stub agent's reply")
+        XCTAssertTrue(snapshot.items.contains { Self.isStubReply($0.text, to: "hello from the smoke test") },
+                      "state \(snapshot.state), items \(snapshot.items.map { "\($0.kind): \($0.text ?? "")" })")
+    }
+
+    /// A fresh data folder has a pet: the Ghost sheet the Mac ships, in the gallery, on `GET /v1/pet` and as a downloadable asset.
+    func testAFreshDataFolderServesTheDefaultPetSheet() async throws {
+        let app = try await startHost(bind: "none")
+        let paired = try await pair(app)
+        let client = IronPetClient(endpoint: paired.endpoint, token: paired.token)
+
+        let pets = try await client.pets()
+        XCTAssertEqual(pets.first?.name, "Ghost", "pets: \(pets.map(\.name))")
+        XCTAssertTrue(pets.contains { $0.selected && $0.name == "Ghost" })
+
+        let pet = try await client.pet()
+        let sprite = try XCTUnwrap(pet.sprite, "GET /v1/pet names no sprite")
+        let manifest = try await client.assetManifest()
+        let asset = try XCTUnwrap(manifest.first { $0.id == sprite }, "the manifest lacks \(sprite)")
+        let bytes = try await client.downloadAsset(sha256: asset.sha256)
+        XCTAssertEqual(bytes, HostDefaultPet.png)
+        XCTAssertNotNil(Atlas.load(data: bytes), "the served sheet is not in the atlas layout")
+    }
+
+    /// The first-run screen of the desktop shell lists the agents the host found on its PATH: the stub installed as `cursor-agent` is one,
+    /// and an agent that is not installed is not listed.
+    func testTheChatOptionsListTheAgentsFoundOnThePath() async throws {
+        let app = try await startHost(bind: "none")
+        let paired = try await pair(app)
+        let client = IronPetClient(endpoint: paired.endpoint, token: paired.token)
+        let ids = try await client.chat().options.agents.map(\.id)
+        XCTAssertTrue(ids.contains("cursor"), "agents: \(ids)")
+        XCTAssertFalse(ids.contains("goose"), "agents: \(ids)")
+    }
+
+    // MARK: Helpers
+
+    /// The stub echoes the whole prompt, which the chat starts with its own instructions, so the reply holds the user's text last.
+    private static func isStubReply(_ text: String?, to message: String) -> Bool {
+        guard let text, text.hasPrefix("stub reply to: ") else { return false }
+        return text.contains(message)
+    }
+}
+
+private extension ClientKind {
+    static var currentHost: ClientKind { HostApp.kind }
+}

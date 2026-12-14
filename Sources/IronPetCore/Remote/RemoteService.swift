@@ -257,7 +257,7 @@ package final class RemoteService: @unchecked Sendable {
         guard !code.isEmpty, code.count <= 128 else { return .unauthorized }
         guard !name.isEmpty else { return .invalid("device_name is required") }
         if let nodeID, !SyncPeerStore.isValidNodeID(nodeID) { return .invalid("node_id must be a node id") }
-        guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone else { return .invalid("device_kind must be phone or mac") }
+        guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone else { return .invalid("device_kind must be phone, mac or windows") }
         if let peer, !(peer.isValid && deviceKind == .mac && nodeID != nil) { return .invalid("peer must be a token of a Mac that names its node") }
         // This Mac's own link pasted into itself: refused before a device and a peer row for this Mac's own node are made.
         if let nodeID, nodeID == store.nodeID { return .invalid("That is this Mac's own pairing link. Copy the link from the other Mac.") }

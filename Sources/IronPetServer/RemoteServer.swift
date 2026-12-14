@@ -1,46 +1,29 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import HTTPTypes
-import Hummingbird
-import HummingbirdCore
-import HummingbirdWebSocket
 import IronPetCore
 import class IronPetKit.IronPetClient
 import struct IronPetKit.PeerTokenOffer
 import enum IronPetKit.SyncStream
 import enum IronPetKit.TerminalWire
 import enum IronPetKit.VoiceWire
-import Logging
 import NIOCore
-import NIOTransportServices
-
-/// What each request carries through the router: the device the token named, once the gate has checked it.
-struct RemoteContext: RequestContext, WebSocketRequestContext {
-    var coreContext: CoreRequestContextStorage
-    let webSocket: WebSocketHandlerReference<Self>
-    var device: RemoteDevice?
-
-    /// Request bodies are capped at 1 MiB.
-    var maxUploadSize: Int { RemoteServer.maxBody }
-
-    init(source: Source) {
-        coreContext = .init(source: source)
-        webSocket = .init()
-        device = nil
-    }
-}
+import NIOFoundationCompat
 
 /// Every request passes here first. It limits and checks the token, runs the route, makes errors one JSON shape, adds `Cache-Control:
 /// no-store` and writes one access log row. The row has the method, the route template (`/v1/tasks/:id`), the status, the size and the
 /// time. It never has the path, the query, a header or a body, so no token or code can reach it.
 struct RemoteGate: RouterMiddleware {
-    typealias Context = RemoteContext
     let service: RemoteService
 
     /// The two routes a device without a token may call.
     private static let open: Set<String> = ["/v1/pair", "/v1/pair/ask", "/v1/pair/:id", "/v1/pair/:id/reveal"]
 
-    func handle(_ request: Request, context: Context, next: (Request, Context) async throws -> Response) async throws -> Response {
+    func handle(_ request: Request, context: RemoteContext, next: (Request, RemoteContext) async throws -> Response) async throws -> Response {
         let started = ContinuousClock.now
         var context = context
         var response: Response
@@ -59,12 +42,10 @@ struct RemoteGate: RouterMiddleware {
         return response
     }
 
-    /// The router names a parameter `{id}`. The log and the open-route list write it `:id`.
-    static func template(_ path: String?) -> String? {
-        path?.replacingOccurrences(of: #"\{(\w+)\}"#, with: ":$1", options: .regularExpression)
-    }
+    /// The router writes a parameter `:id`, as the log and the open-route list do.
+    static func template(_ path: String?) -> String? { path }
 
-    private func dispatch(_ request: Request, _ context: inout Context, _ next: (Request, Context) async throws -> Response) async throws -> Response {
+    private func dispatch(_ request: Request, _ context: inout RemoteContext, _ next: (Request, RemoteContext) async throws -> Response) async throws -> Response {
         // Headers over 64 KiB are refused before anything reads them.
         let headerBytes = request.headers.reduce(0) { $0 + $1.name.rawName.utf8.count + $1.value.utf8.count + 4 }
         if headerBytes > RemoteServer.maxHeaders {
@@ -99,15 +80,15 @@ extension HTTPField.Name {
     static let audioTotal = HTTPField.Name(IronPetClient.audioTotalHeader)!
 }
 
-/// The remote API: Hummingbird with one port for REST and the event socket. It trusts nothing about the connection. Every route but
+/// The remote API: one SwiftNIO listener per socket, serving REST and the event socket on one port. It trusts nothing about the connection. Every route but
 /// pairing needs a device token, and every route calls `IronPetAPI` like any other client.
 ///
 /// Two listeners share the port number. One is plain HTTP on 127.0.0.1, for tests and for a front such as `tailscale serve`. The other is
 /// HTTPS on the one network address the user chose, with the self-signed certificate of `RemoteIdentity`. Both run on Network.framework
-/// (Hummingbird on `NIOTSEventLoopGroup`), whose TLS the HTTPS one uses, so the app bundles no TLS library. Nothing binds 0.0.0.0.
+/// (SwiftNIO on `NIOTSEventLoopGroup`), whose TLS the HTTPS one uses, so the app bundles no TLS library. Nothing binds 0.0.0.0.
 @MainActor
-final class RemoteServer {
-    nonisolated static let maxBody = 1 << 20
+package final class RemoteServer {
+    package nonisolated static let maxBody = 1 << 20
     nonisolated static let maxHeaders = 64 << 10
     nonisolated static let uploadRoute = "/v1/uploads"
     nonisolated static let backgroundRoute = "/v1/settings/background"
@@ -118,28 +99,35 @@ final class RemoteServer {
     /// The longest message the event socket reads from a device.
     nonisolated static let maxSocketMessage = 16 << 10
 
-    let service: RemoteService
+    package let service: RemoteService
     private let api: IronPetAPI
     /// Answers `session.hello` on the event socket. Nothing else of the method table is reachable through a socket.
     private let rpc: RPCDispatcher
     private let uploads: RemoteUploads
     /// The tool channels phones hold open. The Mac's agent will list and call a phone's tools through it.
-    let phoneTools: PhoneToolChannels
+    package let phoneTools: PhoneToolChannels
     /// The messages phones sent over the event socket, so a resend creates nothing.
     private let sends = RemoteSendLedger()
     /// How often one message's `chat.item` event may reach a socket.
-    var itemInterval: Duration = .milliseconds(100)
-    private var tasks: [Task<Void, Never>] = []
+    package var itemInterval: Duration = .milliseconds(100)
+    private var listeners: [HTTPListener] = []
     /// The port the listeners are bound to, while they run.
-    private(set) var port: Int?
+    package private(set) var port: Int?
     /// The address the HTTPS listener is bound to, while it runs.
-    private(set) var secureAddress: String?
+    package private(set) var secureAddress: String?
     /// Hash of the certificate the HTTPS listener presents. It differs from the identity's after a rotation, until the server restarts.
-    private(set) var servedFingerprint: String?
-    /// The keychain that holds the HTTPS listener's identity, deleted when the listener stops.
-    private(set) var keychain: RemoteTLSKeychain?
+    package private(set) var servedFingerprint: String?
+    /// Releases what holds the HTTPS listener's identity, once the listener stops.
+    private var closeTLS: (() -> Void)?
+    /// What the transport keeps alive for the HTTPS listener, while it runs.
+    package private(set) var tlsHandle: AnyObject?
+    private let transport: RemoteTransport
+    /// Starts a terminal process for a phone's terminal socket. The host has none and answers with nil.
+    private let terminalSpawner: TerminalSpawner
 
-    init(api: IronPetAPI, service: RemoteService, uploads: RemoteUploads? = nil) {
+    package init(api: IronPetAPI, service: RemoteService, transport: RemoteTransport, terminal: @escaping TerminalSpawner = { _, _, _, _ in nil }, uploads: RemoteUploads? = nil) {
+        self.transport = transport
+        self.terminalSpawner = terminal
         self.api = api
         self.rpc = RPCDispatcher(api: api)
         self.service = service
@@ -147,92 +135,93 @@ final class RemoteServer {
         self.phoneTools = PhoneToolChannels(macNode: { [service] in service.store.nodeID })
     }
 
-    var isRunning: Bool { !tasks.isEmpty }
+    package var isRunning: Bool { !listeners.isEmpty }
 
     /// Starts listening on `port` (0 picks a free one, for tests), on 127.0.0.1 and, when `secureAddress` is set, on that address with TLS.
     /// With 127.0.0.1 itself as the secure address, only the HTTPS listener runs there, since two listeners cannot share the address.
     /// Throws when the port or the address is not available. Nothing keeps running after a throw.
     ///
     /// The HTTPS listener binds first, so a port of 0 is picked by it and the loopback listener takes the same number.
-    func start(port requested: Int, secureAddress address: String? = nil) async throws {
-        guard tasks.isEmpty else { return }
+    package func start(port requested: Int, secureAddress address: String? = nil) async throws {
+        guard listeners.isEmpty else { return }
         precondition(address != "0.0.0.0", "the remote API never listens on every interface")
-        var started: [Task<Void, Never>] = []
+        var started: [HTTPListener] = []
         var bound = requested
         var fingerprint: String?
-        var tlsKeychain: RemoteTLSKeychain?
+        var tls: RemoteTLS?
+        let router = makeRouter()
         do {
             if let address {
                 // Network.framework would wait for a missing address instead of failing, so it is checked against the interfaces first.
-                guard address == "127.0.0.1" || RemoteNetwork.interfaces().contains(where: { $0.ip == address }) else {
+                guard let makeTLS = transport.makeTLS, address == "127.0.0.1" || transport.hasAddress(address) else {
                     throw RemoteServerError.unavailable
                 }
                 let material = service.identity.material
-                RemoteTLSKeychain.removeStale()
-                let made = try RemoteTLSKeychain(material)
-                made.keepUnlocked()
-                tlsKeychain = made
-                guard let options = TSTLSOptions.options(serverIdentity: .secIdentity(made.identity)) else { throw RemoteTLSKeychain.Failure.identity(0) }
+                let made = try makeTLS(material)
+                tls = made
                 fingerprint = RemoteHash.hex(material.der)
-                let secure = try await listen(host: address, port: requested, tls: options)
-                started.append(secure.task)
-                bound = secure.port
+                let secure = try await listen(host: address, port: requested, router: router, bind: made.bind)
+                started.append(secure)
+                bound = secure.port ?? requested
             }
             if address != "127.0.0.1" {
-                let local = try await listen(host: "127.0.0.1", port: bound, tls: nil)
-                started.append(local.task)
-                bound = local.port
+                let local = try await listen(host: "127.0.0.1", port: bound, router: router, bind: transport.bind)
+                started.append(local)
+                bound = local.port ?? bound
             }
         } catch {
-            for task in started { task.cancel() }
-            for task in started { await task.value }
-            tlsKeychain?.close()
+            for listener in started { await listener.stop() }
+            tls?.close()
             throw error
         }
         port = bound
         secureAddress = address
         servedFingerprint = fingerprint
-        keychain = tlsKeychain
-        tasks = started
+        closeTLS = tls?.close
+        tlsHandle = tls?.handle
+        listeners = started
     }
 
     /// Closes the listeners and every event socket. Tokens stay valid.
-    func stop() async {
-        guard !tasks.isEmpty else { return }
-        let running = tasks
-        tasks = []
+    package func stop() async {
+        guard !listeners.isEmpty else { return }
+        let running = listeners
+        listeners = []
         port = nil
         secureAddress = nil
         servedFingerprint = nil
         service.closeAllSockets()
-        for task in running { task.cancel() }
-        for task in running { await task.value }
-        keychain?.close()
-        keychain = nil
+        for listener in running { await listener.stop() }
+        closeTLS?()
+        closeTLS = nil
+        tlsHandle = nil
     }
 
-    enum RemoteServerError: Error, LocalizedError {
+    package enum RemoteServerError: Error, LocalizedError {
         case stopped
         case unavailable
-        var errorDescription: String? {
+        package var errorDescription: String? {
             switch self {
             case .stopped: return "the remote API stopped before it was listening"
-            case .unavailable: return "the address is not available on this Mac"
+            case .unavailable: return "the address is not available on this machine"
             }
         }
     }
 
     /// How long a listener may take to bind. Network.framework does not fail on an address the Mac does not have: it waits for it to appear.
-    nonisolated static let bindTimeout: Duration = .seconds(5)
+    package nonisolated static let bindTimeout: Duration = .seconds(5)
 
-    /// Runs one listener and returns once it is bound.
-    private func listen(host: String, port requested: Int, tls: TSTLSOptions?) async throws -> (port: Int, task: Task<Void, Never>) {
-        let (started, report) = AsyncStream<Result<Int, Error>>.makeStream()
-        let app = try makeApplication(host: host, port: requested, tls: tls) { report.yield(.success($0)) }
-        let running = Task.detached {
+    /// Binds one listener and returns once it listens.
+    private func listen(host: String, port requested: Int, router: Router, bind: @escaping Binder) async throws -> HTTPListener {
+        // Not a task group: a group waits for its children when it returns, and a bind that waits for its address ignores cancellation,
+        // so the timeout would never end the wait.
+        let (outcome, report) = AsyncStream<Result<HTTPListener, Error>?>.makeStream()
+        let abandoned = OneShotFlag()
+        Task.detached {
             do {
-                try await app.runService()
-                report.yield(.failure(RemoteServerError.stopped))
+                let listener = try await HTTPListener.start(host: host, port: requested, router: router, bind: bind)
+                // A listener that waits for its address may still bind after `listen` gave up. Close it then.
+                if abandoned.isSet { await listener.stop() } else { report.yield(.success(listener)) }
             } catch {
                 report.yield(.failure(error))
             }
@@ -240,51 +229,35 @@ final class RemoteServer {
         }
         let timeout = Task.detached {
             try? await Task.sleep(for: Self.bindTimeout)
-            if !Task.isCancelled { report.yield(.failure(RemoteServerError.unavailable)) }
+            if !Task.isCancelled { report.yield(nil) }
         }
         defer { timeout.cancel() }
-        for await result in started {
-            switch result {
-            case .success(let bound): return (bound, running)
-            case .failure(let error):
-                // Not awaited: a Network.framework listener that waits for its address ignores cancellation until it gets one. `start`
-                // checks the address first, so this happens only when it disappears in between.
-                running.cancel()
-                throw error
+        for await result in outcome {
+            guard let result else {
+                abandoned.set()
+                throw RemoteServerError.unavailable
             }
+            return try result.get()
         }
         throw RemoteServerError.stopped
     }
 
-    // MARK: Application
+    // MARK: Router
 
-    private func makeApplication(host: String, port: Int, tls: TSTLSOptions?, onRunning: @escaping @Sendable (Int) -> Void) throws -> some ApplicationProtocol {
-        let router = Router(context: RemoteContext.self)
+    private func makeRouter() -> Router {
+        let router = Router()
         router.add(middleware: RemoteGate(service: service))
         addRoutes(to: router)
-        let upgrades = Router(context: RemoteContext.self)
-        addEventSocket(to: upgrades)
-        addVoiceSocket(to: upgrades)
-        addPhoneToolSocket(to: upgrades)
-        addTerminalSocket(to: upgrades)
-        // TLS options apply only on a Network.framework event loop group.
-        var configuration = tls.map { ApplicationConfiguration(address: .hostname(host, port: port), tlsOptions: $0) }
-            ?? ApplicationConfiguration(address: .hostname(host, port: port))
-        configuration.serverName = nil
-        // The server's own logger stays silent: its messages carry request paths and error text, which the access log keeps out on purpose.
-        let silent = Logger(label: "ironpet.remote", factory: { _ in SwiftLogNoOpLogHandler() })
-        let server = HTTPServerBuilder.http1WebSocketUpgrade(webSocketRouter: upgrades,
-                                                             configuration: .init(maxFrameSize: 1 << 14, autoPing: .enabled(timePeriod: .seconds(20))))
-        // Both listeners run on Network.framework. With a plain socket on 127.0.0.1, Network.framework refused to bind the network address
-        // while a connection to the old loopback listener was still closing, which a restart after a rotation or an address change hits.
-        let group: EventLoopGroupProvider = .shared(NIOTSEventLoopGroup.singleton)
-        return Application(router: router, server: server, configuration: configuration, onServerRunning: { channel in onRunning(channel.localAddress?.port ?? port) },
-                           eventLoopGroupProvider: group, logger: silent)
+        addEventSocket(to: router)
+        addVoiceSocket(to: router)
+        addPhoneToolSocket(to: router)
+        addTerminalSocket(to: router)
+        return router
     }
 
     // MARK: Routes
 
-    private func addRoutes(to router: Router<RemoteContext>) {
+    private func addRoutes(to router: Router) {
         let service = service
         router.post("/v1/pair") { request, context -> Response in
             let body = try await Self.object(request, context)
@@ -425,7 +398,7 @@ final class RemoteServer {
 
     /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object. The caller names its node in
     /// `X-IronPet-Node`; each answer that worked records the caller's last success in `sync_peers` (sync step 3).
-    private func addSyncRoutes(to router: Router<RemoteContext>) {
+    private func addSyncRoutes(to router: Router) {
         router.post("/v1/sync/changes") { [self] request, context in
             let body = try await Self.object(request, context)
             // The Keychain is read here, off the main actor, and only for a `chats` page: `syncCall` runs its body on the main actor.
@@ -491,7 +464,7 @@ final class RemoteServer {
     }
 
     /// Screen captures (phase 5). Every route needs the `screen` scope, which only the Mac grants, and counts against 200 requests an hour.
-    private func addScreenRoutes(to router: Router<RemoteContext>) {
+    private func addScreenRoutes(to router: Router) {
         router.get("/v1/screen/status") { [self] _, context in await self.screenCall(context) { await RemoteScreen(screen: $0).status() } }
         router.get("/v1/screen/changes") { [self] request, context in
             let query = Self.query(request)
@@ -524,7 +497,7 @@ final class RemoteServer {
     }
 
     /// Automations (phase 4). The device is the author of what it creates or changes, so risky automations wait for Approve on the Mac.
-    private func addAutomationRoutes(to router: Router<RemoteContext>) {
+    private func addAutomationRoutes(to router: Router) {
         router.get("/v1/automations") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).list(agentId: agent) }
@@ -573,7 +546,7 @@ final class RemoteServer {
     }
 
     /// User-defined dashboards. The Mac runs the script; the phone draws the view and sends back the handler a tap runs.
-    private func addDashboardRoutes(to router: Router<RemoteContext>) {
+    private func addDashboardRoutes(to router: Router) {
         router.get("/v1/dashboards") { [self] _, context in
             await self.phoneFour(context) { api, _ in RemoteDashboards(api: api).list() }
         }
@@ -617,7 +590,7 @@ final class RemoteServer {
     }
 
     /// Memory: browse, search, pin and forget. No route edits a fact or merges pages.
-    private func addMemoryRoutes(to router: Router<RemoteContext>) {
+    private func addMemoryRoutes(to router: Router) {
         router.get("/v1/memory") { [self] request, context in
             let query = Self.query(request)
             let filter = query["filter"]?.first, text = query["q"]?.first
@@ -644,7 +617,7 @@ final class RemoteServer {
     }
 
     /// Meetings (phase 4). There is no route that starts a recording or serves audio. The upload routes take audio from the phone.
-    private func addMeetingRoutes(to router: Router<RemoteContext>) {
+    private func addMeetingRoutes(to router: Router) {
         router.get("/v1/meetings") { [self] _, context in await self.phoneFour(context) { api, _ in RemoteMeetings(api: api).list() } }
         router.get("/v1/meetings/state") { [self] _, context in await self.phoneFour(context) { api, _ in RemoteMeetings(api: api).state() } }
         router.post("/v1/meetings/stop") { [self] _, context in await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).stop() } }
@@ -715,7 +688,7 @@ final class RemoteServer {
     }
 
     /// Settings, the pet gallery and usage (phase 4).
-    private func addSettingsRoutes(to router: Router<RemoteContext>) {
+    private func addSettingsRoutes(to router: Router) {
         router.get("/v1/settings") { [self] _, context in await self.phoneFour(context) { api, _ in RemotePhoneSettings(api: api).get() } }
         router.patch("/v1/settings") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -740,7 +713,7 @@ final class RemoteServer {
     }
 
     /// The tools this Mac serves to a paired device. They run under the Mac's own rules, and an approval goes back to the asking device.
-    private func addToolRoutes(to router: Router<RemoteContext>) {
+    private func addToolRoutes(to router: Router) {
         router.get("/v1/tools") { [self] request, context in
             let scope = Self.query(request)["scope"]?.first
             return await self.tools(context) { tools, _ in RemoteTools.Reply(status: 200, body: tools.list(scope: scope)) }
@@ -780,7 +753,7 @@ final class RemoteServer {
     }
 
     /// The shared chat and uploads (phase 3).
-    private func addChatRoutes(to router: Router<RemoteContext>) {
+    private func addChatRoutes(to router: Router) {
         router.get("/v1/chat/current") { [self] request, context in
             // `limit` and `before` page the thread (newest first, then older). Without `limit` the whole thread comes back.
             let query = Self.query(request)
@@ -872,6 +845,10 @@ final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.chat(context, request) { try await $0.setOptions(body) }
         }
+        router.post("/v1/chat/runtime") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.chat(context, request) { try await $0.runtime(body) }
+        }
         router.post("/v1/chat/new") { [self] request, context in await self.chat(context, request) { try await $0.newChat() } }
         router.post("/v1/chat/approvals/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
@@ -958,7 +935,7 @@ final class RemoteServer {
     }
 
     /// Pet, bubbles, agents, alerts, today and assets (phase 2).
-    private func addResourceRoutes(to router: Router<RemoteContext>) {
+    private func addResourceRoutes(to router: Router) {
         router.get("/v1/pet") { [self] _, context in await self.resources(context) { await $0.pet() } }
         router.post("/v1/pet/tricks/:name") { [self] _, context in
             let name = Self.parameter(context, "name")
@@ -1122,7 +1099,7 @@ final class RemoteServer {
 
     // MARK: Event socket
 
-    private func addEventSocket(to router: Router<RemoteContext>) {
+    private func addEventSocket(to router: Router) {
         let service = service
         let api = api
         let rpc = rpc
@@ -1270,7 +1247,7 @@ final class RemoteServer {
     // MARK: Voice socket
 
     /// `/v1/voice`: audio frames from the phone, transcripts and spoken replies from the Mac. `RemoteVoice` holds the rules.
-    private func addVoiceSocket(to router: Router<RemoteContext>) {
+    private func addVoiceSocket(to router: Router) {
         let service = service
         let api = api
         router.ws("/v1/voice", shouldUpgrade: { request, _ in
@@ -1323,9 +1300,10 @@ final class RemoteServer {
 
     /// `/v1/terminal`: one pseudo-terminal of a dashboard card. `RemoteTerminal` holds the rules and `MacTerminalProcess` owns the
     /// process; this only moves frames. The socket closing, for any reason, hangs the process up.
-    private func addTerminalSocket(to router: Router<RemoteContext>) {
+    private func addTerminalSocket(to router: Router) {
         let service = service
         let api = api
+        let terminalSpawner = terminalSpawner
         router.ws("/v1/terminal", shouldUpgrade: { request, _ in
             let header = request.headers[.authorization]
             guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false),
@@ -1339,7 +1317,7 @@ final class RemoteServer {
             guard let socket = service.openSocket(device: device.id, kind: RemoteService.terminalSocket, close: { send.finish() }) else { return }
             let terminal = await MainActor.run {
                 RemoteTerminal(approved: { id, command in api.dashboards.terminalAllowed(id, command: command) },
-                               spawn: MacTerminalProcess.spawn, send: { send.yield($0) })
+                               spawn: terminalSpawner, send: { send.yield($0) })
             }
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
@@ -1381,7 +1359,7 @@ final class RemoteServer {
 
     /// `/v1/phone-tools`: the phone opens it while its app is in front. The Mac sends list and call requests, and the phone answers.
     /// `PhoneToolChannels` holds the rules. The channel is open exactly while the phone is reachable for tools.
-    private func addPhoneToolSocket(to router: Router<RemoteContext>) {
+    private func addPhoneToolSocket(to router: Router) {
         let service = service
         let channels = phoneTools
         router.ws("/v1/phone-tools", shouldUpgrade: { request, _ in
@@ -1493,4 +1471,12 @@ final class RemoteServer {
         for (key, value) in request.uri.queryParameters { result[String(key), default: []].append(String(value)) }
         return result
     }
+}
+
+/// A flag one task sets and another reads.
+private final class OneShotFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }
