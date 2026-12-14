@@ -54,6 +54,7 @@ pub struct MainView {
     _dashboard_chat: Subscription,
     _memory_settings: Option<Subscription>,
     _memory_sections: Option<Subscription>,
+    _transcripts_ask: Option<Subscription>,
 }
 
 impl MainView {
@@ -168,6 +169,13 @@ impl MainView {
                 this.select(event.0, window, cx);
             })
         });
+        let transcripts_ask = screens.browse.iter().find(|(k, _)| *k == Kind::Transcripts).map(|(_, view)| {
+            cx.subscribe_in(view, window, |this, _, event: &crate::browse_view::AttachToChat, window, cx| {
+                this.select(NavItem::Chat, window, cx);
+                let files = event.0.clone();
+                this.screens.chat.update(cx, |chat, cx| chat.attach_paths(files, cx));
+            })
+        });
         let view = Self {
             state,
             nav,
@@ -178,6 +186,7 @@ impl MainView {
             _dashboard_chat: dashboard_chat,
             _memory_settings: memory_settings,
             _memory_sections: memory_sections,
+            _transcripts_ask: transcripts_ask,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);

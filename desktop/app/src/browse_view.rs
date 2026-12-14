@@ -18,6 +18,9 @@ use crate::ui;
 /// The Memory list's empty state asks for the Memory settings.
 pub struct OpenMemorySettings;
 
+/// "Ask Ghost" on a transcript page: these files go on the chat's message and the chat opens.
+pub struct AttachToChat(pub Vec<std::path::PathBuf>);
+
 /// A source chip or an Inbox item on a memory page opens that section of the window.
 pub struct OpenSection(pub ironpet_shell_core::nav::NavItem);
 
@@ -35,6 +38,8 @@ pub struct BrowseView {
     /// The pages opened from the Memory list, as (id, name). Empty while the list shows.
     trail: Vec<(String, String)>,
     page: Option<Result<ironpet_shell_core::memory::Page, String>>,
+    /// The Transcripts screen, which draws itself.
+    transcripts: Option<Entity<crate::transcripts_view::TranscriptsView>>,
     /// The editors, toggles and extra data of the open page.
     ui: memory::PageUi,
     /// The Clean up sheet.
@@ -66,10 +71,16 @@ impl BrowseView {
             trail: Vec::new(),
             page: None,
             ui: memory::PageUi::default(),
+            transcripts: None,
             cleanup: None,
             filter: browse::MemoryFilter::All,
             now: None,
         };
+        if kind == Kind::Transcripts {
+            let screen = cx.new(|cx| crate::transcripts_view::TranscriptsView::new(view.state.clone(), cx));
+            cx.subscribe(&screen, |_, _, event: &crate::transcripts_view::AskAbout, cx| cx.emit(AttachToChat(event.0.clone()))).detach();
+            view.transcripts = Some(screen);
+        }
         view.reload(cx);
         view
     }
@@ -86,6 +97,19 @@ impl BrowseView {
         let mut view = Self::new(state, kind, window, cx);
         view.rows = Some(Ok(rows));
         view
+    }
+
+    /// The Transcripts screen with a library read before, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_transcripts(
+        &mut self,
+        library: ironpet_shell_core::transcripts::Library,
+        open: Option<(String, ironpet_shell_core::transcripts::Page)>,
+        text: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.clone();
+        self.transcripts = Some(cx.new(|cx| crate::transcripts_view::TranscriptsView::for_preview(state, library, open, text, cx)));
     }
 
     /// A Memory view with one page open, for previews.
@@ -129,6 +153,10 @@ impl BrowseView {
 
     /// Reads the list again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some(screen) = self.transcripts.clone() {
+            screen.update(cx, |t, cx| t.reload(cx));
+            return;
+        }
         let kind = self.kind;
         let now = self.now();
         let recap = self.recap;
@@ -386,6 +414,7 @@ impl BrowseView {
 
 impl gpui::EventEmitter<OpenMemorySettings> for BrowseView {}
 impl gpui::EventEmitter<OpenSection> for BrowseView {}
+impl gpui::EventEmitter<AttachToChat> for BrowseView {}
 
 impl Focusable for BrowseView {
     fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
@@ -601,6 +630,9 @@ fn tone_colour(tone: Tone) -> u32 {
 
 impl Render for BrowseView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(screen) = &self.transcripts {
+            return screen.clone().into_any_element();
+        }
         if self.kind == Kind::Memory && !self.trail.is_empty() {
             return self.render_page(window, cx);
         }

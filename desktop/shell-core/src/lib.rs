@@ -36,6 +36,7 @@ pub mod theme;
 pub mod timeline;
 pub mod tricks;
 pub mod transcript;
+pub mod transcripts;
 pub mod usage;
 pub mod voice;
 pub mod voice_link;

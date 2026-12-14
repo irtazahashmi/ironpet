@@ -26,6 +26,8 @@ mod tasks_view;
 mod timeline_view;
 mod text_input;
 mod ui;
+mod meeting_audio;
+mod transcripts_view;
 mod voice_io;
 mod windows;
 

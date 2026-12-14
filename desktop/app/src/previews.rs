@@ -1094,6 +1094,8 @@ struct Shot {
 #[derive(Clone, Copy)]
 enum PanelCase {
     None,
+    /// A meeting open on the Transcripts screen: 0 its summary, 1 its transcript, 2 a room meeting with suggestions.
+    Transcript(u8),
     /// A memory page open: 0 a person, 1 a project, 2 About me.
     MemoryPage(u8),
     /// The Clean up sheet with two proposals.
@@ -1139,7 +1141,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 64] = [
+const SHOTS: [Shot; 67] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1804,6 +1806,45 @@ const SHOTS: [Shot; 64] = [
         panel: PanelCase::ScreenUnavailable,
     },
     Shot {
+        name: "main-transcript-detail",
+        item: NavItem::Transcripts,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Transcript(0),
+    },
+    Shot {
+        name: "main-transcript-text",
+        item: NavItem::Transcripts,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Transcript(1),
+    },
+    Shot {
+        name: "main-transcript-suggestions",
+        item: NavItem::Transcripts,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Transcript(2),
+    },
+    Shot {
         name: "main-transcripts",
         item: NavItem::Transcripts,
         collapsed: false,
@@ -2059,6 +2100,10 @@ fn open_shot(
         _ => None,
     };
     let memory_cleanup = matches!(shot.panel, PanelCase::MemoryCleanup);
+    let transcript_case = match shot.panel {
+        PanelCase::Transcript(n) => Some(n),
+        _ => None,
+    };
     cx.open_window(opts, move |window, cx| {
         let screens = Screens {
             chat: cx.new(|cx| {
@@ -2157,6 +2202,10 @@ fn open_shot(
                         if cleanup {
                             view.preview_cleanup(sample_cleanup());
                         }
+                        if kind == BrowseKind::Transcripts {
+                            let (library, open, text) = sample_transcripts(transcript_case);
+                            view.preview_transcripts(library, open, text, cx);
+                        }
                         view
                     }))
                 })
@@ -2165,6 +2214,49 @@ fn open_shot(
         };
         cx.new(|cx| MainView::from_screens(state, nav, screens, window, cx))
     })
+}
+
+/// The meetings of the Mac's Transcripts screenshots, and the one that is open.
+fn sample_transcripts(case: Option<u8>) -> (ironpet_shell_core::transcripts::Library, Option<(String, ironpet_shell_core::transcripts::Page)>, Option<&'static str>) {
+    use ironpet_shell_core::transcripts::{Audio, Device, Library, Meeting, Page, Suggestions};
+    let iphone = Meeting {
+        id: "2026-11-16-0930".into(),
+        date: "2026-11-16T09:30:00Z".into(),
+        preview: "Ship the one-window layout on Friday; Settings stays its own window.".into(),
+        r#ref: Some("meeting_5f3a91c2d07b".into()),
+        has_summary: true,
+        has_transcript: true,
+        device: Some(Device { name: "iPhone".into(), symbol: "iphone".into() }),
+        audio: Audio { state: "ready".into(), device: None },
+        can_ask: true,
+        can_delete: true,
+        room: case == Some(2),
+        suggestions: (case == Some(2)).then(|| Suggestions {
+            title: Some("Launch planning".into()),
+            speakers: [("Speaker 1".to_string(), "Jonas".to_string()), ("Speaker 2".to_string(), "Ana".to_string())].into_iter().collect(),
+        }),
+        ..Default::default()
+    };
+    let mac = Meeting {
+        id: "2026-11-13-1400".into(),
+        date: "2026-11-13T14:00:00Z".into(),
+        preview: "Tasks get due dates next; reminders come from Automations.".into(),
+        has_summary: true,
+        has_transcript: true,
+        device: Some(Device { name: "MacBook Pro".into(), symbol: "laptopcomputer".into() }),
+        audio: Audio { state: "ready".into(), device: None },
+        can_ask: true,
+        can_delete: true,
+        ..Default::default()
+    };
+    let library = Library { meetings: vec![iphone.clone(), mac], import_extensions: vec!["m4a".into(), "mp3".into(), "wav".into()], ..Default::default() };
+    let summary = "## Summary\n- **Ship** the one-window layout on Friday; Settings stays its own window.";
+    let transcript = "# Meeting\n[09:30:00] Me: Let us ship the one-window layout on Friday.\n[09:30:12] Speaker 1: Settings stays its own window.";
+    match case {
+        Some(1) => (library, Some((iphone.id, Page::Transcript)), Some(transcript)),
+        Some(_) => (library, Some((iphone.id, Page::Summary)), Some(summary)),
+        None => (library, None, None),
+    }
 }
 
 /// The pages of the Mac's memory screenshots.

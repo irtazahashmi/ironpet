@@ -252,6 +252,14 @@ impl ChatView {
         .detach();
     }
 
+    /// Adds a chip and an upload for each file, as the attach button does.
+    pub fn attach_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        for path in paths {
+            self.add_file(path, cx);
+        }
+        cx.notify();
+    }
+
     /// Adds a chip for the file and uploads it. The host keeps it until the message that names it is sent.
     fn add_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let name = path

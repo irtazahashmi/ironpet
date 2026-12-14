@@ -333,6 +333,67 @@ impl Client {
             .text)
     }
 
+    // Transcripts
+
+    /// `GET /v1/meetings/details`: the meetings with their device, audio state and suggestions.
+    pub fn meeting_library(&self) -> Result<crate::transcripts::Library, ClientError> {
+        self.get("/v1/meetings/details")
+    }
+
+    /// `GET /v1/meetings/:id/summary` or `/transcript`: Markdown. A meeting without that file answers 404, which is no text.
+    pub fn meeting_text(&self, id: &str, summary: bool) -> Result<Option<String>, ClientError> {
+        let kind = if summary { "summary" } else { "transcript" };
+        match self.get::<crate::browse::MeetingText>(&format!("/v1/meetings/{}/{kind}", path_segment(id))) {
+            Ok(t) => Ok(Some(t.text)),
+            Err(ClientError::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `POST /v1/meetings/:id/regenerate?mode=`: starts a new transcript and summary (`full`) or only a new summary.
+    pub fn regenerate_meeting(&self, id: &str, full: bool) -> Result<(), ClientError> {
+        let mode = if full { "full" } else { "summary" };
+        self.post::<serde_json::Value>(&format!("/v1/meetings/{}/regenerate?mode={mode}", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    /// `DELETE /v1/meetings/:id`: the host moves the meeting's folder to the Trash.
+    pub fn delete_meeting(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/meetings/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `GET /v1/meetings/:id/audio`: the compressed audio. A meeting is at most a few tens of MiB, so the cap is 512 MiB.
+    pub fn meeting_audio(&self, id: &str) -> Result<Vec<u8>, ClientError> {
+        let response = Self::finish(self.request("GET", &format!("/v1/meetings/{}/audio", path_segment(id))).timeout(Duration::from_secs(300)).call())?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), 512 * 1024 * 1024), &mut bytes)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        Ok(bytes)
+    }
+
+    /// `POST /v1/meetings/:id/title`, `/speaker` or `/suggestions/dismiss`.
+    pub fn meeting_suggestion(&self, id: &str, action: &str, body: serde_json::Value) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/meetings/{}/{action}", path_segment(id)), body).map(|_| ())
+    }
+
+    /// Imports an audio file as a meeting through the upload routes: begin, the file in parts of 4 MiB, complete. `progress` gets the
+    /// share sent so far, from 0 to 1.
+    pub fn import_meeting_audio(&self, id: &str, name: &str, bytes: &[u8], mut progress: impl FnMut(f64)) -> Result<(), ClientError> {
+        const PART: usize = 4 * 1024 * 1024;
+        let started: serde_json::Value = self.post("/v1/meeting-uploads", json!({ "id": id, "fileName": name, "size": bytes.len() }))?;
+        let mut offset = started["received"].as_u64().unwrap_or(0) as usize;
+        while offset < bytes.len() {
+            let end = (offset + PART).min(bytes.len());
+            let request = self
+                .request("PUT", &format!("/v1/meeting-uploads/{}?offset={offset}", path_segment(id)))
+                .set("Content-Type", "application/octet-stream")
+                .timeout(Duration::from_secs(120));
+            Self::finish(request.send_bytes(&bytes[offset..end]))?;
+            offset = end;
+            progress(offset as f64 / bytes.len().max(1) as f64);
+        }
+        self.post::<serde_json::Value>(&format!("/v1/meeting-uploads/{}/complete", path_segment(id)), json!({})).map(|_| ())
+    }
+
     // Automations
 
     pub fn automations(&self) -> Result<Vec<Automation>, ClientError> {
@@ -1238,6 +1299,31 @@ mod tests {
         assert_eq!(body, json!({"id":"abc"}));
         assert_eq!(seen[2].line, "DELETE /v1/devices/me HTTP/1.1");
         assert_eq!(seen[2].header("authorization"), Some("Bearer t"));
+    }
+
+    #[test]
+    fn an_audio_file_is_imported_in_parts_and_the_transcript_routes_are_read() {
+        let fake = serve(vec![
+            (200, r#"{"id":"u1","size":6,"received":0}"#),
+            (200, r#"{"id":"u1","size":6,"received":6}"#),
+            (200, r#"{"accepted":"u1"}"#),
+            (200, r#"{"id":"m","text":"Summary text"}"#),
+            (404, r#"{"error":{"code":"not_found","message":"this meeting has no transcript yet"}}"#),
+            (200, r#"{"started":"m"}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let mut shares = Vec::new();
+        client.import_meeting_audio("u1", "call.m4a", b"abcdef", |p| shares.push(p)).unwrap();
+        assert_eq!(shares, vec![1.0]);
+        assert_eq!(client.meeting_text("m", true).unwrap().as_deref(), Some("Summary text"));
+        assert_eq!(client.meeting_text("m", false).unwrap(), None);
+        client.regenerate_meeting("m", false).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/meeting-uploads HTTP/1.1");
+        assert_eq!(seen[1].line, "PUT /v1/meeting-uploads/u1?offset=0 HTTP/1.1");
+        assert_eq!(seen[1].body, "abcdef");
+        assert_eq!(seen[2].line, "POST /v1/meeting-uploads/u1/complete HTTP/1.1");
+        assert_eq!(seen[5].line, "POST /v1/meetings/m/regenerate?mode=summary HTTP/1.1");
     }
 
     #[test]
