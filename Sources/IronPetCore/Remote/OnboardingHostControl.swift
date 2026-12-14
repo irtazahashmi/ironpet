@@ -15,6 +15,8 @@ package protocol OnboardingHostControl: AnyObject {
     func builtinKeySet(_ provider: BuiltinAgentProvider) -> Bool
     /// Saves the key in the secret store and makes the provider the built-in agent's. A blank key removes it. False when the store refused.
     func saveBuiltinKey(_ key: String, provider: BuiltinAgentProvider) -> Bool
+    /// Makes the provider the built-in agent's and leaves every saved key alone.
+    func setBuiltinProvider(_ provider: BuiltinAgentProvider)
     /// The provider the built-in agent uses now.
     var builtinProvider: BuiltinAgentProvider { get }
     /// Starts drawing a pet as a background job. Ignored for a blank description and while one runs.

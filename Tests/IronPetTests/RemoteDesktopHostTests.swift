@@ -1288,6 +1288,10 @@ private final class FakeOnboardingHost: OnboardingHostControl {
         builtinState = .installing(.init(phase: "Downloading the built-in agent", fraction: 0.4, detail: "20 MB of 50 MB"))
     }
     func builtinKeySet(_ provider: BuiltinAgentProvider) -> Bool { keys[provider] != nil }
+    func setBuiltinProvider(_ provider: BuiltinAgentProvider) {
+        calls.append("provider \(provider.rawValue)")
+        self.provider = provider
+    }
     func saveBuiltinKey(_ key: String, provider: BuiltinAgentProvider) -> Bool {
         calls.append("key \(provider.rawValue) \(key.isEmpty ? "blank" : "set")")
         keys[provider] = key.isEmpty ? nil : key
@@ -1370,7 +1374,9 @@ final class RemoteOnboardingRouteTests: XCTestCase {
         XCTAssertEqual(providers.first { $0["id"] as? String == "openai" }?["key_set"] as? Bool, true)
         XCTAssertFalse(String(decoding: saved.data, as: UTF8.self).contains("sk-secret"), "the key never comes back")
         _ = try await call("PUT", "/v1/onboarding/builtin-agent/key", as: desktop, ["provider": "openai", "key": ""])
-        XCTAssertEqual(fake.calls, ["install", "key openai set", "key openai blank"])
+        let only = try await call("PUT", "/v1/onboarding/builtin-agent/key", as: desktop, ["provider": "openrouter"])
+        XCTAssertEqual(only.json["provider"] as? String, "openrouter")
+        XCTAssertEqual(fake.calls, ["install", "key openai set", "key openai blank", "provider openrouter"])
         XCTAssertNil(fake.keys[.openai])
     }
 

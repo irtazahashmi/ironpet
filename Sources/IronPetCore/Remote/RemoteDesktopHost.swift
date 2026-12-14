@@ -200,7 +200,10 @@ package struct RemoteDesktopHost {
         guard let raw = body["provider"] as? String, let provider = BuiltinAgentProvider(rawValue: raw) else {
             throw RemoteFailure.invalid("provider must be anthropic, openai or openrouter")
         }
-        guard let key = body["key"] as? String else { throw RemoteFailure.invalid("key is required") }
+        guard let key = body["key"] as? String else {
+            host.setBuiltinProvider(provider)
+            return builtinState(host)
+        }
         guard key.count <= 512 else { throw RemoteFailure.invalid("The key can have up to 512 characters.") }
         guard host.saveBuiltinKey(key.trimmingCharacters(in: .whitespacesAndNewlines), provider: provider) else {
             throw RemoteFailure(status: 500, code: "secret_store", message: "the host's secret store did not take the key")

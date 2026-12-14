@@ -30,6 +30,10 @@ final class MacOnboardingHost: OnboardingHostControl {
 
     func builtinKeySet(_ provider: BuiltinAgentProvider) -> Bool { BuiltinAgent.keys.isSet(provider) }
 
+    func setBuiltinProvider(_ provider: BuiltinAgentProvider) {
+        ConfigStore.shared.update { $0.chat.builtinProvider = provider.rawValue }
+    }
+
     func saveBuiltinKey(_ key: String, provider: BuiltinAgentProvider) -> Bool {
         let saved: Bool
         if key.isEmpty {
