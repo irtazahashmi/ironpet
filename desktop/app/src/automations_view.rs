@@ -357,7 +357,7 @@ impl AutomationsView {
                             .min_w_0()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.open_detail(&name_id, cx)))
-                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.name.clone())))
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.name.clone())))
                             .child(
                                 div()
                                     .flex()
@@ -612,7 +612,7 @@ impl AutomationsView {
                             .items_center()
                             .gap_2()
                             .child(div().size(px(8.0)).flex_none().rounded_full().bg(rgb(outcome_colour(&e.outcome))))
-                            .child(div().flex_1().min_w_0().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.clone())))
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().flex_1().min_w_0().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.clone())))
                             .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(inbox::list_time(&e.date, offset)))),
                     )
                     .child(div().pl(px(16.0)).text_size(px(11.0)).text_color(rgb(p.muted)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(e.summary.clone()))),

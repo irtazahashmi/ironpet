@@ -1001,10 +1001,31 @@ impl Element for TextElement {
         let style = window.text_style();
         let focused = input.focus.is_focused(window);
 
-        let (display, colour) = if state.is_empty() {
+        let (mut display, colour) = if state.is_empty() {
             (input.placeholder.clone(), rgb(PLACEHOLDER_COLOUR).into())
         } else {
             (SharedString::from(input.shown()), style.color)
+        };
+        // A field nobody is typing in cuts a long text at the end with an ellipsis, so a list of fields never shows the tail only.
+        let ellipsised = !focused && !state.is_empty() && !input.masked && {
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let measure = |text: &str, window: &mut Window| {
+                let run = TextRun { len: text.len(), font: style.font(), color: colour, background_color: None, underline: None, strikethrough: None };
+                window.text_system().shape_line(SharedString::from(text.to_string()), font_size, &[run], None).width
+            };
+            if measure(&display, window) > bounds.size.width {
+                let chars: Vec<char> = display.chars().collect();
+                let (mut low, mut high) = (0usize, chars.len());
+                while low < high {
+                    let mid = (low + high).div_ceil(2);
+                    let candidate: String = chars[..mid].iter().collect::<String>() + "\u{2026}";
+                    if measure(&candidate, window) <= bounds.size.width { low = mid } else { high = mid - 1 }
+                }
+                display = SharedString::from(chars[..low].iter().collect::<String>() + "\u{2026}");
+                true
+            } else {
+                false
+            }
         };
         let run = TextRun {
             len: display.len(),
@@ -1045,7 +1066,7 @@ impl Element for TextElement {
             .shape_line(display, font_size, &runs, None);
 
         // With no text the caret sits at the start, in front of the placeholder.
-        let caret_x = if state.is_empty() {
+        let caret_x = if state.is_empty() || ellipsised {
             px(0.0)
         } else {
             line.x_for_index(input.shown_offset(state.cursor()))
@@ -1062,7 +1083,7 @@ impl Element for TextElement {
         if scroll_x > max_scroll {
             scroll_x = max_scroll;
         }
-        if scroll_x < px(0.0) || line.width <= bounds.size.width {
+        if scroll_x < px(0.0) || line.width <= bounds.size.width || ellipsised {
             scroll_x = px(0.0);
         }
 

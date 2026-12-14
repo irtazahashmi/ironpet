@@ -991,7 +991,7 @@ fn sample_usage(case: PagesCase) -> UsageModel {
         tokens: costs.iter().map(|(f, c)| (f.to_string(), (c * 20_000.0) as i64)).collect(),
         cost: costs.iter().map(|(f, c)| (f.to_string(), *c)).collect(),
     };
-    if matches!(case, PagesCase::UsageToday) {
+    if !matches!(case, PagesCase::UsageWeek | PagesCase::UsageWeekHover | PagesCase::UsageMonth) {
         let hour = |h: u32, costs: &[(&str, f64)]| bucket(&format!("2026-12-14T{h:02}:00:00Z"), costs);
         let buckets = (0..24)
             .map(|h| match h {
@@ -1030,7 +1030,7 @@ fn sample_usage(case: PagesCase) -> UsageModel {
         ("2026-12-13", &[("chat", 4.5), ("automations", 1.2), ("meetingSummary", 2.8)]),
         ("2026-12-14", &[("chat", 0.9), ("automations", 0.6), ("jobs", 0.15), ("voiceMode", 0.2), ("meetingSummary", 1.1), ("voiceTranscription", 0.3), ("memory", 0.7), ("taskScan", 0.7), ("journal", 0.3), ("inboxReview", 1.85)]),
     ];
-    let month = matches!(case, PagesCase::Standard | PagesCase::InboxOff | PagesCase::NoCapture);
+    let month = matches!(case, PagesCase::UsageMonth);
     let mut buckets: Vec<Bucket> = Vec::new();
     if month {
         // 23 quiet days before the week, as the Mac's 30 day chart shows.
@@ -1460,7 +1460,9 @@ enum PagesCase {
     ScreenOff,
     /// Screen with capture on, scrolled to the Status, Never capture and Data sections.
     ScreenBottom,
-    /// Usage for Today by the hour, charted as cost.
+    /// Usage for 30 days, charted as requests.
+    UsageMonth,
+    /// Usage for Today by the hour, charted as cost. Every other case opens Usage like this too.
     UsageToday,
     /// Usage for 7 days, charted as cost.
     UsageWeek,
@@ -1489,7 +1491,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 95] = [
+const SHOTS: [Shot; 96] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1878,6 +1880,19 @@ const SHOTS: [Shot; 95] = [
         open_tools: &[],
         settings_tab: SettingsTab::Usage,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-usage-month",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Usage,
+        pages: PagesCase::UsageMonth,
         panel: PanelCase::None,
     },
     Shot {
@@ -2682,7 +2697,8 @@ fn open_shot(
                         view.preview_draft(1);
                         view.preview_scroll(300.0);
                     }
-                    PagesCase::UsageToday | PagesCase::UsageWeek => view.preview_usage(ironpet_shell_core::usage::Metric::Cost, None),
+                    PagesCase::UsageMonth => view.preview_usage(ironpet_shell_core::usage::Metric::Requests, None),
+                    PagesCase::UsageToday | PagesCase::UsageWeek | PagesCase::Standard => view.preview_usage(ironpet_shell_core::usage::Metric::Cost, None),
                     PagesCase::UsageWeekHover => view.preview_usage(ironpet_shell_core::usage::Metric::Cost, Some(0)),
                     _ => {}
                 }

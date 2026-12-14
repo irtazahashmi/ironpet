@@ -86,7 +86,14 @@ fn group_with(title: Option<SharedString>, rows: Vec<Div>, note: Option<String>)
 }
 
 /// A label with its help text on the left and a control on the right.
-fn line(label: impl Into<SharedString>, help: Option<&str>, control: impl IntoElement) -> Div {
+/// The help shows as a tooltip on the label, as on the Mac, never as a line under it.
+fn line(label: impl Into<SharedString>, help: Option<&'static str>, control: impl IntoElement) -> Div {
+    let label: SharedString = label.into();
+    let title = div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).child(label.clone());
+    let title: gpui::AnyElement = match help {
+        Some(text) => title.id(SharedString::from(format!("help-{label}"))).tooltip(ui::tooltip(text)).into_any_element(),
+        None => title.into_any_element(),
+    };
     div()
         .flex()
         .items_center()
@@ -99,8 +106,27 @@ fn line(label: impl Into<SharedString>, help: Option<&str>, control: impl IntoEl
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_size(px(12.0)).child(label.into()))
-                .children(help.map(|h| muted(h.to_string()))),
+                .child(div().flex().min_w(px(0.0)).child(title)),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// A row with a second line of secondary text under its label, as the Mac's Apps list shows the account.
+fn line_sub(label: impl Into<SharedString>, sub: Option<String>, control: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .py_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).child(label.into()))
+                .children(sub.map(|s| div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(muted(s)))),
         )
         .child(div().flex_none().child(control))
 }
@@ -1969,8 +1995,7 @@ impl SettingsView {
         if enabled {
             switch = switch.on_click(cx.listener(move |this, _, _, cx| this.toggle(key, cx)));
         }
-        // The Mac shows this help as a tooltip, never as a line under the row.
-        line(field.label, None, switch)
+        line(field.label, field.inline_help(), switch)
     }
 
     fn stepper_row(&self, key: &'static str, cx: &mut Context<Self>) -> Div {
@@ -1978,7 +2003,7 @@ impl SettingsView {
         let value = self.pages.form.int(key).unwrap_or(0);
         let up = cx.listener(move |this, _, _, cx| this.step(key, true, cx));
         let down = cx.listener(move |this, _, _, cx| this.step(key, false, cx));
-        line(stepper_label(key, value), None, stepper(id("stepper", key), enabled, up, down))
+        line(stepper_label(key, value), settings_form::find(key).and_then(|f| f.inline_help()), stepper(id("stepper", key), enabled, up, down))
     }
 
     /// A text field of a setting. It saves on Enter and when the field loses focus, with no button.
@@ -3217,7 +3242,7 @@ impl SettingsView {
                         .on_click(cx.listener(move |this, _, _, cx| this.connect_app(slug.clone(), cx)))
                 };
                 let account = app.account.clone().filter(|_| app.connected);
-                rows.push(line(app.name.clone(), account.as_deref(), button));
+                rows.push(line_sub(app.name.clone(), account, button));
             }
             sections.push(
                 div()

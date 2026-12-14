@@ -521,7 +521,7 @@ fn agent_card(row: &Row, card: browse::AgentCard) -> impl IntoElement {
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
                 .when(!row.subtitle.is_empty(), |c| {
                     c.child(div().text_size(px(11.0)).line_height(px(14.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone())))
                 })
@@ -601,7 +601,7 @@ fn memory_card(ix: usize, row: &Row) -> gpui::Stateful<gpui::Div> {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
+                        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
                         .children(row.badge.as_ref().map(|(label, _)| {
                             div()
                                 .px_1p5()
