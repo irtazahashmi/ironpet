@@ -356,6 +356,24 @@ package struct RemoteDesktopHost {
         }
     }
 
+    // MARK: Dashboards
+
+    /// `DELETE /v1/dashboards/:id`: the dashboard menu's "Delete dashboard". Its icon and saved data go, and automations that post to it stop.
+    package func deleteDashboard(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        guard api.dashboards.list().contains(where: { $0.id == id }) else { throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no dashboard \(id)") }
+        try api.dashboards.delete(id, agent: nil)
+        return ["deleted": true]
+    }
+
+    /// `GET /v1/dashboards/:id/script`: where the dashboard's code is on this machine, for the menu's "Edit code". The app opens it in
+    /// the person's editor, as the Mac does, so this is for the local desktop only.
+    package func dashboardScript(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        guard let file = api.dashboards.scriptFile(id) else { throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no dashboard \(id)") }
+        return ["path": file.path]
+    }
+
     // MARK: Screen
 
     /// `GET /v1/screen/recent?limit=`: the Mac's Screen list, the newest captures one by one. `{captures: [{id, app, window, url, text, time}],

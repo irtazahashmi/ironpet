@@ -677,6 +677,14 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).deny(id, body) }
         }
+        router.delete("/v1/dashboards/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.deleteDashboard(id) }
+        }
+        router.get("/v1/dashboards/:id/script") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.dashboardScript(id) }
+        }
         router.patch("/v1/dashboards/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)

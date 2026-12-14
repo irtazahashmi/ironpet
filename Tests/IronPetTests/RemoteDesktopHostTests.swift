@@ -595,6 +595,25 @@ final class RemoteDesktopActionTests: XCTestCase {
         XCTAssertNotNil(list.json["retention_days"] as? Int)
     }
 
+    func testADashboardCanBeDeletedAndItsCodeLocatedByTheDesktopOnly() async throws {
+        let made = try h.api.dashboards.create(CreateDashboardRequest(title: "Work", script: "export default class extends Dashboard { view() { return Text('hi') } }"))
+        let id = made.id
+        for path in ["/v1/dashboards/\(id)/script"] {
+            let denied = try await call("GET", path, as: phone)
+            XCTAssertEqual(denied.status, 403)
+        }
+        let located = try await call("GET", "/v1/dashboards/\(id)/script", as: desktop)
+        XCTAssertEqual(located.status, 200)
+        XCTAssertTrue((located.json["path"] as? String)?.hasSuffix(".js") == true || (located.json["path"] as? String)?.contains(id) == true)
+        let refused = try await call("DELETE", "/v1/dashboards/\(id)", as: phone)
+        XCTAssertEqual(refused.status, 403)
+        let deleted = try await call("DELETE", "/v1/dashboards/\(id)", as: desktop)
+        XCTAssertEqual(deleted.status, 200)
+        XCTAssertTrue(h.api.dashboards.list().isEmpty)
+        let again = try await call("DELETE", "/v1/dashboards/\(id)", as: desktop)
+        XCTAssertEqual(again.status, 404)
+    }
+
     func testMeetingActionsRefuseOtherDevices() async throws {
         for (method, path) in [("GET", "/v1/meetings/details"), ("GET", "/v1/meetings/x/audio"), ("POST", "/v1/meetings/x/title"), ("POST", "/v1/meetings/x/speaker"), ("POST", "/v1/meetings/x/suggestions/dismiss")] {
             let reply = try await call(method, path, as: phone, method == "POST" ? ["title": "x"] : nil)
