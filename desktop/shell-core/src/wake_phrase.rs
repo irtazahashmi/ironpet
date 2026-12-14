@@ -146,7 +146,7 @@ fn sound_key(word: &str) -> (String, usize) {
         if index > 0 && (c == 'h' || c == 'w') {
             continue;
         }
-        if key.chars().last() != Some(c) {
+        if !key.ends_with(c) {
             key.push(c);
         }
     }

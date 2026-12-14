@@ -847,7 +847,7 @@ impl TranscriptsView {
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .child(div().w_full().h(px(3.0)).rounded_full().bg(if i < filled { rgb(p.accent).into() } else { gpui::rgba((p.muted << 8) | 0x55) }))
+                    .child(div().w_full().h(px(3.0)).rounded_full().bg(if i < filled { rgb(p.accent) } else { gpui::rgba((p.muted << 8) | 0x55) }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Audio::Ready(pl) = &this.audio {
                             pl.seek(i as f64 / SEGMENTS as f64);

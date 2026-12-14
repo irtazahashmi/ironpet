@@ -416,12 +416,12 @@ impl SettingsView {
         let speakers: Vec<i64> = self.pages.meetings.state.as_ref().map(|s| s.speakers.iter().map(|x| x.id).collect()).unwrap_or_default();
         self.inputs.speaker_names.retain(|id, _| speakers.contains(id));
         for id in speakers {
-            if !self.inputs.speaker_names.contains_key(&id) {
+            self.inputs.speaker_names.entry(id).or_insert_with(|| {
                 let input = cx.new(|cx| TextInput::new("Name", cx));
                 cx.observe(&input, |_, _, cx| cx.notify()).detach();
                 cx.subscribe(&input, move |this, _, _: &InputEvent, cx| this.name_speaker(id, cx)).detach();
-                self.inputs.speaker_names.insert(id, input);
-            }
+                input
+            });
         }
         // One field for each rule, so an edit in progress stays when another rule changes.
         let rules = self.pages.writing.rules().to_vec();
