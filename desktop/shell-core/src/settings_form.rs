@@ -166,6 +166,8 @@ pub const FIELDS: &[Field] = &[
     field("meetings.enabled", "Meeting transcripts", "", Rule::Bool),
     field("meetings.offerToRecordCalls", "Offer to record calls", "", Rule::Bool),
     field("meetings.suggestRoomRecordings", "Suggest recording room meetings", "", Rule::Bool),
+    field("meetings.ignoredMicApps", "Never treat as a call", "", Rule::TextList { max: 200 }),
+    field("tasks.meetingSuggestionBubbles", "Show bubbles for meeting action items", "", Rule::Bool),
     field("meetings.recogniseSpeakers", "Recognise speakers in meetings", "", Rule::Bool),
     field("meetings.autoSummary", "Summarize automatically when a meeting ends", "", Rule::Bool),
     field("meetings.summaryAgent", "Summary harness", "", Rule::Text { max: 64 }),
@@ -440,6 +442,7 @@ impl SettingsForm {
             "meetings.offerToRecordCalls" | "meetings.suggestRoomRecordings" => {
                 self.bool("meetings.enabled")
             }
+            "tasks.meetingSuggestionBubbles" => self.bool("tasks.meetingSuggestions"),
             "voice.holdToTalk" => self.bool("voice.enabled"),
             "automations.autoApproveBubbles" => self.bool("automations.autoApprove"),
             "nudges.workHours.start" | "nudges.workHours.end" | "nudges.workHours.weekdays" => {
@@ -565,6 +568,24 @@ impl SettingsForm {
         self.set(host, "screenCapture.excludedApps", json!(list))
     }
 
+    /// Adds an app that never counts as a call, by bundle id or name.
+    pub fn ignore_mic_app(&mut self, host: &dyn PagesHost, entry: &str) -> bool {
+        let entry = entry.trim();
+        let mut list = self.list("meetings.ignoredMicApps");
+        if entry.is_empty() || list.iter().any(|e| e == entry) {
+            return false;
+        }
+        list.push(entry.to_string());
+        self.set(host, "meetings.ignoredMicApps", json!(list))
+    }
+
+    /// Counts the app as a call again.
+    pub fn unignore_mic_app(&mut self, host: &dyn PagesHost, entry: &str) -> bool {
+        let mut list = self.list("meetings.ignoredMicApps");
+        list.retain(|e| e != entry);
+        self.set(host, "meetings.ignoredMicApps", json!(list))
+    }
+
     /// Captures the app again.
     pub fn include_app(&mut self, host: &dyn PagesHost, entry: &str) -> bool {
         let mut list = self.list("screenCapture.excludedApps");
@@ -603,14 +624,14 @@ mod tests {
             "memory": {"digestMinutes": 60, "learnFromMeetings": false, "learnFromScreen": false, "reflect": true,
                        "reflectAgent": null, "reflectModel": null},
             "tasks": {"inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true,
-                      "inboxReview": false, "inboxReviewMinutes": 120, "meetingSuggestions": true},
+                      "inboxReview": false, "inboxReviewMinutes": 120, "meetingSuggestions": true, "meetingSuggestionBubbles": true},
             "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30, "excludedApps": ["com.apple.Notes"]},
             "desktopControl": {"enabled": false},
             "journal": {"enabled": true, "retentionDays": 365},
             "review": {"enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": []},
             "voiceMode": {"silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false},
             "meetings": {"enabled": false, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
-                         "recogniseSpeakers": false, "summaryAgent": "claude", "summaryModel": null},
+                         "recogniseSpeakers": false, "summaryAgent": "claude", "summaryModel": null, "ignoredMicApps": []},
             "voice": {"transcriptionModel": "parakeet-ultra", "dictationLanguage": "automatic", "enabled": true, "baseUrl": "http://localhost:8000/v1", "model": "whisper-1", "holdToTalk": true,
                       "provider": "server", "key_set": false, "removeFillerWords": true},
             "speech": {"enabled": true, "voice": "am_puck", "model": "kokoro", "speed": 1.0},

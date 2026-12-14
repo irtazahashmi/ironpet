@@ -33,6 +33,8 @@ const WRITING_NOTE: &str = "Reply drafts and rewrites follow the rules for the a
 const VOICE_NOTE: &str = "Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box. With Hold to talk off, press once to start and again to stop. Esc cancels.";
 const SERVER_NOTE: &str = "One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. While voice notes are off, nothing is sent except a reply you read with its speaker button; with a remote server, recordings and reply text leave the host. The key is kept on the host and is never shown again.";
 const MEETINGS_NOTE: &str = "Off by default. Turning it on needs a voice server under Voice. When on, \"Start meeting transcript\" appears in the pet's menu. It records your microphone as Me and one app's audio as Them, sends both to that server in chunks, and keeps the audio and transcript in ~/.ironpet/meetings on the host. \"Record meeting in the room\" in the same menu records only your microphone, like a voice recorder, and tells the speakers apart by voice. Tell everyone on the call or in the room.";
+const MIC_IGNORE_NOTE: &str = "Apps here never count as holding the microphone for a call: ironpet makes no call offer for them and still speaks replies while they listen. Add dictation apps this way. Choosing an app also covers its helper processes.";
+const SPEAKERS_NOTE: &str = "Splits the other side of a call into speakers. After a meeting ironpet asks who each unnamed voice is, and recognises named voices in later meetings. Voiceprints are biometric data. Each device keeps them in its own encrypted store. Named voices sync to the devices you have paired with the host and nowhere else, and forgetting a voice forgets it on those devices too. The people recognised have not consented, so tell them. Turning this on downloads about 21 MB of models once.";
 const CALLS_NOTE: &str = "When another app, such as WhatsApp, Zoom or a browser, uses your microphone for about 10 seconds, PET asks whether to record the call. Nothing is recorded until you click Record.";
 const ROOM_NOTE: &str = "Off by default. About 5 minutes before an event that has a location and no Zoom, Teams, Meet or other call link, PET asks whether to record it in the room, and names the meeting after the event. ironpet reads event titles, locations, links and notes on the host only, and changes nothing in your calendar. Nothing is recorded until you click Record in the room.";
 const SUMMARY_NOTE: &str = "When a meeting ends, the transcript is sent to the summary harness, which only gets the meeting folder and has every permission request refused: it can read the transcript and answer, and it cannot change files or run commands. ironpet writes summary.md itself. The server, model and key are the ones under Voice.";
@@ -205,6 +207,8 @@ impl SettingsView {
         let reflect_model = plain("Default", cx);
         let summary_model = plain("Default", cx);
         let exclude_app = plain("Bundle id or app name", cx);
+        let ignore_app = cx.new(|cx| TextInput::new("Bundle id or app name", cx));
+        cx.observe(&ignore_app, |_, _, cx| cx.notify()).detach();
         let composio_key = cx.new(|cx| TextInput::masked("Composio API key", cx));
         let pet_name = plain("Name", cx);
         let pet_model = plain("Empty for the harness's default", cx);
@@ -244,6 +248,7 @@ impl SettingsView {
         on_enter(cx, &reflect_model, |t, cx| t.save_text("memory.reflectModel", cx));
         on_enter(cx, &summary_model, |t, cx| t.save_text("meetings.summaryModel", cx));
         on_enter(cx, &exclude_app, |t, cx| t.exclude_app(cx));
+        on_enter(cx, &ignore_app, |t, cx| t.ignore_app(cx));
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
@@ -281,6 +286,7 @@ impl SettingsView {
             reflect_model: Synced::new(reflect_model),
             summary_model: Synced::new(summary_model),
             exclude_app,
+            ignore_app,
             composio_key,
             pet_name,
             pet_model,
@@ -400,6 +406,7 @@ impl SettingsView {
             Field::VoiceKey => &self.inputs.voice_key,
             Field::ComposioKey => &self.inputs.composio_key,
             Field::ExcludeApp => &self.inputs.exclude_app,
+            Field::IgnoreApp => &self.inputs.ignore_app,
             Field::NewWord => &self.inputs.new_word,
             Field::NewMisheard => &self.inputs.new_misheard,
             Field::TelegramToken => &self.inputs.tg_token,
@@ -2348,6 +2355,17 @@ impl SettingsView {
         });
     }
 
+    fn ignore_app(&mut self, cx: &mut Context<Self>) {
+        let entry = self.inputs.ignore_app.read(cx).text().to_string();
+        self.run_pages(cx, move |pages, client| {
+            if pages.form.ignore_mic_app(client, &entry) {
+                Effect::Clear(Field::IgnoreApp)
+            } else {
+                Effect::None
+            }
+        });
+    }
+
     fn include_app(&mut self, entry: String, cx: &mut Context<Self>) {
         self.run_pages(cx, move |pages, client| {
             pages.form.include_app(client, &entry);
@@ -3165,16 +3183,15 @@ impl SettingsView {
                     ),
             )],
             Account::SigningIn => vec![text_line("Finish signing in in your browser on the host\u{2026}")],
-            Account::SignedIn => vec![line(
-                format!("Signed in as {}", status.account.clone().unwrap_or_default()),
-                None,
-                button("composio-sign-out", "Sign out", p.text).on_click(cx.listener(|this, _, _, cx| {
+            Account::SignedIn => vec![
+                line("Signed in as", None, muted_value(status.account.clone().unwrap_or_default())),
+                div().py_2().flex().child(button("composio-sign-out", "Sign out", p.text).on_click(cx.listener(|this, _, _, cx| {
                     this.run_pages(cx, |pages, client| {
                         pages.connections.sign_out(client);
                         Effect::None
                     })
-                })),
-            )],
+                }))),
+            ],
         };
         let mut sections = vec![group(Some("Composio"), account, Some(COMPOSIO_ABOUT.to_string()))];
         if connections.account() == Account::SignedIn {
@@ -3500,6 +3517,39 @@ impl SettingsView {
             group(Some("Recording"), vec![muted(reason).py_2()], None)
         });
         let mut sections: Vec<Div> = status.into_iter().collect();
+        let p = ui::palette();
+        let ignored = self.pages.form.list("meetings.ignoredMicApps");
+        let mut ignore_rows: Vec<Div> = Vec::new();
+        if ignored.is_empty() {
+            ignore_rows.push(muted("No apps added.").py_2());
+        }
+        for (ix, entry) in ignored.into_iter().enumerate() {
+            let removed = entry.clone();
+            ignore_rows.push(line(
+                entry,
+                None,
+                div()
+                    .id(SharedString::from(format!("unignore-{ix}")))
+                    .px_1()
+                    .cursor_pointer()
+                    .child(glyph("icons/minus-circle.svg", 14.0, p.muted))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let removed = removed.clone();
+                        this.run_pages(cx, move |pages, client| {
+                            pages.form.unignore_mic_app(client, &removed);
+                            Effect::None
+                        })
+                    })),
+            ));
+        }
+        let typed = !self.inputs.ignore_app.read(cx).text().trim().is_empty();
+        let mut add = button("ignore-app", "Add", if typed { p.text } else { p.muted });
+        if typed {
+            add = add.on_click(cx.listener(|this, _, _, cx| this.ignore_app(cx)));
+        }
+        ignore_rows.push(
+            div().py_2().flex().items_center().gap_2().child(framed(self.inputs.ignore_app.clone())).child(add),
+        );
         sections.extend(vec![
             group(None, vec![self.toggle_row("meetings.enabled", cx)], Some(MEETINGS_NOTE.to_string())),
             group(
@@ -3512,17 +3562,24 @@ impl SettingsView {
                 vec![self.toggle_row("meetings.suggestRoomRecordings", cx)],
                 Some(ROOM_NOTE.replace("PET", &name)),
             ),
-            group(None, vec![self.toggle_row("meetings.recogniseSpeakers", cx)], None),
+            group(Some("Never treat as a call"), ignore_rows, Some(MIC_IGNORE_NOTE.to_string())),
+            group(None, vec![self.toggle_row("meetings.recogniseSpeakers", cx)], Some(SPEAKERS_NOTE.to_string())),
             group(
                 Some("Summary"),
                 vec![
                     self.toggle_row("meetings.autoSummary", cx),
                     self.agent_row("meetings.summaryAgent", false, cx),
                     model,
-                    muted("Leave the model blank to use the harness's own choice.").py_2(),
+                    muted("The model list fills in after this harness has run once in the chat. Default uses the harness's own choice.").py_2(),
                 ],
-                Some(SUMMARY_NOTE.to_string()),
+                None,
             ),
+            group(
+                None,
+                vec![self.toggle_row("tasks.meetingSuggestionBubbles", cx)],
+                Some("Whether the action items marked as yours reach the Inbox is set in Settings, Inbox, under Add from meetings.".to_string()),
+            ),
+            muted(SUMMARY_NOTE),
         ]);
         sections
     }

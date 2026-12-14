@@ -1049,7 +1049,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "memory": {"digestMinutes": 60, "learnFromMeetings": true, "learnFromScreen": false, "reflect": true,
                    "reflectAgent": null, "reflectModel": null},
         "tasks": {"inboxScan": INBOX_ON, "inboxScanMinutes": 30, "inboxScanScreen": INBOX_ON, "inboxScanBubbles": true,
-                  "inboxReview": INBOX_ON, "inboxReviewMinutes": 60, "meetingSuggestions": true},
+                  "inboxReview": INBOX_ON, "inboxReviewMinutes": 60, "meetingSuggestions": true, "meetingSuggestionBubbles": true},
         "screenCapture": {"enabled": CAPTURE_ON, "ocr": false, "retentionDays": 30,
                           "excludedApps": ["com.1password.1password", "com.apple.keychainaccess"]},
         "desktopControl": {"enabled": false},

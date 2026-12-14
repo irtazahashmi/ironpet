@@ -218,12 +218,15 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
     func testTheDesktopSetsTheKeysOfTheMacsPagesAndSeesThem() async throws {
-        let ok = try await patch(["memory": ["digestMinutes": 60, "reflect": true], "tasks": ["inboxScanMinutes": 30], "voice": ["provider": "onDevice"],
+        let ok = try await patch(["memory": ["digestMinutes": 60, "reflect": true], "tasks": ["inboxScanMinutes": 30, "meetingSuggestionBubbles": false], "voice": ["provider": "onDevice"],
+                                "meetings": ["ignoredMicApps": ["com.wispr.flow"]],
                                 "nudges": ["mode": "quiet", "workHours": ["enabled": true, "start": "08:30", "weekdays": ["mon", "tue"]]]], as: desktop)
         XCTAssertEqual(ok.status, 200)
         XCTAssertEqual((ok.json["memory"] as? [String: Any])?["digestMinutes"] as? Int, 60)
         let read = try await call("GET", "/v1/settings", as: desktop)
         XCTAssertEqual((read.json["tasks"] as? [String: Any])?["inboxScanMinutes"] as? Int, 30)
+        XCTAssertEqual((read.json["tasks"] as? [String: Any])?["meetingSuggestionBubbles"] as? Bool, false)
+        XCTAssertEqual((read.json["meetings"] as? [String: Any])?["ignoredMicApps"] as? [String], ["com.wispr.flow"])
         XCTAssertEqual((read.json["voice"] as? [String: Any])?["provider"] as? String, "onDevice")
         let hours = (read.json["nudges"] as? [String: Any])?["workHours"] as? [String: Any]
         XCTAssertEqual(hours?["start"] as? String, "08:30")
