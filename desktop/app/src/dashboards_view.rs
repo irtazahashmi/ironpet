@@ -5,13 +5,13 @@
 //! What the desktop cannot draw is said in the view: an `image` with an http or https `url` is downloaded off the UI thread and
 //! drawn, and shows its alt text while it loads or when it cannot load, a `web` node and a `terminal` node point to the host, and a SF Symbol is shown as the first letter of the title or not at all.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use ironpet_shell_core::client::{host_message, Client};
 use ironpet_shell_core::dashboards::{
-    self, approval_card, child_path, entries, fields, first_sheet, format_number, number_of, slider_fraction,
+    self, approval_card, child_path, color_rgb, fields, first_sheet, format_number, number_of, slider_fraction,
     slider_step, stepped, DashboardView, DashboardsModel, Effect, InputEcho, Node, Outgoing, Tone,
 };
 use ironpet_shell_core::{timeline, transcript};
@@ -54,6 +54,42 @@ pub struct DashboardsView {
     deciding: bool,
     /// The pictures of the open dashboard by address.
     pictures: HashMap<String, Picture>,
+    /// The "..." menu of the header is open.
+    menu: bool,
+    /// The icon and colour popover.
+    picker: Option<Picker>,
+    /// The capabilities sheet.
+    capabilities: bool,
+    /// The sheets that asked for approval already, by what they asked for, so each opens once.
+    asked: HashSet<String>,
+    delete_asked: bool,
+    /// What the menu's actions said went wrong.
+    problem: Option<String>,
+    /// Seconds since 1970 for the "Updated" label, fixed in previews.
+    now: Option<i64>,
+}
+
+/// The icon and colour popover: the choice shows at once, and Cancel puts the old one back.
+struct Picker {
+    search: Entity<TextInput>,
+    original: (String, String),
+    _watch: Subscription,
+}
+
+/// A dashboard was deleted from its menu, so the main window leaves it.
+pub struct Deleted;
+
+impl EventEmitter<Deleted> for DashboardsView {}
+
+/// What the sidebar shows for a dashboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SidebarItem {
+    pub id: String,
+    pub title: String,
+    pub icon: &'static str,
+    pub color: u32,
+    pub count: Option<i64>,
+    pub pending: bool,
 }
 
 /// Where a picture is.
@@ -103,9 +139,63 @@ impl DashboardsView {
             epoch: 0,
             deciding: false,
             pictures: HashMap::new(),
+            menu: false,
+            picker: None,
+            capabilities: false,
+            asked: HashSet::new(),
+            delete_asked: false,
+            problem: None,
+            now: None,
         };
         view.reload(cx);
+        // A dashboard the pet adds or removes shows in the sidebar without a visit to this page.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            if this.update(cx, |this, cx| this.refresh_list(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         view
+    }
+
+    /// The dashboards as the sidebar lists them.
+    pub fn sidebar_items(&self) -> Vec<SidebarItem> {
+        self.model
+            .dashboards()
+            .iter()
+            .map(|d| SidebarItem {
+                id: d.id.clone(),
+                title: d.title.clone(),
+                icon: dashboards::symbol_icon(&d.icon),
+                color: color_rgb(&d.color),
+                count: if d.shows_count { d.count } else { None },
+                pending: d.pending(),
+            })
+            .collect()
+    }
+
+    pub fn open_id(&self) -> Option<&str> {
+        self.model.open_id()
+    }
+
+    /// Opens a dashboard, as a click on its sidebar item does.
+    pub fn show(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.model.open_id() != Some(id) {
+            if self.model.open_id().is_some() {
+                self.leave(cx);
+            }
+            self.open_dashboard(id.to_string(), cx);
+        }
+    }
+
+    fn refresh_list(&mut self, cx: &mut Context<Self>) {
+        self.on_host(cx, |client| client.dashboards().map_err(|e| host_message(&e)), |this, list, _| {
+            // A choice in the icon popover is shown at once. The host's list from before it must not undo it.
+            if this.picker.is_none() {
+                this.model.apply_list(list);
+            }
+        });
     }
 
     /// A view with a list, and a dashboard open with the view the host sent, for previews.
@@ -117,6 +207,7 @@ impl DashboardsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::new(state, cx);
+        view.now = ironpet_shell_core::inbox::epoch("2026-12-14T09:44:00Z");
         view.model = DashboardsModel::with_list(list);
         if let Some((id, shown)) = open {
             view.model.open(id);
@@ -124,6 +215,15 @@ impl DashboardsView {
             view.sync_fields(cx);
         }
         view
+    }
+
+    /// The header menu (1) or the icon popover (2) open, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_popover(&mut self, kind: u8, cx: &mut Context<Self>) {
+        match kind {
+            1 => self.menu = true,
+            _ => self.open_picker(cx),
+        }
     }
 
     fn on_host<T: Send + 'static>(
@@ -196,13 +296,38 @@ impl DashboardsView {
             move |client| client.dashboard_view(&key).map_err(|e| host_message(&e)),
             move |this, view, cx| {
                 this.model.apply_view(&id, view);
+                this.ask_once();
                 this.sync_fields(cx);
                 this.sync_images(cx);
             },
         );
     }
 
+    /// A dashboard that asks for something is shown the sheet once, as the Mac does the first time it is opened or after an edit adds a request.
+    fn ask_once(&mut self) {
+        let Some(Ok(view)) = self.model.current().and_then(|o| o.view.as_ref()) else { return };
+        let d = &view.dashboard;
+        if !d.pending() {
+            self.capabilities = false;
+            return;
+        }
+        let signature = format!(
+            "{}|{}|{}",
+            d.id,
+            d.capabilities.iter().filter(|c| c.is_new).map(|c| c.kind.as_str()).collect::<Vec<_>>().join(","),
+            d.capabilities.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>().join(",")
+        );
+        if self.asked.insert(signature) {
+            self.capabilities = true;
+        }
+    }
+
     fn open_dashboard(&mut self, id: String, cx: &mut Context<Self>) {
+        self.menu = false;
+        self.picker = None;
+        self.capabilities = false;
+        self.delete_asked = false;
+        self.problem = None;
         self.fields.clear();
         self.pictures.clear();
         self.model.open(&id);
@@ -919,94 +1044,57 @@ impl DashboardsView {
         col.into_any_element()
     }
 
-    fn list_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = ui::palette();
-        let rows = entries(self.model.dashboards());
-        let mut list = div().id("dashboards-list").flex_1().overflow_y_scroll().px_3().flex().flex_col().gap_2();
-        if rows.is_empty() {
-            let (title, detail) = match (self.model.loaded(), self.model.error()) {
-                (false, _) => ("Loading", ""),
-                (_, Some(_)) => ("", ""),
-                _ => ("No dashboards yet", "Ask Ghost in the chat to build one."),
-            };
-            list = list.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_1()
-                    .child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(ui::muted(detail)),
-            );
-        }
-        for (ix, entry) in rows.into_iter().enumerate() {
-            let id = entry.id.clone();
-            list = list.child(
-                div()
-                    .id(("dashboard", ix))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(10.0))
-                    .bg(crate::ui::card_fill())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(p.hover_bg)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_dashboard(id.clone(), cx)))
-                    .child(
-                        div()
-                            .size(px(30.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8.0))
-                            .bg(rgb(entry.color))
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(0xffffff))
-                            .child(SharedString::from(entry.initial.clone())),
-                    )
-                    .child(div().flex_1().min_w_0().text_sm().child(SharedString::from(entry.title.clone())))
-                    .when(entry.pending, |r| r.child(ui::pill("Needs approval", p.warn)))
-                    .when_some(entry.count.filter(|_| !entry.pending), |r, count| {
-                        r.child(div().text_sm().text_color(rgb(p.muted)).child(SharedString::from(count.to_string())))
-                    }),
-            );
-        }
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(ui::view_header("Dashboards").child(div().flex_1()))
-            .child(list)
-            .into_any_element()
-    }
-
+    /// The page of the open dashboard: a header with the title, "Updated now", refresh and the "..." menu, then the view.
     fn open_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = ui::palette();
-        let Some(open) = self.model.current() else { return div().into_any_element() };
+        let Some(open) = self.model.current() else {
+            return div().flex_1().flex().items_center().justify_center().child(ui::muted("Pick a dashboard in the sidebar.")).into_any_element();
+        };
         let title = match &open.view {
             Some(Ok(v)) => v.dashboard.title.clone(),
             _ => self.model.dashboards().iter().find(|d| d.id == open.id).map(|d| d.title.clone()).unwrap_or_default(),
         };
-        let back_label = if self.model.can_go_back() { "Back" } else { "Dashboards" };
-        let mut page = div().id("dashboard-page").flex_1().overflow_y_scroll().px_3().flex().flex_col().gap_3();
+        let updated = match &open.view {
+            Some(Ok(v)) => v.updated.as_deref().and_then(|t| dashboards::updated_label(t, self.now.unwrap_or_else(ironpet_shell_core::inbox::now))),
+            _ => None,
+        };
+        let mut page = div().id("dashboard-page").flex_1().min_h_0().overflow_y_scroll().p_4().flex().flex_col().gap_3();
+        if let Some(notice) = open.notice.clone().or_else(|| self.problem.clone()) {
+            page = page.child(
+                div()
+                    .p_2p5()
+                    .rounded(px(8.0))
+                    .bg(rgba((p.warn << 8) | 0x1f))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().text_size(px(12.0)).whitespace_normal().child(SharedString::from(notice)))
+                    .child(ui::button("dismiss-notice", "Dismiss", p.text).on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(open) = this.model.current_mut() {
+                            open.notice = None;
+                        }
+                        this.problem = None;
+                        cx.notify();
+                    }))),
+            );
+        }
         match &open.view {
-            None => page = page.child(ui::muted("Loading")),
+            None => page = page.child(div().flex().justify_center().pt_8().child(ui::muted("Loading"))),
             Some(Err(e)) => page = page.child(div().text_sm().text_color(rgb(p.warn)).child(SharedString::from(e.clone()))),
             Some(Ok(view)) => {
-                if view.dashboard.pending() {
-                    page = page.child(self.approval(view, cx));
-                }
                 if let Some(error) = &view.error {
-                    page = page.child(div().text_sm().text_color(rgb(p.warn)).whitespace_normal().child(SharedString::from(error.clone())));
+                    page = page.child(
+                        div()
+                            .p_3()
+                            .rounded(px(10.0))
+                            .bg(rgba((p.warn << 8) | 0x1f))
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.warn)).child("This dashboard's code failed"))
+                            .child(div().text_size(px(12.0)).font_family(MONO).whitespace_normal().child(SharedString::from(error.clone())))
+                            .child(ui::muted("Ask the pet to fix it, or edit the code.")),
+                    );
                 } else if let Some(root) = &view.root {
                     page = page.child(self.node(root, "0", window, cx));
                 } else if !view.dashboard.pending() {
@@ -1014,10 +1102,262 @@ impl DashboardsView {
                 }
             }
         }
-        let footer = open.notice.clone().unwrap_or_default();
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(44.0))
+            .px_4()
+            .border_b_1()
+            .border_color(ui::divider())
+            .when(self.model.can_go_back(), |h| {
+                h.child(
+                    div()
+                        .id("dashboard-back")
+                        .size(px(22.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(p.hover_bg)))
+                        .child(gpui::svg().path("icons/chevron-left.svg").size(px(13.0)).text_color(rgb(p.muted)))
+                        .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                )
+            })
+            .child(div().flex_1().min_w_0().text_size(px(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
+            .children(updated.map(|u| div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(u))))
+            .child(self.header_button("dashboard-refresh", "icons/refresh.svg", cx.listener(|this, _, _, cx| this.fetch_view(cx))))
+            .child(self.header_button(
+                "dashboard-menu",
+                "icons/ellipsis.svg",
+                cx.listener(|this, _, _, cx| {
+                    this.menu = !this.menu;
+                    cx.notify();
+                }),
+            ));
+        div().flex_1().min_h_0().flex().flex_col().child(header).child(page).into_any_element()
+    }
+
+    fn header_button(&self, id: &'static str, icon: &'static str, on: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static) -> gpui::Stateful<gpui::Div> {
+        let p = ui::palette();
         div()
-            .flex_1()
-            .min_h_0()
+            .id(id)
+            .size(px(24.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .child(gpui::svg().path(icon).size(px(14.0)).text_color(rgb(p.muted)))
+            .on_click(on)
+    }
+
+    // The menu and what it opens.
+
+    fn edit_code(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.model.open_id().map(str::to_string) else { return };
+        self.menu = false;
+        self.on_host(cx, move |client| client.dashboard_script(&id).map_err(|e| host_message(&e)), |this, result, _| match result {
+            Ok(path) => {
+                let path = std::path::PathBuf::from(path);
+                if !path.exists() {
+                    this.problem = Some("The dashboard's code is not on this computer.".into());
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(&path).spawn();
+                #[cfg(windows)]
+                let _ = std::process::Command::new("explorer").arg(&path).spawn();
+                #[cfg(not(any(target_os = "macos", windows)))]
+                let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+            }
+            Err(e) => this.problem = Some(e),
+        });
+        cx.notify();
+    }
+
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.model.open_id().map(str::to_string) else { return };
+        self.delete_asked = false;
+        let gone = id.clone();
+        self.on_host(cx, move |client| client.dashboard_delete(&id).map_err(|e| host_message(&e)), move |this, result, cx| match result {
+            Ok(()) => {
+                this.leave(cx);
+                this.refresh_list(cx);
+                cx.emit(Deleted);
+                let _ = gone;
+            }
+            Err(e) => this.problem = Some(e),
+        });
+        cx.notify();
+    }
+
+    fn open_picker(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.model.open_id().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id)) else { return };
+        let original = (d.icon.clone(), d.color.clone());
+        let search = cx.new(|cx| TextInput::new("Search symbols", cx));
+        let watch = cx.observe(&search, |_, _, cx| cx.notify());
+        self.picker = Some(Picker { search, original, _watch: watch });
+        self.menu = false;
+        cx.notify();
+    }
+
+    /// A choice shows in the sidebar at once and goes to the host.
+    fn choose(&mut self, icon: Option<&'static str>, color: Option<&'static str>, cx: &mut Context<Self>) {
+        let Some(id) = self.model.open_id().map(str::to_string) else { return };
+        self.model.set_appearance(&id, icon, color);
+        let icon = icon.map(str::to_string);
+        let color = color.map(str::to_string);
+        self.on_host(
+            cx,
+            move |client| client.dashboard_appearance(&id, icon.as_deref(), color.as_deref()).map_err(|e| host_message(&e)),
+            |this, result, _| {
+                if let Err(e) = result {
+                    this.problem = Some(e);
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn close_picker(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let Some(picker) = self.picker.take() else { return };
+        if !keep {
+            let Some(id) = self.model.open_id().map(str::to_string) else { return };
+            let (icon, color) = picker.original;
+            self.model.set_appearance(&id, Some(&icon), Some(&color));
+            self.on_host(
+                cx,
+                move |client| client.dashboard_appearance(&id, Some(&icon), Some(&color)).map_err(|e| host_message(&e)),
+                |_, _, _| {},
+            );
+        }
+        self.refresh_list(cx);
+        cx.notify();
+    }
+
+    fn menu_item(&self, id: &'static str, icon: &'static str, label: &'static str, danger: bool) -> gpui::Stateful<gpui::Div> {
+        let p = ui::palette();
+        let colour = if danger { p.bad } else { p.text };
+        div()
+            .id(id)
+            .h(px(26.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_md()
+            .text_size(px(13.0))
+            .text_color(rgb(colour))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .child(gpui::svg().path(icon).size(px(13.0)).text_color(rgb(colour)))
+            .child(label)
+    }
+
+    /// The dropdown under the "..." button.
+    fn menu_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = ui::palette();
+        div()
+            .absolute()
+            .top(px(42.0))
+            .right(px(12.0))
+            .w(px(190.0))
+            .p_1()
+            .rounded(px(8.0))
+            .bg(rgb(p.sidebar_bg))
+            .border_1()
+            .border_color(ui::divider())
+            .shadow_md()
+            .flex()
+            .flex_col()
+            .child(self.menu_item("menu-icon", "icons/dash-star.svg", "Change icon\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.open_picker(cx))))
+            .child(self.menu_item("menu-code", "icons/dash-doc.svg", "Edit code\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.edit_code(cx))))
+            .child(self.menu_item("menu-capabilities", "icons/shield-check.svg", "Capabilities\u{2026}", false).on_click(cx.listener(|this, _, _, cx| {
+                this.menu = false;
+                this.capabilities = true;
+                cx.notify();
+            })))
+            .child(div().my_1().h(px(1.0)).bg(ui::divider()))
+            .child(self.menu_item("menu-delete", "icons/trash.svg", "Delete dashboard\u{2026}", true).on_click(cx.listener(|this, _, _, cx| {
+                this.menu = false;
+                this.delete_asked = true;
+                cx.notify();
+            })))
+            .into_any_element()
+    }
+
+    /// The icon and colour popover.
+    fn picker_popover(&self, picker: &Picker, cx: &mut Context<Self>) -> AnyElement {
+        let p = ui::palette();
+        let Some(d) = self.model.open_id().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id)) else { return div().into_any_element() };
+        let query = picker.search.read(cx).text().to_string();
+        let grid = |ids: &'static str, symbols: Vec<(&'static str, &'static str)>, cx: &mut Context<Self>| {
+            let mut row = div().flex().flex_wrap().gap(px(6.0));
+            for (ix, (name, icon)) in symbols.into_iter().enumerate() {
+                let on = d.icon == name;
+                row = row.child(
+                    div()
+                        .id((ids, ix))
+                        .size(px(34.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.0))
+                        .cursor_pointer()
+                        .bg(if on { rgba((p.accent << 8) | 0x47) } else { rgba((p.text << 8) | 0x0d) })
+                        .child(gpui::svg().path(icon).size(px(15.0)).text_color(rgb(p.text)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose(Some(name), None, cx))),
+                );
+            }
+            row
+        };
+        let head = |text: &str| div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.muted)).child(SharedString::from(text.to_uppercase()));
+        let mut scroll = div().id("picker-scroll").h(px(210.0)).overflow_y_scroll().flex().flex_col().gap_2();
+        if query.trim().is_empty() {
+            scroll = scroll
+                .child(head("Suggested"))
+                .child(grid("suggested", dashboards::SYMBOLS.iter().take(8).map(|(n, _, i)| (*n, *i)).collect(), cx))
+                .child(head("All symbols"));
+        }
+        let matches = dashboards::matching_symbols(&query);
+        if matches.is_empty() {
+            scroll = scroll.child(ui::muted("No symbol matches"));
+        } else {
+            scroll = scroll.child(grid("all", matches, cx));
+        }
+        let mut colours = div().flex().gap_2();
+        for (ix, name) in dashboards::COLOR_NAMES.into_iter().enumerate() {
+            let on = d.color == name;
+            colours = colours.child(
+                div()
+                    .id(("colour", ix))
+                    .size(px(22.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .when(on, |c| c.border_2().border_color(rgb(p.text)))
+                    .child(div().size(px(16.0)).rounded_full().bg(rgb(color_rgb(name))))
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose(None, Some(name), cx))),
+            );
+        }
+        div()
+            .absolute()
+            .top(px(42.0))
+            .right(px(12.0))
+            .w(px(340.0))
+            .p_3()
+            .rounded(px(10.0))
+            .bg(rgb(p.sidebar_bg))
+            .border_1()
+            .border_color(ui::divider())
+            .shadow_md()
             .flex()
             .flex_col()
             .gap_2()
@@ -1025,21 +1365,37 @@ impl DashboardsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .px_3()
-                    .pt_3()
-                    .child(ui::button("back", back_label, p.text).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
+                    .gap_2p5()
                     .child(
                         div()
-                            .flex_1()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(SharedString::from(title)),
+                            .size(px(40.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(9.0))
+                            .bg(rgba((color_rgb(&d.color) << 8) | 0x26))
+                            .child(gpui::svg().path(dashboards::symbol_icon(&d.icon)).size(px(18.0)).text_color(rgb(color_rgb(&d.color)))),
                     )
-                    .child(ui::button("refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| this.fetch_view(cx)))),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(d.title.clone())))
+                            .child(ui::muted("Icon and colour in the sidebar and on the iPhone").text_size(px(11.0))),
+                    ),
             )
-            .child(page)
-            .child(div().px_3().h(px(20.0)).text_xs().text_color(rgb(p.warn)).child(SharedString::from(footer)))
+            .child(ui::framed(picker.search.clone()))
+            .child(scroll)
+            .child(head("Colour"))
+            .child(colours)
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(ui::button("picker-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| this.close_picker(false, cx))))
+                    .child(ui::button("picker-done", "Done", p.text).on_click(cx.listener(|this, _, _, cx| this.close_picker(true, cx)))),
+            )
             .into_any_element()
     }
 
@@ -1058,6 +1414,62 @@ impl DashboardsView {
                 .items_center()
                 .justify_center()
         };
+        if self.delete_asked {
+            let title = self.model.open_id().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id)).map(|d| d.title.clone()).unwrap_or_default();
+            return Some(
+                backdrop()
+                    .child(
+                        div()
+                            .w(px(360.0))
+                            .p_4()
+                            .rounded(px(12.0))
+                            .bg(rgb(p.sidebar_bg))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(format!("Delete {title}?"))))
+                            .child(ui::muted("Its icon and its saved data are removed. Automations that post to it stop working.").whitespace_normal())
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(ui::button("delete-no", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
+                                        this.delete_asked = false;
+                                        cx.notify();
+                                    })))
+                                    .child(ui::button("delete-yes", "Delete dashboard", p.bad).on_click(cx.listener(|this, _, _, cx| this.delete(cx)))),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if self.capabilities {
+            if let Some(Ok(view)) = self.model.current().and_then(|o| o.view.as_ref()) {
+                return Some(
+                    backdrop()
+                        .child(
+                            div()
+                                .w(px(520.0))
+                                .max_h(px(560.0))
+                                .rounded(px(12.0))
+                                .bg(rgb(p.sidebar_bg))
+                                .flex()
+                                .flex_col()
+                                .child(div().id("capabilities-body").overflow_y_scroll().p_3().child(self.approval(view, cx)))
+                                .child(
+                                    div().flex().justify_end().px_3().pb_3().child(
+                                        ui::button("capabilities-close", "Close", p.text).on_click(cx.listener(|this, _, _, cx| {
+                                            this.capabilities = false;
+                                            cx.notify();
+                                        })),
+                                    ),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
         if let Some(question) = self.model.confirm() {
             let title = self.model.current().and_then(|o| o.view.as_ref()).and_then(|v| v.as_ref().ok()).map(|v| v.dashboard.title.clone());
             return Some(
@@ -1190,9 +1602,37 @@ impl Render for DashboardsView {
         let p = ui::palette();
         let notice = self.state.read(cx).connection_notice().unwrap_or_default();
         let error = self.model.error().map(str::to_string);
-        let body = if self.model.open_id().is_some() { self.open_page(window, cx) } else { self.list_page(cx) };
+        let body = self.open_page(window, cx);
         let overlay = self.overlay(window, cx);
         let status = error.clone().unwrap_or(notice);
+        // A click anywhere else closes the menu or the popover.
+        let popover = if self.picker.is_some() || self.menu {
+            let picker = self.picker.as_ref();
+            let content = match picker {
+                Some(picker) => self.picker_popover(picker, cx),
+                None => self.menu_popover(cx),
+            };
+            Some(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .size_full()
+                    .id("popover-catcher")
+                    .occlude()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.picker.is_some() {
+                            this.close_picker(true, cx);
+                        } else {
+                            this.menu = false;
+                            cx.notify();
+                        }
+                    }))
+                    .child(div().id("popover-content").on_click(|_, _, cx| cx.stop_propagation()).child(content)),
+            )
+        } else {
+            None
+        };
         div()
             .id("dashboards")
             .relative()
@@ -1201,9 +1641,8 @@ impl Render for DashboardsView {
             .flex_col()
             .text_color(rgb(p.text))
             .child(body)
-            .when(self.model.open_id().is_none(), |c| {
-                c.child(div().px_3().h(px(24.0)).text_xs().text_color(rgb(p.bad)).child(SharedString::from(status)))
-            })
+            .when(!status.is_empty(), |c| c.child(div().px_3().h(px(24.0)).text_xs().text_color(rgb(p.bad)).child(SharedString::from(status))))
+            .children(popover)
             .children(overlay)
     }
 }

@@ -47,7 +47,7 @@ pub enum Screen {
 impl NavItem {
     /// The entries above the divider, in the Mac's order. Timeline joins them when the journal is on (see `items`). Settings sits alone
     /// at the bottom.
-    pub const MAIN: [NavItem; 11] = [
+    pub const MAIN: [NavItem; 10] = [
         NavItem::Chat,
         NavItem::Agents,
         NavItem::Alerts,
@@ -58,7 +58,6 @@ impl NavItem {
         NavItem::Automations,
         NavItem::Memory,
         NavItem::Today,
-        NavItem::Dashboards,
     ];
 
     /// The entries to list now: `MAIN`, with Timeline after Today only while the journal is on, as the Mac lists it.
@@ -264,7 +263,7 @@ mod tests {
         let labels: Vec<_> = NavItem::MAIN.iter().map(|i| i.label()).collect();
         assert_eq!(
             labels,
-            ["Chat", "Agents", "Alerts", "Inbox", "Transcripts", "Screen", "Actions", "Automations", "Memory", "Today", "Dashboards"]
+            ["Chat", "Agents", "Alerts", "Inbox", "Transcripts", "Screen", "Actions", "Automations", "Memory", "Today"]
         );
         assert_eq!(NavItem::Settings.label(), "Settings");
         assert!(!NavItem::MAIN.contains(&NavItem::Settings));

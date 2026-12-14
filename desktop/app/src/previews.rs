@@ -561,65 +561,97 @@ fn sample_dashboards() -> (
         id: "demo-dash-release".into(),
         title: "Release 2.4".into(),
         icon: "shippingbox".into(),
-        color: "indigo".into(),
-        shows_count: true,
-        count: Some(1),
+        color: "orange".into(),
         approval: "approved".into(),
         decided: true,
         ..Dashboard::default()
     };
-    let focus = Dashboard {
-        id: "demo-dash-focus".into(),
-        title: "Agent focus".into(),
-        icon: "scope".into(),
+    let work = Dashboard {
+        id: "demo-dash-work".into(),
+        title: "Work".into(),
+        icon: "briefcase".into(),
         color: "teal".into(),
-        approval: "pending".into(),
-        capabilities: vec![Capability {
-            kind: "run".into(),
-            title: "Run commands".into(),
-            detail: "herdr-app do agent.focus. Runs as you, without a shell.".into(),
-            is_new: false,
-        }],
-        pending_tokens: vec!["run:herdr-app do agent.focus".into()],
-        decided: false,
+        shows_count: true,
+        count: Some(2),
+        approval: "approved".into(),
+        decided: true,
         ..Dashboard::default()
     };
-    let mut flaky = item("Checkout test", "Flaky", "warn", "exclamationmark.triangle");
-    flaky.actions = vec![ItemAction { label: "Rerun".into(), action: Some("rerun".into()), ..ItemAction::default() }];
+    // The same dashboard before it was allowed anything: the Mac's approval sheet lists three capabilities, one of them new.
+    let pending = Dashboard {
+        approval: "pending".into(),
+        decided: true,
+        capabilities: vec![
+            Capability { kind: "read".into(), title: "Read agents and the inbox".into(), detail: "Sees the titles of your agent sessions and inbox items.".into(), is_new: false },
+            Capability { kind: "run".into(), title: "Run gh pr list".into(), detail: "Runs this command as you, without a shell.".into(), is_new: true },
+            Capability { kind: "prompt".into(), title: "Send Ghost a message".into(), detail: "A button can start a chat turn for you.".into(), is_new: false },
+        ],
+        pending_tokens: vec!["run:gh pr list".into()],
+        ..work.clone()
+    };
+    let needs = |title: &str, caption: &str, badge: &str| Node {
+        text: Some(title.into()),
+        caption: Some(caption.into()),
+        badge: Some(badge.into()),
+        tone: Some("warn".into()),
+        symbol: Some("circle.fill".into()),
+        ..node("item")
+    };
+    let mut fix = needs("Fix the flaky login test", "Claude Code in ironpet", "Input");
+    fix.actions = vec![
+        ItemAction { label: "Done".into(), tone: Some("good".into()), action: Some("done".into()), ..ItemAction::default() },
+        ItemAction { label: "Delete".into(), tone: Some("bad".into()), action: Some("delete".into()), ..ItemAction::default() },
+    ];
     let root = Node {
         children: vec![
+            Node { text: Some("Work".into()), style: Some("title".into()), ..node("text") },
             Node {
-                children: vec![stat("Open PRs", "3", "info"), stat("CI", "Red", "bad"), stat("Days to ship", "4", "good")],
+                children: vec![
+                    Node { caption: Some("agents".into()), ..stat("Waiting for you", "2", "warn") },
+                    Node { caption: Some("agents".into()), ..stat("Working", "3", "info") },
+                    Node { caption: Some("pull requests".into()), ..stat("Failed CI", "1", "bad") },
+                ],
                 ..node("row")
             },
+            Node { placeholder: Some("Filter pull requests".into()), action: Some("filter".into()), ..node("search") },
             Node {
-                text: Some("Checklist".into()),
-                children: vec![Node {
-                    children: vec![item("Release notes", "Draft", "info", "doc.text"), flaky, item("Staging certificate", "9 days", "good", "lock")],
-                    ..node("list")
-                }],
+                text: Some("Needs you".into()),
+                badge: Some("2".into()),
+                tone: Some("warn".into()),
+                children: vec![Node { children: vec![fix, needs("Review the sidebar order", "Cursor in ironpet-ios", "Approve")], ..node("list") }],
                 ..node("card")
             },
             Node {
-                children: vec![button("Open the checklist", "detail"), button("Ask Ghost for a status", "ask")],
-                ..node("row")
+                text: Some("Pull requests".into()),
+                children: vec![
+                    Node { children: vec![button("#145", "pr145"), button("PR #146", "pr146")], ..node("row") },
+                    Node {
+                        children: vec![Node { text: Some("Review queue".into()), ..node("text") }, node("spacer"), button("Open", "open")],
+                        ..node("row")
+                    },
+                    Node {
+                        children: vec![Node { text: Some("Fills the rest".into()), grow: Some(true), ..node("text") }, button("Go", "go")],
+                        ..node("row")
+                    },
+                ],
+                ..node("card")
             },
             Node {
-                text: Some("Builds this week".into()),
+                text: Some("Finished agents this week".into()),
                 chart: Some("bar".into()),
-                points: vec![4.0, 6.0, 3.0, 7.0, 5.0],
-                labels: ["Mon", "Tue", "Wed", "Thu", "Fri"].map(String::from).to_vec(),
+                points: vec![3.0, 5.0, 2.0, 6.0, 4.0, 7.0, 5.0],
+                labels: ["M", "T", "W", "T", "F", "S", "S"].map(String::from).to_vec(),
                 ..node("chart")
             },
-            Node { label: Some("Notify me when CI is green".into()), value: Some("true".into()), action: Some("notify".into()), ..node("toggle") },
-            Node { placeholder: Some("Filter the checklist".into()), action: Some("filter".into()), ..node("search") },
+            Node { label: Some("Ask Ghost what to do first".into()), symbol: Some("sparkles".into()), action: Some("ask".into()), ..node("button") },
         ],
         ..node("column")
     };
+    let _ = (stat, item);
     (
-        vec![release.clone(), focus.clone()],
-        DashboardView { dashboard: release, root: Some(root), updated: Some(PREVIEW_NOW.into()), ..DashboardView::default() },
-        DashboardView { dashboard: focus, ..DashboardView::default() },
+        vec![release, work.clone()],
+        DashboardView { dashboard: work, root: Some(root.clone()), updated: Some(PREVIEW_NOW.into()), ..DashboardView::default() },
+        DashboardView { dashboard: pending, root: Some(root), updated: Some(PREVIEW_NOW.into()), ..DashboardView::default() },
     )
 }
 
@@ -1120,6 +1152,8 @@ enum PanelCase {
     TimelineOff,
     /// The release dashboard open.
     DashboardView,
+    /// The header menu (0) or the icon popover (1) of the open Work dashboard.
+    DashboardPopover(u8),
     /// A dashboard that asks to run a command, open.
     DashboardApproval,
     /// A host with no screen capture, which says so.
@@ -1142,7 +1176,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 67] = [
+const SHOTS: [Shot; 68] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1716,19 +1750,6 @@ const SHOTS: [Shot; 67] = [
         panel: PanelCase::TimelineOff,
     },
     Shot {
-        name: "main-dashboards",
-        item: NavItem::Dashboards,
-        collapsed: false,
-        onboarding_step: None,
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
         name: "main-dashboard-view",
         item: NavItem::Dashboards,
         collapsed: false,
@@ -1740,6 +1761,32 @@ const SHOTS: [Shot; 67] = [
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::DashboardView,
+    },
+    Shot {
+        name: "main-dashboard-menu",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardPopover(0),
+    },
+    Shot {
+        name: "main-dashboard-icons",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardPopover(1),
     },
     Shot {
         name: "main-dashboard-approval",
@@ -2147,11 +2194,15 @@ fn open_shot(
             dashboards: cx.new(|cx| {
                 let (list, release, focus) = sample_dashboards();
                 let open = match panel {
-                    PanelCase::DashboardView => Some(("demo-dash-release", release)),
-                    PanelCase::DashboardApproval => Some(("demo-dash-focus", focus)),
+                    PanelCase::DashboardView | PanelCase::DashboardPopover(_) => Some(("demo-dash-work", release)),
+                    PanelCase::DashboardApproval => Some(("demo-dash-work", focus)),
                     _ => None,
                 };
-                DashboardsView::for_preview(state.clone(), list, open, cx)
+                let mut view = DashboardsView::for_preview(state.clone(), list, open, cx);
+                if let PanelCase::DashboardPopover(n) = panel {
+                    view.preview_popover(n + 1, cx);
+                }
+                view
             }),
             actions: cx.new(|cx| crate::actions_view::ActionsView::new(state.clone(), cx)),
             captures: cx.new(|cx| {

@@ -56,6 +56,7 @@ pub struct MainView {
     _memory_sections: Option<Subscription>,
     _transcripts_ask: Option<Subscription>,
     _screen_settings: Subscription,
+    _dashboards: Vec<Subscription>,
 }
 
 impl MainView {
@@ -180,6 +181,13 @@ impl MainView {
         let screen_settings = cx.subscribe_in(&screens.captures, window, |this, _, _: &crate::screen_view::OpenSettings, window, cx| {
             this.select(NavItem::Settings, window, cx);
         });
+        // The sidebar lists the dashboards, so it redraws when they change, and a deleted one is left.
+        let dashboards_watch = vec![
+            cx.observe(&screens.dashboards, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&screens.dashboards, window, |this, _, _: &crate::dashboards_view::Deleted, window, cx| {
+                this.select(NavItem::Chat, window, cx);
+            }),
+        ];
         let view = Self {
             state,
             nav,
@@ -192,6 +200,7 @@ impl MainView {
             _memory_sections: memory_sections,
             _transcripts_ask: transcripts_ask,
             _screen_settings: screen_settings,
+            _dashboards: dashboards_watch,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);
@@ -333,6 +342,76 @@ impl MainView {
             })
     }
 
+    /// Opens one dashboard, as the Mac's sidebar item for it does.
+    fn select_dashboard(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(NavItem::Dashboards, window, cx);
+        let id = id.to_string();
+        self.screens.dashboards.update(cx, |v, cx| v.show(&id, cx));
+        cx.notify();
+    }
+
+    /// The row of one dashboard: its own icon in its own colour, its title and the count it shows.
+    fn dashboard_row(&self, item: crate::dashboards_view::SidebarItem, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
+        let collapsed = self.nav.collapsed();
+        let selected = self.nav.selected() == NavItem::Dashboards && self.screens.dashboards.read(cx).open_id() == Some(item.id.as_str());
+        let light = ui::mode() == Mode::Light;
+        let fill = if !selected {
+            gpui::rgba(0x00000000)
+        } else if collapsed {
+            gpui::rgba((item.color << 8) | 0x40)
+        } else if light {
+            gpui::rgba(0x00000018)
+        } else {
+            gpui::rgba(0xffffff26)
+        };
+        let id = item.id.clone();
+        div()
+            .id(("nav", ix))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(28.0))
+            .px_2p5()
+            .rounded_md()
+            .bg(fill)
+            .text_color(rgb(p.text))
+            .cursor_pointer()
+            .when(collapsed, |row| row.justify_center().px_0().mx_auto().size(px(40.0)))
+            .when(!selected, |row| row.hover(|s| s.bg(rgb(p.hover_bg))))
+            .on_click(cx.listener(move |this, _, window, cx| this.select_dashboard(&id, window, cx)))
+            .child(svg().path(item.icon).size(px(if collapsed { 24.0 } else { 16.0 })).flex_none().text_color(rgb(item.color)))
+            .when(!collapsed, |row| {
+                row.child(div().flex_1().min_w_0().overflow_hidden().text_size(px(13.0)).child(gpui::SharedString::from(item.title.clone())))
+                    .when_some(item.count, |row, count| {
+                        row.child(div().px_1p5().rounded_full().bg(rgb(p.field_bg)).text_size(px(11.0)).text_color(rgb(p.muted)).child(count.to_string()))
+                    })
+            })
+            .when(collapsed, |row| {
+                row.when_some(item.count, |row, count| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .top(px(-2.0))
+                            .right(px(-2.0))
+                            .min_w(px(16.0))
+                            .h(px(16.0))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(p.accent))
+                            .text_size(px(10.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(p.on_accent))
+                            .child(count.to_string()),
+                    )
+                })
+            })
+    }
+
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         let collapsed = self.nav.collapsed();
@@ -362,6 +441,11 @@ impl MainView {
         let list = NavItem::items(journal);
         for (ix, item) in list.iter().enumerate() {
             items = items.child(self.item_row(*item, ix, cx));
+        }
+        // Each dashboard has its own item after the fixed ones.
+        let dashboards = self.screens.dashboards.read(cx).sidebar_items();
+        for (i, item) in dashboards.into_iter().enumerate() {
+            items = items.child(self.dashboard_row(item, list.len() + 1 + i, cx));
         }
         // The sidebar folds to the rail with the small button next to Settings.
         let footer = div()

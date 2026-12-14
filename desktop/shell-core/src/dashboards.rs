@@ -213,6 +213,32 @@ impl Client {
             .map(|_| ())
     }
 
+    /// `PATCH /v1/dashboards/:id`: a new icon or colour, which the sidebar shows at once.
+    pub fn dashboard_appearance(&self, id: &str, icon: Option<&str>, color: Option<&str>) -> Result<(), crate::client::ClientError> {
+        let mut body = serde_json::Map::new();
+        if let Some(icon) = icon {
+            body.insert("icon".into(), json!(icon));
+        }
+        if let Some(color) = color {
+            body.insert("color".into(), json!(color));
+        }
+        self.patch::<Value>(&format!("/v1/dashboards/{}", crate::client::path_segment(id)), Value::Object(body)).map(|_| ())
+    }
+
+    /// `DELETE /v1/dashboards/:id` (desktop only).
+    pub fn dashboard_delete(&self, id: &str) -> Result<(), crate::client::ClientError> {
+        self.delete::<Value>(&format!("/v1/dashboards/{}", crate::client::path_segment(id))).map(|_| ())
+    }
+
+    /// `GET /v1/dashboards/:id/script` (desktop only): the dashboard's code file on the host.
+    pub fn dashboard_script(&self, id: &str) -> Result<String, crate::client::ClientError> {
+        #[derive(Deserialize)]
+        struct Script {
+            path: String,
+        }
+        Ok(self.get::<Script>(&format!("/v1/dashboards/{}/script", crate::client::path_segment(id)))?.path)
+    }
+
     /// `POST /v1/dashboards/:id/approve` or `/deny`, with the pending tokens the person saw. Answers the updated dashboard.
     pub fn dashboard_decide(&self, id: &str, allow: bool, tokens: &[String]) -> Result<Dashboard, crate::client::ClientError> {
         let verb = if allow { "approve" } else { "deny" };
@@ -522,6 +548,80 @@ impl SendQueue {
     }
 }
 
+/// "Updated now" while the view is under a minute old, else "Updated 5 min. ago".
+pub fn updated_label(updated: &str, now: i64) -> Option<String> {
+    let ago = crate::inbox::ago(updated, now)?;
+    Some(if ago == "just now" { "Updated now".into() } else { format!("Updated {ago}") })
+}
+
+// The icons a dashboard can have.
+
+/// The symbols the Mac's icon picker offers: the SF Symbol name a dashboard stores, the words the search matches, and the bundled icon
+/// the desktop draws for it. The first eight are the "Suggested" group.
+pub const SYMBOLS: [(&str, &str, &str); 43] = [
+    ("rectangle.split.3x1", "board kanban columns work", "icons/dash-board.svg"),
+    ("square.grid.2x2", "grid apps dashboard", "icons/dash-grid.svg"),
+    ("chart.bar", "chart bars graph stats", "icons/dash-chart-bar.svg"),
+    ("chart.line.uptrend.xyaxis", "chart line trend graph", "icons/dash-chart-line.svg"),
+    ("chart.pie", "chart pie share", "icons/dash-chart-pie.svg"),
+    ("list.bullet", "list items todo", "icons/dash-list.svg"),
+    ("tablecells", "table grid spreadsheet", "icons/dash-table.svg"),
+    ("gauge.with.dots.needle.67percent", "gauge meter speed", "icons/dash-gauge.svg"),
+    ("briefcase", "work job office", "icons/dash-briefcase.svg"),
+    ("hammer", "build tools fix", "icons/dash-hammer.svg"),
+    ("terminal", "command shell code", "icons/dash-terminal.svg"),
+    ("server.rack", "server host ops", "icons/dash-server.svg"),
+    ("cloud", "cloud weather deploy", "icons/dash-cloud.svg"),
+    ("arrow.triangle.branch", "git branch merge", "icons/dash-branch.svg"),
+    ("arrow.triangle.pull", "pull request git review", "icons/dash-pull.svg"),
+    ("bolt", "power fast energy", "icons/dash-bolt.svg"),
+    ("shippingbox", "release package ship", "icons/dash-box.svg"),
+    ("tag", "label version release", "icons/dash-tag.svg"),
+    ("flag", "milestone goal", "icons/dash-flag.svg"),
+    ("star", "favourite important", "icons/dash-star.svg"),
+    ("flame", "hot trending fire", "icons/dash-flame.svg"),
+    ("leaf", "green health nature", "icons/dash-leaf.svg"),
+    ("globe", "web world network", "icons/dash-globe.svg"),
+    ("calendar", "date schedule plan", "icons/dash-calendar.svg"),
+    ("cart", "shop buy money", "icons/dash-cart.svg"),
+    ("creditcard", "money pay cost budget", "icons/dash-card.svg"),
+    ("house", "home", "icons/dash-house.svg"),
+    ("heart", "health love", "icons/dash-heart.svg"),
+    ("doc.text", "document notes write", "icons/dash-doc.svg"),
+    ("folder", "files project", "icons/folder.svg"),
+    ("book", "read docs wiki", "icons/dash-book.svg"),
+    ("cup.and.saucer", "coffee break", "icons/dash-cup.svg"),
+    ("tray", "inbox mail", "icons/dash-tray.svg"),
+    ("bell", "alerts notify", "icons/dash-bell-sym.svg"),
+    ("person.2", "people team agents", "icons/dash-people.svg"),
+    ("clock", "time hours timer", "icons/dash-clock.svg"),
+    ("checklist", "tasks done checks", "icons/dash-checklist.svg"),
+    ("magnifyingglass", "search find", "icons/dash-search-sym.svg"),
+    ("lock", "security secret", "icons/dash-lock.svg"),
+    ("ant", "bug error", "icons/dash-bug.svg"),
+    ("wrench.and.screwdriver", "settings tools fix", "icons/dash-tools.svg"),
+    ("map", "location travel", "icons/dash-map.svg"),
+    ("airplane", "travel flight", "icons/dash-plane.svg"),
+];
+
+/// The icon for a stored symbol. A symbol outside the list, which an agent may choose, gets the grid.
+pub fn symbol_icon(symbol: &str) -> &'static str {
+    SYMBOLS.iter().find(|(name, _, _)| *name == symbol).map_or("icons/dash-grid.svg", |(_, _, icon)| icon)
+}
+
+/// The symbols whose name or words contain every word of `query`, as the Mac's picker matches. An empty query lists them all.
+pub fn matching_symbols(query: &str) -> Vec<(&'static str, &'static str)> {
+    let terms: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+    SYMBOLS
+        .iter()
+        .filter(|(name, words, _)| terms.iter().all(|t| name.to_lowercase().contains(t.as_str()) || words.contains(t.as_str())))
+        .map(|(name, _, icon)| (*name, *icon))
+        .collect()
+}
+
+/// The colour names the picker offers, in the Mac's order.
+pub const COLOR_NAMES: [&str; 10] = ["blue", "indigo", "purple", "pink", "red", "orange", "yellow", "green", "teal", "gray"];
+
 // The list and the approval card.
 
 /// One row of the list.
@@ -635,6 +735,18 @@ impl DashboardsModel {
         match &self.list {
             Some(Err(e)) => Some(e),
             _ => None,
+        }
+    }
+
+    /// Shows a new icon or colour at once, before the host's list comes back with it.
+    pub fn set_appearance(&mut self, id: &str, icon: Option<&str>, color: Option<&str>) {
+        if let Some(d) = self.list.as_mut().and_then(|l| l.as_mut().ok()).and_then(|l| l.iter_mut().find(|d| d.id == id)) {
+            if let Some(icon) = icon {
+                d.icon = icon.to_string();
+            }
+            if let Some(color) = color {
+                d.color = color.to_string();
+            }
         }
     }
 
@@ -1322,5 +1434,22 @@ mod tests {
         let url = serve_once("", vec![1], std::time::Duration::from_secs(3));
         assert!(matches!(fetch_image_limited(&url, 50, std::time::Duration::from_millis(300)), Err(ImageError::Failed(_))));
         assert_eq!(fetch_image("file:///etc/passwd"), Err(ImageError::BadUrl));
+    }
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+
+    #[test]
+    fn the_picker_matches_names_and_words_and_every_stored_symbol_has_an_icon() {
+        assert_eq!(matching_symbols("").len(), SYMBOLS.len());
+        assert_eq!(matching_symbols("coffee")[0].0, "cup.and.saucer");
+        assert!(matching_symbols("git").iter().any(|(s, _)| *s == "arrow.triangle.branch"));
+        assert!(matching_symbols("zzz").is_empty());
+        assert_eq!(symbol_icon("shippingbox"), "icons/dash-box.svg");
+        assert_eq!(symbol_icon("no.such.symbol"), "icons/dash-grid.svg");
+        assert_eq!(updated_label("2026-12-14T09:44:00Z", crate::inbox::epoch("2026-12-14T09:44:20Z").unwrap()).as_deref(), Some("Updated now"));
+        assert_eq!(updated_label("2026-12-14T09:40:00Z", crate::inbox::epoch("2026-12-14T09:44:20Z").unwrap()).as_deref(), Some("Updated 4 min. ago"));
     }
 }

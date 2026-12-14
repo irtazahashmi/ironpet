@@ -162,7 +162,7 @@ impl Client {
         Self::decode(Self::finish(self.request("POST", path).send_json(body))?)
     }
 
-    fn patch<T: DeserializeOwned>(
+    pub(crate) fn patch<T: DeserializeOwned>(
         &self,
         path: &str,
         body: serde_json::Value,
@@ -178,7 +178,7 @@ impl Client {
         Self::decode(Self::finish(self.request("PUT", path).send_json(body))?)
     }
 
-    fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+    pub(crate) fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         Self::decode(Self::finish(self.request("DELETE", path).call())?)
     }
 
