@@ -34,6 +34,7 @@ pub struct TasksView {
     add: Entity<TextInput>,
     adding: bool,
     search: Entity<TextInput>,
+    focus: FocusHandle,
     filter: InboxFilter,
     menu: Option<Menu>,
     editing: Option<Editing>,
@@ -42,7 +43,7 @@ pub struct TasksView {
 }
 
 impl TasksView {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         state.read(cx).refresh_lists();
         let add = cx.new(|cx| TextInput::new("Add a task and press Enter", cx));
@@ -62,12 +63,12 @@ impl TasksView {
         let search = cx.new(|cx| TextInput::new("Search", cx));
         // The list narrows as the person types, so the field's text is read when the view draws.
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        window.focus(&search.read(cx).focus_handle(cx), cx);
         Self {
             state,
             add,
             adding: false,
             search,
+            focus: cx.focus_handle(),
             filter: InboxFilter::default(),
             menu: None,
             editing: None,
@@ -324,8 +325,8 @@ impl TasksView {
 }
 
 impl Focusable for TasksView {
-    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.search.read(cx).focus_handle(cx)
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -416,6 +417,7 @@ impl Render for TasksView {
 
         div()
             .id("tasks")
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
@@ -435,7 +437,7 @@ impl Render for TasksView {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_size(px(17.0))
+                                    .text_size(px(15.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .child("Inbox"),
                             ),

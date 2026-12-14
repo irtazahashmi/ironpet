@@ -19,6 +19,7 @@ pub struct BrowseView {
     /// None until the first read ends.
     rows: Option<Result<Vec<Row>, String>>,
     search: Entity<TextInput>,
+    focus: FocusHandle,
     /// The transcript the person opened: the meeting's title and its text, or why it could not be read.
     detail: Option<(String, Option<Result<String, String>>)>,
     /// Seconds since 1970 for "5 min. ago". The previews fix it.
@@ -29,18 +30,18 @@ impl BrowseView {
     pub fn new(
         state: Entity<AppState>,
         kind: Kind,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        let search = cx.new(|cx| TextInput::new("Search", cx));
+        let search = cx.new(|cx| TextInput::new(if kind == Kind::Memory { "Search pages and facts" } else { "Search" }, cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        window.focus(&search.read(cx).focus_handle(cx), cx);
         let mut view = Self {
             state,
             kind,
             rows: None,
             search,
+            focus: cx.focus_handle(),
             detail: None,
             now: None,
         };
@@ -131,8 +132,8 @@ impl BrowseView {
 }
 
 impl Focusable for BrowseView {
-    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.search.read(cx).focus_handle(cx)
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -147,7 +148,7 @@ fn tone_colour(tone: Tone) -> u32 {
 }
 
 impl Render for BrowseView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, __window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         let _ = self.now();
         let query = self.search.read(cx).text().to_string();
@@ -213,11 +214,11 @@ impl Render for BrowseView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_sm().whitespace_normal().child(SharedString::from(row.title)))
+                        .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(row.title)))
                         .when(!row.subtitle.is_empty(), |col| {
                             col.child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.0))
                                     .text_color(rgb(p.muted))
                                     .whitespace_normal()
                                     .child(SharedString::from(row.subtitle.clone())),
@@ -295,6 +296,7 @@ impl Render for BrowseView {
 
         div()
             .id("browse")
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()

@@ -19,6 +19,7 @@ use crate::ui;
 pub struct AutomationsView {
     state: Entity<AppState>,
     search: Entity<TextInput>,
+    focus: FocusHandle,
     /// The automations whose detail view is open.
     expanded: HashSet<String>,
     /// The automation whose actions menu is open.
@@ -36,7 +37,7 @@ pub struct AutomationsView {
 }
 
 impl AutomationsView {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         state.read(cx).refresh_lists();
         let device = state
@@ -47,10 +48,10 @@ impl AutomationsView {
             .unwrap_or_default();
         let search = cx.new(|cx| TextInput::new("Search", cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        window.focus(&search.read(cx).focus_handle(cx), cx);
         Self {
             state,
             search,
+            focus: cx.focus_handle(),
             expanded: HashSet::new(),
             menu: None,
             device,
@@ -110,8 +111,8 @@ impl AutomationsView {
 }
 
 impl Focusable for AutomationsView {
-    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.search.read(cx).focus_handle(cx)
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -356,6 +357,7 @@ impl Render for AutomationsView {
 
         div()
             .id("automations")
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()

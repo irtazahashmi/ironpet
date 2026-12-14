@@ -96,8 +96,8 @@ pub fn palette_for(mode: Mode) -> Palette {
 /// The divider colour under a view's header and between panels: a faint line over the backdrop.
 pub fn divider() -> gpui::Rgba {
     match mode() {
-        Mode::Dark => gpui::rgba(0xffffff1a),
-        Mode::Light => gpui::rgba(0x00000018),
+        Mode::Dark => gpui::rgba(0xffffff2e),
+        Mode::Light => gpui::rgba(0x0000002e),
     }
 }
 
@@ -108,13 +108,13 @@ pub fn view_header(title: impl Into<SharedString>) -> Div {
         .flex()
         .items_center()
         .gap_3()
-        .h(px(52.0))
+        .h(px(44.0))
         .px_4()
         .border_b_1()
         .border_color(divider())
         .child(
             div()
-                .text_size(px(17.0))
+                .text_size(px(15.0))
                 .font_weight(gpui::FontWeight::BOLD)
                 .child(title.into()),
         )
@@ -126,14 +126,14 @@ pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
     div()
         .flex_none()
         .w(px(210.0))
-        .h(px(30.0))
-        .px_2p5()
+        .h(px(26.0))
+        .px_2()
         .flex()
         .items_center()
         .gap_2()
         .rounded_lg()
         .bg(gpui::rgba((p.field_bg << 8) | 0xb0))
-        .text_size(px(14.0))
+        .text_size(px(13.0))
         .text_color(rgb(p.text))
         .child(
             gpui::svg()

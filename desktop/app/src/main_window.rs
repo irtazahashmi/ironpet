@@ -248,10 +248,10 @@ impl MainView {
             .relative()
             .flex()
             .items_center()
-            .gap_2p5()
-            .h(px(32.0))
+            .gap_2()
+            .h(px(28.0))
             .px_2p5()
-            .rounded_lg()
+            .rounded_md()
             .bg(fill)
             .text_color(rgb(p.text))
             .cursor_pointer()
@@ -261,16 +261,19 @@ impl MainView {
             .child(
                 svg()
                     .path(icon_path(item))
-                    .size(px(if collapsed { 24.0 } else { 18.0 }))
+                    .size(px(if collapsed { 24.0 } else { 16.0 }))
                     .flex_none()
                     .text_color(rgb(icon_colour)),
             )
             .when(!collapsed, |row| {
-                row.child(div().flex_1().text_size(px(14.0)).child(item.label()))
+                row.child(div().flex_1().text_size(px(13.0)).child(item.label()))
                     .when_some(badge, |row, count| {
                         row.child(
                             div()
-                                .text_size(px(12.0))
+                                .px_1p5()
+                                .rounded_full()
+                                .bg(rgb(p.field_bg))
+                                .text_size(px(11.0))
                                 .text_color(rgb(p.muted))
                                 .child(count.to_string()),
                         )

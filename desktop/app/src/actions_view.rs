@@ -76,7 +76,7 @@ impl Render for ActionsView {
                     .child(svg().path(*icon).size(px(24.0)).text_color(rgb(p.accent)))
                     .child(
                         div()
-                            .text_size(px(14.0))
+                            .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(SharedString::from(name)),
                     ),

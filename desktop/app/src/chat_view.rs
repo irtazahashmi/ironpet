@@ -781,13 +781,13 @@ impl Render for ChatView {
                     .items_center()
                     .gap_2()
                     .px_3()
-                    .h(px(52.0))
+                    .h(px(44.0))
                     .border_b_1()
                     .border_color(crate::ui::divider())
                     .child(self.avatar(cx, 24.0))
                     .child(
                         div()
-                            .text_size(px(17.0))
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .child(SharedString::from(title)),
                     )

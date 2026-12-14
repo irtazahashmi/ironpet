@@ -18,6 +18,7 @@ pub struct ScreenView {
     state: Entity<AppState>,
     model: ScreenModel,
     search: Entity<TextInput>,
+    focus: FocusHandle,
     _search_changed: Subscription,
     _search_submit: Subscription,
     /// Seconds since 1970 and the zone, so the previews are the same on every run.
@@ -26,9 +27,9 @@ pub struct ScreenView {
 }
 
 impl ScreenView {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        let search = cx.new(|cx| TextInput::new("Search screen text", cx));
+        let search = cx.new(|cx| TextInput::new("Search", cx));
         // Emptying the field brings the list back.
         let changed = cx.observe(&search, |this, input, cx| {
             if input.read(cx).text().trim().is_empty() && this.model.search().is_some() {
@@ -40,11 +41,11 @@ impl ScreenView {
             let text = input.read(cx).text().trim().to_string();
             this.run_search(text, cx);
         });
-        window.focus(&search.read(cx).focus_handle(cx), cx);
         let mut view = Self {
             state,
             model: ScreenModel::new(),
             search,
+            focus: cx.focus_handle(),
             _search_changed: changed,
             _search_submit: submit,
             now: None,
@@ -160,8 +161,8 @@ impl ScreenView {
 }
 
 impl Focusable for ScreenView {
-    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.search.read(cx).focus_handle(cx)
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -420,6 +421,7 @@ impl Render for ScreenView {
         };
         div()
             .id("screen")
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
