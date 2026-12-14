@@ -111,12 +111,12 @@ struct OnDeviceVoiceSection: View {
 
     /// The chosen model cannot be removed, so the user's choice never ends up pointing at nothing. Pick Kokoro first.
     private func isInUse(_ kind: OnDeviceVoiceModels.Kind) -> Bool {
-        (kind == .supertonic && store.config.speech.onDeviceModel == .supertonic3) || (kind == .whisper && store.config.voice.transcriptionModel == .whisperTurbo)
+        (kind == .supertonic && store.config.speech.onDeviceModel == .supertonic3) || (kind.isWhisper && store.config.voice.transcriptionModel == kind.modelID)
     }
 
     /// The engines that are downloaded. Parakeet is always offered: it is the default, and voice needs it for the wake word.
-    static func availableEngines(whisperReady: Bool) -> [SpeechModelID] {
-        whisperReady ? [.parakeetUltra, .whisperTurbo] : [.parakeetUltra]
+    static func availableEngines(whisperReady: Bool, largeV3Ready: Bool = false) -> [SpeechModelID] {
+        [.parakeetUltra] + (whisperReady ? [.whisperTurbo] : []) + (largeV3Ready ? [.whisperLargeV3] : [])
     }
 
     /// The name the picker shows. The Mac runs Parakeet v3 under the stored id `parakeetUltra`, so it uses the name of its row.
@@ -125,16 +125,16 @@ struct OnDeviceVoiceSection: View {
     }
 
     /// The engine the config names, or Parakeet when that engine is not downloaded.
-    static func effectiveEngine(chosen: SpeechModelID, whisperReady: Bool) -> SpeechModelID {
-        availableEngines(whisperReady: whisperReady).contains(chosen) ? chosen : .parakeetUltra
+    static func effectiveEngine(chosen: SpeechModelID, whisperReady: Bool, largeV3Ready: Bool = false) -> SpeechModelID {
+        availableEngines(whisperReady: whisperReady, largeV3Ready: largeV3Ready).contains(chosen) ? chosen : .parakeetUltra
     }
 
     private func removeOptional(_ kind: OnDeviceVoiceModels.Kind) {
         removing = true
         Task {
-            if kind == .whisper {
-                await models.removeWhisper()
-                if store.config.voice.transcriptionModel == .whisperTurbo { store.update { $0.voice.transcriptionModel = .parakeetUltra } }
+            if kind.isWhisper {
+                if kind == .whisper { await models.removeWhisper() } else { await models.removeWhisperLargeV3() }
+                if store.config.voice.transcriptionModel == kind.modelID { store.update { $0.voice.transcriptionModel = .parakeetUltra } }
             } else {
                 await models.removeSupertonic()
             }
@@ -145,13 +145,14 @@ struct OnDeviceVoiceSection: View {
     @ViewBuilder
     private var enginePicker: some View {
         let whisperReady = models.state(.whisper) == .ready
+        let largeV3Ready = models.state(.whisperLargeV3) == .ready
         Picker("Speech to text engine", selection: Binding(
-            get: { Self.effectiveEngine(chosen: store.config.voice.transcriptionModel, whisperReady: whisperReady) },
+            get: { Self.effectiveEngine(chosen: store.config.voice.transcriptionModel, whisperReady: whisperReady, largeV3Ready: largeV3Ready) },
             set: { value in
                 store.update { $0.voice.transcriptionModel = value }
                 Task { await models.warmUp(model: value) }
             })) {
-            ForEach(Self.availableEngines(whisperReady: whisperReady)) { Text(Self.engineName($0)).tag($0) }
+            ForEach(Self.availableEngines(whisperReady: whisperReady, largeV3Ready: largeV3Ready)) { Text(Self.engineName($0)).tag($0) }
         }
         .accessibilityIdentifier("voice-engine-picker")
         Picker("Dictation language", selection: Binding(

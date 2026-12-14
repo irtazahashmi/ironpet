@@ -197,7 +197,7 @@ final class SpeechModelSettingsTests: XCTestCase {
 
     func testTheCatalogOffersOneModelForEachKind() {
         XCTAssertEqual(SpeechModelCatalog.models(of: .speakers).map(\.id), [.speakerLabels])
-        XCTAssertEqual(SpeechModelCatalog.models(of: .transcription).map(\.id), [.parakeetUltra, .whisperTurbo])
+        XCTAssertEqual(SpeechModelCatalog.models(of: .transcription).map(\.id), [.parakeetUltra, .whisperTurbo, .whisperLargeV3])
         XCTAssertEqual(SpeechModelCatalog.models(of: .speech).map(\.id), [.kokoro, .supertonic3])
     }
 

@@ -202,7 +202,7 @@ final class OnDeviceVoiceModelsTests: XCTestCase {
     func testEstimatedSizesAreShownBeforeDownloading() {
         let total = OnDeviceVoiceModels.Kind.allCases.reduce(Int64(0)) { $0 + OnDeviceVoiceModels.estimatedBytes($1) }
         XCTAssertGreaterThan(total, 500_000_000)
-        XCTAssertLessThan(total, 1_500_000_000)
+        XCTAssertLessThan(total, 2_500_000_000, "every kind together, with both optional Whisper models")
     }
 
     func testRemoveFreesTheFilesAndVoiceShowsAsNotSetUp() async {
@@ -487,11 +487,35 @@ final class WhisperVoiceTests: XCTestCase {
         XCTAssertEqual(files.present, [.transcription, .speech])
     }
 
+    /// S1: Whisper large-v3 has its own optional row with its size, and Download and Remove leave turbo and the required models alone.
+    func testWhisperLargeV3DownloadsAndRemovesFromItsOwnRow() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let models = models(files: files)
+        models.downloadAll()
+        models.download(.whisper)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.whisperLargeV3), .notDownloaded, "nothing else fetches it")
+        XCTAssertEqual(OnDeviceVoiceModels.estimatedBytes(.whisperLargeV3), 626_000_000)
+        XCTAssertTrue(OnDeviceVoiceModels.Kind.whisperLargeV3.isOptional)
+        models.download(.whisperLargeV3)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.whisperLargeV3), .ready)
+        await models.removeWhisperLargeV3()
+        XCTAssertEqual(models.state(.whisperLargeV3), .notDownloaded)
+        XCTAssertEqual(models.state(.whisper), .ready, "Remove on large-v3 leaves turbo")
+        XCTAssertEqual(files.present, [.transcription, .speech, .whisper])
+        XCTAssertEqual(OnDeviceVoiceModels.kind(of: .whisperLargeV3), .whisperLargeV3)
+    }
+
     func testThePickerOffersWhisperOnlyWhenItIsDownloadedAndFallsBackToParakeet() {
         XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: false), [.parakeetUltra])
         XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: true), [.parakeetUltra, .whisperTurbo])
         XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperTurbo, whisperReady: false), .parakeetUltra)
         XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperTurbo, whisperReady: true), .whisperTurbo)
+        XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: true, largeV3Ready: true), [.parakeetUltra, .whisperTurbo, .whisperLargeV3])
+        XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: false, largeV3Ready: true), [.parakeetUltra, .whisperLargeV3])
+        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperLargeV3, whisperReady: true, largeV3Ready: false), .parakeetUltra, "not downloaded falls back to Parakeet")
+        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperLargeV3, whisperReady: false, largeV3Ready: true), .whisperLargeV3)
     }
 
     /// S1 and S3 on the Mac: the engine and the dictation language in the config reach the engine, and Parakeet stays the default.

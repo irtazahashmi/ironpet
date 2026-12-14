@@ -17,6 +17,7 @@ enum PreviewRenderer {
         case .transcription: 482_000_000
         case .speech: 111_669_248
         case .whisper: 653_000_000
+        case .whisperLargeV3: 648_000_000
         case .supertonic: 174_743_552
         }
     }
