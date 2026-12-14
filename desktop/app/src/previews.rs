@@ -877,7 +877,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     let form = SettingsForm::with_json(
     &r#"{
         "memory": {"digestMinutes": 60, "learnFromMeetings": true, "learnFromScreen": false, "reflect": true,
-                   "reflectAgent": "claude", "reflectModel": "haiku"},
+                   "reflectAgent": null, "reflectModel": null},
         "tasks": {"inboxScan": true, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true,
                   "inboxReview": false, "inboxReviewMinutes": 120, "meetingSuggestions": true},
         "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30,
@@ -2369,6 +2369,9 @@ fn open_shot(
             settings: cx.new(|cx| {
                 let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);
                 view.show_tab(settings_tab);
+                if settings_tab == SettingsTab::Devices {
+                    view.preview_remote();
+                }
                 view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-14T07:43:00Z").unwrap_or(0));
                 match case_pages {
                     PagesCase::ForgetConfirm => {

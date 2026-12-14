@@ -293,6 +293,13 @@ impl SettingsView {
 
     /// Fixes the clock of the Devices tab, for previews.
     #[cfg(feature = "previews")]
+    /// Previews only: the Remote API is on and the QR is drawn from a sample link.
+    #[cfg(feature = "previews")]
+    pub fn preview_remote(&mut self) {
+        crate::phone::preview_listening("192.168.1.20", 47380);
+        self.phone_link = Some(Ok("ironpet://pair?c=sample-code-for-the-preview&u=https%3A%2F%2F192.168.1.20%3A47380&f=0000".to_string()));
+    }
+
     pub fn preview_now(&mut self, now: i64) {
         self.now = Some(now);
     }

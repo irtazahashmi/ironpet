@@ -59,6 +59,10 @@ const USAGE_TABLE_NOTE: &str = "A dash means the harness or provider did not rep
 
 /// A section: an optional heading, rows in a card, and a note under it.
 fn group(title: Option<&'static str>, rows: Vec<Div>, note: Option<String>) -> Div {
+    group_with(title.map(SharedString::from), rows, note)
+}
+
+fn group_with(title: Option<SharedString>, rows: Vec<Div>, note: Option<String>) -> Div {
     let p = ui::palette();
     let mut card = div().flex().flex_col().rounded_md().bg(crate::ui::card_fill()).px_3();
     for (ix, row) in rows.into_iter().enumerate() {
@@ -72,7 +76,7 @@ fn group(title: Option<&'static str>, rows: Vec<Div>, note: Option<String>) -> D
         .flex()
         .flex_col()
         .gap_2()
-        .children(title.map(heading))
+        .children(title.map(|t| div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.text)).child(t)))
         .child(card)
         .children(note.map(muted))
 }
@@ -816,23 +820,28 @@ impl SettingsView {
         };
         let mut rows: Vec<Div> = Vec::new();
         for row in devices.rows_at(now, offset) {
+            // The Mac does not list itself among its paired devices.
+            if devices.is_own(&row.id) {
+                continue;
+            }
             let device_id = row.id.clone();
             let on = row.screen;
             let switch = ui::switch(id("device-screen", &row.id), on, true)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_screen(device_id.clone(), !on, cx)));
             let mut controls = div().flex_none().flex().items_center().gap_2().child(div().text_size(px(12.0)).child("Screen text")).child(switch);
-            if !devices.is_own(&row.id) {
-                let revoke_id = row.id.clone();
-                controls = controls.child(
-                    button(id("revoke-device", &row.id), "Revoke", p.text)
-                        .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(revoke_id.clone(), cx))),
-                );
-            }
+            let revoke_id = row.id.clone();
+            controls = controls.child(
+                button(id("revoke-device", &row.id), "Revoke", p.text)
+                    .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(revoke_id.clone(), cx))),
+            );
             let mut text = div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(row.title));
+            // One block of details, as the Mac shows. A device that sent no dates falls back to its kind and last seen.
+            if row.lines.is_empty() {
+                text = text.child(muted(row.detail));
+            }
             for line in row.lines {
                 text = text.child(muted(line));
             }
-            text = text.child(muted(row.detail));
             rows.push(div().flex().items_center().gap_3().py_2().child(text).child(controls));
         }
         if rows.is_empty() {
@@ -909,7 +918,8 @@ impl SettingsView {
                 );
             }
         }
-        sections.push(group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string())));
+        let machine = self.pages.form.text("remote.machineName").filter(|n| !n.trim().is_empty()).unwrap_or("this PC").to_string();
+        sections.push(group_with(Some(format!("Devices paired with {machine}").into()), rows, Some(SCREEN_TEXT_HELP.to_string())));
         if let Some(group) = self.job_host_group(cx) {
             sections.push(group);
         }
@@ -2489,12 +2499,8 @@ impl SettingsView {
             return wait;
         }
         let form = &self.pages.form;
-        let enabled = form.is_enabled("memory.reflectModel");
-        let model: Div = if form.text("memory.reflectAgent").is_some() {
-            self.text_row("memory.reflectModel", &self.inputs.reflect_model.input, enabled, cx)
-        } else {
-            line("Model", None, muted("Haiku for Claude Code, each harness's default for the others"))
-        };
+        // Read-only text, as on the Mac: the model follows the harness.
+        let model: Div = line("Model", None, muted("Haiku for Claude Code, each harness's default for the others"));
         let note = MEMORY_NOTE.replace("PET", &self.pet_name());
         let parts = form.host_parts();
         let mut data_rows = Vec::new();

@@ -45,6 +45,14 @@ pub fn available() -> bool {
     state().upstream.is_some()
 }
 
+/// Previews only: a host on this computer with the front listening, so the Devices page draws the Remote API and the QR.
+#[cfg(feature = "previews")]
+pub fn preview_listening(address: &str, port: u16) {
+    let mut s = state();
+    s.upstream = Some(([127, 0, 0, 1], 7733).into());
+    s.status = Status::Listening { address: address.to_string(), port };
+}
+
 pub fn status() -> Status {
     state().status.clone()
 }

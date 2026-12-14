@@ -130,12 +130,8 @@ pub const FIELDS: &[Field] = &[
         Rule::Bool),
     field("memory.reflectAgent", "Harness", "", Rule::OptionalText { max: 64 }),
     field("memory.reflectModel", "Model", "", Rule::OptionalText { max: 128 }),
-    field("memory.digestMinutes", "Learn every",
-        "Once an hour, the pet reads what is new in each source that is on, and merges any page that has grown too long.",
-        MEMORY_DIGEST_MINUTES),
-    field("memory.learnFromScreen", "Learn from the screen",
-        "Reads the text of the screen captures that screen capture saves, with the same harness as the chats. Needs screen capture on. Off by default.",
-        Rule::Bool),
+    field("memory.digestMinutes", "Learn every", "", MEMORY_DIGEST_MINUTES),
+    field("memory.learnFromScreen", "Learn from the screen", "", Rule::Bool),
     // Inbox
     field("tasks.inboxScan", "Add from chats",
         "Sends the chat messages that are new to the agent of that chat.", Rule::Bool),
@@ -721,7 +717,8 @@ mod tests {
     #[test]
     fn only_a_short_help_text_is_drawn_under_its_label() {
         assert!(find("memory.reflect").unwrap().inline_help().is_none());
-        assert!(find("memory.digestMinutes").unwrap().inline_help().is_some());
+        assert!(find("memory.digestMinutes").unwrap().inline_help().is_none(), "the Mac has no line under Learn every");
+        assert!(find("tasks.inboxScan").unwrap().inline_help().is_some());
         assert!(find("journal.enabled").unwrap().inline_help().is_none());
     }
 
