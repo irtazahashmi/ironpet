@@ -457,11 +457,19 @@ struct ChatView: View {
         }
         if let agent = session.runtimeOffer {
             cards.append(TranscriptEntry(id: "runtime", key: nil, fixedHeight: 120, content: {
-                session.agent.id == BuiltinAgent.id ? AnyView(BuiltinAgentCard(session: session)) : AnyView(runtimeCard(agent))
+                if session.agent.id == BuiltinAgent.id {
+                    AnyView(BuiltinAgentCard(session: session))
+                } else if session.agent.id == ClaudeAgent.id {
+                    AnyView(ClaudeAgentCard(session: session))
+                } else {
+                    AnyView(runtimeCard(agent))
+                }
             }))
         }
         if !session.signInOptions.isEmpty {
-            cards.append(TranscriptEntry(id: "signin", key: nil, fixedHeight: 120, content: { AnyView(signInCard) }))
+            cards.append(TranscriptEntry(id: "signin", key: nil, fixedHeight: 120, content: {
+                session.agent.id == ClaudeAgent.id ? AnyView(ClaudeSignInCard(session: session)) : AnyView(signInCard)
+            }))
         }
         // Taken now, not when the table asks: a later evaluation of the body may have moved the cache on by then.
         let all = entryCache.all

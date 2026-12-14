@@ -1214,9 +1214,9 @@ package final class ChatAPI {
     package func installRuntime() async { session.installRuntime() }
     package func declineRuntime() async { session.declineRuntime() }
 
-    package func signIn(_ methodID: String) async throws {
+    package func signIn(_ methodID: String, inTerminal: Bool = false) async throws {
         guard let method = session.signInOptions.first(where: { $0.id == methodID }) else { throw APIError.notFound("no sign-in method \"\(methodID)\"") }
-        session.signIn(method)
+        session.signIn(method, inTerminal: inTerminal)
     }
 
     package func retryAfterFix() async { session.retryAfterFix() }

@@ -7,7 +7,11 @@ package enum TerminalLauncher {
         guard let launch = try? ACPBackend.launch(for: agent, spawner: spawner) else { return nil }
         let base = agent.viaHelper ? launch.arguments : []
         let words = [launch.executable.path] + base + method.args
-        let env = method.env.sorted { $0.key < $1.key }.map { "\($0.key)=\(quote($0.value))" }
+        var mergedEnv = method.env
+        if let helper = agent.helper, let path = launch.environment[helper.pathVariable], mergedEnv[helper.pathVariable] == nil {
+            mergedEnv[helper.pathVariable] = path
+        }
+        let env = mergedEnv.sorted { $0.key < $1.key }.map { "\($0.key)=\(quote($0.value))" }
         return (env + words.map(quote)).joined(separator: " ")
     }
 
