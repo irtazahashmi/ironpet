@@ -63,6 +63,9 @@ pub trait PagesHost {
     fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, String> {
         Err("Screen capture is not available on this host.".into())
     }
+    fn screen_extras(&self) -> Result<crate::screen::Extras, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
     fn writing_drafts(&self) -> Result<crate::writing_style::DraftList, String> {
         Err("Recent drafts are not available on this host.".into())
     }
@@ -276,6 +279,9 @@ impl PagesHost for Client {
     fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, String> {
         Client::screen_apps(self).map_err(|e| host_message(&e))
     }
+    fn screen_extras(&self) -> Result<crate::screen::Extras, String> {
+        Client::screen_extras(self).map_err(|e| host_message(&e))
+    }
     fn writing_drafts(&self) -> Result<crate::writing_style::DraftList, String> {
         Client::writing_drafts(self).map_err(|e| host_message(&e))
     }
@@ -423,6 +429,8 @@ pub struct PagesModel {
     pub screen: Option<Result<crate::screen::Status, String>>,
     /// The apps capture has stored text of, for the Add app menu. Empty when the host lists none.
     pub screen_apps: Vec<crate::screen::SeenApp>,
+    /// Last skipped and Recent actions of the Screen tab. Empty when the host has none.
+    pub screen_extras: crate::screen::Extras,
 }
 
 impl PagesModel {
@@ -468,6 +476,7 @@ impl PagesModel {
                 if tab == SettingsTab::Screen {
                     self.screen = Some(host.screen_status());
                     self.screen_apps = host.screen_apps().unwrap_or_default();
+                    self.screen_extras = host.screen_extras().unwrap_or_default();
                 }
             }
             SettingsTab::Prompts => self.prompts.load(host),

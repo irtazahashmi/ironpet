@@ -895,6 +895,11 @@ impl Client {
         self.get("/v1/writing-style/drafts")
     }
 
+    /// `GET /v1/settings/screen`: why the last capture was skipped and the latest desktop actions.
+    pub fn screen_extras(&self) -> Result<crate::screen::Extras, ClientError> {
+        self.get("/v1/settings/screen")
+    }
+
     /// `GET /v1/screen/apps`: the apps capture has stored text of.
     pub fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, ClientError> {
         #[derive(serde::Deserialize)]
@@ -1604,6 +1609,14 @@ mod tests {
         assert_eq!(client.composio_sign_in().unwrap(), "https://auth.composio.dev/authorize?state=s");
         assert_eq!(host_message(&client.composio_sign_in().unwrap_err()), "Signing in with the browser is not available on this host");
         assert_eq!(fake.seen.lock().unwrap()[0].line, "POST /v1/composio/sign-in HTTP/1.1");
+    }
+
+    #[test]
+    fn the_screen_extras_read_the_settings_screen_route() {
+        let fake = serve(vec![(200, r#"{"last_skip":"Password field","actions":[]}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.screen_extras().unwrap().last_skip.as_deref(), Some("Password field"));
+        assert_eq!(fake.seen.lock().unwrap()[0].line, "GET /v1/settings/screen HTTP/1.1");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! What the host can do. `GET /v1/settings` carries `host: {memory, journal, screen, meeting_recording}`: the Windows and Linux host has
+//! What the host can do. `GET /v1/settings` carries `host: {memory, journal, screen, meeting_recording, desktop_control}`: the Windows and Linux host has
 //! no screen capture or meeting recording, and a route that needs one answers 503 "... is not available on this host". This module says
 //! which control of Settings can be used and, for one that cannot, the line that takes its place. No GUI code.
 
@@ -23,6 +23,8 @@ pub enum Control {
     ScreenDeleteCaptures,
     /// The meeting recording status, the speaker list and the kept recordings the Mac shows.
     MeetingStatus,
+    /// The list of actions agents took in other apps, under Desktop control.
+    DesktopLog,
 }
 
 /// Which parts the host has. A host that does not say (an older one) is taken to have all of them.
@@ -32,11 +34,12 @@ pub struct HostParts {
     pub journal: bool,
     pub screen: bool,
     pub meeting_recording: bool,
+    pub desktop_control: bool,
 }
 
 impl Default for HostParts {
     fn default() -> Self {
-        Self { memory: true, journal: true, screen: true, meeting_recording: true }
+        Self { memory: true, journal: true, screen: true, meeting_recording: true, desktop_control: true }
     }
 }
 
@@ -51,6 +54,7 @@ impl HostParts {
             journal: flag("journal"),
             screen: flag("screen"),
             meeting_recording: flag("meeting_recording"),
+            desktop_control: flag("desktop_control"),
         }
     }
 
@@ -61,6 +65,7 @@ impl HostParts {
             Control::JournalDelete => self.journal,
             Control::ScreenStatus | Control::ScreenDeleteCaptures => self.screen,
             Control::MeetingStatus => self.meeting_recording,
+            Control::DesktopLog => self.desktop_control,
         }
     }
 
@@ -74,6 +79,7 @@ impl HostParts {
             Control::JournalDelete => "The journal is not available on this host.",
             Control::ScreenStatus | Control::ScreenDeleteCaptures => "Screen capture is not available on this host.",
             Control::MeetingStatus => "Meeting recording is not available on this host.",
+            Control::DesktopLog => "Desktop control is not available on this host.",
         })
     }
 }
@@ -105,6 +111,14 @@ mod tests {
             assert_eq!(parts.reason(control), None);
         }
         assert_eq!(parts.reason(Control::MeetingStatus), Some("Meeting recording is not available on this host."));
+    }
+
+    #[test]
+    fn desktop_control_is_read_on_its_own_and_a_host_that_does_not_say_has_it() {
+        let parts = HostParts::from_settings(&json!({"host": {"screen": true, "desktop_control": false}}));
+        assert_eq!(parts.reason(Control::DesktopLog), Some("Desktop control is not available on this host."));
+        assert!(parts.enabled(Control::ScreenStatus));
+        assert!(HostParts::from_settings(&json!({"host": {"screen": true}})).enabled(Control::DesktopLog));
     }
 
     #[test]

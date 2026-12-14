@@ -570,6 +570,10 @@ impl SettingsView {
                 .child(div().flex_1().child(muted("Recent captures and search are in the main window under Screen.")))
                 .child(button("open-screen", "Open Screen", p.text).on_click(cx.listener(|_, _, _, cx| cx.emit(OpenScreen)))),
         ];
+        let mut rows = rows;
+        if let Some(skip) = &self.pages.screen_extras.last_skip {
+            rows.push(line("Last skipped", None, muted_value(skip.clone())));
+        }
         group(Some("Status"), rows, None)
     }
 
@@ -4075,7 +4079,49 @@ impl SettingsView {
             vec![self.toggle_row("desktopControl.enabled", cx)],
             Some(DESKTOP_NOTE.to_string()),
         ));
+        if self.pages.form.bool("desktopControl.enabled") {
+            sections.push(self.recent_actions_group());
+        }
         sections
+    }
+
+    /// The Mac's Recent actions: the latest 20 things agents did in other apps, newest first.
+    fn recent_actions_group(&self) -> Div {
+        use ironpet_shell_core::host_parts::Control;
+        let p = ui::palette();
+        if let Some(reason) = self.pages.form.host_parts().reason(Control::DesktopLog) {
+            return group(Some("Recent actions"), vec![muted(reason).py_2()], None);
+        }
+        let offset = {
+            use chrono::Offset;
+            chrono::Local::now().offset().fix().local_minus_utc()
+        };
+        let actions = &self.pages.screen_extras.actions;
+        let rows: Vec<Div> = if actions.is_empty() {
+            vec![muted("Nothing yet.").py_2()]
+        } else {
+            actions
+                .iter()
+                .take(20)
+                .map(|action| {
+                    div()
+                        .py_2()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(action.title.clone()))
+                                .child(div().flex_none().text_size(px(11.0)).text_color(rgb(p.muted)).child(action.when(offset))),
+                        )
+                        .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(action.line.clone()))
+                })
+                .collect()
+        };
+        group(Some("Recent actions"), rows, None)
     }
 
     fn usage_page(&self, cx: &mut Context<Self>) -> Vec<Div> {

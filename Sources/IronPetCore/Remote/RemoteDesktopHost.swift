@@ -566,6 +566,20 @@ package struct RemoteDesktopHost {
         return ["rules": api.settings.config.review.projectRules.map { ["pattern": $0.pattern, "project": $0.project] }]
     }
 
+    // MARK: Screen status extras
+
+    /// `GET /v1/settings/screen`: what the Mac's Screen page shows that `GET /v1/screen/status` does not. `last_skip` is why the last
+    /// capture was skipped (null when none was, or the host has no capture), and `actions` are the latest 20 desktop actions agents
+    /// took, newest first, each `{title, at, line}`. `actions` is empty on a host with no desktop control, which `host.desktop_control`
+    /// says.
+    package func screenSettingsState() throws -> [String: Any] {
+        try requireDesktop()
+        let actions: [[String: Any]] = (api.desktopLog?() ?? []).prefix(20).map {
+            ["title": $0.title, "at": Self.iso($0.at), "line": DesktopLogText.line($0)]
+        }
+        return ["last_skip": api.screen?.status.lastSkip ?? NSNull(), "actions": actions]
+    }
+
     // MARK: Meeting speakers, stored voices and Keep recordings
 
     private func recordingMeetings() throws -> MeetingsAPI {
@@ -1227,7 +1241,7 @@ package struct RemoteDesktopHost {
     /// What this host can do, for the desktop app's pages to say why a control does nothing.
     package func capabilities() -> [String: Any] {
         ["memory": api.memory != nil, "journal": api.journal != nil, "screen": api.screen != nil,
-         "meeting_recording": api.meetings.recordingSupported]
+         "meeting_recording": api.meetings.recordingSupported, "desktop_control": api.desktopLog != nil]
     }
 
     /// Runs an API call and turns its `APIError` into the route's failure.

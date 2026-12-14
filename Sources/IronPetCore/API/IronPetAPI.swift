@@ -127,6 +127,8 @@ package final class IronPetAPI {
     /// Set once screen capture, desktop control and the assistant tools exist. Until then a client gets `unavailable`.
     package private(set) var screen: ScreenAPI?
     package private(set) var desktop: DesktopAPI?
+    /// The desktop actions agents took, newest first, for Settings, Screen, Recent actions. The Mac app sets it from its activity log.
+    package var desktopLog: (@MainActor () -> [ActivityEvent])?
     /// The daily journal. Set once the app has opened its database.
     package private(set) var journal: JournalAPI?
     /// The Telegram bridge, when the app runs one. A desktop app reads and sets it through the host's `/v1/settings/telegram` routes.

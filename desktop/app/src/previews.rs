@@ -1259,7 +1259,21 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case) }
+    }, telegram: Default::default(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), screen_extras: sample_screen_extras() }
+}
+
+/// Last skipped and the desktop actions the Screen page lists.
+fn sample_screen_extras() -> ironpet_shell_core::screen::Extras {
+    use ironpet_shell_core::screen::{DesktopAction, Extras};
+    let action = |title: &str, at: &str, line: &str| DesktopAction { title: title.into(), at: at.into(), line: line.into() };
+    Extras {
+        last_skip: Some("1Password is excluded".into()),
+        actions: vec![
+            action("press button \"Save\" in Notes", "2026-12-14T07:41:00Z", "done, window: Shopping list"),
+            action("press button \"Send\" in Mail", "2026-12-14T07:12:00Z", "declined, window: Re: Invoice, you said no"),
+            action("set text field \"Search\" in Safari", "2026-12-13T16:20:00Z", "done, window: Start page"),
+        ],
+    }
 }
 
 /// The Meetings page's speakers, stored voices and Keep recordings. A host without recording lists none and keeps the choice.

@@ -25,6 +25,48 @@ pub struct Status {
     pub last_capture: Option<String>,
 }
 
+/// One desktop action an agent took in another app, as the Recent actions list under Desktop control shows it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DesktopAction {
+    /// "press button \"Save\" in Notes".
+    pub title: String,
+    /// ISO time.
+    pub at: String,
+    /// "done, window: Todo".
+    pub line: String,
+}
+
+impl DesktopAction {
+    /// "Dec 14, 2026 at 7:43 AM", the Mac's abbreviated date and shortened time, in the zone `offset_secs` east of UTC names.
+    pub fn when(&self, offset_secs: i32) -> String {
+        const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let Some(at) = epoch(&self.at) else { return self.at.clone() };
+        let key = timeline::day_key(at, offset_secs);
+        let mut parts = key.split('-');
+        let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else { return self.at.clone() };
+        let month = month.parse::<usize>().ok().and_then(|m| MONTHS.get(m.wrapping_sub(1))).copied().unwrap_or("");
+        let minutes = (at + i64::from(offset_secs)).rem_euclid(86_400) / 60;
+        let (hour, minute) = (minutes / 60, minutes % 60);
+        let (twelve, suffix) = match hour {
+            0 => (12, "AM"),
+            1..=11 => (hour, "AM"),
+            12 => (12, "PM"),
+            _ => (hour - 12, "PM"),
+        };
+        format!("{month} {} {year} at {twelve}:{minute:02} {suffix}", day.trim_start_matches('0'))
+    }
+}
+
+/// What Settings, Screen shows beyond the status: why the last capture was skipped and the latest desktop actions
+/// (`GET /v1/settings/screen`).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Extras {
+    pub last_skip: Option<String>,
+    pub actions: Vec<DesktopAction>,
+}
+
 /// An app screen capture has stored text of, for the Add app menu of Never capture.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -567,6 +609,21 @@ pub fn text_lines(capture: &Capture) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::client::fake::serve;
+
+    #[test]
+    fn a_desktop_action_reads_its_time_as_the_mac_does_and_the_extras_parse() {
+        let action = |at: &str| DesktopAction { title: "t".into(), at: at.into(), line: "l".into() };
+        assert_eq!(action("2026-12-14T07:43:00Z").when(0), "Dec 14 2026 at 7:43 AM");
+        assert_eq!(action("2026-12-14T00:05:00Z").when(0), "Dec 14 2026 at 12:05 AM");
+        assert_eq!(action("2026-12-14T12:00:00Z").when(0), "Dec 14 2026 at 12:00 PM");
+        assert_eq!(action("2026-12-14T23:30:00Z").when(3600), "Dec 15 2026 at 12:30 AM");
+        assert_eq!(action("2026-12-05T15:09:00Z").when(0), "Dec 5 2026 at 3:09 PM");
+        assert_eq!(action("not a time").when(0), "not a time");
+        let extras: Extras = serde_json::from_str(r#"{"last_skip":null,"actions":[{"title":"press","at":"2026-12-14T07:43:00Z","line":"done"}]}"#).unwrap();
+        assert_eq!(extras.last_skip, None);
+        assert_eq!(extras.actions[0].line, "done");
+        assert_eq!(Extras::default().actions.len(), 0);
+    }
 
     fn status(running: bool, paused: bool) -> Status {
         Status {

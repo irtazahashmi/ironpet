@@ -1118,6 +1118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []
         }
+        api.desktopLog = settingsModel.desktopLog
     }
 
     /// Offers the tools of the paired Macs and of the phones with an open tool channel to this Mac's agent. A call that needs approval

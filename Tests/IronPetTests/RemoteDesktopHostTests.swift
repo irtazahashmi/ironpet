@@ -1060,6 +1060,31 @@ final class RemoteDesktopActionTests: XCTestCase {
         let host = try XCTUnwrap(settings.json["host"] as? [String: Any])
         XCTAssertEqual(host["screen"] as? Bool, false)
         XCTAssertEqual(host["memory"] as? Bool, true)
+        XCTAssertEqual(host["desktop_control"] as? Bool, false)
+    }
+
+    func testScreenSettingsCarryTheLastSkipAndTheRecentDesktopActions() async throws {
+        let none = try await call("GET", "/v1/settings/screen", as: desktop)
+        XCTAssertEqual(none.status, 200)
+        XCTAssertTrue(none.json["last_skip"] is NSNull, "a host with no capture has skipped nothing")
+        XCTAssertEqual((none.json["actions"] as? [Any])?.count, 0)
+        let phoneRead = try await call("GET", "/v1/settings/screen", as: phone)
+        XCTAssertEqual(phoneRead.status, 403)
+
+        let first = DesktopActionRecord(at: Date(timeIntervalSince1970: 1_800_000_100), app: "Notes", window: "Todo", role: "button", name: "Save",
+                                        action: "press", outcome: .done)
+        let second = DesktopActionRecord(at: Date(timeIntervalSince1970: 1_800_000_000), app: "Mail", window: "", role: "button", name: "Send",
+                                         action: "press", outcome: .declined, note: "you said no")
+        h.api.desktopLog = { [.desktopAction(first), .desktopAction(second)] }
+        let some = try await call("GET", "/v1/settings/screen", as: desktop)
+        let actions = try XCTUnwrap(some.json["actions"] as? [[String: Any]])
+        XCTAssertEqual(actions.count, 2)
+        XCTAssertEqual(actions[0]["title"] as? String, "press button \"Save\" in Notes")
+        XCTAssertEqual(actions[0]["line"] as? String, "done, window: Todo")
+        XCTAssertEqual(actions[1]["line"] as? String, "declined, you said no")
+        XCTAssertTrue((actions[0]["at"] as? String ?? "").hasPrefix("2027-"))
+        let settings = try await call("GET", "/v1/settings", as: desktop)
+        XCTAssertEqual((settings.json["host"] as? [String: Any])?["desktop_control"] as? Bool, true)
     }
 
     func testTheJournalClearsOnlyWithConfirm() async throws {

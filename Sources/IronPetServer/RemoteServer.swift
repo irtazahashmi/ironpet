@@ -404,6 +404,7 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.setProjectRules(body) }
         }
+        router.get("/v1/settings/screen") { [self] _, context in await self.desktopHost(context) { try $0.screenSettingsState() } }
         router.get("/v1/settings/meetings") { [self] _, context in await self.desktopHost(context) { try $0.meetingSettingsState() } }
         router.put("/v1/settings/meetings/keep-recordings") { [self] request, context in
             let body = try await Self.object(request, context)
