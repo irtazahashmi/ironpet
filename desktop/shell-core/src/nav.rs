@@ -121,6 +121,7 @@ impl NavItem {
             Target::Tasks => Self::Tasks,
             Target::Automations => Self::Automations,
             Target::Notifications => Self::Notifications,
+            Target::Integrations => Self::Settings,
         }
     }
 

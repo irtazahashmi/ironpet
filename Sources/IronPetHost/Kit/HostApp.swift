@@ -69,12 +69,13 @@ package final class HostApp {
         // The desktop shell's first-run screen lists these, so the user picks an agent that is installed.
         chat.listInstalledAgents()
         let tasks = TaskStore(database: database)
+        let bubbleStore = BubbleStore()
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))
         let automations = AutomationService(store: store, engine: engine, database: database)
         let executableFolder = Bundle.main.executableURL?.deletingLastPathComponent()
         api = IronPetAPI(stores: .init(
-            tasks: tasks, automations: automations, signals: SignalStore(), bubbles: BubbleStore(),
+            tasks: tasks, automations: automations, signals: SignalStore(), bubbles: bubbleStore,
             notifications: NotificationStore(database: database), sessions: SessionStore(), chat: chat,
             meeting: UnsupportedMeetingRecorder(), meetingLibrary: MeetingLibrary(root: Paths.meetings), config: config,
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
@@ -111,8 +112,7 @@ package final class HostApp {
         })
         server.composio = composio
         server.reviewInbox = { [reviewer] in reviewer.reviewAllNow() }
-        // Telegram runs on this host too, so the desktop app's Integrations page has a bot to set up. The pairing request has no bubble here;
-        // the page lists it under "Waiting for approval".
+        // Telegram runs on this host too. A pairing request shows as a bubble the desktop app can answer, and the Integrations page lists it too.
         let telegramTokens = TelegramToken(secrets: secrets)
         let offsetFile = Paths.root.appendingPathComponent("telegram-offset")
         let telegram = TelegramBridge(
@@ -129,6 +129,7 @@ package final class HostApp {
             },
             petName: { config.config.pet.name })
         api.attach(telegram: telegram)
+        telegram.showPairingRequests(in: bubbleStore, petName: { config.config.pet.name })
         if config.config.telegram.enabled { telegram.setEnabled(true) }
         ACPBackend.defaultMCPServers = { MainActor.assumeIsolated { composio.mcpServers } }
         ACPBackend.prepareMCPServers = { _ = await composio.renewIfNeeded() }

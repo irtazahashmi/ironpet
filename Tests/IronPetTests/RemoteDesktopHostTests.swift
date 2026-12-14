@@ -808,6 +808,7 @@ final class RemoteTelegramRouteTests: XCTestCase {
     private var desktop = ""
     private var phone = ""
     private var tokens: MemoryTokenStore!
+    private var bridge: TelegramBridge!
 
     override func setUp() async throws {
         TestMemory.isolate()
@@ -834,6 +835,8 @@ final class RemoteTelegramRouteTests: XCTestCase {
                            offset: { 0 }, setOffset: { _ in }),
             voiceEnabled: { false }, transcribe: { _, _ in "" })
         h.api.attach(telegram: bridge)
+        bridge.showPairingRequests(in: h.bubbles, petName: { "Ghost" })
+        self.bridge = bridge
     }
 
     private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil) async throws -> RemoteReply {
@@ -884,6 +887,40 @@ final class RemoteTelegramRouteTests: XCTestCase {
         XCTAssertEqual(cleared.json["has_token"] as? Bool, false)
         state = try await call("GET", "/v1/settings/telegram", as: desktop)
         XCTAssertEqual(state.json["has_token"] as? Bool, false)
+    }
+
+    func testAPairingRequestBecomesABubbleTheDesktopAnswersAndAPhoneCannot() async throws {
+        attach()
+        bridge.handle(telegramMessage("/start", from: 77, name: "Ann", username: "ann"))
+        let id = TelegramBridge.pairingBubbleID(77)
+
+        let seen = try await call("GET", "/v1/bubbles", as: desktop)
+        let bubble = try XCTUnwrap((seen.json["bubbles"] as? [[String: Any]])?.first { $0["id"] as? String == id }, "no pairing bubble")
+        XCTAssertEqual(bubble["title"] as? String, "Telegram user Ann (@ann, id 77) wants to connect")
+        XCTAssertEqual(bubble["mac_only"] as? Bool, false)
+        XCTAssertEqual((bubble["actions"] as? [[String: Any]])?.map { $0["id"] as? String }, ["allow", "deny"])
+
+        let onPhone = try await call("GET", "/v1/bubbles", as: phone)
+        let phoneBubble = try XCTUnwrap((onPhone.json["bubbles"] as? [[String: Any]])?.first { $0["id"] as? String == id })
+        XCTAssertEqual(phoneBubble["mac_only"] as? Bool, true)
+        XCTAssertEqual((phoneBubble["actions"] as? [Any])?.count, 0)
+        let refused = try await call("POST", "/v1/bubbles/\(id)/actions/allow", as: phone)
+        XCTAssertEqual(refused.status, 404)
+        XCTAssertTrue(config.config.telegram.allowedUsers.isEmpty)
+
+        let allowed = try await call("POST", "/v1/bubbles/\(id)/actions/allow", as: desktop)
+        XCTAssertEqual(allowed.status, 200)
+        XCTAssertEqual(config.config.telegram.allowedUsers.map(\.id), [77])
+        XCTAssertNil(h.api.bubbles.list().first { $0.id == id }, "answering closes the bubble")
+    }
+
+    func testDenyingFromTheSettingsPageClosesTheBubble() async throws {
+        attach()
+        bridge.handle(telegramMessage("/start", from: 78))
+        XCTAssertNotNil(h.api.bubbles.list().first { $0.id == TelegramBridge.pairingBubbleID(78) })
+        let denied = try await call("POST", "/v1/settings/telegram/pending/78/deny", as: desktop)
+        XCTAssertEqual(denied.status, 200)
+        XCTAssertNil(h.api.bubbles.list().first { $0.id == TelegramBridge.pairingBubbleID(78) })
     }
 
     func testTheTestRouteAsksTheBot() async throws {

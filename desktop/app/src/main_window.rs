@@ -228,6 +228,9 @@ impl MainView {
     /// Shows the item a tray action, the hotkey or a notification click names.
     pub fn open(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.select(NavItem::for_target(target), window, cx);
+        if target == Target::Integrations {
+            self.screens.settings.update(cx, |v, cx| v.open_integrations_tab(cx));
+        }
         if target == Target::Notifications {
             if let Some(id) = self.state.update(cx, |s, _| s.pending_notification.take()) {
                 self.screens.notifications.update(cx, |v, cx| v.show(id, cx));

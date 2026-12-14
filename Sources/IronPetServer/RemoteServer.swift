@@ -1293,10 +1293,10 @@ package final class RemoteServer {
             let name = Self.parameter(context, "name")
             return await self.resources(context) { try $0.trick(name) }
         }
-        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles() } }
+        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles(desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) } }
         router.post("/v1/bubbles/:id/actions/:action") { [self] _, context in
             let id = Self.parameter(context, "id"), action = Self.parameter(context, "action")
-            return await self.resources(context) { try $0.press(bubble: id, action: action) }
+            return await self.resources(context) { try $0.press(bubble: id, action: action, desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) }
         }
         router.get("/v1/agents") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first

@@ -271,6 +271,12 @@ impl SettingsView {
         self.open_tab(SettingsTab::Memory, cx);
     }
 
+    /// Shows the Integrations tab, where a Telegram pairing request waits.
+    pub fn open_integrations_tab(&mut self, cx: &mut Context<Self>) {
+        self.tg_open = true;
+        self.open_tab(SettingsTab::Integrations, cx);
+    }
+
     /// Opens a tab and reads what it shows from the host.
     fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.tab = tab;

@@ -13,6 +13,8 @@ pub enum Target {
     Automations,
     /// The Notifications screen, with the entry a bubble announced open.
     Notifications,
+    /// Settings, Integrations, where a Telegram pairing request waits for Allow or Deny.
+    Integrations,
 }
 
 /// A click on a toast: the window it opens, and the notification to open in it.
@@ -27,6 +29,9 @@ pub struct NotificationRequest {
     /// The stored notification to open with `Target::Notifications`.
     pub notification: Option<String>,
 }
+
+/// The id prefix of the bubble that asks to allow a Telegram user (`TelegramBridge.pairingBubbleID`).
+const TELEGRAM_BUBBLE: &str = "telegram:";
 
 /// The longest body the shell sends. A toast shows a few lines and cuts the rest.
 const MAX_BODY: usize = 240;
@@ -66,7 +71,13 @@ pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
         title: non_empty_or(bubble.title.trim(), "ironpet"),
         body: shorten(&parts.join("\n")),
         // A bubble that announces a stored notification opens it, as a click on the Mac's bubble does. Any other opens the chat.
-        target: if bubble.notification_id.is_some() { Target::Notifications } else { Target::Chat },
+        target: if bubble.id.starts_with(TELEGRAM_BUBBLE) {
+            Target::Integrations
+        } else if bubble.notification_id.is_some() {
+            Target::Notifications
+        } else {
+            Target::Chat
+        },
         notification: bubble.notification_id.clone(),
     }
 }
@@ -134,6 +145,14 @@ mod tests {
             lines: vec!["main".into(), "  ".into(), "2 min ago".into()],
             notification_id: None,
         }
+    }
+
+    #[test]
+    fn a_telegram_pairing_bubble_opens_the_integrations_settings() {
+        let request = request_for_bubble(&Bubble { id: "telegram:77".into(), title: "Telegram user Ann (@ann, id 77) wants to connect".into(), ..bubble() });
+        assert_eq!(request.target, Target::Integrations);
+        assert_eq!(request.notification, None);
+        assert_eq!(request_for_bubble(&bubble()).target, Target::Chat);
     }
 
     #[test]
