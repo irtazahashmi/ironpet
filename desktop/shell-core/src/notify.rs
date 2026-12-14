@@ -190,6 +190,8 @@ mod tests {
             next_run: None,
             last_run: None,
             approval: Some("pending".into()),
+            action: String::new(),
+            created_by: String::new(),
         });
         assert_eq!(request.title, "Automation needs approval");
         assert_eq!(

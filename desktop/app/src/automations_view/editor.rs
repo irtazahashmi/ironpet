@@ -331,6 +331,13 @@ impl AutomationsView {
         cx.notify();
     }
 
+    /// Opens the log page for one automation, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_logs(&mut self, id: &str) {
+        self.logs = true;
+        self.log_only = Some(id.to_string());
+    }
+
     /// Opens the JSON view with text, for previews.
     #[cfg(feature = "previews")]
     pub fn preview_json(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -367,25 +374,33 @@ impl AutomationsView {
             _ => None,
         };
         let copied = matches!(&self.panel, Panel::Json(j) if j.copied);
+        let is_json = json_text.is_some();
         div()
-            .flex_1()
-            .min_h(px(0.0))
+            .w(px(if is_json { 560.0 } else { 500.0 }))
+            .max_h(px(500.0))
+            .flex_none()
             .flex()
             .flex_col()
             .gap_2()
+            .p_4()
+            .rounded(px(12.0))
+            .bg(rgb(p.card_bg))
+            .border_1()
+            .border_color(ui::divider())
+            .shadow_lg()
             .child(
                 div()
+                    .text_size(px(14.0))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(SharedString::from(title)),
+            )
+            .child(body)
+            .child(
+                div()
+                    .flex_none()
                     .flex()
-                    .items_center()
+                    .justify_end()
                     .gap_2()
-                    .px_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(SharedString::from(title)),
-                    )
                     .when_some(json_text, |row, text| {
                         row.child(ui::button("copy-json", if copied { "Copied" } else { "Copy" }, p.text).on_click(
                             cx.listener(move |this, _, _, cx| {
@@ -410,7 +425,6 @@ impl AutomationsView {
                         })
                     }),
             )
-            .child(body)
     }
 
     fn json_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -427,7 +441,6 @@ impl AutomationsView {
             .flex_1()
             .min_h(px(0.0))
             .overflow_y_scroll()
-            .px_3()
             .flex()
             .flex_col()
             .gap_2()
@@ -447,7 +460,6 @@ impl AutomationsView {
             .flex_1()
             .min_h(px(0.0))
             .overflow_y_scroll()
-            .px_3()
             .flex()
             .flex_col()
             .gap_3();
@@ -481,6 +493,26 @@ impl AutomationsView {
                     .child(ui::muted(
                         "The automation as JSON. A removed key is removed from the automation. Fields are described in automations.schema.json next to automations.json. A command, script or prompt you change waits for Approve on the host.",
                     ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(div().text_size(px(13.0)).child("Host"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_2()
+                                    .h(px(22.0))
+                                    .rounded_md()
+                                    .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+                                    .text_size(px(12.0))
+                                    .child(SharedString::from(if self.device.is_empty() { "This host".to_string() } else { self.device.clone() }))
+                                    .child(gpui::svg().path("icons/chevron-down.svg").size(px(10.0)).text_color(rgb(p.muted))),
+                            ),
+                    )
                     .child(if original.is_some() {
                         wide(&panel.json).font_family("monospace").text_xs()
                     } else {

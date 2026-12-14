@@ -133,12 +133,14 @@ fn sample_automation(id: &str, name: &str, trigger: &str, enabled: bool) -> Auto
         trigger: trigger.into(),
         next_run: enabled.then(|| {
             // The Mac sample: the three reminders are 44 minutes away, the script is due.
-            if id == "a4" { "2026-12-14T09:44:00Z" } else { "2026-12-14T10:27:00Z" }.to_string()
+            if id == "a4" { "2026-12-14T09:44:00Z" } else { "2026-12-14T10:28:00Z" }.to_string()
         }),
         last_run: Some(AutomationRun {
             outcome: "ok".into(),
         }),
         approval: None,
+        action: if id == "a4" { "none".into() } else { "bubble".into() },
+        created_by: if id == "a4" { "agent:ghost".into() } else { "user".into() },
     }
 }
 
@@ -181,7 +183,7 @@ fn sample_lists() -> Lists {
                     &[],
                 )),
                 task_from("chat", "2026-12-13T09:43:00Z", false, task("t5", "Ask Priya about the staging access", None, &[])),
-                task_from("chat", "2026-12-07T09:43:00Z", false, task("t6", "Read the vendor contract before Monday", None, &[])),
+                task_from("chat", "2026-11-30T09:43:00Z", false, task("t6", "Read the vendor contract before Monday", None, &[])),
                 task_from("capture", "2026-12-14T09:34:00Z", true, task(
                     "t7",
                     "Write the RFC for moving prompts out of Langfuse",
@@ -342,17 +344,22 @@ fn sample_log() -> ironpet_shell_core::automations::AutomationsOutcome {
         date: date.into(),
         outcome: outcome.into(),
         summary: summary.into(),
-        ..Default::default()
+        duration: 1.25,
+        detail: if outcome == "failed" {
+            "gh pr list --author @me\nerror connecting to api.github.com\ncheck your internet connection".into()
+        } else {
+            String::new()
+        },
     };
     ironpet_shell_core::automations::AutomationsOutcome {
         automations: Ok(vec![]),
         change_error: None,
         log: Some((
-            "a4".into(),
+            "a1".into(),
             Ok(vec![
-                entry(3, "2026-12-14T09:41:00Z", "failed", "gh: could not reach api.github.com"),
-                entry(2, "2026-12-14T09:39:00Z", "fired", "2 pull requests changed"),
-                entry(1, "2026-12-14T09:37:00Z", "baseline", "First look at your pull requests"),
+                entry(3, "2026-12-14T09:39:44Z", "failed", "gh: could not reach api.github.com"),
+                entry(2, "2026-12-14T09:39:44Z", "fired", "2 pull requests changed"),
+                entry(1, "2026-12-14T09:39:44Z", "baseline", "First look at your pull requests"),
             ]),
         )),
     }
@@ -1073,6 +1080,7 @@ enum PanelCase {
     NewAutomation,
     /// The host's automations as read-only JSON.
     AutomationsJson,
+    AutomationLogs,
     /// Two files attached to a message and a third uploading.
     ChatAttach,
     /// The chat's options popover.
@@ -1109,7 +1117,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 59] = [
+const SHOTS: [Shot; 60] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1247,11 +1255,24 @@ const SHOTS: [Shot; 59] = [
         onboarding_step: None,
         chat: None,
         inbox: None,
-        automations_open: &["a4"],
+        automations_open: &["a1"],
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-automations-logs",
+        item: NavItem::Automations,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::AutomationLogs,
     },
     Shot {
         name: "main-automations-new",
@@ -1984,6 +2005,7 @@ fn open_shot(
                 match panel {
                     PanelCase::NewAutomation => view.preview_new(sample_draft(), sample_host_errors(), cx),
                     PanelCase::AutomationsJson => view.preview_json(&sample_automations_json(), cx),
+                    PanelCase::AutomationLogs => view.preview_logs("a1"),
                     _ => {}
                 }
                 view

@@ -139,21 +139,20 @@ pub fn row(automation: &Automation) -> AutomationRow {
     }
 }
 
-/// The line under a name, as the Mac words it: the schedule, the next run as a relative time, and the computer it runs on. A paused
-/// automation, or one that waits for approval, has no next run.
-pub fn meta_line(row: &AutomationRow, next_run: Option<&str>, now: i64, device: &str) -> String {
+/// The line under a name, as the Mac words it: the schedule, then the next run as a relative time. A schedule that counts keyboard
+/// time only runs after the idle time passes, so its next run is "after about" the time left. A paused automation, or one that waits
+/// for approval, has no next run. The computer it runs on is drawn after this line, with an icon.
+pub fn meta_line(row: &AutomationRow, next_run: Option<&str>, now: i64) -> String {
     let mut parts = vec![row.schedule.clone()];
     if row.state == "Active" {
         if let Some(until) = next_run.and_then(|n| inbox::until(n, now)) {
-            parts.push(format!("next {until}"));
+            let about = if row.schedule.contains("keyboard time") { "after about " } else { "" };
+            parts.push(format!("next {about}{until}"));
         }
     } else {
         parts.push(row.state.to_lowercase());
     }
-    if !device.is_empty() {
-        parts.push(device.to_string());
-    }
-    parts.join(" · ")
+    parts.join(" \u{b7} ")
 }
 
 /// What the automations window draws from.
@@ -203,6 +202,11 @@ impl AutomationsModel {
     }
 
     /// The next run of each automation, in the order of `rows`, for the line under its name.
+    /// The automation as the host listed it.
+    pub fn automation(&self, id: &str) -> Option<&Automation> {
+        self.automations.iter().find(|a| a.id == id)
+    }
+
     pub fn next_run(&self, id: &str) -> Option<&str> {
         self.automations.iter().find(|a| a.id == id)?.next_run.as_deref()
     }
@@ -239,6 +243,8 @@ mod tests {
                 outcome: "ok".into(),
             }),
             approval: None,
+            action: String::new(),
+            created_by: String::new(),
         }
     }
 
@@ -389,22 +395,24 @@ mod tests {
     }
 
     #[test]
-    fn the_meta_line_gives_schedule_relative_next_run_and_device() {
+    fn the_meta_line_gives_schedule_and_relative_next_run() {
         let now = inbox::epoch("2026-12-13T08:00:00Z").unwrap();
         let a = automation("a1", true);
         let r = row(&a);
         assert_eq!(
-            meta_line(&r, a.next_run.as_deref(), now, "MacBook Pro"),
-            "daily at 09:00 · next in 1 hr. · MacBook Pro"
-        );
-        assert_eq!(
-            meta_line(&r, a.next_run.as_deref(), now, ""),
+            meta_line(&r, a.next_run.as_deref(), now),
             "daily at 09:00 · next in 1 hr."
+        );
+        let mut idle = r.clone();
+        idle.schedule = "every 45 min (keyboard time)".into();
+        assert_eq!(
+            meta_line(&idle, a.next_run.as_deref(), now),
+            "every 45 min (keyboard time) · next after about in 1 hr."
         );
         let paused = automation("a2", false);
         assert_eq!(
-            meta_line(&row(&paused), paused.next_run.as_deref(), now, "PC"),
-            "daily at 09:00 · paused · PC"
+            meta_line(&row(&paused), paused.next_run.as_deref(), now),
+            "daily at 09:00 · paused"
         );
     }
 

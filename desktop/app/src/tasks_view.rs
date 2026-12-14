@@ -274,6 +274,7 @@ impl TasksView {
                     .cursor_pointer()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .text_ellipsis()
                     .child(SharedString::from(task.title.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.begin_edit(&edit_task, cx))),
             )
@@ -503,7 +504,7 @@ impl Render for TasksView {
                             .px_2()
                             .h(px(22.0))
                             .rounded_md()
-                            .bg(rgb(p.field_bg))
+                            .bg(gpui::rgba((p.accent << 8) | 0x40))
                             .text_size(px(12.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(p.field_hover)))

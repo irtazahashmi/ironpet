@@ -261,6 +261,12 @@ pub struct Automation {
     pub last_run: Option<AutomationRun>,
     /// `pending` or `rejected` while the host waits for the user to approve it.
     pub approval: Option<String>,
+    /// What a run does: `bubble`, `chat`, `none` and so on. The detail page says "Runs bubble".
+    #[serde(default)]
+    pub action: String,
+    /// `user`, or `agent:<name>`.
+    #[serde(default)]
+    pub created_by: String,
 }
 
 /// One line of an automation's log, from `GET /v1/automations/:id/log`.

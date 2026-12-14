@@ -3,8 +3,6 @@
 
 mod editor;
 
-use std::collections::HashSet;
-
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
@@ -20,8 +18,14 @@ pub struct AutomationsView {
     state: Entity<AppState>,
     search: Entity<TextInput>,
     focus: FocusHandle,
-    /// The automations whose detail view is open.
-    expanded: HashSet<String>,
+    /// The automation whose detail page is open.
+    detail: Option<String>,
+    /// The log page is open. `log_pick` is the entry shown on its right.
+    logs: bool,
+    log_pick: Option<i64>,
+    /// The log page lists only the automation with this id.
+    log_only: Option<String>,
+    problems_only: bool,
     /// The automation whose actions menu is open.
     menu: Option<String>,
     /// The computer the automations run on. The host's name, as the pairing knows it.
@@ -52,7 +56,11 @@ impl AutomationsView {
             state,
             search,
             focus: cx.focus_handle(),
-            expanded: HashSet::new(),
+            detail: None,
+            logs: false,
+            log_pick: None,
+            log_only: None,
+            problems_only: false,
             menu: None,
             device,
             now: None,
@@ -96,16 +104,41 @@ impl AutomationsView {
         let mut view = Self::new(state, window, cx);
         view.now = Some(now);
         view.device = device.to_string();
-        view.expanded = open.iter().map(|s| s.to_string()).collect();
+        view.detail = open.first().map(|s| s.to_string());
         view
     }
 
-    fn toggle_detail(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.expanded.remove(id) {
-            self.expanded.insert(id.to_string());
-            self.state.read(cx).load_automation_log(id);
-        }
+    fn open_detail(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.detail = Some(id.to_string());
+        self.logs = false;
         self.menu = None;
+        self.confirm_delete = None;
+        cx.notify();
+    }
+
+    fn open_logs(&mut self, only: Option<String>, cx: &mut Context<Self>) {
+        let ids: Vec<String> = match &only {
+            Some(id) => vec![id.clone()],
+            None => self.state.read(cx).automations.rows().into_iter().map(|r| r.id).collect(),
+        };
+        for id in ids {
+            self.state.read(cx).load_automation_log(&id);
+        }
+        self.logs = true;
+        self.log_only = only;
+        self.log_pick = None;
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// Back one step: the log page, then the detail page.
+    fn back(&mut self, cx: &mut Context<Self>) {
+        if self.logs {
+            self.logs = false;
+        } else {
+            self.detail = None;
+        }
+        self.confirm_delete = None;
         cx.notify();
     }
 }
@@ -144,284 +177,624 @@ fn outcome_colour(outcome: &str) -> u32 {
     }
 }
 
-impl Render for AutomationsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = ui::palette();
-        if !matches!(self.panel, editor::Panel::None) {
-            let panel = self.render_panel(cx);
-            return div()
-                .id("automations")
-                .size_full()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .pt_3()
-                .text_color(rgb(p.text))
-                .child(panel);
+/// A group of rows on one rounded card.
+fn card() -> gpui::Div {
+    let p = ui::palette();
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(ui::divider())
+        .bg(gpui::rgba((p.field_bg << 8) | 0x66))
+        .overflow_hidden()
+}
+
+/// The small caps title bar above a card.
+fn bar(title: &'static str) -> gpui::Div {
+    let p = ui::palette();
+    div()
+        .flex_none()
+        .h(px(22.0))
+        .px_3()
+        .flex()
+        .items_center()
+        .rounded_md()
+        .bg(gpui::rgba((p.field_bg << 8) | 0x55))
+        .text_size(px(11.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(p.muted))
+        .child(title)
+}
+
+/// A small grey button, as the Mac draws the ones inside a card.
+fn small_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, colour: u32) -> gpui::Stateful<gpui::Div> {
+    let p = ui::palette();
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(22.0))
+        .px_2p5()
+        .flex()
+        .items_center()
+        .rounded_md()
+        .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+        .text_size(px(12.0))
+        .text_color(rgb(colour))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(p.field_hover)))
+        .child(label.into())
+}
+
+fn icon(path: &'static str, size: f32, colour: u32) -> gpui::Svg {
+    gpui::svg().path(path).size(px(size)).flex_none().text_color(rgb(colour))
+}
+
+impl AutomationsView {
+    fn offset(&self) -> i32 {
+        if self.now.is_some() {
+            return 0;
         }
+        use chrono::Offset;
+        chrono::Local::now().offset().fix().local_minus_utc()
+    }
+
+    fn list_page(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = ui::palette();
         let now = self.now.unwrap_or_else(inbox::now);
         let query = self.search.read(cx).text().to_string();
-        let (rows, nexts, logs, status, loaded, is_problem) = {
+        let (rows, nexts, loaded) = {
             let state = self.state.read(cx);
             let model = &state.automations;
             let rows = model.rows_matching(&query);
-            let nexts: Vec<Option<String>> = rows
-                .iter()
-                .map(|r| model.next_run(&r.id).map(str::to_string))
-                .collect();
-            let logs: Vec<_> = rows.iter().map(|r| model.log(&r.id).cloned()).collect();
-            let problem = state
-                .connection_notice()
-                .or_else(|| model.error().map(str::to_string));
-            let status: SharedString = problem
-                .clone()
-                .or_else(|| self.notice.clone())
-                .unwrap_or_default()
-                .into();
-            (rows, nexts, logs, status, model.loaded(), problem.is_some())
+            let nexts: Vec<Option<String>> = rows.iter().map(|r| model.next_run(&r.id).map(str::to_string)).collect();
+            (rows, nexts, model.loaded())
         };
         let empty = if loaded { "No automations" } else { "Loading automations" };
         let none = rows.is_empty();
-
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .rounded(px(10.0))
-            .bg(rgb(p.card_bg))
-            .overflow_hidden();
-        for (ix, ((row, next), log)) in rows.into_iter().zip(nexts).zip(logs).enumerate() {
-            let meta = meta_line(&row, next.as_deref(), now, &self.device);
+        let device = self.device.clone();
+        let mut list = card();
+        for (ix, (row, next)) in rows.into_iter().zip(nexts).enumerate() {
+            let meta = meta_line(&row, next.as_deref(), now);
             let id = row.id.clone();
-            let open = self.expanded.contains(&id);
             let menu_open = self.menu.as_deref() == Some(id.as_str());
-            let enabled_switch = switch(row.enabled, row.action.is_some());
             let toggle_id = id.clone();
             let action = row.action;
             let switch_el = div()
                 .id(("switch", ix))
                 .cursor_pointer()
-                .child(enabled_switch)
+                .child(switch(row.enabled, row.action.is_some()))
                 .when_some(action, |el, action| {
                     el.on_click(cx.listener(move |this, _, _, cx| {
-                        this.state
-                            .read(cx)
-                            .set_automation_enabled(&toggle_id, action.set_enabled)
+                        this.state.read(cx).set_automation_enabled(&toggle_id, action.set_enabled)
                     }))
                 });
             let name_id = id.clone();
             let menu_id = id.clone();
-            let mut block = div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .when(ix > 0, |b| b.border_t_1().border_color(rgb(p.field_bg)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_3()
-                        .py_2()
-                        .child(switch_el)
-                        .child(
-                            div()
-                                .id(("automation", ix))
-                                .flex_1()
-                                .min_w_0()
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_detail(&name_id, cx)
-                                }))
-                                .child(div().text_sm().child(SharedString::from(row.name.clone())))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(p.muted))
-                                        .child(SharedString::from(meta)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id(("more", ix))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .text_sm()
-                                .text_color(rgb(p.muted))
-                                .hover(|s| s.bg(rgb(p.field_bg)))
-                                .child("...")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.menu = if this.menu.as_deref() == Some(menu_id.as_str()) {
-                                        None
-                                    } else {
-                                        Some(menu_id.clone())
-                                    };
-                                    cx.notify();
-                                })),
-                        ),
-                );
+            let mut menu_cell = div().relative().flex_none().child(
+                div()
+                    .id(("more", ix))
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .p_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(p.hover_bg)))
+                    .child(icon("icons/ellipsis-circle.svg", 16.0, p.text))
+                    .child(icon("icons/chevron-down.svg", 10.0, p.muted))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.menu = if this.menu.as_deref() == Some(menu_id.as_str()) { None } else { Some(menu_id.clone()) };
+                        cx.notify();
+                    })),
+            );
             if menu_open {
                 let run_id = id.clone();
-                let detail_id = id.clone();
-                let mut actions = div().flex().flex_wrap().gap_2().px_3().pb_2().pl(px(60.0));
-                if row.action.is_some() {
-                    actions = actions.child(
-                        ui::button(("run", ix), "Run now", p.text).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.state.read(cx).run_automation_now(&run_id);
-                                this.menu = None;
-                                cx.notify();
-                            },
-                        )),
-                    );
-                }
                 let edit_id = id.clone();
                 let edit_name = row.name.clone();
                 let delete_id = id.clone();
                 let confirming = self.confirm_delete.as_deref() == Some(id.as_str());
-                actions = actions
-                    .child(ui::button(("edit", ix), "Edit", p.text).on_click(cx.listener(
-                        move |this, _, _, cx| this.open_edit(edit_id.clone(), edit_name.clone(), cx),
-                    )))
-                    .child(
-                        ui::button(
-                            ("delete", ix),
-                            if confirming { "Press again to delete" } else { "Delete" },
-                            p.bad,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| this.delete(delete_id.clone(), cx))),
-                    );
-                actions = actions.child(
-                    ui::button(
-                        ("details", ix),
-                        if open { "Hide details" } else { "Show details" },
-                        p.text,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_detail(&detail_id, cx))),
-                );
-                block = block.child(actions);
-            }
-            if open {
-                let mut detail = div()
+                let item = |key: &'static str, label: &'static str, colour: u32| {
+                    div()
+                        .id((key, ix))
+                        .px_2p5()
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .rounded_md()
+                        .text_size(px(12.0))
+                        .text_color(rgb(colour))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(p.hover_bg)))
+                        .child(label)
+                };
+                let mut dropdown = div()
+                    .absolute()
+                    .top(px(26.0))
+                    .right_0()
+                    .w(px(170.0))
+                    .p_1()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(ui::divider())
+                    .bg(rgb(p.card_bg))
+                    .shadow_md()
+                    .occlude();
+                if row.action.is_some() {
+                    dropdown = dropdown.child(item("run", "Run now", p.text).on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.read(cx).run_automation_now(&run_id);
+                        this.menu = None;
+                        cx.notify();
+                    })));
+                }
+                dropdown = dropdown
+                    .child(item("edit", "Edit...", p.text).on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_edit(edit_id.clone(), edit_name.clone(), cx)
+                    })))
+                    .child(
+                        item("delete", if confirming { "Press again to delete" } else { "Delete" }, p.bad)
+                            .on_click(cx.listener(move |this, _, _, cx| this.delete(delete_id.clone(), cx))),
+                    );
+                menu_cell = menu_cell.child(dropdown);
+            }
+            list = list.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_3()
                     .px_3()
-                    .pb_2()
-                    .pl(px(60.0))
+                    .py_2()
+                    .when(ix > 0, |b| b.border_t_1().border_color(ui::divider()))
+                    .child(switch_el)
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(rgb(p.muted))
-                            .child(SharedString::from(format!(
-                                "Runs on {}",
-                                if self.device.is_empty() { "the host" } else { &self.device }
-                            ))),
-                    );
-                detail = match log {
-                    None => detail.child(ui::muted("Loading the log")),
-                    Some(Err(e)) => detail.child(
-                        div().text_xs().text_color(rgb(p.bad)).child(SharedString::from(e)),
-                    ),
-                    Some(Ok(entries)) if entries.is_empty() => detail.child(ui::muted("No runs yet")),
-                    Some(Ok(entries)) => {
-                        for entry in entries.iter().take(5) {
-                            let when = inbox::ago(&entry.date, now).unwrap_or_default();
-                            detail = detail.child(
+                            .id(("automation", ix))
+                            .flex_1()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_detail(&name_id, cx)))
+                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.name.clone())))
+                            .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
-                                    .text_xs()
-                                    .child(
-                                        div()
-                                            .size(px(8.0))
-                                            .flex_none()
-                                            .rounded_full()
-                                            .bg(rgb(outcome_colour(&entry.outcome))),
-                                    )
-                                    .child(div().flex_1().child(SharedString::from(entry.summary.clone())))
-                                    .child(
-                                        div().text_color(rgb(p.muted)).child(SharedString::from(when)),
-                                    ),
-                            );
-                        }
-                        detail
-                    }
-                };
-                block = block.child(detail);
-            }
-            list = list.child(block);
+                                    .gap_1()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(p.muted))
+                                    .child(SharedString::from(meta))
+                                    .when(!device.is_empty(), |d| {
+                                        d.child("\u{b7}")
+                                            .child(icon("icons/laptop.svg", 12.0, p.muted))
+                                            .child(SharedString::from(device.clone()))
+                                    }),
+                            ),
+                    )
+                    .child(menu_cell),
+            );
         }
-
+        if !none || loaded {
+            list = list.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(ui::divider())
+                    .child(small_button("new-automation", "New automation...", p.text).on_click(cx.listener(|this, _, _, cx| this.open_new(cx))))
+                    .when(!none, |row| {
+                        row.child(small_button("show-logs", "Show logs", p.text).on_click(cx.listener(|this, _, _, cx| this.open_logs(None, cx))))
+                    })
+                    .child(small_button("open-file", "Open automations.json", p.text).on_click(cx.listener(|this, _, _, cx| this.open_file(cx)))),
+            );
+        }
         div()
-            .id("automations")
-            .track_focus(&self.focus)
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .text_color(rgb(p.text))
-            .child(
-                ui::view_header("Automations")
-                    .child(div().flex_1())
-                    .child(ui::search_box(self.search.clone())),
-            )
+            .child(ui::view_header("Automations").child(div().flex_1()).child(ui::search_box(self.search.clone())))
             .child(
                 div()
                     .id("automation-list")
                     .flex_1()
                     .overflow_y_scroll()
-                    .px_3()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(bar("AUTOMATIONS"))
+                    .when(none && !loaded, |col| col.child(ui::muted(empty)))
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    fn detail_page(&mut self, id: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = ui::palette();
+        let now = self.now.unwrap_or_else(inbox::now);
+        let (row, next, action, created_by) = {
+            let state = self.state.read(cx);
+            let model = &state.automations;
+            let row = model.rows().into_iter().find(|r| r.id == id);
+            let source = model.automation(id);
+            (
+                row,
+                model.next_run(id).map(str::to_string),
+                source.map(|a| a.action.clone()).unwrap_or_default(),
+                source.map(|a| a.created_by.clone()).unwrap_or_default(),
+            )
+        };
+        let Some(row) = row else {
+            self.detail = None;
+            return div().into_any_element();
+        };
+        let meta = meta_line(&row, next.as_deref(), now);
+        let device = if self.device.is_empty() { "the host".to_string() } else { self.device.clone() };
+        let on = row.enabled;
+        let (run_id, edit_id, edit_name, delete_id, copy_id, logs_id, toggle_id) =
+            (id.to_string(), id.to_string(), row.name.clone(), id.to_string(), id.to_string(), id.to_string(), id.to_string());
+        let confirming = self.confirm_delete.as_deref() == Some(id);
+        let tag_colour = if on { p.good } else { p.muted };
+        let summary_row = |ix: usize, glyph: &'static str, label: &'static str, value: gpui::AnyElement| {
+            div()
+                .flex_none()
+                .h(px(38.0))
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .when(ix > 0, |r| r.border_t_1().border_color(ui::divider()))
+                .child(icon(glyph, 14.0, p.muted))
+                .child(div().flex_1().text_size(px(13.0)).text_color(rgb(p.muted)).child(label))
+                .child(value)
+        };
+        let text_value = |t: String| div().text_size(px(13.0)).child(SharedString::from(t)).into_any_element();
+        let enabled_value = div()
+            .id("detail-switch")
+            .cursor_pointer()
+            .child(switch(on, row.action.is_some()))
+            .when_some(row.action, |el, action| {
+                el.on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.read(cx).set_automation_enabled(&toggle_id, action.set_enabled)
+                }))
+            })
+            .into_any_element();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(ui::view_header("Automations"))
+            .child(
+                div()
+                    .id("automation-detail")
+                    .flex_1()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .id("back")
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_3()
+                            .h(px(28.0))
+                            .text_size(px(12.0))
                             .text_color(rgb(p.muted))
-                            .child("AUTOMATIONS"),
+                            .cursor_pointer()
+                            .child(icon("icons/chevron-left.svg", 12.0, p.muted))
+                            .child("Automations")
+                            .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                     )
-                    .when(none, |col| col.child(ui::muted(empty)))
-                    .when(!none, |col| col.child(list))
+                    .child(
+                        div().px_3().child(
+                            card().p_3().gap_2().child(
+                                div().flex().child(
+                                    div()
+                                        .px_2p5()
+                                        .h(px(18.0))
+                                        .flex()
+                                        .items_center()
+                                        .rounded_full()
+                                        .bg(gpui::rgba((tag_colour << 8) | 0x30))
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(tag_colour))
+                                        .child(if on { "On" } else { "Off" }),
+                                ),
+                            )
+                            .child(div().text_size(px(22.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(row.name.clone())))
+                            .child(
+                                div()
+                                    .id("copy-id")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_size(px(11.0))
+                                    .font_family("monospace")
+                                    .text_color(rgb(p.muted))
+                                    .cursor_pointer()
+                                    .child(SharedString::from(row.id.clone()))
+                                    .child(icon("icons/copy.svg", 11.0, p.muted))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_id.clone()))
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1p5()
+                                    .child(small_button("d-logs", "Show logs...", p.text).on_click(cx.listener(move |this, _, _, cx| this.open_logs(Some(logs_id.clone()), cx))))
+                                    .when(row.action.is_some(), |r| {
+                                        r.child(small_button("d-run", "Run now", p.text).on_click(cx.listener(move |this, _, _, cx| {
+                                            this.state.read(cx).run_automation_now(&run_id);
+                                            cx.notify();
+                                        })))
+                                    })
+                                    .child(small_button("d-edit", "Edit...", p.text).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_edit(edit_id.clone(), edit_name.clone(), cx)
+                                    })))
+                                    .child(
+                                        small_button("d-delete", if confirming { "Press again to delete" } else { "Delete" }, if confirming { p.bad } else { p.text })
+                                            .on_click(cx.listener(move |this, _, _, cx| this.delete(delete_id.clone(), cx))),
+                                    ),
+                            ),
+                        ),
+                    )
+                    .child(
+                        div().px_3().flex().flex_col().gap_2().child(bar("SUMMARY")).child(
+                            card()
+                                .child(summary_row(0, "icons/power.svg", "Enabled", enabled_value))
+                                .child(summary_row(1, "icons/clock.svg", "Schedule", text_value(meta)))
+                                .child(summary_row(2, "icons/laptop.svg", "Host", text_value(device)))
+                                .child(summary_row(3, "icons/play.svg", "Runs", text_value(if action.is_empty() { "nothing".into() } else { action })))
+                                .child(summary_row(4, "icons/person.svg", "Created by", text_value(if created_by.is_empty() { "user".into() } else { created_by }))),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn logs_page(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = ui::palette();
+        let offset = self.offset();
+        let mut entries: Vec<(String, ironpet_shell_core::models::AutomationLog)> = {
+            let state = self.state.read(cx);
+            let model = &state.automations;
+            model
+                .rows()
+                .into_iter()
+                .filter(|r| self.log_only.as_deref().is_none_or(|only| only == r.id))
+                .flat_map(|r| match model.log(&r.id) {
+                    Some(Ok(list)) => list.iter().map(|e| (r.name.clone(), e.clone())).collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                })
+                .collect()
+        };
+        if self.problems_only {
+            entries.retain(|(_, e)| e.outcome == "failed");
+        }
+        entries.sort_by(|a, b| b.1.date.cmp(&a.1.date).then(b.1.id.cmp(&a.1.id)));
+        let picked = self.log_pick.and_then(|id| entries.iter().position(|(_, e)| e.id == id)).unwrap_or(0);
+        let which = match &self.log_only {
+            Some(id) => self.state.read(cx).automations.rows().into_iter().find(|r| &r.id == id).map(|r| r.name).unwrap_or_default(),
+            None => "All automations".to_string(),
+        };
+        let mut left = div().id("log-list").flex_1().min_h_0().overflow_y_scroll().p_1().flex().flex_col();
+        for (ix, (name, e)) in entries.iter().enumerate() {
+            let id = e.id;
+            left = left.child(
+                div()
+                    .id(("log", ix))
+                    .flex_none()
+                    .px_2()
+                    .py_1p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(ix == picked, |r| r.bg(gpui::rgba(0xffffff26)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.log_pick = Some(id);
+                        cx.notify();
+                    }))
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
+                            .items_center()
                             .gap_2()
-                            .child(
-                                ui::button("new-automation", "New automation", p.text)
-                                    .on_click(cx.listener(|this, _, _, cx| this.open_new(cx))),
-                            )
-                            .when(!none, |row| {
-                                row.child(ui::button("show-logs", "Show logs", p.text).on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let ids: Vec<String> =
-                                            this.state.read(cx).automations.rows().into_iter().map(|r| r.id).collect();
-                                        for id in ids {
-                                            if this.expanded.insert(id.clone()) {
-                                                this.state.read(cx).load_automation_log(&id);
-                                            }
-                                        }
-                                        cx.notify();
-                                    },
-                                )))
-                            })
-                            .child(
-                                ui::button("open-file", "Open automations.json", p.text)
-                                    .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
+                            .child(div().size(px(8.0)).flex_none().rounded_full().bg(rgb(outcome_colour(&e.outcome))))
+                            .child(div().flex_1().min_w_0().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.clone())))
+                            .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(inbox::long_time(&e.date, offset, true)))),
+                    )
+                    .child(div().pl(px(16.0)).text_size(px(11.0)).text_color(rgb(p.muted)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(e.summary.clone()))),
+            );
+        }
+        if entries.is_empty() {
+            left = left.child(div().p_2().child(ui::muted("No runs yet")));
+        }
+        let right = match entries.get(picked) {
+            None => div().flex_1(),
+            Some((name, e)) => {
+                let colour = outcome_colour(&e.outcome);
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        card().p_3().gap_1p5().child(
+                            div().flex().child(
+                                div()
+                                    .px_2p5()
+                                    .h(px(18.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded_full()
+                                    .bg(gpui::rgba((colour << 8) | 0x30))
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(colour))
+                                    .child(SharedString::from(e.outcome.clone())),
                             ),
-                    ),
-            )
+                        )
+                        .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(name.clone())))
+                        .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(format!(
+                            "{} \u{b7} {:.2} s",
+                            inbox::long_time(&e.date, offset, true),
+                            e.duration
+                        )))),
+                    )
+                    .child(bar("SUMMARY"))
+                    .child(card().p_3().text_size(px(13.0)).whitespace_normal().child(SharedString::from(e.summary.clone())))
+                    .when(!e.detail.is_empty(), |c| {
+                        c.child(bar("OUTPUT")).child(
+                            card().p_3().text_size(px(11.0)).font_family("monospace").whitespace_normal().child(SharedString::from(e.detail.clone())),
+                        )
+                    })
+            }
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(ui::view_header("Automations"))
             .child(
                 div()
-                    .px_3()
-                    .h(px(24.0))
-                    .text_xs()
-                    .text_color(rgb(if is_problem { p.bad } else { p.muted }))
-                    .child(status),
+                    .id("automation-logs")
+                    .flex_1()
+                    .min_h_0()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("back")
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .h(px(22.0))
+                            .text_size(px(12.0))
+                            .text_color(rgb(p.muted))
+                            .cursor_pointer()
+                            .child(icon("icons/chevron-left.svg", 12.0, p.muted))
+                            .child(if self.log_only.is_some() { "Back" } else { "Automations" })
+                            .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                    )
+                    .child(
+                        card().p_2().flex_row().items_center().gap_3().child(div().text_size(px(13.0)).child("Automation")).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_2()
+                                .h(px(22.0))
+                                .rounded_md()
+                                .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+                                .text_size(px(12.0))
+                                .child(SharedString::from(which))
+                                .child(icon("icons/chevron-down.svg", 10.0, p.muted)),
+                        )
+                        .child(
+                            div()
+                                .id("problems-only")
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .text_size(px(13.0))
+                                .child(
+                                    div()
+                                        .size(px(14.0))
+                                        .rounded(px(3.0))
+                                        .border_1()
+                                        .border_color(rgb(p.muted))
+                                        .when(self.problems_only, |b| b.bg(rgb(p.accent)).border_color(rgb(p.accent))),
+                                )
+                                .child("Problems only")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.problems_only = !this.problems_only;
+                                    this.log_pick = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().flex_1())
+                        .child(small_button("logs-refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            let only = this.log_only.clone();
+                            this.open_logs(only, cx);
+                        }))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .gap_2()
+                            .child(card().w(px(300.0)).flex_none().h_full().child(left))
+                            .child(right),
+                    )
+                    .child(div().flex_none().text_size(px(11.0)).text_color(rgb(p.muted)).child("Logs older than 14 days are deleted.")),
             )
+            .into_any_element()
+    }
+}
+
+impl Render for AutomationsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
+        let status: SharedString = {
+            let state = self.state.read(cx);
+            state
+                .connection_notice()
+                .or_else(|| state.automations.error().map(str::to_string))
+                .or_else(|| self.notice.clone())
+                .unwrap_or_default()
+                .into()
+        };
+        let page = if self.logs {
+            self.logs_page(cx)
+        } else if let Some(id) = self.detail.clone() {
+            self.detail_page(&id, cx)
+        } else {
+            self.list_page(cx)
+        };
+        let sheet = if matches!(self.panel, editor::Panel::None) { None } else { Some(self.render_panel(cx)) };
+        div()
+            .id("automations")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_color(rgb(p.text))
+            .child(page)
+            .child(div().flex_none().px_3().h(px(22.0)).text_size(px(11.0)).text_color(rgb(p.muted)).child(status))
+            .when_some(sheet, |root, sheet| {
+                root.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(gpui::rgba(0x00000066))
+                        .occlude()
+                        .child(sheet),
+                )
+            })
     }
 }

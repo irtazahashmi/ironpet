@@ -723,7 +723,7 @@ impl Render for ChatView {
             .p_3()
             .flex()
             .flex_col()
-            .gap_6();
+            .gap_4();
         for (ix, row) in rows.iter().enumerate() {
             transcript = transcript.child(match row {
                 Row::User { text, time, .. } => div()

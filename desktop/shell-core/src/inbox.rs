@@ -154,6 +154,21 @@ pub fn until(time: &str, now: i64) -> Option<String> {
     Some(format!("in {n} {unit}"))
 }
 
+/// "14. Dec 2026 at 9:39:44" for an ISO time, as the Mac writes a log entry's time, in the zone `offset_secs` east of UTC names.
+/// The seconds are left out when `seconds` is false.
+pub fn long_time(iso: &str, offset_secs: i32, seconds: bool) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let Some(at) = epoch(iso) else { return iso.to_string() };
+    let key = crate::timeline::day_key(at, offset_secs);
+    let mut parts = key.split('-');
+    let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next()) else { return iso.to_string() };
+    let month = m.parse::<usize>().ok().and_then(|m| MONTHS.get(m.wrapping_sub(1))).copied().unwrap_or("");
+    let secs = (at + i64::from(offset_secs)).rem_euclid(86_400);
+    let (h, min, sec) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    let clock = if seconds { format!("{h}:{min:02}:{sec:02}") } else { format!("{h}:{min:02}") };
+    format!("{}. {month} {y} at {clock}", d.trim_start_matches('0'))
+}
+
 /// Seconds since 1970 for an ISO 8601 time such as `2026-12-13T09:00:00Z` or `2026-12-13T09:00:00.5+01:00`.
 pub fn epoch(iso: &str) -> Option<i64> {
     let (date, time) = iso.split_once('T')?;
@@ -195,6 +210,13 @@ pub fn now() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_time_reads_as_the_mac_writes_it() {
+        assert_eq!(super::long_time("2026-12-14T09:39:44Z", 0, true), "14. Dec 2026 at 9:39:44");
+        assert_eq!(super::long_time("2026-12-14T09:38:05Z", 3600, false), "14. Dec 2026 at 10:38");
+        assert_eq!(super::long_time("2026-11-02T23:30:00Z", 3600, false), "3. Nov 2026 at 0:30");
+    }
+
     use super::*;
     use crate::models::TaskSourceRef;
 
