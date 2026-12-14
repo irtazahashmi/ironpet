@@ -19,7 +19,7 @@ use crate::browse_view::BrowseView;
 use crate::chat_view::{ChatView, OpenSettings};
 use crate::dashboards_view::DashboardsView;
 use crate::notifications_view::NotificationsView;
-use crate::onboarding_view::{OnboardingDone, OnboardingView};
+use crate::onboarding_view::{OnboardingDone, OnboardingSettings, OnboardingView};
 use crate::screen_view::ScreenView;
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
@@ -51,6 +51,7 @@ pub struct MainView {
     nav: Nav,
     screens: Screens,
     _done: Subscription,
+    _onboarding_settings: Subscription,
     _settings: Subscription,
     _summary: Subscription,
     _dashboard_chat: Subscription,
@@ -152,6 +153,16 @@ impl MainView {
                 cx.notify();
             },
         );
+        // "Set up in Settings" on the last step opens the page of the step that was skipped.
+        let onboarding_settings = cx.subscribe_in(
+            &screens.onboarding,
+            window,
+            |this, _, event: &OnboardingSettings, window, cx| {
+                this.select(NavItem::Settings, window, cx);
+                let tab = event.0;
+                this.screens.settings.update(cx, |v, cx| v.open_tab(tab, cx));
+            },
+        );
         // The chat header's settings button shows Settings.
         let settings = cx.subscribe_in(&screens.chat, window, |this, _, _: &OpenSettings, window, cx| {
             this.select(NavItem::Settings, window, cx);
@@ -204,6 +215,7 @@ impl MainView {
             nav,
             screens,
             _done: done,
+            _onboarding_settings: onboarding_settings,
             _settings: settings,
             _summary: summary,
             _dashboard_chat: dashboard_chat,

@@ -359,7 +359,7 @@ impl SettingsView {
     }
 
     /// Opens a tab and reads what it shows from the host.
-    fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+    pub fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.local_error = None;
         self.confirm_delete = None;

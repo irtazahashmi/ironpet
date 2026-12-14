@@ -14,8 +14,6 @@ pub struct Palette {
     pub field_bg: u32,
     /// A field or button under the pointer.
     pub field_hover: u32,
-    /// A row in a list, one step off the content background.
-    pub card_bg: u32,
     pub hover_bg: u32,
     pub accent: u32,
     /// Text on the accent colour and on the person's chat bubble.
@@ -35,7 +33,6 @@ pub const DARK: Palette = Palette {
     content_bg: 0x1b1d23,
     field_bg: 0x2a2d36,
     field_hover: 0x343843,
-    card_bg: 0x23262d,
     hover_bg: 0x24272e,
     accent: 0x0a6cf0,
     on_accent: 0xffffff,
@@ -53,7 +50,6 @@ pub const LIGHT: Palette = Palette {
     content_bg: 0xf6f6f8,
     field_bg: 0xe3e5ea,
     field_hover: 0xd6d9e0,
-    card_bg: 0xe9eaee,
     hover_bg: 0xdfe1e6,
     accent: 0x0a6cf0,
     on_accent: 0xffffff,
@@ -318,7 +314,7 @@ mod tests {
     #[test]
     fn text_is_readable_on_every_background_in_both_palettes() {
         for (name, p) in [("dark", DARK), ("light", LIGHT)] {
-            for bg in [p.content_bg, p.sidebar_bg, p.card_bg, p.field_bg] {
+            for bg in [p.content_bg, p.sidebar_bg, p.field_bg] {
                 for (what, fg) in [
                     ("text", p.text),
                     ("muted", p.muted),

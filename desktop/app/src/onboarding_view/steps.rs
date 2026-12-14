@@ -1,0 +1,975 @@
+//! One function per first-run step. Each returns the chat column (the pet's bubbles and the step's controls) and the buttons at the
+//! right of the footer. The words are in `ironpet_shell_core::onboarding_shell` and `onboarding_steps`.
+
+use gpui::{div, prelude::*, px, rgb, svg, AnyElement, Context, Div, MouseButton, SharedString, Window};
+use ironpet_shell_core::connections::{Account, MANAGE_URL};
+use ironpet_shell_core::onboarding_shell::{self as copy, Mark};
+use ironpet_shell_core::onboarding_steps::{self as steps, tile_connected, Question, VoiceChoice, TILES};
+use ironpet_shell_core::setup::{missing_agents, PetDraw};
+
+use super::parts::*;
+use super::{OnboardingDone, OnboardingSettings, OnboardingView, Parts};
+use crate::tasks_view::open_in_browser;
+use crate::ui::{self, framed};
+
+fn column() -> Div {
+    div().w_full().flex().flex_col().gap(px(10.0))
+}
+
+/// The glyph colour and icon of an agent's card.
+fn agent_glyph(id: &str) -> (u32, &'static str) {
+    match id {
+        "claude" => (0xd97757, "icons/sparkle.svg"),
+        "codex" => (0x0d0d0f, "icons/circle.svg"),
+        "gemini" => (0x5b4ea3, "icons/sparkle.svg"),
+        "cursor" => (0x1c1c1e, "icons/dash-box.svg"),
+        "builtin" => (0x7a5cf5, "icons/sparkle.svg"),
+        _ => (0x555b66, "icons/agents.svg"),
+    }
+}
+
+/// One agent: its tile, name with a badge, a line under it, and what sits at the right.
+fn agent_card(
+    id: impl Into<gpui::ElementId>,
+    glyph: (u32, &'static str),
+    name: &str,
+    line: impl Into<SharedString>,
+    badge: Option<(SharedString, Tone)>,
+    selected: bool,
+    right: Option<AnyElement>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(14.0))
+        .py(px(11.0))
+        .rounded(px(12.0))
+        .border_2()
+        .border_color(if selected { rgb(0x0a7aff) } else { gpui::rgba(0) })
+        .bg(if selected { selected_bg() } else { card_bg() })
+        .child(icon_tile(36.0, glyph.0, glyph.1))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.to_string())))
+                        .when_some(badge, |d, (text, tone)| d.child(badge_el(text, tone))),
+                )
+                .child(div().text_size(px(12.5)).text_color(dim_text()).whitespace_normal().child(line.into())),
+        )
+        .when_some(right, |d, r| d.child(r))
+}
+
+fn badge_el(text: SharedString, tone: Tone) -> Div {
+    badge(text, tone)
+}
+
+impl OnboardingView {
+    /// A grey footer button that runs `act` when it is on.
+    fn footer_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let b = grey_button(id, label, enabled);
+        if enabled {
+            b.on_click(cx.listener(move |this, _, _, cx| act(this, cx))).into_any_element()
+        } else {
+            b.into_any_element()
+        }
+    }
+
+    /// The skip button of a step, with the skip icon when the Mac has one.
+    fn skip_button(&self, label: &'static str, icon: bool, cx: &mut Context<Self>) -> AnyElement {
+        let b = if icon { grey_button_icon("skip", "icons/play.svg", label, true) } else { grey_button("skip", label, true) };
+        b.on_click(cx.listener(|this, _, _, cx| this.skip(cx))).into_any_element()
+    }
+
+    pub(super) fn step_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let name = self.state.read(cx).chrome.pet_name.clone();
+        let start = grey_button("begin", "Let's set up", true)
+            .h(px(28.0))
+            .px(px(11.0))
+            .text_size(px(13.5))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.model.begin();
+                cx.notify();
+            }));
+        let chat = column()
+            .child(pet_row(&sprite, true, bubble_rich(window, &[("Hi, I'm ", false), (name.as_str(), true), (", your desktop pet!", false)])))
+            .child(pet_row(&sprite, false, bubble(copy::WELCOME_LIVES)))
+            .child(pet_row(&sprite, false, bubble(copy::WELCOME_SETUP)))
+            .child(indent(div().flex().child(start)));
+        let not_now = grey_button("not-now", "Not now", true).on_click(cx.listener(|this, _, _, cx| {
+            this.model.leave();
+            cx.emit(OnboardingDone);
+            cx.notify();
+        }));
+        Parts { chat, footer: vec![not_now.into_any_element()] }
+    }
+
+    pub(super) fn step_agent(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let model = &self.model;
+        let platform = model.platform();
+        let mut chat = column();
+        if !model.loaded() {
+            chat = chat.child(pet_row(&sprite, true, bubble("Looking for agents on this PC\u{2026}")));
+        } else {
+            let rows = model.agents();
+            chat = chat.child(pet_row(&sprite, true, bubble(copy::agent_intro(rows, platform))));
+            let mut list = column();
+            if !rows.is_empty() {
+                list = list.child(group_label(format!("On {}", copy::computer(platform))));
+            }
+            for (ix, row) in rows.iter().enumerate() {
+                let id = row.id.clone();
+                let (word, good) = copy::agent_badge(row);
+                list = list.child(
+                    agent_card(
+                        ("agent", ix),
+                        agent_glyph(&row.id),
+                        &row.name,
+                        copy::agent_detail(row),
+                        Some((word.into(), if good { Tone::Good } else { Tone::Quiet })),
+                        row.current,
+                        Some(radio_pill(copy::agent_pill(row), row.current).into_any_element()),
+                    )
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.run(cx, move |model, client| {
+                            model.select_agent(client, &id);
+                        });
+                    })),
+                );
+            }
+            list = list.child(agent_card(
+                "builtin",
+                agent_glyph("builtin"),
+                copy::BUILTIN_TITLE,
+                copy::BUILTIN_DETAIL,
+                Some((copy::BUILTIN_BADGE.into(), Tone::Info)),
+                false,
+                Some(badge(copy::BUILTIN_UNAVAILABLE, Tone::Quiet).into_any_element()),
+            ));
+            let missing = missing_agents(rows);
+            if !missing.is_empty() {
+                list = list.child(group_label("Not installed"));
+                let mut grid = div().w_full().flex().flex_wrap().gap(px(10.0));
+                for (ix, (id, name)) in missing.into_iter().enumerate() {
+                    grid = grid.child(
+                        div().w(px((CONTENT - 10.0) / 2.0)).opacity(0.5).child(agent_card(
+                            ("missing", ix),
+                            agent_glyph(id),
+                            name,
+                            "Install it, then press Check again.",
+                            Some(("Not installed".into(), Tone::Quiet)),
+                            false,
+                            None,
+                        )),
+                    );
+                }
+                list = list.child(grid);
+            }
+            let note_text = if rows.is_empty() { copy::AGENT_NONE_NOTE } else { copy::AGENT_NOTE };
+            list = list.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(div().flex_1().child(note(NoteIcon::Info, note_text)))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(14.0))
+                            .child(link("recheck", "Check again").on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
+                            .child(link("acp", copy::AGENT_ACP).on_click(cx.listener(|_, _, _, _| open_in_browser(copy::AGENT_ACP_URL)))),
+                    ),
+            );
+            chat = chat.child(indent(list));
+        }
+        let ready = model.loaded() && model.agent_ready();
+        let footer = vec![self.footer_button("continue", "Continue", ready, cx, |this, cx| {
+            this.model.continue_agent();
+            this.enter(cx);
+        })];
+        Parts { chat, footer }
+    }
+
+    pub(super) fn step_sign_in(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let model = &self.model;
+        let agent = model.chosen().map_or_else(|| "your agent".to_string(), |a| a.name.clone());
+        let mut chat = column().child(pet_row(
+            &sprite,
+            true,
+            bubble(format!("Let's get {agent} signed in. It signs in on its own, so here is what to do on this computer.")),
+        ));
+        if let Some(offer) = model.runtime() {
+            chat = chat.child(indent(ui::runtime_card(
+                offer,
+                None,
+                cx.listener(|this, _, _, cx| {
+                    this.run(cx, |model, client| model.install_runtime(client));
+                }),
+            )));
+        }
+        let mut list = card().p(px(14.0)).flex().flex_col().gap(px(8.0));
+        for (ix, text) in model.sign_in_steps().into_iter().enumerate() {
+            list = list.child(
+                div()
+                    .flex()
+                    .gap(px(10.0))
+                    .text_size(px(13.5))
+                    .child(div().w(px(18.0)).text_color(dim_text()).child(format!("{}.", ix + 1)))
+                    .child(div().flex_1().whitespace_normal().child(text)),
+            );
+        }
+        chat = chat.child(indent(list));
+        let footer = vec![self.footer_button("continue", "Continue", true, cx, |this, cx| this.go_next(cx))];
+        Parts { chat, footer }
+    }
+
+    pub(super) fn step_apps(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let model = &self.model;
+        let connections = model.connections();
+        let status = connections.status();
+        let signed_in = connections.account() == Account::SignedIn;
+        let later = |cx: &mut Context<Self>| link("later", "I'll do this later in Settings").on_click(cx.listener(|this, _, _, cx| this.skip(cx)));
+        let mut chat = column();
+        if signed_in {
+            chat = chat
+                .child(pet_row(&sprite, true, bubble(steps::APPS_BUBBLE)).opacity(0.5))
+                .child(user_bubble("Signed in with Composio"))
+                .child(pet_row(&sprite, true, bubble(steps::apps_summary(status))));
+            if steps::connected_names(status).len() < TILES.len() {
+                chat = chat.child(pet_row(&sprite, false, bubble("Want to add the others now? Each one opens its own sign-in page.")));
+            }
+        } else {
+            let (before, after) = steps::APPS_ABOUT.split_once("Composio").unwrap_or((steps::APPS_ABOUT, ""));
+            chat = chat
+                .child(pet_row(&sprite, true, bubble(steps::APPS_BUBBLE)))
+                .child(pet_row(&sprite, false, bubble_rich(window, &[(before, false), ("Composio", true), (after, false)])));
+            if connections.account() == Account::SigningIn {
+                chat = chat.child(indent(note(NoteIcon::Wait, "Finish signing in in your browser on the host\u{2026}")));
+            } else {
+                chat = chat.child(indent(
+                    card()
+                        .p(px(14.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(framed(self.composio_key.clone()))
+                                .child(
+                                    grey_button("composio-sign-in", "Sign in with API key", true)
+                                        .on_click(cx.listener(|this, _, _, cx| this.sign_in_composio(cx))),
+                                )
+                                .child(link("composio-keys", "Get a key").on_click(cx.listener(|_, _, _, _| open_in_browser(MANAGE_URL))))
+                                .child(later(cx)),
+                        )
+                        .child(note(NoteIcon::Lock, steps::APPS_PRIVACY)),
+                ));
+            }
+        }
+        let mut grid = div().w_full().flex().flex_wrap().gap(px(10.0));
+        for (ix, tile) in TILES.iter().enumerate() {
+            let slug = tile.slug;
+            let state: AnyElement = if !signed_in {
+                div().text_size(px(11.0)).text_color(faint(0x59)).child("Sign in first").into_any_element()
+            } else if tile_connected(status, slug) {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .text_size(px(12.0))
+                    .text_color(rgb(0x30d158))
+                    .child(svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(0x30d158)))
+                    .child("Connected")
+                    .into_any_element()
+            } else {
+                grey_button(("connect", ix), "Connect", true)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run(cx, move |model, client| model.connect_app(client, slug));
+                    }))
+                    .into_any_element()
+            };
+            grid = grid.child(
+                div()
+                    .w(px((CONTENT - 20.0) / 3.0))
+                    .h(px(56.0))
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .rounded(px(12.0))
+                    .bg(card_bg())
+                    .opacity(if signed_in { 1.0 } else { 0.55 })
+                    .child(app_tile(slug))
+                    .child(div().flex_1().min_w(px(0.0)).text_size(px(13.5)).whitespace_normal().child(tile.name))
+                    .child(state),
+            );
+        }
+        chat = chat.child(indent(grid));
+        if signed_in {
+            chat = chat.child(indent(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(div().flex_1().child(note(
+                        NoteIcon::Lock,
+                        "Connections live in your Composio account. Manage or remove them any time.",
+                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(12.0))
+                            .child(link("manage", "Manage in Composio").on_click(cx.listener(|_, _, _, _| open_in_browser(MANAGE_URL))))
+                            .child(link("check-apps", "Check again").on_click(cx.listener(|this, _, _, cx| {
+                                this.run(cx, |model, client| model.refresh_apps(client));
+                            })))
+                            .child(later(cx)),
+                    ),
+            ));
+        }
+        let can = self.model.can_continue();
+        let footer = vec![
+            self.skip_button("Skip apps", false, cx),
+            self.footer_button("continue", "Continue", can, cx, |this, cx| this.go_next(cx)),
+        ];
+        Parts { chat, footer }
+    }
+}
+
+/// The stand-in for an app's icon: a coloured square with its first letter.
+fn app_tile(slug: &str) -> Div {
+    let (fill, letter) = match slug {
+        "gmail" => (0xea4335, "M"),
+        "googlecalendar" => (0x4285f4, "31"),
+        "slack" => (0x4a154b, "S"),
+        "notion" => (0x191919, "N"),
+        "outlook" => (0x0a64ad, "O"),
+        "github" => (0x24292f, "G"),
+        _ => (0x555b66, "?"),
+    };
+    letter_tile(30.0, fill, letter)
+}
+
+/// A labelled field of a card.
+fn field(label: &'static str, input: gpui::Entity<crate::text_input::TextInput>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(div().text_size(px(12.0)).text_color(dim_text()).child(label))
+        .child(div().flex().child(framed(input)))
+}
+
+impl OnboardingView {
+    pub(super) fn step_voice(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let model = &self.model;
+        let choice = model.voice_choice();
+        let speech = model.speech();
+        let failed = speech.is_some_and(|s| s.models.iter().any(|m| m.required && m.state == "failed"));
+        let panel = choice == Some(VoiceChoice::Host) && speech.is_some_and(|s| s.ready || s.downloading || failed);
+        let mut chat = column().child(pet_row(&sprite, true, bubble(steps::VOICE_BUBBLE)));
+        if let (true, Some(state)) = (panel, speech) {
+            let mut downloads = card().p(px(14.0)).flex().flex_col().gap(px(10.0));
+            for (ix, row) in copy::voice_rows(state).into_iter().enumerate() {
+                let icon = if ix == 0 { "icons/microphone.svg" } else { "icons/sparkle.svg" };
+                downloads = downloads.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .text_size(px(12.5))
+                                .child(svg().path(icon).size(px(12.0)).text_color(dim_text()))
+                                .child(div().flex_1().child(format!("{} \u{b7} {}", row.title, row.model)))
+                                .child(div().text_color(dim_text()).child(row.status)),
+                        )
+                        .child(bar(row.fraction)),
+                );
+            }
+            if failed {
+                downloads = downloads.child(div().flex().child(
+                    grey_button("retry-download", "Retry download", true).on_click(cx.listener(|this, _, _, cx| {
+                        this.run(cx, |model, client| model.download_speech(client));
+                    })),
+                ));
+            }
+            chat = chat
+                .child(user_bubble(copy::VOICE_USER_BUBBLE))
+                .child(pet_row(&sprite, true, bubble(copy::VOICE_DOWNLOADING_BUBBLE)))
+                .child(indent(downloads));
+        } else {
+            let half = (CONTENT - 12.0) / 2.0;
+            let card_for = |id: &'static str, on: bool| {
+                div()
+                    .id(id)
+                    .w(px(half))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .p(px(14.0))
+                    .rounded(px(12.0))
+                    .border_2()
+                    .border_color(if on { rgb(0x0a7aff) } else { faint(0x14) })
+                    .bg(if on { selected_bg() } else { card_bg() })
+            };
+            let title = |icon: &'static str, text: &'static str, tint: u32| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(svg().path(icon).size(px(14.0)).text_color(rgb(tint)))
+                    .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(text))
+            };
+            let dimmer = |text: &'static str| div().text_size(px(12.0)).text_color(dim_text()).whitespace_normal().child(text);
+            let mut host = card_for("voice-host", choice == Some(VoiceChoice::Host))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.model.select_voice(VoiceChoice::Host);
+                    cx.notify();
+                }))
+                .child(title("icons/desktop.svg", copy::VOICE_HOST_TITLE, 0x0a7aff).child(badge("Private", Tone::Good)))
+                .child(dimmer(copy::VOICE_HOST_DETAIL));
+            match speech {
+                Some(state) if !state.models.is_empty() => {
+                    let (plan, total) = copy::voice_plan(state);
+                    for (ix, row) in plan.into_iter().enumerate() {
+                        let icon = if ix == 0 { "icons/microphone.svg" } else { "icons/sparkle.svg" };
+                        host = host.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(svg().path(icon).size(px(12.0)).text_color(dim_text()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().text_size(px(12.5)).child(row.title))
+                                        .child(div().text_size(px(10.5)).text_color(faint(0x66)).child(row.model)),
+                                )
+                                .child(div().text_size(px(12.0)).text_color(dim_text()).child(row.size)),
+                        );
+                    }
+                    host = host.child(
+                        div()
+                            .mt(px(2.0))
+                            .pt(px(8.0))
+                            .border_t_1()
+                            .border_color(ui::divider())
+                            .flex()
+                            .justify_between()
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Total download")
+                            .child(total),
+                    );
+                }
+                _ => host = host.child(dimmer("The host downloads the models once you continue.")),
+            }
+            let key_help = if model.voice_key_set() {
+                "A key is saved on the host. Paste a new one to replace it."
+            } else {
+                copy::VOICE_API_KEY_NOTE
+            };
+            let selected_api = choice == Some(VoiceChoice::Server);
+            let api = card_for("voice-server", selected_api)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.model.select_voice(VoiceChoice::Server);
+                        cx.notify();
+                    }),
+                )
+                .child(title("icons/dash-cloud.svg", copy::VOICE_API_TITLE, if selected_api { 0x0a7aff } else { ui::palette().muted }))
+                .child(dimmer(copy::VOICE_API_DETAIL))
+                .child(field("Base URL", self.voice_url.clone()))
+                .child(field("Transcription model", self.voice_model.clone()))
+                .child(field("API key", self.voice_key.clone()))
+                .child(note(NoteIcon::Lock, key_help));
+            chat = chat.child(indent(div().w_full().flex().gap(px(12.0)).child(host).child(api)));
+        }
+        let (label, enabled): (&'static str, bool) = match (panel, choice) {
+            (true, _) => ("Continue", true),
+            (false, Some(VoiceChoice::Host)) => ("Download and continue", true),
+            (false, Some(VoiceChoice::Server)) => ("Save and continue", true),
+            (false, None) => ("Continue", false),
+        };
+        let footer = vec![
+            self.skip_button("Skip voice", true, cx),
+            self.footer_button("continue", label, enabled, cx, move |this, cx| {
+                if panel {
+                    this.go_next(cx);
+                } else {
+                    this.confirm_voice(cx);
+                }
+            }),
+        ];
+        Parts { chat, footer }
+    }
+
+    pub(super) fn step_screen(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let choices = self.model.screen().clone();
+        let half = (CONTENT - 10.0) / 2.0;
+        let info = |icon: &'static str, tint: u32, title: &'static str, text: String| {
+            card()
+                .w(px(half))
+                .flex_none()
+                .p(px(14.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(svg().path(icon).size(px(14.0)).text_color(rgb(tint)))
+                        .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title)),
+                )
+                .child(div().text_size(px(12.0)).text_color(dim_text()).whitespace_normal().child(text))
+        };
+        let switch_row = |id: &'static str, title: &'static str, help: &'static str, on: bool, enabled: bool, bold: bool| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .py(px(10.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .when(bold, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                                .child(title),
+                        )
+                        .child(div().text_size(px(11.5)).text_color(dim_text()).whitespace_normal().child(help)),
+                )
+                .child(ui::switch((id, 1usize), on, enabled))
+        };
+        let mut retention = div().flex().gap(px(6.0));
+        for days in choices.retention_options() {
+            let chosen = days == choices.retention_days;
+            retention = retention.child(
+                div()
+                    .id(("retention", days as usize))
+                    .h(px(22.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.0))
+                    .text_size(px(12.0))
+                    .cursor_pointer()
+                    .bg(if chosen { rgb(0x0a7aff) } else { faint(0x14) })
+                    .text_color(if chosen { rgb(0xffffff) } else { rgb(ui::palette().text) })
+                    .child(format!("{days} days"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.model.set_retention(days);
+                        cx.notify();
+                    })),
+            );
+        }
+        let toggles = card()
+            .px(px(14.0))
+            .flex()
+            .flex_col()
+            .child(
+                switch_row("remember", "Remember my screen", steps::REMEMBER_HELP, choices.remember, true, true).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        let on = !this.model.screen().remember;
+                        this.model.set_remember(on);
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                div().border_t_1().border_color(ui::divider()).child(
+                    switch_row("images", "Also read text from images", steps::IMAGES_HELP, choices.read_images, choices.remember, false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let on = !this.model.screen().read_images;
+                            this.model.set_read_images(on);
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(ui::divider())
+                    .py(px(10.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(px(13.5)).child("Keep captures for"))
+                    .child(retention),
+            );
+        let mut chat = column()
+            .child(pet_row(&sprite, true, bubble(steps::SCREEN_BUBBLE)))
+            .child(indent(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(10.0))
+                    .child(info("icons/search.svg", 0x0a7aff, "What it does", steps::SCREEN_DOES.to_string()))
+                    .child(info("icons/shield-check.svg", 0x30d158, "What stays private", steps::screen_private(choices.retention_days))),
+            ))
+            .child(indent(toggles));
+        if choices.remember {
+            let mut perms = card().px(px(14.0)).flex().flex_col();
+            let mut rows = vec![copy::PERMISSION_ACCESSIBILITY];
+            if choices.read_images {
+                rows.push(copy::PERMISSION_RECORDING);
+            }
+            for (ix, (title, line)) in rows.into_iter().enumerate() {
+                perms = perms.child(
+                    div()
+                        .when(ix > 0, |d| d.border_t_1().border_color(ui::divider()))
+                        .py(px(10.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                                .child(div().text_size(px(11.5)).text_color(dim_text()).whitespace_normal().child(line)),
+                        )
+                        .child(badge(copy::PERMISSION_WHERE, Tone::Quiet)),
+                );
+            }
+            chat = chat.child(indent(perms));
+        }
+        chat = chat.child(indent(note(NoteIcon::Info, steps::SCREEN_NEEDS)));
+        let label = if choices.remember { "Turn on" } else { "Continue" };
+        let footer = vec![
+            self.skip_button("Skip", false, cx),
+            self.footer_button("continue", label, true, cx, |this, cx| this.confirm_screen(cx)),
+        ];
+        Parts { chat, footer }
+    }
+
+    pub(super) fn step_about(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let other_text = self.about_other.read(cx).text().to_string();
+        let model = &self.model;
+        let about = model.about();
+        let live = about.question();
+        let drafted = model.draft_count(&other_text);
+        let mut chat = column();
+        // The step's opening line and every answered question stay above, dimmed.
+        let mut past = column().opacity(0.5);
+        past = past.child(pet_row(&sprite, true, bubble(steps::ABOUT_INTRO)));
+        for (question, answer) in about.history() {
+            if Some(question) != live {
+                past = past.child(pet_row(&sprite, false, bubble(question.prompt()))).child(user_bubble(answer.text()));
+            }
+        }
+        chat = chat.child(past);
+        if let Some(question) = live {
+            chat = chat.child(pet_row(&sprite, true, bubble(if about.is_changing() { steps::ABOUT_CHANGING } else { question.prompt() })));
+            let mut chips = div().w_full().flex().flex_wrap().gap(px(8.0));
+            for (ix, label) in question.chips().iter().enumerate() {
+                let label = label.to_string();
+                let checked = question.multiple().then(|| model.picks().contains(&label));
+                let pick = label.clone();
+                chips = chips.child(
+                    answer_chip(("chip", ix), label, checked, false, false).on_click(cx.listener(move |this, _, _, cx| this.chip(pick.clone(), cx))),
+                );
+            }
+            chips = chips.child(answer_chip("chip-other", "Something else", None, true, false).on_click(cx.listener(|this, _, _, cx| {
+                this.other_open = !this.other_open;
+                cx.notify();
+            })));
+            chat = chat.child(indent(chips));
+            if self.other_open {
+                chat = chat.child(indent(div().flex().child(framed(self.about_other.clone()))));
+            }
+            chat = chat.child(indent(note(NoteIcon::Info, steps::ABOUT_PRIVACY)));
+        } else if model.choosing_change() {
+            chat = chat.child(pet_row(&sprite, true, bubble(steps::ABOUT_CHANGE_PROMPT)));
+            let mut chips = div().w_full().flex().flex_wrap().gap(px(8.0));
+            for (ix, question) in Question::ALL.iter().enumerate() {
+                let question = *question;
+                chips = chips.child(
+                    answer_chip(("change", ix), question.change_label(), None, false, false)
+                        .on_click(cx.listener(move |this, _, _, cx| this.change_answer(question, cx))),
+                );
+            }
+            chips = chips.child(answer_chip("change-cancel", "Never mind", None, false, false).on_click(cx.listener(|this, _, _, cx| {
+                this.model.set_choosing_change(false);
+                cx.notify();
+            })));
+            chat = chat.child(indent(chips));
+        } else {
+            let mut lines = card().max_w(px(BUBBLE_MAX)).px(px(14.0)).py(px(10.0)).flex().flex_col().gap(px(6.0));
+            for line in about.summary() {
+                lines = lines.child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(div().mt(px(7.0)).flex_none().size(px(5.0)).rounded_full().bg(rgb(0x0a7aff)))
+                        .child(div().flex_1().min_w(px(0.0)).text_size(px(13.5)).whitespace_normal().child(line)),
+                );
+            }
+            chat = chat
+                .child(pet_row(&sprite, true, bubble(steps::ABOUT_THANKS)))
+                .child(indent(lines))
+                .child(indent(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(answer_chip("confirm-about", "Sounds good", None, false, true).on_click(cx.listener(|this, _, _, cx| this.go_next_about(cx))))
+                        .child(answer_chip("change-something", "Change something", None, false, false).on_click(cx.listener(|this, _, _, cx| {
+                            this.model.set_choosing_change(true);
+                            cx.notify();
+                        }))),
+                ))
+                .child(indent(note(NoteIcon::Info, steps::ABOUT_SUMMARY_NOTE)));
+        }
+        let mut footer = Vec::new();
+        if live.is_some() {
+            footer.push(self.skip_button("Skip questions", true, cx));
+            let multiple = live.is_some_and(Question::multiple);
+            if multiple || drafted > 0 {
+                let label: SharedString = if drafted > 0 { format!("Continue \u{b7} {drafted} picked").into() } else { "Continue".into() };
+                let b = grey_button("continue", label, drafted > 0);
+                footer.push(if drafted > 0 {
+                    b.on_click(cx.listener(|this, _, _, cx| this.submit_about(cx))).into_any_element()
+                } else {
+                    b.into_any_element()
+                });
+            }
+        } else if !model.choosing_change() {
+            footer.push(self.skip_button("Not now", false, cx));
+            footer.push(self.footer_button("continue", "Continue", true, cx, |this, cx| this.go_next_about(cx)));
+        }
+        Parts { chat, footer }
+    }
+
+    pub(super) fn step_pet(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let model = &self.model;
+        let mut grid = div().w_full().flex().flex_wrap().gap(px(10.0));
+        for (ix, pet) in model.pets().iter().enumerate() {
+            let id = pet.id.clone();
+            let picture = if pet.selected { sprite.clone() } else { None };
+            grid = grid.child(
+                div()
+                    .id(("pet", ix))
+                    .relative()
+                    .w(px(157.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .pt(px(12.0))
+                    .pb(px(12.0))
+                    .rounded(px(12.0))
+                    .border_2()
+                    .border_color(if pet.selected { rgb(0x0a7aff) } else { faint(0x14) })
+                    .bg(if pet.selected { selected_bg() } else { card_bg() })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.run(cx, move |model, client| {
+                            model.select_pet(client, &id);
+                        });
+                    }))
+                    .child(avatar(&picture, 72.0, false))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .when(pet.selected, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                            .child(pet.name.clone()),
+                    )
+                    .when(pet.selected, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(8.0))
+                                .right(px(8.0))
+                                .size(px(18.0))
+                                .rounded_full()
+                                .bg(rgb(0x0a7aff))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(svg().path("icons/check.svg").size(px(10.0)).text_color(rgb(0xffffff))),
+                        )
+                    }),
+            );
+        }
+        let (line, warn) = copy::pet_note(model.pet_draw(), &model.picked_pet_name());
+        let icon = match (model.pet_draw(), warn) {
+            (_, true) => NoteIcon::Warn,
+            (PetDraw::Drawing(_), _) => NoteIcon::Wait,
+            _ => NoteIcon::Info,
+        };
+        grid = grid.child(
+            div()
+                .w(px(324.0))
+                .p(px(14.0))
+                .flex()
+                .flex_col()
+                .gap(px(9.0))
+                .rounded(px(12.0))
+                .border_1()
+                .border_dashed()
+                .border_color(faint(0x30))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .child(svg().path("icons/pencil.svg").size(px(12.0)).text_color(rgb(0x0a7aff)))
+                        .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child("Create your own")),
+                )
+                .child(div().flex().child(framed(self.pet_prompt.clone())))
+                .child(note(icon, line)),
+        );
+        let chat = column().child(pet_row(&sprite, true, bubble(copy::PET_BUBBLE))).child(indent(grid));
+        let footer = vec![
+            self.footer_button("not-now", "Not now", true, cx, |this, cx| {
+                this.model.continue_pet();
+                this.enter(cx);
+            }),
+            self.footer_button("continue", "Continue", true, cx, |this, cx| {
+                this.model.continue_pet();
+                this.enter(cx);
+            }),
+        ];
+        Parts { chat, footer }
+    }
+
+    pub(super) fn step_ready(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Parts {
+        let sprite = self.sprite(cx);
+        let rows = self.model.ready_rows();
+        let keys = {
+            let saved = self.state.read(cx).setup.as_ref().and_then(|s| s.settings.load().hotkey);
+            copy::shortcut_keys(saved.as_deref().unwrap_or(ironpet_shell_core::hotkey::DEFAULT_HOTKEY))
+        };
+        let mut chat = column().child(pet_row(
+            &sprite,
+            true,
+            bubble(if rows.is_empty() { copy::READY_BUBBLE_EMPTY } else { copy::READY_BUBBLE }),
+        ));
+        if !rows.is_empty() {
+            let mut table = card().flex().flex_col();
+            for (ix, row) in rows.into_iter().enumerate() {
+                let skipped = matches!(row.mark, Mark::Skipped(_));
+                let mark: AnyElement = match row.mark {
+                    Mark::Done => svg().path("icons/check.svg").size(px(14.0)).text_color(rgb(0x30d158)).into_any_element(),
+                    Mark::Pending => svg().path("icons/import.svg").size(px(14.0)).text_color(dim_text()).into_any_element(),
+                    Mark::Skipped(tab) => link(("setup", ix), "Set up in Settings")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.model.finish();
+                            cx.emit(OnboardingDone);
+                            cx.emit(OnboardingSettings(tab));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                };
+                table = table.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(39.0))
+                        .px(px(14.0))
+                        .when(ix > 0, |d| d.border_t_1().border_color(ui::divider()))
+                        .child(div().w(px(122.0)).flex_none().text_size(px(13.0)).text_color(dim_text()).child(row.label))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(13.5))
+                                .text_color(if skipped { faint(0x59) } else { rgb(ui::palette().text) })
+                                .child(row.detail),
+                        )
+                        .child(mark),
+                );
+            }
+            chat = chat.child(indent(table));
+        }
+        let mut chips = div().flex().gap(px(6.0));
+        for key in keys {
+            chips = chips.child(
+                div()
+                    .min_w(px(22.0))
+                    .px(px(6.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(faint(0x14))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .child(key),
+            );
+        }
+        chat = chat.child(indent(
+            card()
+                .px(px(14.0))
+                .py(px(12.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_size(px(13.5)).child(copy::SHORTCUT_HINT))
+                .child(chips),
+        ));
+        let footer = vec![self.footer_button("finish", "Start", true, cx, |this, cx| {
+            this.model.finish();
+            if this.model.finished() {
+                cx.emit(OnboardingDone);
+            }
+            cx.notify();
+        })];
+        Parts { chat, footer }
+    }
+}
