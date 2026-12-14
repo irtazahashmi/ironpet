@@ -589,10 +589,9 @@ pub fn about_answer(saved: usize) -> String {
 // The model's calls for these steps
 
 impl OnboardingModel {
-    /// Whether the person may skip this step. Welcome, Agent and Ready cannot be skipped, and neither can Sign in or Pet, which
-    /// have their own way on.
+    /// Whether the person may skip this step. Welcome, Agent and Ready cannot be skipped, and neither can Pet, which has its own way on.
     pub fn can_skip(&self) -> bool {
-        matches!(self.step(), Step::Apps | Step::Voice | Step::Screen | Step::AboutYou)
+        matches!(self.step(), Step::Apps | Step::Voice | Step::Screen | Step::AboutYou | Step::Login)
     }
 
     /// Continue needs the Composio sign-in on the Apps step. Skip is the way past it.
@@ -954,8 +953,7 @@ mod tests {
         model.load(&host);
         model.begin();
         model.choose_agent(&host, "codex");
-        model.next();
-        assert_eq!(model.step(), Step::Apps);
+        model.show_step(Step::Apps);
         model
     }
 
@@ -1013,7 +1011,7 @@ mod tests {
     }
 
     #[test]
-    fn welcome_agent_sign_in_and_ready_cannot_be_skipped() {
+    fn welcome_agent_and_ready_cannot_be_skipped() {
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
@@ -1024,7 +1022,7 @@ mod tests {
         model.choose_agent(&host, "codex");
         assert!(!model.can_skip());
         model.skip();
-        assert_eq!(model.step(), Step::SignIn);
+        assert_eq!(model.step(), Step::Agent);
     }
 
     fn voice_pages() -> FakePages {

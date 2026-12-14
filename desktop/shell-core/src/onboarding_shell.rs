@@ -226,6 +226,7 @@ pub fn pet_note(draw: &PetDraw, picked: &str) -> (String, bool) {
     match draw {
         PetDraw::Idle => (PET_NOTE.into(), false),
         PetDraw::Drawing(text) => (format!("Drawing \"{text}\" in the background. I'll keep {picked} until it's ready."), false),
+        PetDraw::Ready { description, name } => (format!("Drew \"{description}\". {name} is your pet now."), false),
         PetDraw::Failed { reason, .. } => (format!("Could not draw it: {reason} I'll keep {picked}."), true),
     }
 }
@@ -266,7 +267,9 @@ impl OnboardingModel {
     pub fn ready_rows(&self) -> Vec<ReadyRow> {
         let mut rows = Vec::new();
         let computer = computer(self.platform());
-        if let Some(agent) = self.chosen() {
+        if let Some(answer) = self.answers.get(&Step::Agent) {
+            rows.push(ReadyRow { label: "Agent", detail: answer.clone(), mark: Mark::Done });
+        } else if let Some(agent) = self.chosen() {
             let signed_in = self.agents().iter().any(|r| r.id == agent.id && r.state == AgentState::SignedIn);
             let detail = if signed_in {
                 format!("{} \u{b7} signed in", agent.name)
@@ -296,6 +299,12 @@ impl OnboardingModel {
         if let Some(pet) = self.pets().iter().find(|p| p.selected) {
             rows.push(ReadyRow { label: "Pet", detail: pet.name.clone(), mark: Mark::Done });
         }
+        let login = match self.answers.get(&Step::Login) {
+            Some(answer) if answer == "On" => ReadyRow { label: "Open at login", detail: answer.clone(), mark: Mark::Done },
+            Some(answer) => ReadyRow { label: "Open at login", detail: answer.clone(), mark: Mark::Skipped(SettingsTab::General) },
+            None => ReadyRow { label: "Open at login", detail: "Skipped".into(), mark: Mark::Skipped(SettingsTab::General) },
+        };
+        rows.push(login);
         rows
     }
 }

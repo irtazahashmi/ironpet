@@ -170,7 +170,7 @@ impl Client {
         Self::decode(Self::finish(self.request("PATCH", path).send_json(body))?)
     }
 
-    fn put<T: DeserializeOwned>(
+    pub(crate) fn put<T: DeserializeOwned>(
         &self,
         path: &str,
         body: serde_json::Value,

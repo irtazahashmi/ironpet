@@ -8,6 +8,7 @@ use crate::connections::ConnectionsModel;
 use crate::desktop_settings::SettingsStore;
 use crate::hotkey::{Hotkey, DEFAULT_HOTKEY};
 use crate::models::{AgentChoice, AgentOptions, PetChoice, RuntimeOffer};
+use crate::onboarding_agent::{AgentModels, BuiltinState, ModelChoice};
 use crate::onboarding_steps::{AboutYou, ScreenChoices, VoiceChoice};
 use crate::pairing::PairingStore;
 use crate::settings_form::SettingsForm;
@@ -20,11 +21,35 @@ pub trait HostSetup {
     fn select_pet(&self, id: &str) -> Result<(), String>;
     fn unpair(&self) -> Result<(), String>;
     fn install_runtime(&self) -> Result<(), String>;
-    /// Asks the chat's agent to draw a new pet from a description. The agent works in the background.
-    fn create_pet(&self, _description: &str) -> Result<(), String> {
-        Err("This host cannot draw a pet from here.".into())
+    /// Starts drawing a pet from a description, as a background job on the chat's agent. The answer is the state at once.
+    fn create_pet(&self, _description: &str) -> Result<PetDraw, String> {
+        Err(NO_ONBOARDING.into())
+    }
+    /// How the pet that was asked for is coming along.
+    fn pet_draw(&self) -> Result<PetDraw, String> {
+        Err(NO_ONBOARDING.into())
+    }
+    /// The models an agent offers.
+    fn agent_models(&self, _agent: &str) -> Result<AgentModels, String> {
+        Err(NO_ONBOARDING.into())
+    }
+    /// Makes `id` the chat's model.
+    fn set_chat_model(&self, _id: &str) -> Result<(), String> {
+        Err(NO_ONBOARDING.into())
+    }
+    fn builtin_agent(&self) -> Result<BuiltinState, String> {
+        Err(NO_ONBOARDING.into())
+    }
+    fn install_builtin_agent(&self) -> Result<BuiltinState, String> {
+        Err(NO_ONBOARDING.into())
+    }
+    fn save_builtin_key(&self, _provider: &str, _key: &str) -> Result<BuiltinState, String> {
+        Err(NO_ONBOARDING.into())
     }
 }
+
+/// What a host that has no first-run helpers answers.
+pub const NO_ONBOARDING: &str = "The first-run setup is not available on this host";
 
 impl HostSetup for Client {
     fn agent_options(&self) -> Result<AgentOptions, String> {
@@ -45,27 +70,27 @@ impl HostSetup for Client {
     fn install_runtime(&self) -> Result<(), String> {
         Client::install_runtime(self).map_err(|e| e.to_string())
     }
-    fn create_pet(&self, description: &str) -> Result<(), String> {
-        let text = format!("Create a new ironpet pet with your ironpet-pets skill: {description}");
-        Client::send_message(self, &text, &fresh_message_id(), &[])
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+    fn create_pet(&self, description: &str) -> Result<PetDraw, String> {
+        Client::start_pet(self, description).map_err(|e| e.to_string())
     }
-}
-
-/// A random id in the shape of a UUID, for a message the first-run screen sends.
-fn fresh_message_id() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let mut bytes = [0u8; 16];
-    for chunk in bytes.chunks_mut(8) {
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
-        chunk.copy_from_slice(&hasher.finish().to_le_bytes());
+    fn pet_draw(&self) -> Result<PetDraw, String> {
+        Client::onboarding_pet(self).map_err(|e| e.to_string())
     }
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
+    fn agent_models(&self, agent: &str) -> Result<AgentModels, String> {
+        Client::agent_models(self, agent).map_err(|e| e.to_string())
+    }
+    fn set_chat_model(&self, id: &str) -> Result<(), String> {
+        self.patch_chat_options(&serde_json::json!({ "model": id })).map_err(|e| e.to_string())
+    }
+    fn builtin_agent(&self) -> Result<BuiltinState, String> {
+        Client::builtin_agent(self).map_err(|e| e.to_string())
+    }
+    fn install_builtin_agent(&self) -> Result<BuiltinState, String> {
+        Client::install_builtin_agent(self).map_err(|e| e.to_string())
+    }
+    fn save_builtin_key(&self, provider: &str, key: &str) -> Result<BuiltinState, String> {
+        Client::save_builtin_key(self, provider, key).map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,28 +202,27 @@ pub fn sign_in_steps(agent: &AgentChoice, platform: Platform) -> Vec<String> {
 pub enum Step {
     Welcome,
     Agent,
-    SignIn,
     Apps,
     Voice,
     Screen,
     AboutYou,
     Pet,
+    Login,
     Ready,
 }
 
 impl Step {
-    /// The steps in the order the person sees them: the Mac's order (welcome, agent, apps, voice, screen, about you, pet, ready) with
-    /// the agent's sign-in as its own step after the agent. The Mac's "open at login" step is not here, since this app starts with the
-    /// system through its installer.
+    /// The steps in the order the person sees them, the Mac's: welcome, agent (its models and the agent's sign-in are inside it), apps,
+    /// voice, screen, about you, pet, open at login and ready.
     pub const ALL: [Step; 9] = [
         Self::Welcome,
         Self::Agent,
-        Self::SignIn,
         Self::Apps,
         Self::Voice,
         Self::Screen,
         Self::AboutYou,
         Self::Pet,
+        Self::Login,
         Self::Ready,
     ];
 
@@ -215,12 +239,12 @@ impl Step {
         match self {
             Self::Welcome => "Welcome",
             Self::Agent => "Agent",
-            Self::SignIn => "Sign in",
             Self::Apps => "Apps",
             Self::Voice => "Voice",
             Self::Screen => "Screen",
             Self::AboutYou => "About you",
             Self::Pet => "Pet",
+            Self::Login => "Open at login",
             Self::Ready => "Ready",
         }
     }
@@ -258,6 +282,51 @@ pub fn missing_agents(rows: &[AgentRow]) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// The three screens inside the Agent step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AgentScreen {
+    /// The list of agents.
+    #[default]
+    Pick,
+    /// The built-in agent's download, provider and key.
+    Builtin,
+    /// The Chat and Meeting summaries model pop-ups.
+    Models,
+}
+
+/// The models of the chosen agent, as the model screen sees them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ModelList {
+    #[default]
+    Loading,
+    Loaded(Vec<ModelChoice>),
+    /// The agent could not start, needs a sign-in or listed none. The screen offers "Default" and says the list fills in later.
+    Unavailable,
+}
+
+impl ModelList {
+    pub fn models(&self) -> &[ModelChoice] {
+        match self {
+            Self::Loaded(models) => models,
+            _ => &[],
+        }
+    }
+}
+
+/// The Open at login switch. It is on by default, and Continue applies it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginChoice {
+    pub enabled: bool,
+    /// The system refused. A second Continue moves on, so a person who cannot register is not stuck.
+    pub error: Option<String>,
+}
+
+impl Default for LoginChoice {
+    fn default() -> Self {
+        Self { enabled: true, error: None }
+    }
+}
+
 /// What the "Create your own" card of the Pet step shows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum PetDraw {
@@ -265,7 +334,9 @@ pub enum PetDraw {
     Idle,
     /// The description was sent. The agent draws in the background.
     Drawing(String),
-    /// The host refused the request.
+    /// The new pet is the host's pet now.
+    Ready { description: String, name: String },
+    /// The agent or the host could not draw it.
     Failed { description: String, reason: String },
 }
 
@@ -288,6 +359,14 @@ pub struct OnboardingModel {
     pub(crate) screen: ScreenChoices,
     /// The pet the person asked the agent to draw, as far as the screen knows.
     pub(crate) pet_draw: PetDraw,
+    agent_screen: AgentScreen,
+    builtin_selected: bool,
+    builtin: Option<BuiltinState>,
+    model_list: ModelList,
+    chat_model: Option<String>,
+    summary_model: Option<String>,
+    /// How the Open at login step stands.
+    pub(crate) login: LoginChoice,
     /// The host's speech models, as the Voice step and the last step last read them.
     pub(crate) speech: Option<crate::speech_models::ModelsState>,
     pub(crate) voice_choice: Option<VoiceChoice>,
@@ -319,6 +398,13 @@ impl OnboardingModel {
             form: SettingsForm::new(),
             screen: ScreenChoices::default(),
             pet_draw: PetDraw::Idle,
+            agent_screen: AgentScreen::Pick,
+            builtin_selected: false,
+            builtin: None,
+            model_list: ModelList::Loading,
+            chat_model: None,
+            summary_model: None,
+            login: LoginChoice::default(),
             speech: None,
             voice_choice: None,
             about: AboutYou::new(),
@@ -381,9 +467,47 @@ impl OnboardingModel {
             return;
         }
         self.pet_draw = match host.create_pet(description) {
-            Ok(()) => PetDraw::Drawing(description.to_string()),
+            Ok(draw) => draw,
             Err(reason) => PetDraw::Failed { description: description.to_string(), reason },
         };
+    }
+
+    /// Reads how the pet that is being drawn is coming along. A pet that is ready is the host's pet now, so the grid is read again.
+    pub fn refresh_pet(&mut self, host: &dyn HostSetup) {
+        if let Ok(draw) = host.pet_draw() {
+            let done = matches!(draw, PetDraw::Ready { .. }) && !matches!(self.pet_draw, PetDraw::Ready { .. });
+            self.pet_draw = draw;
+            if done {
+                if let Ok(pets) = host.pets() {
+                    self.pets = pets;
+                }
+            }
+        }
+    }
+
+    /// Whether something the host does in the background is on screen, so the view reads the host again soon.
+    pub fn needs_poll(&self) -> bool {
+        let builtin = self.step == Step::Agent
+            && self.agent_screen == AgentScreen::Builtin
+            && self.builtin.as_ref().is_some_and(BuiltinState::installing);
+        let voice = matches!(self.step, Step::Voice | Step::Ready) && self.speech.as_ref().is_some_and(|s| s.downloading);
+        let pet = matches!(self.pet_draw, PetDraw::Drawing(_));
+        builtin || voice || pet
+    }
+
+    /// Reads what runs in the background on the host.
+    pub fn refresh_live(&mut self, setup: &dyn HostSetup, pages: &dyn crate::pages::PagesHost) {
+        if self.step == Step::Agent && self.agent_screen == AgentScreen::Builtin {
+            self.refresh_builtin(setup);
+        }
+        if matches!(self.step, Step::Voice | Step::Ready) {
+            if let Ok(state) = pages.speech_models() {
+                self.speech = Some(state);
+            }
+        }
+        if matches!(self.pet_draw, PetDraw::Drawing(_)) {
+            self.refresh_pet(setup);
+        }
     }
 
     /// The name of the pet that is picked now, for the lines that promise to keep it.
@@ -465,6 +589,7 @@ impl OnboardingModel {
                 self.options.current = Some(agent.clone());
                 self.rows = agent_rows(&self.options);
                 self.chosen = Some(agent);
+                self.builtin_selected = false;
                 true
             }
             Err(e) => {
@@ -474,29 +599,220 @@ impl OnboardingModel {
         }
     }
 
-    /// Makes the agent the chat's agent and moves on to its sign-in steps.
+    /// Picks the built-in agent. The host takes it when the person leaves the model screen, as the Mac does.
+    pub fn select_builtin(&mut self) {
+        self.builtin_selected = true;
+        self.error = None;
+    }
+
+    /// Same as `select_agent`, for previews and tests.
     pub fn choose_agent(&mut self, host: &dyn HostSetup, id: &str) {
-        if self.select_agent(host, id) {
-            self.step = Step::SignIn;
+        self.select_agent(host, id);
+    }
+
+    /// The agent card that is picked: the built-in agent, or the row the host uses.
+    pub fn builtin_selected(&self) -> bool {
+        self.builtin_selected
+    }
+
+    pub fn agent_screen(&self) -> AgentScreen {
+        self.agent_screen
+    }
+
+    pub fn builtin(&self) -> Option<&BuiltinState> {
+        self.builtin.as_ref()
+    }
+
+    pub fn model_list(&self) -> &ModelList {
+        &self.model_list
+    }
+
+    pub fn chat_model(&self) -> Option<&str> {
+        self.chat_model.as_deref()
+    }
+
+    pub fn summary_model(&self) -> Option<&str> {
+        self.summary_model.as_deref()
+    }
+
+    /// Whether Continue works on the Agent step: an agent is picked, or the host already uses one.
+    pub fn agent_ready(&self) -> bool {
+        self.builtin_selected || self.chosen.is_some() || self.options.current.is_some()
+    }
+
+    /// The agent the model screen is about: the built-in agent, the one that is picked, or the one the host uses.
+    pub fn agent_in_use(&self) -> Option<AgentChoice> {
+        if self.builtin_selected {
+            return Some(AgentChoice { id: "builtin".into(), name: "Built-in agent".into() });
+        }
+        self.chosen.clone().or_else(|| self.options.current.clone())
+    }
+
+    /// Continue on the list: the built-in agent has a download to do first, any other agent goes straight to its models.
+    pub fn continue_agent(&mut self) {
+        if self.step != Step::Agent || self.agent_screen != AgentScreen::Pick || !self.agent_ready() {
+            return;
+        }
+        self.error = None;
+        if self.builtin_selected {
+            self.agent_screen = AgentScreen::Builtin;
+        } else {
+            self.show_models();
         }
     }
 
-    /// Whether Continue works on the Agent step: the host has an agent the chat uses.
-    pub fn agent_ready(&self) -> bool {
-        self.chosen.is_some() || self.options.current.is_some()
+    /// Continue on the built-in agent's screen: its models are next. The download goes on in the background.
+    pub fn continue_builtin(&mut self) {
+        if self.step == Step::Agent && self.agent_screen == AgentScreen::Builtin {
+            self.error = None;
+            self.show_models();
+        }
     }
 
-    /// Continue on the Agent step: goes on with the agent that is picked, or the one the host already uses.
-    pub fn continue_agent(&mut self) {
+    fn show_models(&mut self) {
+        if self.chosen.is_none() && !self.builtin_selected {
+            self.chosen = self.options.current.clone();
+        }
+        self.agent_screen = AgentScreen::Models;
+        self.model_list = ModelList::Loading;
+        self.chat_model = None;
+        self.summary_model = None;
+    }
+
+    /// Back inside the Agent step. False when the list shows and Back leaves the step.
+    pub fn back_in_agent(&mut self) -> bool {
+        if self.step != Step::Agent {
+            return false;
+        }
+        match self.agent_screen {
+            AgentScreen::Pick => false,
+            AgentScreen::Builtin => {
+                self.agent_screen = AgentScreen::Pick;
+                true
+            }
+            AgentScreen::Models => {
+                self.agent_screen = if self.builtin_selected { AgentScreen::Builtin } else { AgentScreen::Pick };
+                true
+            }
+        }
+    }
+
+    /// Reads what the Agent step's current screen shows: the built-in agent's download, or the models of the agent.
+    pub fn enter_agent(&mut self, host: &dyn HostSetup) {
         if self.step != Step::Agent {
             return;
         }
-        if self.chosen.is_none() {
-            self.chosen = self.options.current.clone();
+        match self.agent_screen {
+            AgentScreen::Pick => {}
+            AgentScreen::Builtin => self.refresh_builtin(host),
+            AgentScreen::Models if self.model_list == ModelList::Loading => {
+                let Some(agent) = self.agent_in_use() else { return };
+                let list = match host.agent_models(&agent.id) {
+                    Ok(answer) => {
+                        let models: Vec<ModelChoice> = answer.models.into_iter().filter(|m| m.id.to_lowercase() != "default").collect();
+                        if answer.available && !models.is_empty() {
+                            ModelList::Loaded(models)
+                        } else {
+                            ModelList::Unavailable
+                        }
+                    }
+                    Err(_) => ModelList::Unavailable,
+                };
+                self.model_list = list;
+            }
+            AgentScreen::Models => {}
         }
-        if self.chosen.is_some() {
-            self.step = Step::SignIn;
+    }
+
+    pub fn refresh_builtin(&mut self, host: &dyn HostSetup) {
+        match host.builtin_agent() {
+            Ok(state) => self.builtin = Some(state),
+            Err(e) => self.error = Some(e),
         }
+    }
+
+    /// Starts the built-in agent's download on the host.
+    pub fn install_builtin(&mut self, host: &dyn HostSetup) {
+        match host.install_builtin_agent() {
+            Ok(state) => {
+                self.error = None;
+                self.builtin = Some(state);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Saves the API key for a provider on the host, which keeps it in its secret store. The key is not kept here.
+    pub fn save_builtin_key(&mut self, host: &dyn HostSetup, provider: &str, key: &str) -> bool {
+        match host.save_builtin_key(provider, key.trim()) {
+            Ok(state) => {
+                self.error = None;
+                self.builtin = Some(state);
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    pub fn set_chat_model(&mut self, id: Option<String>) {
+        self.chat_model = id;
+    }
+
+    pub fn set_summary_model(&mut self, id: Option<String>) {
+        self.summary_model = id;
+    }
+
+    /// "Use the agent's default for both".
+    pub fn use_default_models(&mut self) {
+        self.chat_model = None;
+        self.summary_model = None;
+    }
+
+    /// The line the last step shows for the agent: "Claude Code · Sonnet 4.5, summaries on Haiku 4.5".
+    pub fn agent_answer(&self) -> String {
+        let name = self.agent_in_use().map_or_else(|| "Your agent".to_string(), |a| a.name);
+        let label = |id: &Option<String>| {
+            id.as_ref().map(|id| self.model_list.models().iter().find(|m| &m.id == id).map_or_else(|| id.clone(), |m| m.name.clone()))
+        };
+        match (label(&self.chat_model), label(&self.summary_model)) {
+            (None, None) => format!("{name} \u{b7} default models"),
+            (Some(chat), Some(summary)) if chat == summary => format!("{name} \u{b7} {chat}"),
+            (Some(chat), Some(summary)) => format!("{name} \u{b7} {chat}, summaries on {summary}"),
+            (Some(chat), None) => format!("{name} \u{b7} {chat}"),
+            (None, Some(summary)) => format!("{name} \u{b7} summaries on {summary}"),
+        }
+    }
+
+    /// Continue on the model screen: the host takes the agent and the models, and the Apps step shows. A refusal stays on the screen.
+    pub fn finish_agent(&mut self, setup: &dyn HostSetup, pages: &dyn crate::pages::PagesHost) -> bool {
+        if self.step != Step::Agent || self.agent_screen != AgentScreen::Models {
+            return false;
+        }
+        let Some(agent) = self.agent_in_use() else { return false };
+        if let Err(e) = setup.set_agent(&agent.id) {
+            self.error = Some(e);
+            return false;
+        }
+        if let Some(model) = self.chat_model.clone() {
+            if let Err(e) = setup.set_chat_model(&model) {
+                self.error = Some(e);
+                return false;
+            }
+        }
+        let summary = self.summary_model.clone().map_or(serde_json::Value::Null, serde_json::Value::String);
+        let changes = vec![("meetings.summaryAgent", serde_json::json!(agent.id)), ("meetings.summaryModel", summary)];
+        if !self.form.set_many(pages, changes) {
+            self.error = self.form.error().map(str::to_string);
+            return false;
+        }
+        self.chosen = Some(agent);
+        let answer = self.agent_answer();
+        self.answers.insert(Step::Agent, answer);
+        self.advance();
+        true
     }
 
     pub fn sign_in_steps(&self) -> Vec<String> {
@@ -513,12 +829,12 @@ impl OnboardingModel {
         }
     }
 
-    /// Moves on from a step that has no choice of its own to make: Sign in, Apps, Voice, Screen and About you. Leaving Apps notes the
+    /// Moves on from a step that has no choice of its own to make: Apps, Voice, Screen and About you. Leaving Apps notes the
     /// apps that are connected.
     pub fn next(&mut self) {
         if !matches!(
             self.step,
-            Step::SignIn | Step::Apps | Step::Voice | Step::Screen | Step::AboutYou
+            Step::Apps | Step::Voice | Step::Screen | Step::AboutYou
         ) {
             return;
         }
@@ -541,6 +857,9 @@ impl OnboardingModel {
         self.error = None;
         self.form.clear_error();
         self.connections.clear_problem();
+        if self.back_in_agent() {
+            return;
+        }
         self.step = match Step::ALL.iter().position(|s| *s == self.step) {
             Some(i) if i > 0 => Step::ALL[i - 1],
             _ => Step::Welcome,
@@ -571,18 +890,59 @@ impl OnboardingModel {
         }
     }
 
-    /// Makes the pet the host's pet and shows the last step.
+    /// Makes the pet the host's pet and shows the Open at login step.
     pub fn choose_pet(&mut self, host: &dyn HostSetup, id: &str) {
         if self.select_pet(host, id) {
-            self.step = Step::Ready;
+            self.step = Step::Login;
         }
     }
 
-    /// Continue and Not now on the Pet step: the pet that is picked stays, and the last step shows.
+    /// Continue and Not now on the Pet step: the pet that is picked stays, and Open at login shows.
     pub fn continue_pet(&mut self) {
         if self.step == Step::Pet {
             self.error = None;
-            self.step = Step::Ready;
+            self.step = Step::Login;
+        }
+    }
+
+    pub fn login(&self) -> &LoginChoice {
+        &self.login
+    }
+
+    pub fn set_login(&mut self, on: bool) {
+        self.login.enabled = on;
+        self.login.error = None;
+    }
+
+    /// Continue on Open at login: applies the switch and moves on. A refusal stays with the system's words, and a second Continue moves
+    /// on, so a person who cannot register is not stuck. Switching off undoes an entry that an earlier Continue made.
+    pub fn confirm_login(&mut self, service: &dyn crate::login_item::LoginService) -> bool {
+        if self.step != Step::Login {
+            return false;
+        }
+        if !self.login.enabled {
+            if service.is_enabled() {
+                let _ = service.set_enabled(false);
+            }
+            self.record("Off".into());
+            self.advance();
+            return true;
+        }
+        if self.login.error.is_some() {
+            self.record(format!("Off, {} did not allow it", crate::login_item::system_name(self.platform)));
+            self.advance();
+            return true;
+        }
+        match service.set_enabled(true) {
+            Ok(()) => {
+                self.record("On".into());
+                self.advance();
+                true
+            }
+            Err(e) => {
+                self.login.error = Some(format!("{} did not allow it: {e}", crate::login_item::system_name(self.platform)));
+                false
+            }
         }
     }
 
@@ -965,14 +1325,14 @@ mod tests {
     }
 
     #[test]
-    fn choosing_an_agent_sets_it_on_the_host_and_shows_its_sign_in_steps() {
+    fn choosing_an_agent_sets_it_on_the_host_and_keeps_the_step_with_its_sign_in_steps() {
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
         model.begin();
         model.choose_agent(&host, "claude");
         assert_eq!(*host.calls.borrow(), ["set_agent claude"]);
-        assert_eq!(model.step(), Step::SignIn);
+        assert_eq!(model.step(), Step::Agent, "the person can still pick another");
         let steps = model.sign_in_steps();
         assert_eq!(steps[0], "Open PowerShell on this computer.");
         assert!(steps.iter().any(|s| s.contains("`/login`")));
@@ -1009,7 +1369,17 @@ mod tests {
     }
 
     #[test]
-    fn the_steps_run_through_the_new_ones_to_ready_and_ready_finishes_them() {
+    fn the_steps_run_to_ready_and_ready_finishes_them() {
+        struct Login(std::cell::Cell<bool>);
+        impl crate::login_item::LoginService for Login {
+            fn is_enabled(&self) -> bool {
+                self.0.get()
+            }
+            fn set_enabled(&self, on: bool) -> Result<(), String> {
+                self.0.set(on);
+                Ok(())
+            }
+        }
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
@@ -1017,7 +1387,10 @@ mod tests {
         model.begin();
         assert_eq!(model.step(), Step::Agent);
         model.choose_agent(&host, "codex");
-        for expected in [Step::Apps, Step::Voice, Step::Screen, Step::AboutYou, Step::Pet] {
+        model.continue_agent();
+        assert_eq!(model.agent_screen(), AgentScreen::Models);
+        model.show_step(Step::Apps);
+        for expected in [Step::Voice, Step::Screen, Step::AboutYou, Step::Pet] {
             model.next();
             assert_eq!(model.step(), expected);
         }
@@ -1025,6 +1398,10 @@ mod tests {
         assert_eq!(model.step(), Step::Pet, "the pet is chosen, not skipped");
         assert!(!model.finished());
         model.choose_pet(&host, "p2");
+        assert_eq!(model.step(), Step::Login);
+        let login = Login(std::cell::Cell::new(false));
+        assert!(model.confirm_login(&login));
+        assert!(login.0.get(), "the switch is on by default and Continue applies it");
         assert_eq!(model.step(), Step::Ready);
         assert!(!model.finished(), "choosing the pet is not the end");
         model.finish();
@@ -1034,23 +1411,42 @@ mod tests {
     }
 
     #[test]
+    fn open_at_login_stays_on_a_refusal_and_a_second_continue_moves_on() {
+        struct Refusing;
+        impl crate::login_item::LoginService for Refusing {
+            fn is_enabled(&self) -> bool {
+                false
+            }
+            fn set_enabled(&self, _: bool) -> Result<(), String> {
+                Err("the Run key refused the change".into())
+            }
+        }
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.show_step(Step::Login);
+        assert!(!model.confirm_login(&Refusing));
+        assert_eq!(model.login().error.as_deref(), Some("Windows did not allow it: the Run key refused the change"));
+        assert_eq!(model.step(), Step::Login);
+        assert!(model.confirm_login(&Refusing));
+        assert_eq!(model.step(), Step::Ready);
+        let rows = model.ready_rows();
+        let row = rows.iter().find(|r| r.label == "Open at login").unwrap();
+        assert_eq!(row.detail, "Off, Windows did not allow it");
+    }
+
+    #[test]
     fn back_returns_to_the_step_before() {
         let host = FakeHost::new();
         let mut model = OnboardingModel::new(Platform::Windows);
         model.load(&host);
         model.begin();
-        model.choose_agent(&host, "codex");
-        for _ in 0..5 {
-            model.next();
-        }
-        model.choose_pet(&host, "p2");
+        model.show_step(Step::Ready);
         for expected in [
+            Step::Login,
             Step::Pet,
             Step::AboutYou,
             Step::Screen,
             Step::Voice,
             Step::Apps,
-            Step::SignIn,
             Step::Agent,
             Step::Welcome,
             Step::Welcome,
@@ -1061,16 +1457,35 @@ mod tests {
     }
 
     #[test]
+    fn back_inside_the_agent_step_leaves_its_screens_first() {
+        let host = FakeHost::new();
+        let mut model = OnboardingModel::new(Platform::Windows);
+        model.load(&host);
+        model.begin();
+        model.select_builtin();
+        model.continue_agent();
+        assert_eq!(model.agent_screen(), AgentScreen::Builtin);
+        model.continue_builtin();
+        assert_eq!(model.agent_screen(), AgentScreen::Models);
+        model.back();
+        assert_eq!((model.step(), model.agent_screen()), (Step::Agent, AgentScreen::Builtin));
+        model.back();
+        assert_eq!((model.step(), model.agent_screen()), (Step::Agent, AgentScreen::Pick));
+        model.back();
+        assert_eq!(model.step(), Step::Welcome);
+    }
+
+    #[test]
     fn the_progress_line_counts_the_steps() {
         assert_eq!(Step::Welcome.progress_label(), "Welcome, 1 of 9");
         assert_eq!(Step::Agent.progress_label(), "Agent, 2 of 9");
-        assert_eq!(Step::SignIn.progress_label(), "Sign in, 3 of 9");
         assert_eq!(Step::Agent.indicator(), "Agent \u{b7} 2 of 9");
-        assert_eq!(Step::Apps.progress_label(), "Apps, 4 of 9");
-        assert_eq!(Step::Voice.progress_label(), "Voice, 5 of 9");
-        assert_eq!(Step::Screen.progress_label(), "Screen, 6 of 9");
-        assert_eq!(Step::AboutYou.progress_label(), "About you, 7 of 9");
-        assert_eq!(Step::Pet.progress_label(), "Pet, 8 of 9");
+        assert_eq!(Step::Apps.progress_label(), "Apps, 3 of 9");
+        assert_eq!(Step::Voice.progress_label(), "Voice, 4 of 9");
+        assert_eq!(Step::Screen.progress_label(), "Screen, 5 of 9");
+        assert_eq!(Step::AboutYou.progress_label(), "About you, 6 of 9");
+        assert_eq!(Step::Pet.progress_label(), "Pet, 7 of 9");
+        assert_eq!(Step::Login.indicator(), "Open at login \u{b7} 8 of 9");
         assert_eq!(Step::Ready.progress_label(), "Ready, 9 of 9");
         assert_eq!(Step::Ready.fraction(), 1.0);
         let numbers: Vec<_> = Step::ALL.iter().map(|s| s.number()).collect();
