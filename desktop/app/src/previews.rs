@@ -26,6 +26,7 @@ use ironpet_shell_core::theme::ThemeChoice;
 use ironpet_shell_core::models::{AgentChoice, AgentOptions, PetChoice};
 use ironpet_shell_core::nav::{Nav, NavItem};
 use ironpet_shell_core::onboarding_steps::VoiceChoice;
+use ironpet_shell_core::setup::PetDraw;
 use ironpet_shell_core::setup::{HostSetup, OnboardingModel, Platform, SettingsModel, SettingsTab, Step};
 
 use ironpet_shell_core::data_actions::{Action, DataModel, Note};
@@ -885,6 +886,74 @@ impl HostSetup for SampleHost {
     }
 }
 
+/// The host with no agent on its path, for the Agent step's empty state.
+struct NoAgents;
+
+impl HostSetup for NoAgents {
+    fn agent_options(&self) -> Result<AgentOptions, String> {
+        Ok(AgentOptions::default())
+    }
+    fn set_agent(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn pets(&self) -> Result<Vec<PetChoice>, String> {
+        SampleHost.pets()
+    }
+    fn select_pet(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn unpair(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn install_runtime(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// How far the host's speech models are in a preview.
+#[derive(Clone, Copy)]
+enum SampleSpeech {
+    NotDownloaded,
+    Downloading,
+    Ready,
+    Failed,
+}
+
+/// The two models the Mac's voice step lists, in the given state.
+fn sample_speech(kind: SampleSpeech) -> ironpet_shell_core::speech_models::ModelsState {
+    use ironpet_shell_core::speech_models::{ModelRow, ModelsState};
+    let row = |id: &str, title: &str, name: &str, bytes: i64, state: &str, fraction: f64| ModelRow {
+        id: id.into(),
+        title: title.into(),
+        model_name: name.into(),
+        state: state.into(),
+        fraction,
+        message: None,
+        bytes_on_disk: if state == "ready" { bytes } else { 0 },
+        estimated_bytes: bytes,
+        required: true,
+    };
+    let (first, second) = match kind {
+        SampleSpeech::NotDownloaded => ("notDownloaded", "notDownloaded"),
+        SampleSpeech::Downloading => ("downloading", "notDownloaded"),
+        SampleSpeech::Ready => ("ready", "ready"),
+        SampleSpeech::Failed => ("failed", "notDownloaded"),
+    };
+    let fraction = if matches!(kind, SampleSpeech::Downloading) { 0.675 } else { 0.0 };
+    ModelsState {
+        supported: true,
+        models: vec![
+            row("stt", "Speech to text", "Parakeet TDT 0.6B v3", 500_000_000, first, fraction),
+            row("tts", "Text to speech", "Kokoro 82M", 110_000_000, second, 0.0),
+        ],
+        ready: matches!(kind, SampleSpeech::Ready),
+        downloading: matches!(kind, SampleSpeech::Downloading),
+        total_bytes: 610_000_000,
+        missing_bytes: 610_000_000,
+        ..Default::default()
+    }
+}
+
 /// The settings the Mac's own pages show by default, with a few switches turned on so each page has something to read.
 fn sample_pages(case: PagesCase) -> PagesModel {
     let form = SettingsForm::with_json(
@@ -1269,7 +1338,27 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 72] = [
+/// A first-run window in one of the states `open_shot` knows by number: 0 to 8 are the steps in order, 9 is the About you summary,
+/// 10 the Apps step with no Composio account, 11 the Agent step with no agent found, 12 to 16 the Voice step (host chosen, downloading,
+/// downloaded, a failed download, and a speech server the host refused), 17 the Screen step with the switches on, 18 and 19 the Pet step
+/// while an agent draws and after it failed, and 20 the last step with the voice models still downloading.
+const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
+    Shot {
+        name,
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: Some(step),
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    }
+}
+
+const SHOTS: [Shot; 81] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1461,32 +1550,6 @@ const SHOTS: [Shot; 72] = [
         inbox: None,
         automations_open: &[],
         open_tools: &["2"],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-1-welcome",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(0),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-9-ready",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(8),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::None,
@@ -2063,123 +2126,26 @@ const SHOTS: [Shot; 72] = [
         pages: PagesCase::Standard,
         panel: PanelCase::None,
     },
-    Shot {
-        name: "onboarding-2-agent",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(1),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-3-sign-in",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(2),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-apps",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(3),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-apps-signed-out",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(10),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-voice",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(4),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-screen",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(5),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-about-you",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(6),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-about-you-summary",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(9),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "onboarding-8-pet",
-        item: NavItem::Chat,
-        collapsed: false,
-        onboarding_step: Some(7),
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
+    onboarding_shot("onboarding-welcome", 0),
+    onboarding_shot("onboarding-agent-found", 1),
+    onboarding_shot("onboarding-agent-none", 11),
+    onboarding_shot("onboarding-sign-in", 2),
+    onboarding_shot("onboarding-apps-signed-out", 10),
+    onboarding_shot("onboarding-apps-signed-in", 3),
+    onboarding_shot("onboarding-voice-choose", 12),
+    onboarding_shot("onboarding-voice-downloading", 13),
+    onboarding_shot("onboarding-voice-ready-to-try", 14),
+    onboarding_shot("onboarding-voice-failed", 15),
+    onboarding_shot("onboarding-voice-api-error", 16),
+    onboarding_shot("onboarding-screen", 5),
+    onboarding_shot("onboarding-screen-permission", 17),
+    onboarding_shot("onboarding-about-you", 6),
+    onboarding_shot("onboarding-about-you-summary", 9),
+    onboarding_shot("onboarding-pet", 7),
+    onboarding_shot("onboarding-pet-drawing", 18),
+    onboarding_shot("onboarding-pet-failed", 19),
+    onboarding_shot("onboarding-ready", 8),
+    onboarding_shot("onboarding-ready-voice-downloading", 20),
     Shot {
         name: "main-chat-streaming",
         item: NavItem::Chat,
@@ -2221,32 +2187,68 @@ fn open_shot(
     if let Some(ix) = shot.onboarding_step {
         let sample = sample_pages(if ix == 10 { PagesCase::SignedOut } else { PagesCase::Standard });
         onboarding = onboarding.with_pages(sample.connections, sample.form);
+        if ix == 11 {
+            onboarding.load(&NoAgents);
+        }
         if ix >= 1 {
             onboarding.begin();
         }
-        if ix >= 2 {
+        if ix >= 2 && ix != 11 {
             onboarding.choose_agent(source, "claude");
+        }
+        if ix == 1 {
+            onboarding.select_agent(source, "claude");
         }
         let step = match ix {
             9 => Step::AboutYou,
             10 => Step::Apps,
+            11 => Step::Agent,
+            12..=16 => Step::Voice,
+            17 => Step::Screen,
+            18 | 19 => Step::Pet,
+            20 => Step::Ready,
             n => Step::ALL[n],
         };
-        if ix == 8 {
+        if ix == 8 || ix == 20 {
+            let speech = if ix == 8 { SampleSpeech::Failed } else { SampleSpeech::Downloading };
             onboarding = onboarding
                 .with_answer(Step::Apps, "Gmail, Google Calendar")
-                .with_answer(Step::Voice, "Speech API \u{b7} api.openai.com")
+                .with_answer(Step::Voice, ironpet_shell_core::onboarding_steps::HOST_ANSWER)
                 .with_answer(Step::Screen, "On \u{b7} kept 30 days")
-                .with_answer(Step::AboutYou, &ironpet_shell_core::onboarding_steps::about_answer(5));
-            onboarding.choose_pet(source, "p1");
+                .with_answer(Step::AboutYou, &ironpet_shell_core::onboarding_steps::about_answer(5))
+                .with_speech(sample_speech(speech));
+            onboarding.choose_pet(source, "p0");
         } else {
             onboarding.show_step(step);
         }
         match ix {
-            4 => onboarding.select_voice(VoiceChoice::Server),
-            5 => {
+            12 => onboarding = onboarding.with_speech(sample_speech(SampleSpeech::NotDownloaded)),
+            13 => onboarding = onboarding.with_speech(sample_speech(SampleSpeech::Downloading)),
+            14 => onboarding = onboarding.with_speech(sample_speech(SampleSpeech::Ready)),
+            15 => onboarding = onboarding.with_speech(sample_speech(SampleSpeech::Failed)),
+            _ => {}
+        }
+        match ix {
+            12..=15 => onboarding.select_voice(VoiceChoice::Host),
+            16 => {
+                onboarding.select_voice(VoiceChoice::Server);
+                onboarding = onboarding.with_error("The transcription server returned HTTP 401 (check the API key): Incorrect API key");
+            }
+            5 => onboarding.set_remember(false),
+            17 => {
                 onboarding.set_remember(true);
                 onboarding.set_read_images(true);
+            }
+            18 => {
+                onboarding = onboarding.with_pet_draw(PetDraw::Drawing("a red fox with a scarf".into()));
+                other = Some("a red fox with a scarf");
+            }
+            19 => {
+                onboarding = onboarding.with_pet_draw(PetDraw::Failed {
+                    description: "a red fox with a scarf".into(),
+                    reason: "The agent stopped before it saved a sheet.".into(),
+                });
+                other = Some("a red fox with a scarf");
             }
             6 => {
                 for chip in ["Meetings and email", "Weekdays, 9 to 6", "Quietly, only when it matters", "Remembering follow-ups", "Prepping for meetings"] {
@@ -2285,8 +2287,7 @@ fn open_shot(
         s.chrome.journal_on = journal_on;
         s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0, notifications: 1 };
     });
-    let height = 560.0;
-    let mut opts = options(780.0, height, false);
+    let mut opts = if shot.onboarding_step.is_some() { options(900.0, 640.0, false) } else { options(780.0, 560.0, false) };
     opts.titlebar = None;
     let memory_page = match shot.panel {
         PanelCase::MemoryPage(n) => Some(n),
