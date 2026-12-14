@@ -17,7 +17,7 @@ use ironpet_shell_core::theme::ThemeChoice;
 
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
-use crate::ui::{self, button, heading, muted, pill};
+use crate::ui;
 
 /// A text field that shows a value the host holds. It takes the value again only when the host's value changed, so what the person is
 /// typing stays until the host answers.
@@ -52,6 +52,8 @@ enum Effect {
     Clear(Field),
     /// Ask for a folder and save the memory export's files in it.
     Export(Vec<ExportFile>),
+    /// Open a file of the host's computer with the system's program for it.
+    OpenPath(String),
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +92,11 @@ pub struct SettingsView {
     /// The rule whose Delete was pressed once.
     confirm_delete: Option<String>,
     scroll: gpui::ScrollHandle,
+    /// The pop-up menu that is open, by the key of its control.
+    menu: Option<SharedString>,
+    /// The pet whose details are open on General, and the pet whose Remove was pressed once.
+    pet_open: Option<String>,
+    pet_confirm: Option<String>,
     /// The destructive data button whose question is open (Forget Everything, Delete all captures, Delete the journal).
     confirm: Pending,
     /// A problem of the screen itself, such as a website that is not one.
@@ -112,6 +119,11 @@ struct PageInputs {
     summary_model: Synced,
     exclude_app: Entity<TextInput>,
     composio_key: Entity<TextInput>,
+    pet_name: Entity<TextInput>,
+    pet_model: Entity<TextInput>,
+    pet_instructions: Entity<TextInput>,
+    paste_chars: Synced,
+    paste_lines: Synced,
 }
 
 impl SettingsView {
@@ -136,6 +148,9 @@ impl SettingsView {
             confirm_delete: None,
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
+            menu: None,
+            pet_open: None,
+            pet_confirm: None,
             local_error: None,
             now: None,
         };
@@ -166,6 +181,9 @@ impl SettingsView {
             confirm_delete: None,
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
+            menu: None,
+            pet_open: None,
+            pet_confirm: None,
             local_error: None,
             now: None,
         };
@@ -278,6 +296,7 @@ impl SettingsView {
                     Effect::Open(url) => crate::tasks_view::open_in_browser(&url),
                     Effect::Clear(field) => this.clear_field(field, cx),
                     Effect::Export(files) => this.choose_export_folder(files, cx),
+                    Effect::OpenPath(path) => open_path(&path),
                 }
                 cx.notify();
                 this.pump(cx);
@@ -370,177 +389,100 @@ impl Focusable for SettingsView {
     }
 }
 
-fn row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .bg(rgb(ui::palette().field_bg))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(ui::palette().field_hover)))
-}
-
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let model = &self.model;
-        let chosen = self.state.read(cx).theme;
-        let mut appearance = div().flex().gap_2();
-        for choice in ThemeChoice::ALL {
-            let colour = if choice == chosen {
-                ui::palette().accent
-            } else {
-                ui::palette().text
-            };
-            appearance = appearance.child(
-                button(("theme", choice as usize), choice.label(), colour)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_theme(choice, cx))),
-            );
-        }
-        let mut agents = div().flex().flex_col().gap_1p5();
-        if model.agents().is_empty() {
-            agents = agents.child(muted("No supported agent CLI was found on this computer."));
-        }
-        for (ix, agent) in model.agents().iter().enumerate() {
-            let id = agent.id.clone();
-            agents = agents.child(
-                row(("agent", ix))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id.clone();
-                        this.run(cx, move |model, client| model.choose_agent(client, &id));
-                    }))
-                    .child(div().flex_1().text_sm().child(agent.name.clone()))
-                    .child(pill(
-                        if agent.current {
-                            "In use".to_string()
-                        } else {
-                            agent.state.label().to_string()
-                        },
-                        if agent.current { ui::palette().good } else { ui::palette().muted },
-                    )),
-            );
-        }
-        let mut pets = div().flex().flex_col().gap_1p5();
-        for (ix, pet) in model.pets().iter().enumerate() {
-            let id = pet.id.clone();
-            pets = pets.child(
-                row(("pet", ix))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id.clone();
-                        this.run(cx, move |model, client| model.choose_pet(client, &id));
-                    }))
-                    .child(div().flex_1().text_sm().child(pet.name.clone()))
-                    .when(pet.selected, |r| r.child(pill("In use", ui::palette().good))),
-            );
-        }
-
-        let message: SharedString = model
+        let p = ui::palette();
+        let message: SharedString = self
+            .model
             .error()
-            .or(model.notice())
+            .or(self.model.notice())
             .unwrap_or_default()
             .to_string()
             .into();
-        let message_colour = if model.error().is_some() {
-            ui::palette().bad
-        } else {
-            ui::palette().good
-        };
-        let host: SharedString = if model.host().is_empty() {
-            "this host".into()
-        } else {
-            model.host().to_string().into()
-        };
+        let message_colour = if self.model.error().is_some() { p.bad } else { p.good };
 
-        let section = |title: &'static str, note: Option<&'static str>, body: gpui::Div| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(heading(title))
-                .children(note.map(muted))
-                .child(body)
-        };
-        let mut tabs = div().flex().flex_wrap().gap_1();
+        let mut list = div()
+            .w(px(190.0))
+            .flex_none()
+            .h_full()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .border_r_1()
+            .border_color(ui::divider());
         for tab in SettingsTab::ALL {
-            let colour = if tab == self.tab { ui::palette().accent } else { ui::palette().text };
-            tabs = tabs.child(
-                button(("settings-tab", tab as usize), tab.label(), colour)
+            let selected = tab == self.tab;
+            list = list.child(
+                div()
+                    .id(("settings-tab", tab as usize))
+                    .h(px(28.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_md()
+                    .text_size(px(13.0))
+                    .cursor_pointer()
+                    .when(selected, |r| r.bg(rgb(p.field_bg)))
+                    .hover(|r| r.bg(rgb(p.hover_bg)))
+                    .child(
+                        gpui::svg()
+                            .path(tab.icon())
+                            .size(px(14.0))
+                            .flex_none()
+                            .text_color(rgb(p.muted)),
+                    )
+                    .child(tab.label())
                     .on_click(cx.listener(move |this, _, _, cx| this.open_tab(tab, cx))),
             );
         }
-        let hotkey_field = div()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .bg(rgb(ui::palette().field_bg))
-            .text_sm()
-            .text_color(rgb(ui::palette().text))
-            .child(self.hotkey.clone());
-        let unpair = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_sm().child(format!("Paired with {host}")))
-            .child(div().child(
-                button("unpair", "Unpair", ui::palette().bad)
-                    .on_click(cx.listener(|this, _, _, cx| this.unpair(cx))),
-            ));
-        let sections: Vec<gpui::Div> = match self.tab {
-            SettingsTab::General => vec![
-                section("Appearance", Some("System follows the operating system."), appearance),
-                section(
-                    "Global hotkey",
-                    Some("Opens the chat from any app. Type a combination and press Enter."),
-                    hotkey_field,
-                ),
-                section("Pet", None, pets),
-            ],
-            SettingsTab::Agent => vec![section("Agent", None, agents)],
-            SettingsTab::Devices => {
-                let mut sections = self.devices_page(cx);
-                sections.push(section("Host", None, unpair));
-                sections
-            }
-            tab => self.page_sections(tab, cx),
-        };
-        let page_error: Option<SharedString> = self.page_error().map(Into::into);
 
-        div()
+        let sections = self.page_sections(self.tab, cx);
+        let page_error: Option<SharedString> = self.page_error().map(Into::into);
+        let content = div()
             .id("settings")
-            .size_full()
+            .flex_1()
+            .min_h(px(0.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .text_color(rgb(ui::palette().text))
             .child(
                 div()
-                    .max_w(px(640.0))
-                    .p_6()
+                    .p_5()
                     .flex()
                     .flex_col()
                     .gap_5()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Settings"),
-                    )
-                    .child(tabs)
-                    .children(page_error.map(|e| {
-                        div().text_sm().text_color(rgb(ui::palette().bad)).child(e)
-                    }))
+                    .children(page_error.map(|e| div().text_sm().text_color(rgb(p.bad)).child(e)))
                     .children(sections)
-                    .child(
-                        div()
-                            .h(px(20.0))
-                            .text_xs()
-                            .text_color(rgb(message_colour))
-                            .child(message),
-                    ),
+                    .child(div().min_h(px(16.0)).text_xs().text_color(rgb(message_colour)).child(message)),
+            );
+        div()
+            .id("settings-root")
+            .size_full()
+            .flex()
+            .text_color(rgb(p.text))
+            .child(list)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(ui::view_header(self.tab.label()))
+                    .child(content),
             )
     }
+}
+
+/// Opens a file with the program the system has for it.
+fn open_path(path: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
 #[cfg(test)]
@@ -738,6 +680,12 @@ mod tests {
                         voice_enabled = body.contains(r#""enabled":true"#);
                         (200, format!(r#"{{"voice":{{"enabled":{voice_enabled},"holdToTalk":true,"provider":"server","baseUrl":"http://localhost:8000/v1","model":"whisper-1","key_set":false}}}}"#))
                     }
+                } else if line.starts_with("GET /v1/agent-records") {
+                    (200, r#"{"agents":[{"id":"agent-1","number":1,"name":"Ghost","agentCli":"cursor","enabled":true,"instructions":""},{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":false,"instructions":""}]}"#.to_string())
+                } else if line.starts_with("PATCH /v1/agent-records/agent-2") {
+                    (200, r#"{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":true,"instructions":""}"#.to_string())
+                } else if line.starts_with("DELETE /v1/agent-records/agent-2") {
+                    (200, "{}".to_string())
                 } else if line.starts_with("GET /v1/devices ") {
                     (200, r#"{"devices":[{"id":"d2","name":"Work iPhone","kind":"phone","screen":false,"this_device":false},{"id":"d1","name":"PC","kind":"windows","screen":false,"this_device":true}]}"#.to_string())
                 } else if line.starts_with("PUT /v1/devices/d1/screen") {
@@ -821,6 +769,85 @@ mod tests {
     }
 
     #[gpui::test]
+    fn general_lists_the_pets_and_sends_each_change_to_the_host(cx: &mut TestAppContext) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.loaded()).unwrap());
+        let names = window
+            .read_with(cx, |v, _| v.pages.pets.records().iter().map(|r| r.name.clone()).collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(names, ["Ghost", "Bunny"]);
+
+        // The switch of the second pet is one PATCH with one field, and the host's answer is what shows.
+        window
+            .update(cx, |v, _, cx| v.set_pet_field("agent-2".into(), serde_json::json!({ "enabled": true }), cx))
+            .unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_some_and(|p| p.enabled)).unwrap());
+        assert!(seen.lock().unwrap().iter().any(|l| l == r#"PATCH /v1/agent-records/agent-2 HTTP/1.1 {"enabled":true}"#));
+
+        // A chat background is one setting, and a limit one number.
+        window.update(cx, |v, _, cx| v.choose_background("dusk".into(), cx)).unwrap();
+        wait_for(cx, |_| seen.lock().unwrap().iter().any(|l| l == r#"PATCH /v1/settings HTTP/1.1 {"chat":{"background":"dusk"}}"#));
+        window
+            .update(cx, |v, _, cx| {
+                v.inputs.paste_chars.input.update(cx, |i, cx| i.set_text("8000", cx));
+                v.save_number("chat.pasteAttachmentChars", cx);
+            })
+            .unwrap();
+        wait_for(cx, |_| seen.lock().unwrap().iter().any(|l| l.ends_with(r#"{"chat":{"pasteAttachmentChars":8000}}"#)));
+
+        // Remove asks once, then removes the pet that is not the first. The first one never asks.
+        window.update(cx, |v, _, cx| v.remove_pet("agent-2".into(), cx)).unwrap();
+        assert!(!seen.lock().unwrap().iter().any(|l| l.starts_with("DELETE /v1/agent-records")));
+        window.update(cx, |v, _, cx| v.remove_pet("agent-2".into(), cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_none()).unwrap());
+        assert!(!window.read_with(cx, |v, _| v.pages.pets.can_remove("agent-1")).unwrap());
+    }
+
+    #[gpui::test]
+    fn a_pop_up_menu_opens_with_one_press_and_a_pick_closes_it(cx: &mut TestAppContext) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Memory, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.form.loaded()).unwrap());
+        // The harness row is a pop-up menu. Opening it and picking Same as the chat sends one patch that clears the model too.
+        window.update(cx, |v, _, _| v.menu = Some("select-memory.reflectAgent".into())).unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |v, _, cx| {
+                v.menu = None;
+                v.choose_agent("memory.reflectAgent", Some("claude".into()), cx)
+            })
+            .unwrap();
+        wait_for(cx, |_| {
+            seen.lock().unwrap().iter().any(|l| l.contains(r#""reflectAgent":"claude""#) && l.contains(r#""reflectModel":null"#))
+        });
+        assert!(window.read_with(cx, |v, _| v.menu.is_none()).unwrap());
+    }
+
+    #[gpui::test]
     fn a_device_switch_moves_at_once_and_goes_back_when_the_host_refuses(cx: &mut TestAppContext) {
         let (url, seen) = settings_host();
         let dir = tempfile::tempdir().unwrap();
@@ -901,3 +928,4 @@ mod tests {
         assert_eq!(window.read_with(cx, |v, _| v.page_error()).unwrap(), None, "not a generic error");
     }
 }
+

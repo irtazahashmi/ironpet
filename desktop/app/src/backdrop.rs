@@ -11,6 +11,11 @@ use crate::ui;
 
 /// An element that fills its parent and draws the background `id`. A plain id, or one the app cannot draw, is the window colour.
 pub fn backdrop(id: &str, mode: Mode) -> Div {
+    backdrop_scaled(id, mode, 1.0)
+}
+
+/// The same at a fraction of the size, for the swatches of the background picker.
+pub fn backdrop_scaled(id: &str, mode: Mode, scale: f32) -> Div {
     let p = ui::palette_for(mode);
     let base = div().absolute().top_0().left_0().size_full();
     match built_in(id) {
@@ -26,7 +31,7 @@ pub fn backdrop(id: &str, mode: Mode) -> Div {
             .child(
                 canvas(
                     |_, _, _| (),
-                    move |bounds, _, window, _| paint_doodles(&b, ink, opacity, bounds, window),
+                    move |bounds, _, window, _| paint_doodles(&b, ink, opacity, scale, bounds, window),
                 )
                 .size_full(),
             )
@@ -35,21 +40,22 @@ pub fn backdrop(id: &str, mode: Mode) -> Div {
     }
 }
 
-fn paint_doodles(b: &BuiltIn, ink: u32, opacity: f32, bounds: Bounds<Pixels>, window: &mut Window) {
+fn paint_doodles(b: &BuiltIn, ink: u32, opacity: f32, scale: f32, bounds: Bounds<Pixels>, window: &mut Window) {
     if b.doodles.is_empty() {
         return;
     }
     let colour = rgba((ink << 8) | (opacity * 255.0).round() as u32);
-    let cell = 78.0;
+    let cell = 78.0 * scale;
     let rows = (f32::from(bounds.size.height) / cell) as i32 + 2;
     let cols = (f32::from(bounds.size.width) / cell) as i32 + 2;
     for row in -1..rows {
         for col in -1..cols {
-            let Some((x, y, tilt, kind)) = doodle_cell(b.doodles, row, col, 1.0) else {
+            let Some((x, y, tilt, kind)) = doodle_cell(b.doodles, row, col, scale) else {
                 continue;
             };
-            let mut path = PathBuilder::stroke(px(1.6));
+            let mut path = PathBuilder::stroke(px(1.6 * scale.max(0.6)));
             doodle(&mut path, kind);
+            path.scale(scale);
             path.rotate(tilt);
             path.translate(point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
             if let Ok(built) = path.build() {

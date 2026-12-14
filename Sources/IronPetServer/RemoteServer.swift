@@ -600,6 +600,7 @@ package final class RemoteServer {
             return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).request(body) }
         }
         // Before `:id`, which would take "file" for an id.
+        router.get("/v1/settings/file") { [self] _, context in await self.desktopHost(context) { try $0.settingsFile() } }
         router.get("/v1/automations/file") { [self] _, context in await self.desktopHost(context) { try $0.automationsFile() } }
         router.delete("/v1/automations/logs") { [self] request, context in
             let id = Self.query(request)["id"]?.first
@@ -847,6 +848,8 @@ package final class RemoteServer {
                 try RemoteDesktopHost(api: api, desktop: true).checkDesktopPatch(body)
                 let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
                 _ = try api.settings.patch(PatchSettingsRequest(patch: text))
+                // Turning auto-approve on approves what already waits, as the Mac's switch does.
+                if (body["automations"] as? [String: Any])?["autoApprove"] as? Bool == true { api.automations.reviewApprovals() }
                 var result = RemotePhoneSettings(api: api).get()
                 result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, desktop: true).settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
                 return result

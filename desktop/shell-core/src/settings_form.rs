@@ -7,11 +7,13 @@ use serde_json::{json, Map, Value};
 use crate::pages::PagesHost;
 
 /// What a value may be. The host checks the same rules, so a value that passes here is accepted there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Rule {
     Bool,
     /// A whole number in the range.
     Int { min: i64, max: i64 },
+    /// A number in the range, whole or not.
+    Float { min: f64, max: f64 },
     /// Text of 1 to `max` characters.
     Text { max: usize },
     /// Text of up to `max` characters. Empty clears the setting (null).
@@ -35,6 +37,10 @@ impl Rule {
             Rule::Int { min, max } => match value.as_i64() {
                 Some(n) if (min..=max).contains(&n) => Ok(()),
                 _ => bad(format!("a whole number from {min} to {max}")),
+            },
+            Rule::Float { min, max } => match value.as_f64() {
+                Some(n) if n >= min && n <= max => Ok(()),
+                _ => bad(format!("a number from {min} to {max}")),
             },
             Rule::Text { max } => match value.as_str() {
                 Some(s) if !s.trim().is_empty() && s.chars().count() <= max => Ok(()),
@@ -167,6 +173,28 @@ pub const FIELDS: &[Field] = &[
     field("voice.provider", "Voice runs on", "", Rule::Choice(&["server", "onDevice"])),
     field("voice.baseUrl", "Base URL", "", Rule::Url),
     field("voice.model", "Transcription model", "", Rule::Text { max: 200 }),
+    field("voice.removeFillerWords", "Remove filler words", "", Rule::Bool),
+    field("speech.voice", "Voice", "", Rule::Text { max: 64 }),
+    field("speech.model", "Speech model", "", Rule::Text { max: 200 }),
+    field("speech.speed", "Speed", "", Rule::Float { min: 0.5, max: 2.0 }),
+    // General
+    field("chat.pasteAttachmentChars", "Over this many characters", "", Rule::Int { min: 500, max: 100_000 }),
+    field("chat.pasteAttachmentLines", "Over this many lines", "", Rule::Int { min: 10, max: 2_000 }),
+    field("pet.name", "Name", "", Rule::Text { max: 80 }),
+    field("chat.background", "Chat background", "", Rule::Text { max: 64 }),
+    field("welcomeBack.enabled", "Welcome back summary", "", Rule::Bool),
+    // Automations
+    field("automations.autoApprove", "Auto-approve automation changes", "", Rule::Bool),
+    field("automations.autoApproveBubbles", "Show bubbles", "", Rule::Bool),
+    field("automations.autoFix", "Ask the pet to fix automations that fail", "", Rule::Bool),
+    field("automations.logRetentionDays", "Keep logs for", "", Rule::Int { min: 1, max: 365 }),
+    field("reminders.idleResetMinutes", "Reset after being away", "", Rule::Int { min: 1, max: 60 }),
+    field("reminders.snoozeMinutes", "Snooze for", "", Rule::Int { min: 1, max: 120 }),
+    field("nudges.mode", "Speak up", "", Rule::Choice(&["quiet", "proactive"])),
+    field("nudges.workHours.enabled", "Only nudge during work hours", "", Rule::Bool),
+    field("nudges.workHours.start", "From", "", Rule::Text { max: 5 }),
+    field("nudges.workHours.end", "Until", "", Rule::Text { max: 5 }),
+    field("nudges.workHours.weekdays", "On", "", Rule::TextList { max: 7 }),
 ];
 
 /// The setting with this key.
@@ -227,6 +255,7 @@ pub fn stepped(key: &str, current: i64, up: bool) -> i64 {
             }
         }
         "journal.retentionDays" => 30,
+        "reminders.idleResetMinutes" | "reminders.snoozeMinutes" => 5,
         _ => 1,
     };
     let next = if up { current + step } else { current - step };
@@ -318,6 +347,10 @@ impl SettingsForm {
         self.value(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
+    pub fn float(&self, key: &str) -> Option<f64> {
+        self.value(key).and_then(Value::as_f64)
+    }
+
     pub fn int(&self, key: &str) -> Option<i64> {
         self.value(key).and_then(Value::as_i64)
     }
@@ -369,6 +402,10 @@ impl SettingsForm {
                 self.bool("meetings.enabled")
             }
             "voice.holdToTalk" => self.bool("voice.enabled"),
+            "automations.autoApproveBubbles" => self.bool("automations.autoApprove"),
+            "nudges.workHours.start" | "nudges.workHours.end" | "nudges.workHours.weekdays" => {
+                self.bool("nudges.workHours.enabled")
+            }
             _ => true,
         }
     }
@@ -410,6 +447,35 @@ impl SettingsForm {
     pub fn toggle(&mut self, host: &dyn PagesHost, key: &str) -> bool {
         let next = !self.bool(key);
         self.set(host, key, Value::Bool(next))
+    }
+
+    /// Takes the settings a call answered with (a new chat background), or shows the host's refusal.
+    pub fn adopt(&mut self, answer: Result<Value, String>) -> bool {
+        match answer {
+            Ok(values) => {
+                merge_into(&mut self.values, values);
+                self.loaded = true;
+                self.error = None;
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Saves a number typed into a field. Text that is not a whole number is refused with the setting's own message.
+    pub fn set_number(&mut self, host: &dyn PagesHost, key: &str, text: &str) -> bool {
+        match text.trim().replace(['.', ','], "").parse::<i64>() {
+            Ok(n) if self.int(key) != Some(n) => self.set(host, key, json!(n)),
+            Ok(_) => false,
+            Err(_) => {
+                let label = find(key).map_or(key, |f| f.label);
+                self.error = Some(format!("{label} must be a whole number."));
+                false
+            }
+        }
     }
 
     /// Moves a stepper one step.
@@ -505,7 +571,15 @@ mod tests {
             "meetings": {"enabled": false, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
                          "recogniseSpeakers": false, "summaryAgent": "claude", "summaryModel": null},
             "voice": {"enabled": true, "baseUrl": "http://localhost:8000/v1", "model": "whisper-1", "holdToTalk": true,
-                      "provider": "server", "key_set": false},
+                      "provider": "server", "key_set": false, "removeFillerWords": true},
+            "speech": {"enabled": true, "voice": "am_puck", "model": "kokoro", "speed": 1.0},
+            "chat": {"background": "paws", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60},
+            "welcomeBack": {"enabled": true},
+            "pet": {"name": "Ghost"},
+            "reminders": {"idleResetMinutes": 5, "snoozeMinutes": 10},
+            "automations": {"autoApprove": false, "autoApproveBubbles": true, "autoFix": true, "logRetentionDays": 14},
+            "nudges": {"mode": "quiet", "workHours": {"enabled": false, "start": "09:00", "end": "17:00",
+                                                       "weekdays": ["mon", "tue", "wed", "thu", "fri"]}},
         })
     }
 
@@ -524,6 +598,10 @@ mod tests {
             Rule::Int { min, max } => (
                 vec![json!(min), json!(max), json!((min + max) / 2)],
                 vec![json!(min - 1), json!(max + 1), json!(1.5), json!("5"), json!(true)],
+            ),
+            Rule::Float { min, max } => (
+                vec![json!(min), json!(max), json!((min + max) / 2.0)],
+                vec![json!(min - 0.1), json!(max + 0.1), json!("1"), json!(true)],
             ),
             Rule::Text { max } => (
                 vec![json!("x"), json!("y".repeat(max))],

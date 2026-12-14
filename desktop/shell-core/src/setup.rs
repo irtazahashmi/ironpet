@@ -444,8 +444,8 @@ impl OnboardingModel {
     }
 }
 
-/// The tabs of Settings, in the Mac's order, then the two only this app has (Agent and Devices). The Mac's Automations and Integrations
-/// pages are not here: automations have their own screen, and integrations are macOS apps.
+/// The pages of Settings, in the Mac's order: the list down the left of the window. The chat's agent and its options are on General,
+/// where the Mac has them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SettingsTab {
     #[default]
@@ -454,28 +454,30 @@ pub enum SettingsTab {
     Inbox,
     Prompts,
     WritingStyle,
+    Automations,
+    Integrations,
     Connections,
     Voice,
     Meetings,
     Usage,
     Screen,
-    Agent,
     Devices,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 12] = [
+    pub const ALL: [SettingsTab; 13] = [
         Self::General,
         Self::Memory,
         Self::Inbox,
         Self::Prompts,
         Self::WritingStyle,
+        Self::Automations,
+        Self::Integrations,
         Self::Connections,
         Self::Voice,
         Self::Meetings,
         Self::Usage,
         Self::Screen,
-        Self::Agent,
         Self::Devices,
     ];
 
@@ -486,13 +488,33 @@ impl SettingsTab {
             Self::Inbox => "Inbox",
             Self::Prompts => "Prompts",
             Self::WritingStyle => "Writing style",
+            Self::Automations => "Automations",
+            Self::Integrations => "Integrations",
             Self::Connections => "Connections",
             Self::Voice => "Voice",
             Self::Meetings => "Meetings",
             Self::Usage => "Usage",
             Self::Screen => "Screen",
-            Self::Agent => "Agent",
             Self::Devices => "Devices",
+        }
+    }
+
+    /// The icon beside the label, the Mac's symbol for the page.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::General => "icons/settings.svg",
+            Self::Memory => "icons/memory.svg",
+            Self::Inbox => "icons/tray.svg",
+            Self::Prompts => "icons/bubble.svg",
+            Self::WritingStyle => "icons/pencil.svg",
+            Self::Automations => "icons/automations.svg",
+            Self::Integrations => "icons/puzzle.svg",
+            Self::Connections => "icons/link.svg",
+            Self::Voice => "icons/microphone.svg",
+            Self::Meetings => "icons/dash-people.svg",
+            Self::Usage => "icons/dash-chart-bar.svg",
+            Self::Screen => "icons/screen.svg",
+            Self::Devices => "icons/phone.svg",
         }
     }
 }
@@ -963,8 +985,8 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "General", "Memory", "Inbox", "Prompts", "Writing style", "Connections", "Voice", "Meetings", "Usage",
-                "Screen", "Agent", "Devices"
+                "General", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connections",
+                "Voice", "Meetings", "Usage", "Screen", "Devices"
             ]
         );
     }

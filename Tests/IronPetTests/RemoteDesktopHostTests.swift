@@ -206,6 +206,28 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual((read.json["voice"] as? [String: Any])?["key_set"] as? Bool, false)
     }
 
+    func testTheDesktopSetsTheGeneralAutomationAndVoiceKeysAndFindsConfigJSON() async throws {
+        let ok = try await patch(["chat": ["pasteAttachmentChars": 8000, "pasteAttachmentLines": 90], "speech": ["speed": 1.5],
+                                "voice": ["removeFillerWords": false], "automations": ["autoFix": false, "autoApproveBubbles": false, "logRetentionDays": 30]],
+                               as: desktop)
+        XCTAssertEqual(ok.status, 200)
+        let read = try await call("GET", "/v1/settings", as: desktop)
+        XCTAssertEqual((read.json["chat"] as? [String: Any])?["pasteAttachmentChars"] as? Int, 8000)
+        XCTAssertEqual((read.json["chat"] as? [String: Any])?["pasteAttachmentLines"] as? Int, 90)
+        XCTAssertNotNil((read.json["chat"] as? [String: Any])?["background"], "the phone's key stays beside the new ones")
+        XCTAssertEqual((read.json["speech"] as? [String: Any])?["speed"] as? Double, 1.5)
+        XCTAssertEqual((read.json["voice"] as? [String: Any])?["removeFillerWords"] as? Bool, false)
+        let automations = read.json["automations"] as? [String: Any]
+        XCTAssertEqual(automations?["autoFix"] as? Bool, false)
+        XCTAssertEqual(automations?["logRetentionDays"] as? Int, 30)
+        XCTAssertEqual(h.api.settings.config.chat.pasteAttachmentLines, 90)
+        let denied = try await call("GET", "/v1/settings/file", as: phone)
+        XCTAssertEqual(denied.status, 403)
+        let file = try await call("GET", "/v1/settings/file", as: desktop)
+        XCTAssertEqual(file.status, 200)
+        XCTAssertEqual(file.json["path"] as? String, Config.file.path)
+    }
+
     func testABadValueOrKeyChangesNothing() async throws {
         let before = h.api.settings.config
         for bad: [String: Any] in [
@@ -219,6 +241,9 @@ final class RemoteDesktopHostTests: XCTestCase {
             ["nudges": ["workHours": ["start": "25:00"]]],
             ["nudges": ["workHours": ["weekdays": ["mon", "mon"]]]],
             ["memory": ["digestMinutes": 1e30]],
+            ["speech": ["speed": 3.0]],
+            ["chat": ["pasteAttachmentChars": 5]],
+            ["automations": ["logRetentionDays": 0]],
         ] {
             let reply = try await patch(bad, as: desktop)
             XCTAssertEqual(reply.status, 400, "\(bad)")

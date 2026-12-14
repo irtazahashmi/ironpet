@@ -26,6 +26,7 @@ pub mod notifications;
 pub mod notify;
 pub mod onboarding_steps;
 pub mod pages;
+pub mod pet_records;
 pub mod pairing;
 pub mod prompts;
 pub mod screen;

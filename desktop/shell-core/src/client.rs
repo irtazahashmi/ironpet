@@ -470,6 +470,45 @@ impl Client {
             .ok_or_else(|| ClientError::Decode("the automation has no definition".into()))
     }
 
+    /// `GET /v1/agent-records`: the pets of the host.
+    pub fn pet_records(&self) -> Result<Vec<crate::pet_records::PetRecord>, ClientError> {
+        Ok(self.get::<crate::pet_records::PetRecordList>("/v1/agent-records")?.agents)
+    }
+
+    /// `POST /v1/agent-records`: a new pet that runs `harness`.
+    pub fn create_pet_record(&self, name: &str, harness: &str) -> Result<crate::pet_records::PetRecord, ClientError> {
+        self.post("/v1/agent-records", json!({ "name": name, "agentCli": harness }))
+    }
+
+    /// `PATCH /v1/agent-records/:id` with any of `name`, `agentCli`, `pet`, `model`, `instructions` and `enabled`.
+    pub fn update_pet_record(&self, id: &str, patch: &serde_json::Value) -> Result<crate::pet_records::PetRecord, ClientError> {
+        self.patch(&format!("/v1/agent-records/{}", path_segment(id)), patch.clone())
+    }
+
+    /// `DELETE /v1/agent-records/:id`.
+    pub fn delete_pet_record(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/agent-records/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `POST /v1/settings/background`: one JPEG, PNG or HEIC image as the raw body. The answer is the host's settings.
+    pub fn upload_background(&self, bytes: &[u8]) -> Result<serde_json::Value, ClientError> {
+        let request = self
+            .request("POST", "/v1/settings/background")
+            .set("Content-Type", "application/octet-stream")
+            .timeout(Duration::from_secs(120));
+        Self::decode(Self::finish(request.send_bytes(bytes))?)
+    }
+
+    /// `GET /v1/settings/file`: where `config.json` is on the host's computer.
+    pub fn settings_file(&self) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.get("/v1/settings/file")?;
+        answer
+            .get("path")
+            .and_then(|p| p.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the answer has no path".into()))
+    }
+
     /// `GET /v1/automations/file`: where `automations.json` is on the host's machine.
     pub fn automations_file(&self) -> Result<crate::automation_editor::AutomationFile, ClientError> {
         self.get("/v1/automations/file")

@@ -5,6 +5,7 @@ use crate::client::{host_message, Client};
 use crate::connections::{ConnectionsModel, Status};
 use crate::data_actions::{DataModel, ExportFile, VoiceTest};
 use crate::devices::{Device, DevicesModel};
+use crate::pet_records::{PetRecord, PetRecordsModel};
 use crate::prompts::{Prompt, PromptsModel};
 use crate::settings_form::SettingsForm;
 use crate::setup::SettingsTab;
@@ -42,6 +43,26 @@ pub trait PagesHost {
     fn devices(&self) -> Result<Vec<Device>, String>;
     /// Turns Screen text on or off for a device. The answer is the state the host holds.
     fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String>;
+    fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
+        Err("Pets are not available on this host.".into())
+    }
+    fn create_pet_record(&self, _name: &str, _harness: &str) -> Result<PetRecord, String> {
+        Err("Pets are not available on this host.".into())
+    }
+    fn update_pet_record(&self, _id: &str, _patch: &serde_json::Value) -> Result<PetRecord, String> {
+        Err("Pets are not available on this host.".into())
+    }
+    fn delete_pet_record(&self, _id: &str) -> Result<(), String> {
+        Err("Pets are not available on this host.".into())
+    }
+    /// Makes the image the custom chat background. The answer is the host's settings.
+    fn upload_background(&self, _bytes: &[u8]) -> Result<serde_json::Value, String> {
+        Err("The background cannot be changed on this host.".into())
+    }
+    /// Where `config.json` is on the host's computer.
+    fn settings_file(&self) -> Result<String, String> {
+        Err("config.json is not available on this host.".into())
+    }
 }
 
 impl PagesHost for Client {
@@ -126,6 +147,24 @@ impl PagesHost for Client {
     fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String> {
         Client::set_device_screen(self, id, enabled).map_err(|e| host_message(&e))
     }
+    fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
+        Client::pet_records(self).map_err(|e| host_message(&e))
+    }
+    fn create_pet_record(&self, name: &str, harness: &str) -> Result<PetRecord, String> {
+        Client::create_pet_record(self, name, harness).map_err(|e| host_message(&e))
+    }
+    fn update_pet_record(&self, id: &str, patch: &serde_json::Value) -> Result<PetRecord, String> {
+        Client::update_pet_record(self, id, patch).map_err(|e| host_message(&e))
+    }
+    fn delete_pet_record(&self, id: &str) -> Result<(), String> {
+        Client::delete_pet_record(self, id).map_err(|e| host_message(&e))
+    }
+    fn upload_background(&self, bytes: &[u8]) -> Result<serde_json::Value, String> {
+        Client::upload_background(self, bytes).map_err(|e| host_message(&e))
+    }
+    fn settings_file(&self) -> Result<String, String> {
+        Client::settings_file(self).map_err(|e| host_message(&e))
+    }
 }
 
 /// The models of the new tabs. A tab reads what it shows when it opens.
@@ -138,6 +177,7 @@ pub struct PagesModel {
     pub usage: UsageModel,
     pub data: DataModel,
     pub devices: DevicesModel,
+    pub pets: PetRecordsModel,
 }
 
 impl PagesModel {
@@ -149,7 +189,12 @@ impl PagesModel {
     pub fn load_tab(&mut self, tab: SettingsTab, host: &dyn PagesHost) {
         self.data.clear();
         match tab {
+            SettingsTab::General => {
+                self.form.load(host);
+                self.pets.load(host);
+            }
             SettingsTab::Memory
+            | SettingsTab::Automations
             | SettingsTab::Inbox
             | SettingsTab::Voice
             | SettingsTab::Meetings
@@ -159,7 +204,7 @@ impl PagesModel {
             SettingsTab::Connections => self.connections.load(host, false),
             SettingsTab::Usage => self.usage.load(host),
             SettingsTab::Devices => self.devices.load(host),
-            SettingsTab::General | SettingsTab::Agent => {}
+            SettingsTab::Integrations => {}
         }
     }
 }
@@ -217,6 +262,7 @@ pub(crate) mod fake {
         /// A call that fails while the others work: its name as it is recorded in `calls`, with the message.
         pub fail_call: RefCell<Option<(String, String)>>,
         pub devices: RefCell<Vec<Device>>,
+        pub pet_records: RefCell<Vec<PetRecord>>,
     }
 
     impl FakePages {
@@ -236,6 +282,7 @@ pub(crate) mod fake {
                 facts: RefCell::new(Vec::new()),
                 fail_call: RefCell::new(None),
                 devices: RefCell::new(Vec::new()),
+                pet_records: RefCell::new(Vec::new()),
             }
         }
 
@@ -412,6 +459,51 @@ pub(crate) mod fake {
             let device = devices.iter_mut().find(|d| d.id == id).ok_or("no such device")?;
             device.screen = enabled;
             Ok(enabled)
+        }
+        fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
+            self.fails()?;
+            Ok(self.pet_records.borrow().clone())
+        }
+        fn create_pet_record(&self, name: &str, harness: &str) -> Result<PetRecord, String> {
+            self.check(format!("create_pet_record {name} {harness}"))?;
+            let mut records = self.pet_records.borrow_mut();
+            let record = PetRecord {
+                id: format!("agent-{}", records.len() + 1),
+                number: records.len() as i64 + 1,
+                name: name.into(),
+                pet: None,
+                agent_cli: harness.into(),
+                model: None,
+                instructions: String::new(),
+                enabled: true,
+            };
+            records.push(record.clone());
+            Ok(record)
+        }
+        fn update_pet_record(&self, id: &str, patch: &Value) -> Result<PetRecord, String> {
+            self.check(format!("update_pet_record {id} {patch}"))?;
+            let mut records = self.pet_records.borrow_mut();
+            let record = records.iter_mut().find(|r| r.id == id).ok_or("no such pet")?;
+            if let Some(on) = patch.get("enabled").and_then(Value::as_bool) {
+                record.enabled = on;
+            }
+            if let Some(name) = patch.get("name").and_then(Value::as_str) {
+                record.name = name.into();
+            }
+            Ok(record.clone())
+        }
+        fn delete_pet_record(&self, id: &str) -> Result<(), String> {
+            self.check(format!("delete_pet_record {id}"))?;
+            self.pet_records.borrow_mut().retain(|r| r.id != id);
+            Ok(())
+        }
+        fn upload_background(&self, bytes: &[u8]) -> Result<Value, String> {
+            self.check(format!("upload_background {}", bytes.len()))?;
+            Ok(serde_json::json!({"chat": {"background": "custom"}}))
+        }
+        fn settings_file(&self) -> Result<String, String> {
+            self.check("settings_file".into())?;
+            Ok("/home/me/.ironpet/config.json".into())
         }
     }
 }

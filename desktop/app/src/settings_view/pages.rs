@@ -7,15 +7,17 @@ use ironpet_shell_core::connections::{Account, ABOUT as COMPOSIO_ABOUT};
 use ironpet_shell_core::data_actions::{self, Action, ExportFile, Note};
 use ironpet_shell_core::devices::{NO_DEVICES, SCREEN_TEXT_HELP};
 use ironpet_shell_core::host_parts::Control;
+use ironpet_shell_core::pages::PagesHost;
 use ironpet_shell_core::prompts::PromptState;
 use ironpet_shell_core::settings_form::{self, stepper_label};
 use ironpet_shell_core::setup::SettingsTab;
+use ironpet_shell_core::theme::ThemeChoice;
 use ironpet_shell_core::usage::{self, Range};
 use ironpet_shell_core::writing_style::website_scope;
 
 use super::{AddScope, Effect, Field, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
-use crate::ui::{self, button, framed, heading, muted};
+use crate::ui::{self, button, framed, heading, muted, pill};
 
 /// What the Memory page's source switches do, as the Mac words it.
 const MEMORY_NOTE: &str = "Chats covers your chats and automation answers, meetings the meeting summaries, and the screen the text of screen captures. Once an hour, PET sends what is new from each source that is on to the pet that already had it, which names the facts worth keeping. Each pass uses that pet's quota and shows as Memory in the Usage tab.";
@@ -36,6 +38,8 @@ const OCR_NOTE: &str = "Some windows (a canvas, a remote desktop, a game) expose
 const EXCLUDE_NOTE: &str = "These apps are not read at all. Password managers, authenticator apps and private browser windows are always excluded and do not need to be listed.";
 const DESKTOP_NOTE: &str = "Off by default. When on, your pets can read and operate other apps through Accessibility with the desktop_* tools, using the Accessibility access ironpet has. They press buttons, set text, pick options, tick boxes, expand rows and focus elements, open web addresses, and can press keys in one app. They send no mouse events. Password fields, password managers, the apps you excluded from screen capture and private browser windows are never read or operated, and nothing works while capture is paused. An action on an element or window that says send, pay, delete, submit or buy waits for your Approve. So does a key press of Cmd+Return, Cmd+Q or Cmd+W, or of Return or a Cmd combo in such a window.";
 const USAGE_NOTE: &str = "Only what ironpet runs itself: chat (Telegram included), automation prompts, meeting summaries and transcription. Band sessions and Claude Code or Codex sessions started elsewhere are not counted. Numbers come from the harness or provider, never estimated, and stay on the host.";
+const PASTE_NOTE: &str = "Pasting more than either limit adds the text to the chat as a pasted-text.txt attachment. The pet still reads all of it. Characters: 500 to 100,000. Lines: 10 to 2,000.";
+const BACKGROUND_NOTE: &str = "Shown behind the messages. A custom image is copied into ~/.ironpet/backgrounds on the host and scaled to fill the panel.";
 const USAGE_TABLE_NOTE: &str = "A dash means the harness or provider did not report it.";
 
 /// A section: an optional heading, rows in a card, and a note under it.
@@ -100,6 +104,72 @@ fn choice(id: impl Into<SharedString>, label: impl Into<SharedString>, chosen: b
     button(id.into(), label, if chosen { p.accent } else { p.text })
 }
 
+/// A row that does something when pressed.
+fn pressable(
+    id: impl Into<gpui::ElementId>,
+    body: Div,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    div().child(div().id(id).cursor_pointer().on_click(on_click).child(body))
+}
+
+/// An icon in the text colour.
+fn glyph(path: &'static str, size: f32, colour: u32) -> gpui::Svg {
+    gpui::svg().path(path).size(px(size)).flex_none().text_color(rgb(colour))
+}
+
+type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>;
+
+/// The Mac's stepper: up and down arrows in one small capsule.
+fn stepper(
+    id: SharedString,
+    enabled: bool,
+    up: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    down: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    let p = ui::palette();
+    let half = |suffix: &str, icon: &'static str, handler: ClickHandler| {
+        div()
+            .id(SharedString::from(format!("{id}-{suffix}")))
+            .w(px(22.0))
+            .h(px(12.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(enabled, |c| c.cursor_pointer().hover(|s| s.bg(rgb(p.field_hover))).on_click(handler))
+            .child(glyph(icon, 8.0, p.text))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(5.0))
+        .overflow_hidden()
+        .bg(rgb(p.field_bg))
+        .opacity(if enabled { 1.0 } else { 0.4 })
+        .child(half("up", "icons/chevron-up.svg", Box::new(up)))
+        .child(half("down", "icons/chevron-down.svg", Box::new(down)))
+}
+
+/// One choice of a segmented control. The caller adds the click.
+fn segment(id: impl Into<SharedString>, label: impl Into<SharedString>, chosen: bool, enabled: bool) -> Stateful<Div> {
+    let p = ui::palette();
+    div()
+        .id(id.into())
+        .px_3()
+        .py_1()
+        .rounded(px(5.0))
+        .text_sm()
+        .when(chosen, |c| c.bg(rgb(p.field_hover)).font_weight(gpui::FontWeight::SEMIBOLD))
+        .when(!enabled, |c| c.opacity(0.4))
+        .when(enabled, |c| c.cursor_pointer())
+        .child(label.into())
+}
+
+/// Two or more choices side by side in one capsule, as the Mac draws "Voice runs on".
+fn segmented(items: Vec<Stateful<Div>>) -> Div {
+    div().flex().p(px(2.0)).rounded_md().bg(rgb(ui::palette().field_bg)).children(items)
+}
+
 fn flow(items: Vec<Stateful<Div>>) -> Div {
     div().flex().flex_wrap().gap_1p5().children(items)
 }
@@ -111,7 +181,7 @@ fn id(prefix: &str, key: &str) -> SharedString {
 impl SettingsView {
     pub(super) fn page_inputs(cx: &mut Context<Self>) -> PageInputs {
         fn plain(placeholder: &'static str, cx: &mut Context<SettingsView>) -> Entity<TextInput> {
-            cx.new(|cx| TextInput::new(placeholder, cx))
+            cx.new(|cx| TextInput::new(placeholder, cx).commit_on_blur())
         }
         let prompt = cx.new(|cx| TextInput::multiline("The prompt", cx));
         let rule_text = plain("Short and casual, no greeting", cx);
@@ -123,6 +193,11 @@ impl SettingsView {
         let summary_model = plain("Default", cx);
         let exclude_app = plain("Bundle id or app name", cx);
         let composio_key = cx.new(|cx| TextInput::masked("Composio API key", cx));
+        let pet_name = plain("Name", cx);
+        let pet_model = plain("Empty for the harness's default", cx);
+        let pet_instructions = cx.new(|cx| TextInput::multiline("What this pet should know or do", cx).commit_on_blur());
+        let paste_chars = plain("4000", cx);
+        let paste_lines = plain("60", cx);
 
         // Enter in a field sends it, as the Save button next to it does.
         let on_enter = |cx: &mut Context<Self>,
@@ -140,6 +215,11 @@ impl SettingsView {
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
+        on_enter(cx, &pet_name, |t, cx| t.save_pet(cx));
+        on_enter(cx, &pet_model, |t, cx| t.save_pet(cx));
+        on_enter(cx, &pet_instructions, |t, cx| t.save_pet(cx));
+        on_enter(cx, &paste_chars, |t, cx| t.save_number("chat.pasteAttachmentChars", cx));
+        on_enter(cx, &paste_lines, |t, cx| t.save_number("chat.pasteAttachmentLines", cx));
         PageInputs {
             prompt,
             prompt_shown: None,
@@ -153,6 +233,11 @@ impl SettingsView {
             summary_model: Synced::new(summary_model),
             exclude_app,
             composio_key,
+            pet_name,
+            pet_model,
+            pet_instructions,
+            paste_chars: Synced::new(paste_chars),
+            paste_lines: Synced::new(paste_lines),
         }
     }
 
@@ -172,6 +257,10 @@ impl SettingsView {
         self.inputs.voice_model.sync(&model, force, cx);
         self.inputs.reflect_model.sync(&reflect, force, cx);
         self.inputs.summary_model.sync(&summary, force, cx);
+        let number = |key: &str| form.int(key).map(|n| n.to_string()).unwrap_or_default();
+        let (chars, lines) = (number("chat.pasteAttachmentChars"), number("chat.pasteAttachmentLines"));
+        self.inputs.paste_chars.sync(&chars, force, cx);
+        self.inputs.paste_lines.sync(&lines, force, cx);
 
         // The prompt editor shows the text in use, again after a save, a reset, or another prompt.
         let shown = self
@@ -224,7 +313,9 @@ impl SettingsView {
         }
         let p = &self.pages;
         match self.tab {
+            SettingsTab::General => p.form.error().or(p.pets.error()).map(str::to_string),
             SettingsTab::Memory
+            | SettingsTab::Automations
             | SettingsTab::Inbox
             | SettingsTab::Voice
             | SettingsTab::Meetings
@@ -249,7 +340,13 @@ impl SettingsView {
             SettingsTab::Meetings => self.meetings_page(cx),
             SettingsTab::Usage => self.usage_page(cx),
             SettingsTab::Screen => self.screen_page(cx),
-            _ => Vec::new(),
+            SettingsTab::General => self.general_page(cx),
+            SettingsTab::Devices => {
+                let mut sections = self.devices_page(cx);
+                sections.push(self.host_group(cx));
+                sections
+            }
+            SettingsTab::Automations | SettingsTab::Integrations => Vec::new(),
         }
     }
 
@@ -299,6 +396,285 @@ impl SettingsView {
         vec![group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string()))]
     }
 
+    /// General: the pets, the chat background, the paste limits, the agent the chat uses and the app's own settings.
+    fn general_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = ui::palette();
+        let model = &self.model;
+        let mut sections = match &self.pet_open {
+            Some(id) if self.pages.pets.get(id).is_some() => vec![self.pet_details(id, cx)],
+            _ => vec![self.pets_group(cx)],
+        };
+        sections.push(self.background_group(cx));
+        sections.push(group(
+            Some("Pasted text"),
+            vec![
+                self.number_row("chat.pasteAttachmentChars", &self.inputs.paste_chars.input),
+                self.number_row("chat.pasteAttachmentLines", &self.inputs.paste_lines.input),
+            ],
+            Some(PASTE_NOTE.to_string()),
+        ));
+        let mut agents = Vec::new();
+        if model.agents().is_empty() {
+            agents.push(muted("No supported agent CLI was found on this computer.").py_2());
+        }
+        for (ix, agent) in model.agents().iter().enumerate() {
+            let agent_id = agent.id.clone();
+            let (text, colour) = if agent.current {
+                ("In use".to_string(), p.good)
+            } else {
+                (agent.state.label().to_string(), p.muted)
+            };
+            agents.push(pressable(
+                ("agent", ix),
+                line(agent.name.clone(), None, pill(text, colour)),
+                cx.listener(move |this, _, _, cx| {
+                    let id = agent_id.clone();
+                    this.run(cx, move |model, client| model.choose_agent(client, &id));
+                }),
+            ));
+        }
+        sections.push(group(Some("Agent"), agents, Some("The agent the chat talks to. Pressing one makes it the chat's agent.".into())));
+        let chosen = self.state.read(cx).theme;
+        let themes: Vec<(String, String)> =
+            ThemeChoice::ALL.iter().map(|t| (t.label().to_string(), t.label().to_string())).collect();
+        let appearance = self.select(SharedString::from("select-appearance"), chosen.label(), themes, true, cx, |this, label, cx| {
+            if let Some(choice) = ThemeChoice::ALL.into_iter().find(|t| t.label() == label) {
+                this.set_theme(choice, cx);
+            }
+        });
+        let hotkey = div().w(px(200.0)).child(framed(self.hotkey.clone()));
+        sections.push(group(
+            Some("Shortcuts"),
+            vec![line("Open chat", Some("Opens the chat from any app. Type a combination and press Enter."), hotkey)],
+            None,
+        ));
+        sections.push(group(
+            Some("App"),
+            vec![line("Appearance", Some("System follows the operating system."), appearance), self.toggle_row("welcomeBack.enabled", cx)],
+            Some(self.welcome_back_note()),
+        ));
+        sections.push(
+            div().flex().justify_end().child(
+                button("open-config", "Open config.json", p.text)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_config(cx))),
+            ),
+        );
+        sections
+    }
+
+    fn welcome_back_note(&self) -> String {
+        let minutes = self.pages.form.int("reminders.idleResetMinutes").unwrap_or(5);
+        format!(
+            "When you come back after {minutes} minute{} away, {} sums up what happened in one bubble instead of the ones you missed. Built from what ironpet already knows on the host. The away time is set under Settings, Automations.",
+            if minutes == 1 { "" } else { "s" },
+            self.pet_name()
+        )
+    }
+
+    /// A whole number in a field on the right, which saves on Enter and when the field loses focus.
+    fn number_row(&self, key: &'static str, input: &Entity<TextInput>) -> Div {
+        let field = settings_form::find(key).expect("a key of the table");
+        line(field.label, None, div().w(px(90.0)).child(framed(input.clone())))
+    }
+
+    /// The list of pets with a switch and a Remove button each, and Add pet.
+    fn pets_group(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let pets = &self.pages.pets;
+        let mut rows = Vec::new();
+        for record in pets.records() {
+            let open_id = record.id.clone();
+            let switch_id = record.id.clone();
+            let remove_id = record.id.clone();
+            let on = record.enabled;
+            let harness = self
+                .model
+                .agents()
+                .iter()
+                .find(|a| a.id == record.agent_cli)
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| record.agent_cli.clone());
+            let name = if record.is_first() {
+                self.pages.form.text("pet.name").unwrap_or(&record.name).to_string()
+            } else {
+                record.name.clone()
+            };
+            let can_remove = pets.can_remove(&record.id);
+            let asked = self.pet_confirm.as_deref() == Some(record.id.as_str());
+            let trash = div()
+                .id(("pet-remove", record.number as usize))
+                .flex()
+                .items_center()
+                .px_1()
+                .h(px(22.0))
+                .rounded_md()
+                .when(asked, |c| c.bg(rgb(p.field_bg)).text_color(rgb(p.bad)).text_size(px(12.0)).child("Remove?"))
+                .when(!asked, |c| c.child(glyph("icons/trash.svg", 14.0, p.muted)))
+                .opacity(if can_remove { 1.0 } else { 0.3 })
+                .when(can_remove, |c| {
+                    c.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.remove_pet(remove_id.clone(), cx)))
+                });
+            let mut right = div().flex().items_center().gap_3().child(glyph("icons/chevron-right.svg", 11.0, p.muted));
+            if !record.is_first() {
+                right = right.child(
+                    ui::switch(("pet-on", record.number as usize), on, true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_pet_field(switch_id.clone(), serde_json::json!({ "enabled": !on }), cx))),
+                );
+            }
+            right = right.child(trash);
+            rows.push(div().child(
+                div()
+                    .id(("pet-row", record.number as usize))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_2()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_pet(open_id.clone(), cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(name))
+                            .child(muted(harness)),
+                    )
+                    .child(right),
+            ));
+        }
+        if rows.is_empty() {
+            rows.push(muted(if pets.loaded() { "No pets." } else { "Loading\u{2026}" }).py_2());
+        }
+        rows.push(div().py_2().child(div().child(button("add-pet", "Add pet", p.text).on_click(cx.listener(|this, _, _, cx| this.add_pet(cx))))));
+        group(Some("Pets"), rows, Some(ironpet_shell_core::pet_records::PETS_NOTE.to_string()))
+    }
+
+    /// One pet's name, image, harness, model and instructions. The harness and the image apply at once, the rest on Enter, on Done and
+    /// when a field loses focus.
+    fn pet_details(&self, id: &str, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let record = self.pages.pets.get(id).cloned().expect("an open pet");
+        let mut agents: Vec<(String, String)> = self.model.agents().iter().map(|a| (a.id.clone(), a.name.clone())).collect();
+        if !agents.iter().any(|(a, _)| *a == record.agent_cli) {
+            agents.push((record.agent_cli.clone(), record.agent_cli.clone()));
+        }
+        let harness_id = record.id.clone();
+        let harness = self.select(
+            SharedString::from("select-pet-harness"),
+            &record.agent_cli,
+            agents,
+            true,
+            cx,
+            move |this, value, cx| this.set_pet_field(harness_id.clone(), serde_json::json!({ "agentCli": value }), cx),
+        );
+        let sprites: Vec<(String, String)> = self.model.pets().iter().map(|s| (s.id.clone(), s.name.clone())).collect();
+        let current_sprite = if record.is_first() {
+            self.model.pets().iter().find(|s| s.selected).map(|s| s.id.clone()).unwrap_or_default()
+        } else {
+            record.pet.clone().unwrap_or_default()
+        };
+        let (image_id, first) = (record.id.clone(), record.is_first());
+        let image = self.select(
+            SharedString::from("select-pet-image"),
+            &current_sprite,
+            sprites,
+            true,
+            cx,
+            move |this, value, cx| {
+                if first {
+                    this.run(cx, move |model, client| model.choose_pet(client, &value));
+                } else {
+                    this.set_pet_field(image_id.clone(), serde_json::json!({ "pet": value }), cx);
+                }
+            },
+        );
+        let back = div()
+            .id("pet-back")
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_sm()
+            .text_color(rgb(p.muted))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.close_pet(cx)))
+            .child(glyph("icons/chevron-left.svg", 12.0, p.muted))
+            .child("Pets");
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(back)
+            .child(group(
+                None,
+                vec![
+                    line("Image", None, image),
+                    line("Name", None, div().w(px(280.0)).child(framed(self.inputs.pet_name.clone()))),
+                    line("Harness", None, harness),
+                    line("Model", None, div().w(px(280.0)).child(framed(self.inputs.pet_model.clone()))),
+                    stacked("Instructions", None, framed(self.inputs.pet_instructions.clone()).min_h(px(90.0))),
+                ],
+                None,
+            ))
+            .child(div().flex().justify_end().child(button("pet-done", "Done", p.text).on_click(cx.listener(|this, _, _, cx| this.close_pet(cx)))))
+    }
+
+    /// The chat background: Default, the built-ins and a picture of the person's own.
+    fn background_group(&self, cx: &mut Context<Self>) -> Div {
+        use ironpet_shell_core::background::{BUILT_INS, CUSTOM_ID, DEFAULT_ID};
+        let p = ui::palette();
+        let current = self.pages.form.text("chat.background").unwrap_or(DEFAULT_ID).to_string();
+        let mode = ui::mode();
+        let mut tiles: Vec<(String, String)> = vec![(DEFAULT_ID.into(), "Default".into())];
+        tiles.extend(BUILT_INS.iter().map(|b| (b.id.to_string(), b.name.to_string())));
+        tiles.push((CUSTOM_ID.into(), "Custom image\u{2026}".into()));
+        let mut grid = div().flex().flex_wrap().gap_3().py_3();
+        for (ix, (tile_id, title)) in tiles.into_iter().enumerate() {
+            let selected = current == tile_id;
+            let picked = tile_id.clone();
+            let swatch = div()
+                .relative()
+                .w(px(76.0))
+                .h(px(52.0))
+                .rounded(px(8.0))
+                .overflow_hidden()
+                .border(px(if selected { 2.5 } else { 1.0 }))
+                .border_color(if selected { rgb(p.accent) } else { ui::divider() })
+                .bg(rgb(p.field_bg))
+                .when(tile_id != CUSTOM_ID && tile_id != DEFAULT_ID, |c| c.child(crate::backdrop::backdrop_scaled(&tile_id, mode, 0.45)))
+                .when(tile_id == CUSTOM_ID, |c| {
+                    c.flex().items_center().justify_center().child(glyph("icons/image-plus.svg", 18.0, p.muted))
+                });
+            grid = grid.child(
+                div()
+                    .id(("background", ix))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_background(picked.clone(), cx)))
+                    .child(swatch)
+                    .child(div().text_size(px(11.0)).text_color(rgb(if selected { p.text } else { p.muted })).child(SharedString::from(title))),
+            );
+        }
+        group(Some("Chat background"), vec![grid], Some(BACKGROUND_NOTE.to_string()))
+    }
+
+    /// The host this app is paired with, and the button that forgets the pairing.
+    fn host_group(&self, cx: &mut Context<Self>) -> Div {
+        let host: SharedString = if self.model.host().is_empty() { "this host".into() } else { self.model.host().to_string().into() };
+        group(
+            Some("Host"),
+            vec![line(
+                format!("Paired with {host}"),
+                None,
+                button("unpair", "Unpair", ui::palette().bad).on_click(cx.listener(|this, _, _, cx| this.unpair(cx))),
+            )],
+            None,
+        )
+    }
+
     fn pet_name(&self) -> String {
         self.model
             .pets()
@@ -329,72 +705,135 @@ impl SettingsView {
         let field = settings_form::find(key).expect("a key of the table");
         let enabled = self.pages.form.is_enabled(key);
         let value = self.pages.form.int(key).unwrap_or(0);
-        let p = ui::palette();
-        let colour = if enabled { p.text } else { p.muted };
-        let mut down = button(id("down", key), "\u{2212}", colour);
-        let mut up = button(id("up", key), "+", colour);
-        if enabled {
-            down = down.on_click(cx.listener(move |this, _, _, cx| this.step(key, false, cx)));
-            up = up.on_click(cx.listener(move |this, _, _, cx| this.step(key, true, cx)));
-        }
-        line(
-            stepper_label(key, value),
-            field.inline_help(),
-            div().flex().gap_1().child(down).child(up),
-        )
+        let up = cx.listener(move |this, _, _, cx| this.step(key, true, cx));
+        let down = cx.listener(move |this, _, _, cx| this.step(key, false, cx));
+        line(stepper_label(key, value), field.inline_help(), stepper(id("stepper", key), enabled, up, down))
     }
 
-    /// A text field of a setting with a Save button. Enter in the field saves too.
-    fn text_row(&self, key: &'static str, input: &Entity<TextInput>, enabled: bool, cx: &mut Context<Self>) -> Div {
+    /// A text field of a setting. It saves on Enter and when the field loses focus, with no button.
+    fn text_row(&self, key: &'static str, input: &Entity<TextInput>, enabled: bool, _cx: &mut Context<Self>) -> Div {
         let field = settings_form::find(key).expect("a key of the table");
-        let mut save = button(id("save", key), "Save", if enabled { ui::palette().text } else { ui::palette().muted });
-        if enabled {
-            save = save.on_click(cx.listener(move |this, _, _, cx| this.save_text(key, cx)));
-        }
-        stacked(
+        line(
             field.label,
             field.inline_help(),
-            div().flex().gap_2().child(framed(input.clone())).child(save),
+            div().w(px(280.0)).opacity(if enabled { 1.0 } else { 0.4 }).child(framed(input.clone())),
         )
     }
 
-    /// The harnesses of the host, with the one in use. Memory also offers the chat's own.
+    /// The harnesses of the host as a pop-up menu. Memory also offers the chat's own.
     fn agent_row(&self, key: &'static str, same_as_chat: bool, cx: &mut Context<Self>) -> Div {
         let field = settings_form::find(key).expect("a key of the table");
         let enabled = self.pages.form.is_enabled(key);
         let current = self.pages.form.text(key).map(str::to_string);
-        let mut options = Vec::new();
+        let mut options: Vec<(String, String)> = Vec::new();
         if same_as_chat {
-            let chosen = current.is_none();
-            let mut b = choice(id("agent-none", key), "Same as the chat (recommended)", chosen);
-            if enabled {
-                b = b.on_click(cx.listener(move |this, _, _, cx| this.choose_agent(key, None, cx)));
-            }
-            options.push(b);
+            options.push((String::new(), "Same as the chat (recommended)".into()));
         }
-        let mut agents: Vec<(String, String)> = self
-            .model
-            .agents()
-            .iter()
-            .map(|a| (a.id.clone(), a.name.clone()))
-            .collect();
+        let mut agents: Vec<(String, String)> =
+            self.model.agents().iter().map(|a| (a.id.clone(), a.name.clone())).collect();
         // The saved harness shows even when this host does not list it, so the row never looks empty.
         if let Some(saved) = &current {
             if !agents.iter().any(|(id, _)| id == saved) {
                 agents.push((saved.clone(), saved.clone()));
             }
         }
-        for (ix, (agent, name)) in agents.into_iter().enumerate() {
-            let chosen = current.as_deref() == Some(agent.as_str());
-            let mut b = choice(SharedString::from(format!("agent-{key}-{ix}")), name, chosen);
-            if enabled {
-                b = b.on_click(cx.listener(move |this, _, _, cx| {
-                    this.choose_agent(key, Some(agent.clone()), cx)
+        options.extend(agents);
+        let chosen = current.clone().unwrap_or_default();
+        let control = self.select(
+            id("select", key),
+            &chosen,
+            options,
+            enabled,
+            cx,
+            move |this, value, cx| this.choose_agent(key, (!value.is_empty()).then_some(value), cx),
+        );
+        line(field.label, None, control)
+    }
+
+    /// A pop-up menu: the chosen entry with up and down arrows, and the entries in a list under it while it is open. `options` are
+    /// `(value, label)`, and `pick` gets the value of the one pressed.
+    fn select(
+        &self,
+        key: SharedString,
+        chosen: &str,
+        options: Vec<(String, String)>,
+        enabled: bool,
+        cx: &mut Context<Self>,
+        pick: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+    ) -> Div {
+        let p = ui::palette();
+        let label = options
+            .iter()
+            .find(|(value, _)| value == chosen)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| chosen.to_string());
+        let open = self.menu.as_ref() == Some(&key);
+        let toggle_key = key.clone();
+        let trigger = div()
+            .id(key.clone())
+            .flex()
+            .items_center()
+            .gap_2()
+            .justify_end()
+            .text_sm()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .opacity(if enabled { 1.0 } else { 0.4 })
+            .when(enabled, |t| {
+                t.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                    this.menu = if this.menu.as_ref() == Some(&toggle_key) { None } else { Some(toggle_key.clone()) };
+                    cx.notify();
+                }))
+            })
+            .child(label)
+            .child(glyph("icons/chevron-updown.svg", 11.0, p.muted));
+        let pick = std::rc::Rc::new(pick);
+        let mut wrapper = div().relative().flex().justify_end().child(trigger);
+        if open {
+            let mut list = div()
+                .id(SharedString::from(format!("{key}-list")))
+                .absolute()
+                .top(px(26.0))
+                .right(px(0.0))
+                .min_w(px(200.0))
+                .p_1()
+                .rounded(px(8.0))
+                .bg(rgb(p.sidebar_bg))
+                .border_1()
+                .border_color(ui::divider())
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.menu = None;
+                    cx.notify();
                 }));
+            for (ix, (value, text)) in options.into_iter().enumerate() {
+                let picked = value == chosen;
+                let pick = pick.clone();
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("{key}-{ix}")))
+                        .h(px(26.0))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded_md()
+                        .text_size(px(13.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(p.hover_bg)))
+                        .child(div().w(px(12.0)).when(picked, |c| c.child(glyph("icons/check.svg", 11.0, p.text))))
+                        .child(SharedString::from(text))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            pick(this, value.clone(), cx);
+                            cx.notify();
+                        })),
+                );
             }
-            options.push(b);
+            wrapper = wrapper.child(gpui::deferred(list).with_priority(1));
         }
-        stacked(field.label, None, flow(options))
+        wrapper
     }
 
     // Changes
@@ -449,13 +888,180 @@ impl SettingsView {
             _ => return,
         };
         let text = input.read(cx).text().to_string();
+        // A field that lost focus without a change sends nothing.
+        if self.pages.form.text(key).unwrap_or("") == text.trim() {
+            return;
+        }
         self.run_pages(cx, move |pages, client| {
             pages.form.set_text(client, key, &text);
             Effect::None
         });
     }
 
-    fn choose_agent(&mut self, key: &'static str, agent: Option<String>, cx: &mut Context<Self>) {
+    /// A number typed into a field: the paste limits. It saves on Enter and when the field loses focus.
+    pub(super) fn save_number(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        let input = match key {
+            "chat.pasteAttachmentChars" => &self.inputs.paste_chars.input,
+            _ => &self.inputs.paste_lines.input,
+        };
+        let text = input.read(cx).text().to_string();
+        self.run_pages(cx, move |pages, client| {
+            pages.form.set_number(client, key, &text);
+            Effect::None
+        });
+    }
+
+    fn open_pet(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(record) = self.pages.pets.get(&id).cloned() else { return };
+        let name = if record.is_first() {
+            self.pages.form.text("pet.name").unwrap_or(&record.name).to_string()
+        } else {
+            record.name.clone()
+        };
+        self.inputs.pet_name.update(cx, |i, cx| i.set_text(&name, cx));
+        self.inputs.pet_model.update(cx, |i, cx| i.set_text(record.model.as_deref().unwrap_or(""), cx));
+        self.inputs.pet_instructions.update(cx, |i, cx| i.set_text(&record.instructions, cx));
+        self.pet_open = Some(id);
+        self.pet_confirm = None;
+        self.local_error = None;
+        cx.notify();
+    }
+
+    /// Sends the name, model and instructions of the open pet. A field that did not change sends nothing.
+    fn save_pet(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.pet_open.clone() else { return };
+        let Some(record) = self.pages.pets.get(&id).cloned() else { return };
+        let name = self.inputs.pet_name.read(cx).text().trim().to_string();
+        if name.is_empty() {
+            self.local_error = Some("A pet needs a name.".into());
+            cx.notify();
+            return;
+        }
+        let model = self.inputs.pet_model.read(cx).text().trim().to_string();
+        let instructions = self.inputs.pet_instructions.read(cx).text().to_string();
+        let shown_name = if record.is_first() {
+            self.pages.form.text("pet.name").unwrap_or(&record.name).to_string()
+        } else {
+            record.name.clone()
+        };
+        let mut patch = serde_json::Map::new();
+        if model != record.model.clone().unwrap_or_default() {
+            patch.insert("model".into(), model.into());
+        }
+        if instructions != record.instructions {
+            patch.insert("instructions".into(), instructions.into());
+        }
+        let rename = name != shown_name;
+        if rename && !record.is_first() {
+            patch.insert("name".into(), name.clone().into());
+        }
+        if patch.is_empty() && !rename {
+            return;
+        }
+        self.local_error = None;
+        let first = record.is_first();
+        self.run_pages(cx, move |pages, client| {
+            if rename && first {
+                pages.form.set(client, "pet.name", serde_json::Value::String(name));
+            }
+            if !patch.is_empty() {
+                pages.pets.update(client, &id, serde_json::Value::Object(patch));
+            }
+            Effect::None
+        });
+    }
+
+    fn close_pet(&mut self, cx: &mut Context<Self>) {
+        self.save_pet(cx);
+        self.pet_open = None;
+        cx.notify();
+    }
+
+    pub(super) fn set_pet_field(&mut self, id: String, patch: serde_json::Value, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.pets.update(client, &id, patch);
+            Effect::None
+        });
+    }
+
+    fn add_pet(&mut self, cx: &mut Context<Self>) {
+        let harness = self
+            .model
+            .agents()
+            .iter()
+            .find(|a| a.current)
+            .or_else(|| self.model.agents().first())
+            .map(|a| a.id.clone())
+            .unwrap_or_else(|| "claude".to_string());
+        self.run_pages(cx, move |pages, client| {
+            pages.pets.add(client, &harness);
+            Effect::None
+        });
+    }
+
+    pub(super) fn remove_pet(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.pet_confirm.as_ref() != Some(&id) {
+            self.pet_confirm = Some(id);
+            cx.notify();
+            return;
+        }
+        self.pet_confirm = None;
+        self.run_pages(cx, move |pages, client| {
+            pages.pets.remove(client, &id);
+            Effect::None
+        });
+    }
+
+    /// Picks the chat background. "Custom image" asks for a file first.
+    pub(super) fn choose_background(&mut self, id: String, cx: &mut Context<Self>) {
+        if id != ironpet_shell_core::background::CUSTOM_ID {
+            self.run_pages(cx, move |pages, client| {
+                pages.form.set(client, "chat.background", serde_json::Value::String(id));
+                Effect::None
+            });
+            return;
+        }
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use as background".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = picked.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(file) = paths.into_iter().next() {
+                            this.run_pages(cx, move |pages, client| {
+                                let answer = std::fs::read(&file)
+                                    .map_err(|e| format!("Cannot read the image: {e}"))
+                                    .and_then(|bytes| PagesHost::upload_background(client, &bytes));
+                                pages.form.adopt(answer);
+                                Effect::None
+                            });
+                        }
+                    }
+                    Ok(Err(e)) => this.local_error = Some(format!("Cannot open the file dialog: {e}")),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_config(&mut self, cx: &mut Context<Self>) {
+        self.run_pages(cx, |pages, client| match PagesHost::settings_file(client) {
+            Ok(path) => Effect::OpenPath(path),
+            Err(e) => {
+                pages.form.adopt(Err(e));
+                Effect::None
+            }
+        });
+    }
+
+    pub(super) fn choose_agent(&mut self, key: &'static str, agent: Option<String>, cx: &mut Context<Self>) {
         self.run_pages(cx, move |pages, client| {
             pages.form.set_agent(client, key, agent.as_deref());
             Effect::None
@@ -1181,14 +1787,14 @@ impl SettingsView {
         let mut providers = Vec::new();
         for (key, label, value) in [("host", "On the host", "onDevice"), ("server", "A speech server", "server")] {
             providers.push(
-                choice(id("provider", key), label, current.as_deref() == Some(value)).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                segment(id("provider", key), label, current.as_deref() == Some(value), true).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.run_pages(cx, move |pages, client| {
                             pages.form.set(client, "voice.provider", value.into());
                             Effect::None
                         })
-                    }),
-                ),
+                    },
+                )),
             );
         }
         let mut sections = vec![
@@ -1199,11 +1805,7 @@ impl SettingsView {
             ),
             group(
                 None,
-                vec![stacked(
-                    "Voice runs on",
-                    Some(&in_use),
-                    flow(providers),
-                )],
+                vec![line("Voice runs on", None, segmented(providers)), muted(in_use).py_2()],
                 None,
             ),
         ];

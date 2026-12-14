@@ -1046,7 +1046,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-14T07:42:30Z"),
         device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-13T15:43:00Z"),
     ]);
-    PagesModel { form, prompts, writing, connections, usage, data, devices }
+    PagesModel { form, prompts, writing, connections, usage, data, devices, pets: Default::default() }
 }
 
 /// The setup screens read their data through the same models the app uses. With a host they read it from the host.
@@ -1237,7 +1237,7 @@ enum PagesCase {
     ForgetConfirm,
 }
 
-const SHOTS: [Shot; 73] = [
+const SHOTS: [Shot; 72] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1456,19 +1456,6 @@ const SHOTS: [Shot; 73] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "main-settings-agent",
-        item: NavItem::Settings,
-        collapsed: false,
-        onboarding_step: None,
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::Agent,
         pages: PagesCase::Standard,
         panel: PanelCase::None,
     },

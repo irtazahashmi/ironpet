@@ -340,6 +340,9 @@ pub struct TextInput {
     selecting: bool,
     blink_on: bool,
     blink_epoch: usize,
+    /// Emits `InputEvent::Submit` when the field loses focus, as a settings field commits when the person moves on.
+    commit_on_blur: bool,
+    was_focused: bool,
 }
 
 impl TextInput {
@@ -357,6 +360,8 @@ impl TextInput {
             selecting: false,
             blink_on: true,
             blink_epoch: 0,
+            commit_on_blur: false,
+            was_focused: false,
         };
         input.restart_blink(cx);
         input
@@ -382,6 +387,12 @@ impl TextInput {
         let mut input = Self::new(placeholder, cx);
         input.masked = true;
         input
+    }
+
+    /// Makes the field commit on blur, like Enter does.
+    pub fn commit_on_blur(mut self) -> Self {
+        self.commit_on_blur = true;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -1146,7 +1157,15 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus.is_focused(window);
+        if self.commit_on_blur && self.was_focused && !focused {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |_, cx| cx.emit(InputEvent::Submit));
+            })
+            .detach();
+        }
+        self.was_focused = focused;
         div()
             .key_context("TextInput")
             .track_focus(&self.focus)

@@ -205,10 +205,19 @@ package struct RemoteDesktopHost {
 
     // MARK: Settings
 
+    /// `GET /v1/settings/file`: the absolute path of `config.json`, for the desktop app that opens it. The file is written first when the
+    /// host has not saved one yet, as the Mac's Open config.json button does.
+    package func settingsFile() throws -> [String: Any] {
+        try requireDesktop()
+        if !FileManager.default.fileExists(atPath: Config.file.path) { try? api.settings.config.save() }
+        return ["path": Config.file.path, "exists": FileManager.default.fileExists(atPath: Config.file.path)]
+    }
+
     /// What a setting's value must be.
     package enum Rule {
         case bool
         case int(ClosedRange<Int>)
+        case double(ClosedRange<Double>)
         case text(max: Int)
         /// A string or null, which clears it.
         case optionalText(max: Int)
@@ -241,6 +250,10 @@ package struct RemoteDesktopHost {
         "nudges.mode": .choice(["quiet", "proactive"]), "nudges.workHours.enabled": .bool, "nudges.workHours.start": .clock,
         "nudges.workHours.end": .clock, "nudges.workHours.weekdays": .days,
         "speech.enabled": .bool, "speech.voice": .text(max: 64), "speech.model": .text(max: 200),
+        "speech.speed": .double(Config.Speech.speedRange), "voice.removeFillerWords": .bool,
+        "chat.pasteAttachmentChars": .int(Config.Chat.pasteCharsRange), "chat.pasteAttachmentLines": .int(Config.Chat.pasteLinesRange),
+        "automations.autoApprove": .bool, "automations.autoApproveBubbles": .bool, "automations.autoFix": .bool,
+        "automations.logRetentionDays": .int(1...365),
     ]
 
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {
@@ -252,6 +265,10 @@ package struct RemoteDesktopHost {
             guard let n = value as? NSNumber, !n.isJSONBoolean, n.doubleValue == n.doubleValue.rounded(),
                   n.doubleValue >= Double(range.lowerBound), n.doubleValue <= Double(range.upperBound) else {
                 throw bad("a whole number from \(range.lowerBound) to \(range.upperBound)")
+            }
+        case .double(let range):
+            guard let n = value as? NSNumber, !n.isJSONBoolean, range.contains(n.doubleValue) else {
+                throw bad("a number from \(range.lowerBound) to \(range.upperBound)")
             }
         case .text(let max):
             guard let s = value as? String, !s.trimmingCharacters(in: .whitespaces).isEmpty, s.count <= max else { throw bad("text of 1 to \(max) characters") }
@@ -312,7 +329,11 @@ package struct RemoteDesktopHost {
                        "workHours": ["enabled": c.nudges.workHours.enabled, "start": c.nudges.workHours.start, "end": c.nudges.workHours.end,
                                      "weekdays": c.nudges.workHours.weekdays]],
             "voice": ["enabled": c.voice.enabled, "baseUrl": c.voice.baseUrl, "model": c.voice.model, "holdToTalk": c.voice.holdToTalk,
-                      "provider": c.voice.provider.rawValue, "key_set": voiceKeySet],
+                      "provider": c.voice.provider.rawValue, "key_set": voiceKeySet, "removeFillerWords": c.voice.removeFillerWords],
+            "speech": ["model": c.speech.model, "speed": c.speech.speed],
+            "chat": ["pasteAttachmentChars": c.chat.pasteAttachmentChars, "pasteAttachmentLines": c.chat.pasteAttachmentLines],
+            "automations": ["autoApprove": c.automations.autoApprove, "autoApproveBubbles": c.automations.autoApproveBubbles,
+                            "autoFix": c.automations.autoFix, "logRetentionDays": c.automations.logRetentionDays],
         ]
     }
 
