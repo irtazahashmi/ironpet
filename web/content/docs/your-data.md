@@ -27,6 +27,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 | `remote/` | Remote API identity key and files a paired phone uploaded |
 | `scratch/` | Working folder for chats with no project; `scratch/memory/` for the learning pass and `scratch/journal/` for the journal |
 | `runtime/` | Bun, only if you allowed the download |
+| `agents/claude/` | Managed Claude Code binary, only if you downloaded it: the verified native executable (`claude`), its release version (`version`), and last update check (`checked`). Never holds credentials |
 | `agents/builtin/` | The built-in agent, only if you downloaded it: the unpacked Pi release (`pi/`), its settings (`config*/`), its sessions (`sessions/`) and the release it came from (`version`). Never holds an API key |
 | `backgrounds/` | Custom chat background images |
 | `pets/` | Your pet library: every valid sprite sheet here shows in Settings → General → Pets. See [Pets](/docs/pets/#your-own-pets) |

@@ -77,6 +77,11 @@ enum PreviewRenderer {
             renderSessionDevices(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "claude-agent" {
+            renderClaudeAgent(to: dir)
+            renderOnboarding(to: dir)
+            return
+        }
 
         let spriteB = arguments.firstIndex(of: "--sprite-b").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
         renderSeveralAgents(to: dir, spriteA: sprite, spriteB: spriteB)
@@ -163,6 +168,7 @@ enum PreviewRenderer {
         }
         render(ChatView(session: Self.chatModel(voiced)).frame(width: 520, height: 640).panel(), to: dir, "chat-voice-model")
         renderBuiltinAgent(to: dir)
+        renderClaudeAgent(to: dir)
 
         let sessions = SessionStore()
         sessions.loadPreview(sampleSessions)
@@ -703,6 +709,37 @@ enum PreviewRenderer {
         }
     }
 
+    /// Claude Code's one-click download card: size offer, progress, checksum failure and offline error.
+    private static func renderClaudeAgent(to dir: URL) {
+        let release = ClaudeAgentRelease(
+            version: "2.1.332",
+            platform: "darwin-arm64",
+            binaryURL: URL(string: "https://example.test/claude")!,
+            checksum: String(repeating: "a", count: 64),
+            size: 383_795_280
+        )
+        let offer = ClaudeAgentSetup.Offer(release: release, needsRuntime: true, totalBytes: ClaudeAgent.downloadSize(of: release, needsRuntime: true))
+        let session = ChatSession(restore: false)
+        session.loadPreview(.done)
+        let model = Self.chatModel(session)
+        let states: [(String, ClaudeAgentSetup.State, ClaudeAgentSetup.Offer?)] = [
+            ("offer", .notInstalled, offer),
+            ("progress", .installing(.init(phase: "Downloading Claude Code", fraction: 0.42, detail: "178 MB of 424 MB")), offer),
+            ("checksum", .failed(ClaudeAgentError.checksumMismatch.localizedDescription), offer),
+            ("offline", .failed(ClaudeAgentError.offline("The Internet connection appears to be offline.").localizedDescription), offer),
+        ]
+        for (name, state, offer) in states {
+            let setup = ClaudeAgentSetup(executableLookup: { nil }, userExecutableLookup: { nil })
+            setup.loadPreview(state, offer: offer, source: .notInstalled, needsCLIInstall: true)
+            render(ClaudeAgentCard(session: model, setup: setup).padding(16).frame(width: 520).panel(), to: dir, "claude-agent-\(name)")
+        }
+        // User already has `claude`, but lacks Node 22+: the card must disclose Bun (source, size, SHA-256, destination).
+        let bunOnlySetup = ClaudeAgentSetup(executableLookup: { URL(fileURLWithPath: "/usr/local/bin/claude") },
+                                            userExecutableLookup: { URL(fileURLWithPath: "/usr/local/bin/claude") })
+        bunOnlySetup.loadPreview(.ready(""), offer: nil, source: .userInstalled("/usr/local/bin/claude"), needsCLIInstall: false)
+        render(ClaudeAgentCard(session: model, setup: bunOnlySetup).padding(16).frame(width: 520).panel(), to: dir, "claude-agent-bun-only")
+    }
+
     /// Made-up reply hotkey runs: a written draft, a no-reply and a failure.
     private static func sampleReplyRuns() -> [StoredReplyRun] {
         let now = Date()
@@ -847,18 +884,34 @@ enum PreviewRenderer {
         // The Agent step: agents found, none found, the built-in agent, the model pickers and a model list that could not be read.
         let claude = AgentCatalog.agent(id: "claude")!
         let models = [ChatModel(id: "opus", name: "Opus 4.5"), ChatModel(id: "sonnet", name: "Sonnet 4.5 (default)"), ChatModel(id: "haiku", name: "Haiku 4.5 (fast, cheaper)")]
-        let agentScreens: [(String, [ACPAgent], OnboardingAgentModel.Screen, OnboardingModelList, String?, String?)] = [
-            ("agent-found", [AgentCatalog.agent(id: "codex")!, claude], .pick, .loading, nil, nil),
-            ("agent-none", [], .pick, .loading, nil, nil),
-            ("agent-builtin", [], .builtin, .loading, nil, nil),
-            ("agent-models", [claude], .models, .loaded(models), "sonnet", "haiku"),
-            ("agent-models-unavailable", [claude], .models, .unavailable, nil, nil),
+        let claudeOffer = ClaudeAgentSetup.Offer(
+            release: ClaudeAgentRelease(version: "2.1.332", platform: "darwin-arm64", binaryURL: URL(string: "https://example.test/claude")!,
+                                        checksum: String(repeating: "a", count: 64), size: 383_795_280),
+            needsRuntime: false,
+            totalBytes: 383_795_280
+        )
+        let claudeDownloadSetup = ClaudeAgentSetup(executableLookup: { nil }, userExecutableLookup: { nil })
+        claudeDownloadSetup.loadPreview(.notInstalled, auth: .signedOut, offer: claudeOffer, source: .notInstalled)
+        let claudeSignedInSetup = ClaudeAgentSetup(executableLookup: { URL(fileURLWithPath: "/tmp/claude") }, userExecutableLookup: { nil })
+        claudeSignedInSetup.loadPreview(.ready("2.1.332"), auth: .signedIn(.subscription(label: "Claude Max", email: "alex@example.com")),
+                                        source: .managed("2.1.332"))
+
+        let agentScreens: [(String, [ACPAgent], OnboardingAgentModel.Screen, OnboardingModelList, String?, String?, Bool, ClaudeAgentSetup?)] = [
+            ("agent-found", [AgentCatalog.agent(id: "codex")!, claude], .pick, .loading, nil, nil, false, nil),
+            ("agent-none", [], .pick, .loading, nil, nil, false, nil),
+            ("agent-claude-desktop", [], .pick, .loading, nil, nil, true, nil),
+            ("agent-claude-download", [], .claude, .loading, nil, nil, true, claudeDownloadSetup),
+            ("agent-claude-signed-in", [], .claude, .loading, nil, nil, true, claudeSignedInSetup),
+            ("agent-builtin", [], .builtin, .loading, nil, nil, false, nil),
+            ("agent-models", [claude], .models, .loaded(models), "sonnet", "haiku", false, nil),
+            ("agent-models-unavailable", [claude], .models, .unavailable, nil, nil, false, nil),
         ]
         var agentFlow = OnboardingFlow(steps: OnboardingStep.allCases)
         agentFlow.next()
-        for (name, installed, screen, list, chat, summary) in agentScreens {
+        for (name, installed, screen, list, chat, summary, hasClaudeDesktop, claudeSetup) in agentScreens {
             let agent = OnboardingAgentModel()
-            agent.loadPreview(installed: installed, screen: screen, models: list, chat: chat, summary: summary)
+            agent.loadPreview(installed: installed, screen: screen, models: list, chat: chat, summary: summary,
+                              hasClaudeDesktop: hasClaudeDesktop, claudeSetup: claudeSetup)
             let model = OnboardingModel(flow: agentFlow, store: store, agent: agent, pet: petModel(), composio: signedOut, openSettings: { _ in })
             for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
                 render(OnboardingView(model: model), to: dir, "onboarding-\(name)-\(suffix)", scheme: scheme)

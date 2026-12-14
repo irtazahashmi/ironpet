@@ -295,8 +295,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         LoginShell.prepare(spawner: platform.processes)
         BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets)
         BuiltinAgentSetup.shared.spawner = platform.processes
-        // Keeps the downloaded built-in agent current: one release check a day, before any chat has started it.
+        ClaudeAgentSetup.shared.spawner = platform.processes
+        // Keeps IronPet-managed agents current: one release check a day, before any chat has started them.
         Task { await BuiltinAgentSetup.shared.updateIfDue() }
+        Task { await ClaudeAgentSetup.shared.updateIfDue() }
         store.onAttention = { [weak self] session in
             if let event = ActivityEvent.session(session) { self?.activity?.record(event) }
             // A job waits for input only on an approval, which has its own bubble.

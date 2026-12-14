@@ -2,10 +2,10 @@ import AppKit
 import IronPetCore
 import SwiftUI
 
-/// The Agent step's three screens: the list of agents, the built-in agent's download, provider and key, and the two model pickers.
+/// The Agent step's screens: the list of agents, optional Claude Code setup, optional built-in agent setup, and the two model pickers.
 @MainActor
 final class OnboardingAgentModel: ObservableObject {
-    enum Screen { case pick, builtin, models }
+    enum Screen { case pick, claude, builtin, models }
 
     @Published private(set) var screen = Screen.pick
     @Published private(set) var list: OnboardingAgentList?
@@ -13,6 +13,9 @@ final class OnboardingAgentModel: ObservableObject {
     @Published private(set) var modelList = OnboardingModelList.loading
     @Published var choice: OnboardingAgentChoice?
     @Published private(set) var saveError: String?
+
+    /// The setup controller used by the Claude onboarding screen. Overridden only by `--render-previews`.
+    var claudeSetup: ClaudeAgentSetup = .shared
 
     /// The agents on this Mac, as `ACPProbe.installed` finds them.
     var installed: () async -> [ACPAgent] = { [] }
@@ -22,13 +25,17 @@ final class OnboardingAgentModel: ObservableObject {
     private var loadingModels: Task<Void, Never>?
 
     var isDetecting: Bool { list == nil }
+    private var needsClaudeSetup: Bool { selected?.id == ClaudeAgent.id && list?.claudeInstallable != nil }
 
     /// A fixed state for `--render-previews`, so a screen renders without detecting or starting an agent.
-    func loadPreview(installed: [ACPAgent], screen: Screen, models: OnboardingModelList = .loading, chat: String? = nil, summary: String? = nil) {
-        let found = OnboardingAgentList(installed: installed)
+    func loadPreview(installed: [ACPAgent], screen: Screen, models: OnboardingModelList = .loading,
+                     chat: String? = nil, summary: String? = nil, hasClaudeDesktop: Bool = false,
+                     claudeSetup: ClaudeAgentSetup? = nil) {
+        let found = OnboardingAgentList(installed: installed, hasClaudeDesktop: hasClaudeDesktop)
         list = found
         selected = found.preselected
         self.screen = screen
+        if let claudeSetup { self.claudeSetup = claudeSetup }
         modelList = models
         choice = OnboardingAgentChoice(agent: found.preselected, chatModel: chat, summaryModel: summary)
     }
@@ -41,10 +48,12 @@ final class OnboardingAgentModel: ObservableObject {
         if selected == nil { selected = found.preselected }
     }
 
-    /// Continue on the list: the built-in agent has a download to do first, any other agent goes straight to its models.
+    /// Continue on the list: built-in and uninstalled Claude Code have setup screens first; already-installed agents go straight to models.
     func confirmAgent() {
         guard let selected else { return }
-        if selected.builtin { screen = .builtin } else { showModels(of: selected) }
+        if selected.builtin { screen = .builtin }
+        else if needsClaudeSetup { screen = .claude }
+        else { showModels(of: selected) }
     }
 
     func showModels(of agent: ACPAgent) {
@@ -65,6 +74,7 @@ final class OnboardingAgentModel: ObservableObject {
     func advance() async -> String? {
         switch screen {
         case .pick: confirmAgent(); return nil
+        case .claude: if let selected { showModels(of: selected) }; return nil
         case .builtin: if let selected { showModels(of: selected) }; return nil
         case .models: return await finish()
         }
@@ -75,8 +85,11 @@ final class OnboardingAgentModel: ObservableObject {
         loadingModels?.cancel()
         switch screen {
         case .pick: return false
-        case .builtin: screen = .pick
-        case .models: screen = (selected?.builtin ?? false) ? .builtin : .pick
+        case .claude, .builtin: screen = .pick
+        case .models:
+            if selected?.builtin == true { screen = .builtin }
+            else if needsClaudeSetup { screen = .claude }
+            else { screen = .pick }
         }
         return true
     }
@@ -104,6 +117,7 @@ struct OnboardingAgentStep: View {
         VStack(alignment: .leading, spacing: 10) {
             switch model.screen {
             case .pick: pick
+            case .claude: OnboardingClaudeAgent(setup: model.claudeSetup)
             case .builtin: OnboardingBuiltinAgent(settings: settings)
             case .models: models
             }
@@ -121,10 +135,27 @@ struct OnboardingAgentStep: View {
                 ForEach(list.detected) { agent in
                     row(agent, detail: "Uses your existing \(agent.name) sign-in.", badge: "Detected")
                 }
+                if let claude = list.claudeInstallable {
+                    row(claude,
+                        detail: list.hasClaudeDesktop
+                            ? "Uses the same Claude subscription as Claude Desktop — no API key needed."
+                            : "Downloads Claude Code and signs in with your Claude subscription — no API key needed.",
+                        badge: list.hasClaudeDesktop ? "Matches Claude Desktop" : "Claude subscription")
+                }
                 row(list.builtin, detail: "I download a small agent and you add an API key for the AI model.", badge: "Only if you have nothing else")
             } else {
-                row(list.builtin, detail: "I download a small agent and you add an API key for the AI model. Nothing else to install.", badge: "Selected for you",
-                    title: "Built-in agent, no setup needed")
+                if let claude = list.claudeInstallable {
+                    row(claude,
+                        detail: list.hasClaudeDesktop
+                            ? "Uses the same Claude subscription as Claude Desktop — no API key needed. I'll download Claude Code and sign you in through your browser."
+                            : "Have a Claude Pro, Max or Team subscription? No API key needed. I'll download Claude Code and sign you in through your browser.",
+                        badge: list.hasClaudeDesktop ? "Matches Claude Desktop" : "No API key needed",
+                        title: "Claude Code (Claude subscription)")
+                }
+                row(list.builtin,
+                    detail: "I download a small agent and you add an API key for the AI model. Nothing else to install.",
+                    badge: list.hasClaudeDesktop ? "Bring your own API key" : "Selected for you",
+                    title: list.hasClaudeDesktop ? "Built-in agent (API key)" : "Built-in agent, no setup needed")
             }
             if !list.missing.isEmpty {
                 sectionLabel("Not installed")
@@ -273,6 +304,78 @@ struct OnboardingAgentStep: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 14)
+    }
+}
+
+/// One-click Claude Code download and Claude subscription sign-in inside onboarding. Asks before downloading.
+private struct OnboardingClaudeAgent: View {
+    @ObservedObject var setup: ClaudeAgentSetup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PetBubble { Text("Claude Code it is. Download it once, then sign in with your Claude subscription — no API key needed.") }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("1. Download Claude Code").font(.system(size: 13, weight: .semibold))
+                    if setup.isReady {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                }
+                ClaudeAgentStatus(setup: setup, idleText: downloadIntro)
+                if !setup.isReady {
+                    HStack(spacing: 10) {
+                        Button(downloadButtonTitle) { Task { await setup.install() } }
+                            .buttonStyle(.borderedProminent)
+                            .pointerCursor()
+                            .disabled(setup.isInstalling)
+                            .accessibilityIdentifier("onboarding.claude.download")
+                        if case .notInstalled = setup.state, let offer = setup.offer {
+                            Text(offer.sizeDescription).font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08)))
+            .padding(.leading, 40)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("2. Sign in with your Claude subscription").font(.system(size: 13, weight: .semibold))
+                if setup.isReady {
+                    ClaudeAuthControls(setup: setup, prominent: true, allowSignOut: false)
+                } else {
+                    Text("Finish the download above, then sign in with the same account you use for Claude Desktop or claude.ai.")
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                }
+                Label("Sign-in happens in your browser on claude.ai. ironpet never sees or stores your credentials.", systemImage: "lock")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08)))
+            .opacity(setup.isReady ? 1 : 0.7)
+            .padding(.leading, 40)
+        }
+        .task {
+            await setup.refresh()
+            if setup.isReady {
+                if case .unknown = setup.authState { await setup.refreshAuth() }
+            } else if setup.offer == nil, case .notInstalled = setup.state {
+                await setup.loadOffer()
+            }
+        }
+    }
+
+    private var downloadIntro: String {
+        let size = setup.offer.map { " (\($0.sizeDescription))" } ?? ""
+        return "Downloads Anthropic's official Claude Code binary\(size) from downloads.claude.ai, verifies its SHA-256 checksum and keeps it in ~/.ironpet/agents/claude."
+    }
+
+    private var downloadButtonTitle: String {
+        if setup.isInstalling { return "Downloading…" }
+        if case .failed = setup.state { return "Try again" }
+        return "Download Claude Code"
     }
 }
 

@@ -355,6 +355,7 @@ private struct GeneralSettings: View {
             }
             ChatBackgroundSection()
             PasteLimitsSection()
+            ClaudeAgentSection()
             BuiltinAgentSection()
             AgentProgramsSection(spawner: model.platform.processes)
             Section("Shortcuts") {

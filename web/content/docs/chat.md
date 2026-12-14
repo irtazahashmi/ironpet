@@ -13,6 +13,15 @@ Chat works with Cursor, Claude Code, Codex, Gemini CLI, OpenCode and any other a
 
 If an agent says you need to sign in, ironpet shows a button. For an agent that signs in over ACP it starts the sign-in there, and for a terminal sign-in it opens Terminal with the command the agent gave.
 
+## Claude Code with a Claude subscription (no API key)
+
+If you already have a Claude Pro, Max or Team subscription — for example, through **Claude Desktop** — you can use ironpet Chat with no API key and no manual terminal setup.
+
+- **One-click setup.** Pick **Claude Code (Claude subscription)** in onboarding (preselected automatically when Claude Desktop is installed and no coding agent is found), switch to **Claude Code** in the chat's agent picker, or open Settings → General → **Claude Code (Claude subscription)**.
+- **Verified download.** If `claude` is not already on your `PATH`, ironpet shows the source and size and asks before it downloads Anthropic's official native binary from `downloads.claude.ai/claude-code-releases`, checks it against the published SHA-256 `manifest.json`, and keeps it in `~/.ironpet/agents/claude`. If your Mac has no Node 22 or newer, it also downloads Bun into `~/.ironpet/runtime`. If you already installed `claude` yourself (or set a path in Settings → General → Agent programs), ironpet keeps using yours.
+- **Browser sign-in.** Click **Sign in with Claude** to sign in through your browser on `claude.ai` (`claude auth login --claudeai`). ironpet never sees or stores your OAuth tokens or cookies. A **Sign in in Terminal** link is available as a fallback.
+- **Updates.** For ironpet's managed copy, ironpet checks `downloads.claude.ai/claude-code-releases/stable` once a day when it starts and installs updates in the background after verifying SHA-256. A failed checksum leaves the working build untouched.
+
 ## The built-in agent
 
 A Mac with no coding agent can still use chat. Pick **Built-in agent** in the agent list, or open Settings → General → Built-in agent. ironpet downloads Pi, an open source coding agent (github.com/badlogic/pi-mono), and runs it for you. You install nothing yourself and need no terminal, Node or Homebrew.

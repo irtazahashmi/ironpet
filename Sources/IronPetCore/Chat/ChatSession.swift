@@ -763,7 +763,7 @@ package final class ChatSession {
     package func refreshAgents() async {
         // Before `AppDelegate` wires the Mac spawner every probe would fail, and the list would lose the agents that answer by spawning.
         guard spawner.isSupported else { return }
-        let found = await ACPProbe.installed(spawner: spawner)
+        let found = ACPProbe.chatAgents(from: await ACPProbe.installed(spawner: spawner))
         guard !found.isEmpty else { return }
         agents = found
         if !found.contains(agent), items.isEmpty, !isRunning, let first = found.first { select(first) }
@@ -1769,6 +1769,13 @@ package final class ChatSession {
                 }
                 return
             }
+            if agent.id == ClaudeAgent.id {
+                if await ClaudeAgentSetup.shared.install() {
+                    runtimeOffer = nil
+                    retryAfterFix()
+                }
+                return
+            }
             do {
                 try await BunRuntime.install(spawner: spawner)
                 runtimeOffer = nil
@@ -1789,13 +1796,35 @@ package final class ChatSession {
             state = .failed
             return
         }
+        if agent.id == ClaudeAgent.id {
+            ClaudeAgentSetup.shared.dismissFailure()
+            let message = ClaudeAgentSetup.shared.needsCLIInstall
+                ? "Claude Code is not downloaded. Pick another agent, or send again to download it."
+                : "Claude Code needs Node 22 or newer, or the Bun download. Install Node, then send again."
+            items.append(Item(kind: .error(message)))
+            state = .failed
+            return
+        }
         items.append(Item(kind: .error("\(agent.name) needs Node 22 or newer, or the Bun download. Install Node, then send again.")))
         state = .failed
     }
 
-    package func signIn(_ method: AuthMethod) {
-        if method.type == "terminal" {
-            TerminalLauncher.open(agent: agent, method: method, spawner: spawner)
+    package func signIn(_ method: AuthMethod, inTerminal: Bool = false) {
+        if !inTerminal, agent.id == ClaudeAgent.id, method.id == "claude-ai-login" {
+            Task {
+                if await ClaudeAgentSetup.shared.signIn() {
+                    signInOptions = []
+                    retryAfterFix()
+                }
+            }
+            return
+        }
+        if method.type == "terminal" || inTerminal {
+            if agent.id == ClaudeAgent.id, method.id == "claude-ai-login" {
+                TerminalLauncher.openClaudeSignIn(spawner: spawner)
+            } else {
+                TerminalLauncher.open(agent: agent, method: method, spawner: spawner)
+            }
             return
         }
         Task {

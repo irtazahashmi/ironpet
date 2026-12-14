@@ -593,6 +593,7 @@ package final class ACPBackend {
     /// servers from a file and ignores the ones an ACP client sends.
     nonisolated package static func launch(for agent: ACPAgent, spawner: ProcessSpawner,
                                           programs: [String: String] = Config.load().config.chat.agentPrograms,
+                                          path: String = LoginShell.path,
                                           servers: [JSON] = [], builtinProvider: BuiltinAgentProvider = BuiltinAgent.provider(),
                                           keys: BuiltinAgentKeys = BuiltinAgent.keys, builtinRoot: URL? = nil) throws -> Launch {
         var env = LoginShell.environment()
@@ -600,12 +601,14 @@ package final class ACPBackend {
         env["IRONPET_ACP_RUN"] = "1"
         if agent.builtin {
             // Not downloaded yet (or its runtime is gone): the chat offers the download.
-            guard agent.executable(programs: programs) != nil else { throw ACPLaunchError.runtimeMissing }
+            guard agent.executable(programs: programs, path: path) != nil else { throw ACPLaunchError.runtimeMissing }
             let folder = try BuiltinAgent.prepareConfig(provider: builtinProvider, servers: servers, root: builtinRoot)
             env.merge(try BuiltinAgent.environment(provider: builtinProvider, keys: keys, configDirectory: folder)) { _, new in new }
         }
-        guard let cli = agent.executable(programs: programs) else {
+        guard let cli = agent.executable(programs: programs, path: path) else {
             if let value = ACPAgent.configuredProgram(for: agent.id, programs: programs) { throw ACPLaunchError.programInvalid(value) }
+            // Claude Code can be downloaded on request into `~/.ironpet/agents/claude`, so the chat offers the download card.
+            if agent.id == ClaudeAgent.id { throw ACPLaunchError.runtimeMissing }
             throw ACPLaunchError.cliMissing(agent.command)
         }
         guard let helper = agent.helper else {
@@ -1033,6 +1036,17 @@ package enum ACPProbe {
             for await (agent, ok) in group where ok { result.append(agent) }
         }
         return AgentCatalog.all.filter { agent in agent.builtin || result.contains { $0.id == agent.id } }
+    }
+
+    /// The agents the chat picker offers: every installed agent first, then Claude Code when not yet installed (so users can
+    /// set it up with a Claude subscription from the chat), then the built-in agent last.
+    package static func chatAgents(from installed: [ACPAgent]) -> [ACPAgent] {
+        var list = installed.filter { !$0.builtin }
+        if !list.contains(where: { $0.id == ClaudeAgent.id }), let claude = AgentCatalog.agent(id: ClaudeAgent.id) {
+            list.append(claude)
+        }
+        list.append(BuiltinAgent.agent)
+        return list
     }
 
     /// The models `agent` offers, read by starting it, opening a session in a scratch folder and closing it again, so the list is
