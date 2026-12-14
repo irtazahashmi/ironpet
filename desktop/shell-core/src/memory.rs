@@ -67,6 +67,82 @@ pub struct Page {
     pub link_groups: Vec<LinkGroup>,
     pub updated: Option<String>,
     pub first_seen: Option<String>,
+    /// The open Inbox items that name this page.
+    #[serde(default)]
+    pub inbox: Vec<InboxRef>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InboxRef {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+/// What the page shows beyond `Page`, from `GET /v1/memory/pages/:ref/details`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct Details {
+    #[serde(default)]
+    pub name: String,
+    /// What Export page saves.
+    #[serde(default)]
+    pub markdown: String,
+    /// "Your mother" and the like.
+    pub relation: Option<String>,
+    /// The name on the About me page.
+    pub user_name: Option<String>,
+    /// Pages that may be the same one.
+    #[serde(default)]
+    pub duplicates: Vec<Duplicate>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct Duplicate {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub facts: i64,
+}
+
+/// How many facts show before "Show N more facts".
+pub const COLLAPSED_FACTS: usize = 5;
+
+/// "Another page may be this person: Maya Cheng (1 fact) and Maya C (2 facts)." as the Mac's banner says it.
+pub fn duplicates_text(kind: &str, dupes: &[Duplicate]) -> String {
+    let what = if kind == "person" { "person" } else { "page" };
+    let mut out = match dupes.len() {
+        1 => format!("Another page may be this {what}: "),
+        2 => format!("Two other pages may be this {what}: "),
+        n => format!("{n} other pages may be this {what}: "),
+    };
+    for (i, d) in dupes.iter().enumerate() {
+        out.push_str(&format!("{} ({})", d.name, facts_text(d.facts.max(0) as usize)));
+        if i + 2 < dupes.len() {
+            out.push_str(", ");
+        } else if i + 2 == dupes.len() {
+            out.push_str(" and ");
+        }
+    }
+    out.push('.');
+    out
+}
+
+/// "Show 3 more facts" or "Show fewer facts".
+pub fn more_facts_text(total: usize, all: bool) -> String {
+    if all { "Show fewer facts".into() } else { format!("Show {} more facts", total.saturating_sub(COLLAPSED_FACTS)) }
+}
+
+/// The file name Export page proposes.
+pub fn export_name(title: &str) -> String {
+    format!("{}.md", title.replace('/', "-"))
+}
+
+/// Pages a merge may take: the same kind, not this page, by name.
+pub fn merge_candidates<'a>(rows: &'a [crate::browse::Row], kind: &str, page: &str) -> Vec<&'a crate::browse::Row> {
+    let mut out: Vec<&crate::browse::Row> = rows.iter().filter(|r| r.symbol.as_deref() == Some(kind) && r.id != page).collect();
+    out.sort_by_key(|r| r.title.to_lowercase());
+    out
 }
 
 /// One proposal of the cleanup.
@@ -146,6 +222,20 @@ pub fn source_label(source: &str) -> &'static str {
     }
 }
 
+/// The section a source chip opens, as the Mac does: a chat, a meeting's transcript, the tasks, the screen review or the automations.
+/// The user's own notes and the agent's have nowhere to go.
+pub fn source_nav(label: &str) -> Option<crate::nav::NavItem> {
+    use crate::nav::NavItem;
+    match label {
+        "Chat" => Some(NavItem::Chat),
+        "Meeting" => Some(NavItem::Transcripts),
+        "Task" => Some(NavItem::Tasks),
+        "Screen review" => Some(NavItem::Screen),
+        "Automation" => Some(NavItem::Automations),
+        _ => None,
+    }
+}
+
 /// The chips under a fact: one for each kind of source, in the order the sources were said.
 pub fn source_chips(sources: &[String]) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
@@ -207,6 +297,26 @@ mod tests {
         let sources: Vec<String> = ["chat:a", "chat:b", "screen", "tasks", "meeting:x"].iter().map(|s| s.to_string()).collect();
         assert_eq!(source_chips(&sources), ["Chat", "Screen review", "Task", "Meeting"]);
         assert_eq!(source_label("something"), "Agent");
+    }
+
+    #[test]
+    fn a_source_chip_opens_the_section_it_names() {
+        use crate::nav::NavItem;
+        assert_eq!(source_nav("Meeting"), Some(NavItem::Transcripts));
+        assert_eq!(source_nav("Screen review"), Some(NavItem::Screen));
+        assert_eq!(source_nav("You"), None);
+        assert_eq!(source_nav("Agent"), None);
+    }
+
+    #[test]
+    fn the_banner_export_name_and_fact_toggle_read_like_the_macs() {
+        let d = |n: &str, f| Duplicate { id: n.into(), name: n.into(), facts: f };
+        assert_eq!(duplicates_text("person", &[d("Maya Cheng", 1)]), "Another page may be this person: Maya Cheng (1 fact).");
+        assert_eq!(duplicates_text("project", &[d("A", 2), d("B", 1)]), "Two other pages may be this page: A (2 facts) and B (1 fact).");
+        assert_eq!(duplicates_text("person", &[d("A", 2), d("B", 1), d("C", 0)]), "3 other pages may be this person: A (2 facts), B (1 fact) and C (0 facts).");
+        assert_eq!(export_name("A/B"), "A-B.md");
+        assert_eq!(more_facts_text(8, false), "Show 3 more facts");
+        assert_eq!(more_facts_text(8, true), "Show fewer facts");
     }
 
     #[test]

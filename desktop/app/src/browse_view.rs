@@ -18,6 +18,9 @@ use crate::ui;
 /// The Memory list's empty state asks for the Memory settings.
 pub struct OpenMemorySettings;
 
+/// A source chip or an Inbox item on a memory page opens that section of the window.
+pub struct OpenSection(pub ironpet_shell_core::nav::NavItem);
+
 pub struct BrowseView {
     state: Entity<AppState>,
     kind: Kind,
@@ -32,10 +35,8 @@ pub struct BrowseView {
     /// The pages opened from the Memory list, as (id, name). Empty while the list shows.
     trail: Vec<(String, String)>,
     page: Option<Result<ironpet_shell_core::memory::Page, String>>,
-    /// The field of the fact being added.
-    adding: Option<Entity<TextInput>>,
-    /// The trash button was pressed once.
-    confirm_forget: bool,
+    /// The editors, toggles and extra data of the open page.
+    ui: memory::PageUi,
     /// The Clean up sheet.
     cleanup: Option<memory::Cleanup>,
     /// Today shows the recap of the day instead of the morning brief.
@@ -64,8 +65,7 @@ impl BrowseView {
             recap: false,
             trail: Vec::new(),
             page: None,
-            adding: None,
-            confirm_forget: false,
+            ui: memory::PageUi::default(),
             cleanup: None,
             filter: browse::MemoryFilter::All,
             now: None,
@@ -92,6 +92,7 @@ impl BrowseView {
     #[cfg(feature = "previews")]
     pub fn preview_page(&mut self, page: ironpet_shell_core::memory::Page) {
         self.trail = vec![(page.id.clone(), page.title.clone())];
+        self.ui.details = Some(ironpet_shell_core::memory::Details { name: page.title.clone(), user_name: (page.kind == "me").then(|| "Alex Morgan".to_string()), ..Default::default() });
         self.page = Some(Ok(page));
     }
 
@@ -384,6 +385,7 @@ impl BrowseView {
 }
 
 impl gpui::EventEmitter<OpenMemorySettings> for BrowseView {}
+impl gpui::EventEmitter<OpenSection> for BrowseView {}
 
 impl Focusable for BrowseView {
     fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {

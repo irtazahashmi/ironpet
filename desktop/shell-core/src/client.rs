@@ -681,6 +681,31 @@ impl Client {
         self.delete::<serde_json::Value>(&format!("/v1/memory/pages/{}", path_segment(id))).map(|_| ())
     }
 
+    /// `GET /v1/memory/pages/:ref/details`: the Markdown, the relation, the user's name and the possible duplicates of a page.
+    pub fn memory_details(&self, id: &str) -> Result<crate::memory::Details, ClientError> {
+        self.get(&format!("/v1/memory/pages/{}/details", path_segment(id)))
+    }
+
+    /// `POST /v1/memory/pages/:ref/rename`. On the About me page the name is the user's own.
+    pub fn rename_memory_page(&self, id: &str, name: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/memory/pages/{}/rename", path_segment(id)), json!({ "name": name })).map(|_| ())
+    }
+
+    /// `POST /v1/memory/pages/:ref/merge`: merges the pages into this one.
+    pub fn merge_memory_pages(&self, id: &str, pages: &[String]) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/memory/pages/{}/merge", path_segment(id)), json!({ "pages": pages })).map(|_| ())
+    }
+
+    /// `POST /v1/memory/facts/:ref/edit`.
+    pub fn edit_fact(&self, fact_ref: &str, text: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/memory/facts/{}/edit", path_segment(fact_ref)), json!({ "text": text })).map(|_| ())
+    }
+
+    /// `POST /v1/memory/user/remove`: drops a wrong alias or address from the About me page.
+    pub fn remove_from_user(&self, value: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/memory/user/remove", json!({ "value": value })).map(|_| ())
+    }
+
     /// `POST /v1/memory/cleanup`: what the Mac's "Clean up" would change. Nothing changes until a proposal is approved.
     pub fn memory_cleanup(&self) -> Result<crate::memory::CleanupRun, ClientError> {
         self.post("/v1/memory/cleanup", json!({}))

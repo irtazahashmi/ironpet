@@ -53,6 +53,7 @@ pub struct MainView {
     _summary: Subscription,
     _dashboard_chat: Subscription,
     _memory_settings: Option<Subscription>,
+    _memory_sections: Option<Subscription>,
 }
 
 impl MainView {
@@ -162,6 +163,11 @@ impl MainView {
                 this.screens.settings.update(cx, |v, cx| v.open_memory_tab(cx));
             })
         });
+        let memory_sections = screens.browse.iter().find(|(k, _)| *k == Kind::Memory).map(|(_, view)| {
+            cx.subscribe_in(view, window, |this, _, event: &crate::browse_view::OpenSection, window, cx| {
+                this.select(event.0, window, cx);
+            })
+        });
         let view = Self {
             state,
             nav,
@@ -171,6 +177,7 @@ impl MainView {
             _summary: summary,
             _dashboard_chat: dashboard_chat,
             _memory_settings: memory_settings,
+            _memory_sections: memory_sections,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);
