@@ -431,6 +431,61 @@ impl SettingsView {
     }
 
     /// The paired devices, each with its Screen text switch, like the Mac's Settings > Devices.
+    fn pause_screen(&mut self, pause: ironpet_shell_core::screen::Pause, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.pause_screen(client, pause);
+            Effect::None
+        });
+    }
+
+    fn resume_screen(&mut self, cx: &mut Context<Self>) {
+        self.run_pages(cx, |pages, client| {
+            pages.resume_screen(client);
+            Effect::None
+        });
+    }
+
+    /// Capture status with the pause buttons the Mac has in Settings > Screen, and the permission lines.
+    fn screen_status_group(&self, status: &Result<ironpet_shell_core::screen::Status, String>, cx: &mut Context<Self>) -> Div {
+        use ironpet_shell_core::screen::{Pause, State};
+        let p = ui::palette();
+        let status = match status {
+            Ok(status) => status,
+            Err(message) => return group(Some("Status"), vec![muted(message.clone()).py_2()], None),
+        };
+        let offset = {
+            use chrono::Offset;
+            chrono::Local::now().offset().fix().local_minus_utc()
+        };
+        let colour = match status.state() {
+            State::Capturing => p.good,
+            State::Paused => p.warn,
+            State::Off => p.muted,
+        };
+        let mut rows = vec![line("Status", None, div().text_sm().text_color(rgb(colour)).child(status.headline(offset)))];
+        if status.running || status.paused {
+            let permission = |ok: bool| div().text_sm().text_color(rgb(if ok { p.good } else { p.warn })).child(if ok { "Granted" } else { "Not granted" });
+            rows.push(line("Accessibility", None, permission(status.accessibility)));
+            rows.push(line("Screen recording", None, permission(status.screen_recording)));
+        }
+        if status.shows_resume() {
+            let mut buttons = div().flex().flex_wrap().gap_2().py_2();
+            if status.can_pause() {
+                for pause in Pause::ALL {
+                    buttons = buttons.child(
+                        button(SharedString::from(format!("pause-{}", pause.label())), pause.label(), p.text)
+                            .on_click(cx.listener(move |this, _, _, cx| this.pause_screen(pause, cx))),
+                    );
+                }
+            }
+            if status.can_resume() {
+                buttons = buttons.child(button("resume-screen", "Resume", p.text).on_click(cx.listener(|this, _, _, cx| this.resume_screen(cx))));
+            }
+            rows.push(buttons);
+        }
+        group(Some("Status"), rows, None)
+    }
+
     fn toggle_remote(&mut self, cx: &mut Context<Self>) {
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
         let mut saved = setup.settings.load();
@@ -2912,6 +2967,8 @@ impl SettingsView {
         // need capture (pause, permission, the capture count) are not offered.
         if let Some(reason) = form.host_parts().reason(Control::ScreenStatus) {
             sections.push(group(Some("Status"), vec![muted(reason).py_2()], None));
+        } else if let Some(status) = &self.pages.screen {
+            sections.push(self.screen_status_group(status, cx));
         }
         if form.bool("screenCapture.enabled") {
             sections.push(group(

@@ -53,6 +53,15 @@ pub trait PagesHost {
     fn devices_revoke_others(&self) -> Result<(), String> {
         Err("Devices cannot be revoked on this host.".into())
     }
+    fn screen_status(&self) -> Result<crate::screen::Status, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
+    fn screen_pause(&self, _pause: crate::screen::Pause) -> Result<crate::screen::Status, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
+    fn screen_resume(&self) -> Result<crate::screen::Status, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
     fn devices_short_code(&self, _code: &str) -> Result<(bool, String), String> {
         Err("Pairing is not available on this host.".into())
     }
@@ -233,6 +242,15 @@ impl PagesHost for Client {
     fn device_revoke(&self, id: &str) -> Result<(), String> {
         Client::device_revoke(self, id).map_err(|e| host_message(&e))
     }
+    fn screen_status(&self) -> Result<crate::screen::Status, String> {
+        Client::screen_status(self).map_err(|e| host_message(&e))
+    }
+    fn screen_pause(&self, pause: crate::screen::Pause) -> Result<crate::screen::Status, String> {
+        Client::screen_pause(self, pause).map_err(|e| host_message(&e))
+    }
+    fn screen_resume(&self) -> Result<crate::screen::Status, String> {
+        Client::screen_resume(self).map_err(|e| host_message(&e))
+    }
     fn devices_short_code(&self, code: &str) -> Result<(bool, String), String> {
         Client::devices_short_code(self, code).map_err(|e| host_message(&e))
     }
@@ -352,11 +370,22 @@ pub struct PagesModel {
     pub telegram: crate::telegram::TelegramModel,
     pub voice: crate::voice_page::VoiceModel,
     pub models: crate::speech_models::ModelsModel,
+    /// The capture status of the Screen tab, or the host's refusal.
+    pub screen: Option<Result<crate::screen::Status, String>>,
 }
 
 impl PagesModel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Pauses screen capture. The status the host answers replaces the one shown.
+    pub fn pause_screen(&mut self, host: &dyn PagesHost, pause: crate::screen::Pause) {
+        self.screen = Some(host.screen_pause(pause));
+    }
+
+    pub fn resume_screen(&mut self, host: &dyn PagesHost) {
+        self.screen = Some(host.screen_resume());
     }
 
     /// Reads what `tab` shows from the host.
@@ -380,7 +409,12 @@ impl PagesModel {
             SettingsTab::Automations
             | SettingsTab::Inbox
             | SettingsTab::Meetings
-            | SettingsTab::Screen => self.form.load(host),
+            | SettingsTab::Screen => {
+                self.form.load(host);
+                if tab == SettingsTab::Screen {
+                    self.screen = Some(host.screen_status());
+                }
+            }
             SettingsTab::Prompts => self.prompts.load(host),
             SettingsTab::WritingStyle => self.writing.load(host),
             SettingsTab::Connections => self.connections.load(host, false),
@@ -703,6 +737,16 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod summary_tests {
     use super::*;
+
+    #[test]
+    fn a_host_without_capture_answers_the_pause_and_resume_buttons_with_its_own_line() {
+        let mut model = PagesModel::new();
+        model.pause_screen(&fake::FakePages::new(), crate::screen::Pause::Minutes(15));
+        assert_eq!(model.screen, Some(Err("Screen capture is not available on this host.".into())));
+        model.screen = None;
+        model.resume_screen(&fake::FakePages::new());
+        assert!(matches!(model.screen, Some(Err(_))));
+    }
 
     #[test]
     fn the_memory_summary_counts_in_the_macs_words() {
