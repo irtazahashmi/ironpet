@@ -5,7 +5,7 @@
 
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::inbox;
-use ironpet_shell_core::screen::{self, Failure, Loaded, Pause, Range, ScreenModel, State};
+use ironpet_shell_core::screen::{self, Loaded, ScreenModel};
 
 use gpui::{div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Window};
 
@@ -13,6 +13,9 @@ use crate::chat_view::MONO;
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui;
+
+/// "Open Settings" on the off notice: the main window shows Settings.
+pub struct OpenSettings;
 
 pub struct ScreenView {
     state: Entity<AppState>,
@@ -110,13 +113,7 @@ impl ScreenView {
 
     /// Reads the status and the change list again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let range = self.model.range();
-        self.on_host(cx, move |client| screen::load(client, range), |this, loaded: Loaded, _| this.model.apply_load(loaded));
-    }
-
-    fn set_range(&mut self, range: Range, cx: &mut Context<Self>) {
-        self.model.range = Some(range);
-        self.reload(cx);
+        self.on_host(cx, screen::load, |this, loaded: Loaded, _| this.model.apply_load(loaded));
     }
 
     fn run_search(&mut self, text: String, cx: &mut Context<Self>) {
@@ -142,23 +139,9 @@ impl ScreenView {
         );
         cx.notify();
     }
-
-    fn resume(&mut self, cx: &mut Context<Self>) {
-        self.on_host(
-            cx,
-            move |client| client.screen_resume().map_err(|e| screen::failure(&e)),
-            |this, status: Result<screen::Status, Failure>, _| this.model.apply_resume(status),
-        );
-    }
-
-    fn pause(&mut self, pause: Pause, cx: &mut Context<Self>) {
-        self.on_host(
-            cx,
-            move |client| client.screen_pause(pause).map_err(|e| screen::failure(&e)),
-            |this, status: Result<screen::Status, Failure>, _| this.model.apply_pause(status),
-        );
-    }
 }
+
+impl gpui::EventEmitter<OpenSettings> for ScreenView {}
 
 impl Focusable for ScreenView {
     fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
@@ -171,64 +154,10 @@ fn card() -> gpui::Div {
 }
 
 impl ScreenView {
-    fn status_card(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// A row of the list, as the Mac draws it: a window icon, "App: window" in bold, the first line of the text, and the time.
+    fn row(&self, id: gpui::ElementId, capture: i64, top: String, text: String, when: String, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
-        let status = self.model.status()?;
-        let colour = match status.state() {
-            State::Capturing => p.good,
-            State::Paused => p.warn,
-            State::Off => p.muted,
-        };
-        let mut buttons = div().flex().gap_2();
-        if status.can_pause() {
-            for (ix, pause) in Pause::ALL.into_iter().enumerate() {
-                buttons = buttons.child(
-                    ui::button(("pause", ix), pause.label(), p.text).on_click(cx.listener(move |this, _, _, cx| this.pause(pause, cx))),
-                );
-            }
-        }
-        if status.shows_resume() {
-            let enabled = status.can_resume();
-            let mut resume = ui::button("resume", "Resume", if enabled { p.text } else { p.muted }).opacity(if enabled { 1.0 } else { 0.5 });
-            if enabled {
-                resume = resume.on_click(cx.listener(|this, _, _, cx| this.resume(cx)));
-            } else {
-                resume = resume.cursor_default();
-            }
-            buttons = buttons.child(resume);
-        }
-        Some(
-            card()
-                .mx_3()
-                .px_3()
-                .py_2()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(div().size(px(8.0)).flex_none().rounded_full().bg(rgb(colour)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(colour))
-                                .child(SharedString::from(status.headline(self.offset()))),
-                        )
-                        .child(ui::muted(status.summary(self.now()))),
-                )
-                .child(buttons)
-                .into_any_element(),
-        )
-    }
-
-    fn row(&self, id: gpui::ElementId, capture: Option<i64>, top: String, text: String, when: String, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let p = ui::palette();
-        let mut row = div()
+        div()
             .id(id)
             .flex_none()
             .flex()
@@ -238,91 +167,93 @@ impl ScreenView {
             .py_2()
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .child(gpui::svg().path("icons/window.svg").size(px(14.0)).flex_none().text_color(rgb(p.muted)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().text_sm().whitespace_normal().child(SharedString::from(top)))
-                    .when(!text.is_empty(), |c| c.child(ui::muted(text).whitespace_normal())),
+                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(top)))
+                    .when(!text.is_empty(), |c| c.child(ui::muted(text).text_size(px(11.0)))),
             )
-            .child(div().text_xs().text_color(rgb(p.muted)).child(SharedString::from(when)));
-        if let Some(id) = capture {
-            row = row
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(p.hover_bg)))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_capture(id, cx)));
-        }
-        row.into_any_element()
+            .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(when)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_capture(capture, cx)))
+            .into_any_element()
     }
 
     fn list_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
         let offset = self.offset();
-        let mut list = div().id("screen-list").flex_1().overflow_y_scroll().px_3().flex().flex_col().gap_2();
+        let mut list = div().id("screen-list").flex_1().min_h_0().overflow_y_scroll().px_4().py_3().flex().flex_col().gap_2();
         if let Some(reason) = self.model.unavailable() {
-            list = list.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_1()
-                    .child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child("Screen capture is not available"))
-                    .child(div().max_w(px(420.0)).text_sm().text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(reason.to_string()))),
-            );
-        } else if let Some((query, hits)) = self.model.search() {
+            return list
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child("Screen capture is not available"))
+                        .child(div().max_w(px(420.0)).text_sm().text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(reason.to_string()))),
+                )
+                .into_any_element();
+        }
+        let recent = self.model.recent();
+        if let Some(r) = recent {
+            let mut head = div().flex().flex_col().gap_1().px_0p5().child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.summary(self.now()))));
+            if !r.enabled {
+                head = head.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child("Screen capture is off"))
+                        .child(
+                            div()
+                                .id("open-settings")
+                                .h(px(20.0))
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .rounded_md()
+                                .bg(rgb(p.field_hover))
+                                .text_size(px(11.0))
+                                .cursor_pointer()
+                                .child("Open Settings")
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSettings))),
+                        ),
+                );
+            }
+            list = list.child(head);
+        }
+        if let Some((query, hits)) = self.model.search() {
             list = list.child(group_title(format!("Results for \"{query}\"")));
             if hits.is_empty() {
-                list = list.child(ui::muted("No captures match."));
+                list = list.child(ui::muted("No matches"));
             }
             for (ix, hit) in hits.iter().enumerate() {
                 let top = screen::capture_title(&hit.app, &hit.window, hit.url.as_deref());
-                list = list.child(self.row(("hit", ix).into(), Some(hit.id), top, hit.snippet.replace('\n', " "), screen::short_time(&hit.time, offset), cx));
+                list = list.child(self.row(("hit", ix).into(), hit.id, top, hit.snippet.replace('\n', " "), ironpet_shell_core::transcripts::date_label(&hit.time, offset), cx));
             }
         } else {
-            let mut ranges = div().flex().gap_1p5();
-            for (ix, range) in Range::ALL.into_iter().enumerate() {
-                let on = self.model.range() == range;
-                ranges = ranges.child(
-                    div()
-                        .id(("range", ix))
-                        .px_2p5()
-                        .py_1()
-                        .rounded_full()
-                        .text_xs()
-                        .cursor_pointer()
-                        .bg(rgb(if on { p.accent } else { p.field_bg }))
-                        .text_color(rgb(if on { p.on_accent } else { p.text }))
-                        .child(range.title())
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_range(range, cx))),
-                );
-            }
-            list = list.child(ranges);
             if !self.model.loaded() {
                 list = list.child(ui::muted("Loading"));
             }
             if let Some(text) = self.model.empty_text() {
-                list = list.child(ui::muted(text));
+                list = list.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(text));
             }
-            for (wix, window) in self.model.windows().iter().enumerate() {
-                list = list.child(group_title(screen::window_title(window)));
-                if let Some(container) = &window.container {
-                    list = list.child(ui::muted(format!("in {container}")));
-                }
-                for (lix, line) in window.changes.iter().enumerate() {
-                    let change = screen::parse_change(line);
-                    list = list.child(self.row(("change", wix * 1000 + lix).into(), change.id, change.text, String::new(), change.when, cx));
-                }
-                if let Some(more) = window.more.filter(|m| *m > 0) {
-                    list = list.child(ui::muted(format!("{more} older")));
-                }
+            for (ix, c) in recent.map(|r| r.captures.as_slice()).unwrap_or(&[]).iter().enumerate() {
+                let top = screen::capture_title(&c.app, &c.window, c.url.as_deref());
+                list = list.child(self.row(("capture", ix).into(), c.id, top, screen::preview_line(&c.text), ironpet_shell_core::transcripts::date_label(&c.time, offset), cx));
             }
         }
-        if self.model.unavailable().is_none() {
-            list = list.child(ui::muted("Text is stored on the host with secrets redacted."));
+        if let Some(r) = recent {
+            list = list.child(div().px_0p5().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.footer())));
         }
         list.into_any_element()
     }
@@ -330,7 +261,7 @@ impl ScreenView {
     fn detail_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
         let offset = self.offset();
-        let mut page = div().id("screen-capture").flex_1().overflow_y_scroll().px_3().flex().flex_col().gap_3();
+        let mut page = div().id("screen-capture").flex_1().overflow_y_scroll().px_4().flex().flex_col().gap_3();
         match self.model.capture() {
             None => page = page.child(ui::muted("Loading")),
             Some(Err(e)) => page = page.child(div().text_sm().text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
@@ -342,21 +273,25 @@ impl ScreenView {
                             .p(px(14.0))
                             .flex()
                             .flex_col()
-                            .gap_1p5()
+                            .gap_2()
                             .child(div().flex().child(ui::pill(capture.app.clone(), p.chip_text)))
                             .child(
                                 div()
-                                    .text_xl()
+                                    .text_size(px(20.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .whitespace_normal()
                                     .child(SharedString::from(screen::capture_title(&capture.app, &capture.window, capture.url.as_deref()))),
                             )
-                            .child(ui::muted(screen::short_time(&capture.time, offset)))
-                            .children(capture.reference.clone().map(ui::muted)),
+                            .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(ironpet_shell_core::transcripts::date_label(&capture.time, offset))))
+                            .children(capture.reference.clone().map(|r| {
+                                div().flex().child(
+                                    div().px_1p5().h(px(18.0)).flex().items_center().rounded_md().bg(rgb(p.field_bg)).font_family(MONO).text_size(px(11.0)).child(SharedString::from(r)),
+                                )
+                            })),
                     )
                     .child(group_title("Captured text".into()))
                     .child(
-                        card().p(px(14.0)).flex().flex_col().text_xs().font_family(MONO).children(
+                        card().p(px(14.0)).flex().flex_col().text_size(px(12.0)).children(
                             lines.into_iter().map(|line| div().whitespace_normal().child(SharedString::from(if line.is_empty() { " ".to_string() } else { line }))),
                         ),
                     );
@@ -369,11 +304,19 @@ impl ScreenView {
             .flex_col()
             .gap_2()
             .child(
-                div().flex().items_center().gap_2().px_3().pt_3().child(
-                    ui::button("back", "Screen", p.text).on_click(cx.listener(|this, _, _, cx| {
-                        this.model.close();
-                        cx.notify();
-                    })),
+                div().flex().items_center().gap_2().px_4().pt_3().child(
+                    div()
+                        .id("back")
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .child(gpui::svg().path("icons/chevron-left.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                        .child(div().text_size(px(13.0)).text_color(rgb(p.muted)).child("Screen"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.close();
+                            cx.notify();
+                        })),
                 ),
             )
             .child(page)
@@ -409,7 +352,6 @@ impl Render for ScreenView {
                         .child(div().flex_1())
                         .child(ui::search_box(self.search.clone())),
                 )
-                .children(self.status_card(cx))
                 .child(self.list_page(cx))
                 .into_any_element()
         };

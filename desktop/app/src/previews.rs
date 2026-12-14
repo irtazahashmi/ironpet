@@ -625,7 +625,7 @@ fn sample_dashboards() -> (
 
 /// What the Mac's Screen sample holds: three captures of a Slack chat and a pull request, the last one a minute old.
 fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::screen::Capture) {
-    use ironpet_shell_core::screen::{Capture, Loaded, Status, Window};
+    use ironpet_shell_core::screen::{Capture, Loaded, Recent, RecentCapture, Status};
     let status = Status {
         running: true,
         accessibility: true,
@@ -634,24 +634,25 @@ fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::s
         last_capture: Some("2026-12-14T09:42:00Z".into()),
         ..Status::default()
     };
-    let windows = vec![
-        Window {
-            app: "Slack".into(),
-            window: "ana (DM) - Acme".into(),
-            changes: vec![
-                "11:59 changed | Looks good, merging now. | 2026-12-13 | c3 #screen_c3".into(),
-                "11:50 opened | Can you review PR 4649 before lunch? | 2026-12-13 | c1 #screen_c1".into(),
-            ],
-            ..Window::default()
-        },
-        Window {
-            app: "Safari".into(),
-            window: "Add screen capture by Ana".into(),
-            url: Some("https://github.com/acme/app/pull/4649".into()),
-            changes: vec!["11:55 opened | Ana wants to merge 3 commits into main | 2026-12-13 | c2 #screen_c2".into()],
-            ..Window::default()
-        },
-    ];
+    let row = |id: i64, time: &str, app: &str, window: &str, text: &str, url: Option<&str>| RecentCapture {
+        id,
+        time: time.into(),
+        app: app.into(),
+        window: window.into(),
+        url: url.map(String::from),
+        text: text.into(),
+    };
+    let recent = Recent {
+        captures: vec![
+            row(3, "2026-12-14T09:38:00Z", "Slack", "ana (DM) - Acme", "Can you review PR 4649 before lunch?\nThe deploy waits for it.\nLooks good, merging now.", None),
+            row(2, "2026-12-14T09:34:00Z", "Safari", "Add screen capture by Ana", "Add screen capture\nAna wants to merge 3 commits into main", Some("https://github.com/acme/app/pull/4649")),
+            row(1, "2026-12-14T09:29:00Z", "Slack", "ana (DM) - Acme", "Ana\nCan you review PR 4649?", None),
+        ],
+        count: 3,
+        last_capture: Some("2026-12-14T09:38:00Z".into()),
+        enabled: false,
+        retention_days: 30,
+    };
     let capture = Capture {
         id: 3,
         time: "2026-12-14T09:42:00Z".into(),
@@ -663,7 +664,7 @@ fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::s
         reference: Some("screen_c3".into()),
         ..Capture::default()
     };
-    (Loaded { status: Ok(status), windows: Ok(windows) }, capture)
+    (Loaded { status: Ok(status), recent: Ok(recent) }, capture)
 }
 
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
@@ -2162,7 +2163,7 @@ fn open_shot(
                             status: Err(ironpet_shell_core::screen::Failure::Unavailable(
                                 "Screen capture is not available on this host".into(),
                             )),
-                            windows: Err(ironpet_shell_core::screen::Failure::Unavailable(
+                            recent: Err(ironpet_shell_core::screen::Failure::Unavailable(
                                 "Screen capture is not available on this host".into(),
                             )),
                         },

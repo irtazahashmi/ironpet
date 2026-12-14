@@ -55,6 +55,7 @@ pub struct MainView {
     _memory_settings: Option<Subscription>,
     _memory_sections: Option<Subscription>,
     _transcripts_ask: Option<Subscription>,
+    _screen_settings: Subscription,
 }
 
 impl MainView {
@@ -176,6 +177,9 @@ impl MainView {
                 this.screens.chat.update(cx, |chat, cx| chat.attach_paths(files, cx));
             })
         });
+        let screen_settings = cx.subscribe_in(&screens.captures, window, |this, _, _: &crate::screen_view::OpenSettings, window, cx| {
+            this.select(NavItem::Settings, window, cx);
+        });
         let view = Self {
             state,
             nav,
@@ -187,6 +191,7 @@ impl MainView {
             _memory_settings: memory_settings,
             _memory_sections: memory_sections,
             _transcripts_ask: transcripts_ask,
+            _screen_settings: screen_settings,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);

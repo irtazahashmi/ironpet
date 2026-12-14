@@ -99,6 +99,42 @@ pub struct Window {
     pub more: Option<i64>,
 }
 
+/// One row of the Mac's Screen list: a capture with the first line of its text.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RecentCapture {
+    pub id: i64,
+    pub time: String,
+    pub app: String,
+    pub window: String,
+    pub url: Option<String>,
+    pub text: String,
+}
+
+/// `GET /v1/screen/recent`: the newest captures and what the summary line and footer of the Mac's Screen section say.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Recent {
+    pub captures: Vec<RecentCapture>,
+    pub count: i64,
+    pub last_capture: Option<String>,
+    /// Whether screen capture is turned on in the settings.
+    pub enabled: bool,
+    pub retention_days: i64,
+}
+
+impl Recent {
+    /// "Nothing captured yet." or "3 captures stored, the last one 5 min. ago".
+    pub fn summary(&self, now: i64) -> String {
+        Status { capture_count: self.count, last_capture: self.last_capture.clone(), ..Status::default() }.summary(now)
+    }
+
+    /// The footer: "Text is stored on this Mac with secrets redacted, and is deleted after 30 days."
+    pub fn footer(&self) -> String {
+        format!("Text is stored on this Mac with secrets redacted, and is deleted after {} days.", if self.retention_days > 0 { self.retention_days } else { 30 })
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Changes {
     #[serde(default)]
@@ -253,6 +289,11 @@ impl Client {
         Ok(self.get::<Changes>(&format!("/v1/screen/changes?since={}", range.param()))?.changes)
     }
 
+    /// `GET /v1/screen/recent`: the Mac's Screen list (desktop only).
+    pub fn screen_recent(&self) -> Result<Recent, ClientError> {
+        self.get("/v1/screen/recent?limit=50")
+    }
+
     /// `GET /v1/screen/search?q=...`: up to 50 hits.
     pub fn screen_search(&self, query: &str) -> Result<Vec<Hit>, ClientError> {
         Ok(self.get::<Search>(&format!("/v1/screen/search?q={}&limit=50", encode_query(query)))?.hits)
@@ -317,28 +358,28 @@ pub fn failure(error: &ClientError) -> Failure {
     }
 }
 
-/// What the page reads when it opens: the status and the change list.
+/// What the page reads when it opens: the status and the newest captures.
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub status: Result<Status, Failure>,
-    pub windows: Result<Vec<Window>, Failure>,
+    pub recent: Result<Recent, Failure>,
 }
 
-pub fn load(client: &Client, range: Range) -> Loaded {
+pub fn load(client: &Client) -> Loaded {
     let status = client.screen_status().map_err(|e| failure(&e));
     // A host that has no capture says so on the first call. The second would say it again.
-    let windows = match &status {
+    let recent = match &status {
         Err(Failure::Unavailable(m)) => Err(Failure::Unavailable(m.clone())),
-        _ => client.screen_changes(range).map_err(|e| failure(&e)),
+        _ => client.screen_recent().map_err(|e| failure(&e)),
     };
-    Loaded { status, windows }
+    Loaded { status, recent }
 }
 
 /// The page state.
 #[derive(Debug, Clone, Default)]
 pub struct ScreenModel {
     status: Option<Status>,
-    windows: Option<Vec<Window>>,
+    recent: Option<Recent>,
     /// The host's words when it has no capture or this device may not read it.
     unavailable: Option<String>,
     error: Option<String>,
@@ -373,10 +414,10 @@ impl ScreenModel {
                 take(&f, self);
             }
         }
-        match loaded.windows {
-            Ok(windows) => self.windows = Some(windows),
+        match loaded.recent {
+            Ok(recent) => self.recent = Some(recent),
             Err(f) => {
-                self.windows = None;
+                self.recent = None;
                 if self.unavailable.is_none() && self.error.is_none() {
                     take(&f, self);
                 }
@@ -410,12 +451,12 @@ impl ScreenModel {
         self.status.as_ref()
     }
 
-    pub fn windows(&self) -> &[Window] {
-        self.windows.as_deref().unwrap_or(&[])
+    pub fn recent(&self) -> Option<&Recent> {
+        self.recent.as_ref()
     }
 
     pub fn loaded(&self) -> bool {
-        self.windows.is_some() || self.unavailable.is_some() || self.error.is_some()
+        self.recent.is_some() || self.unavailable.is_some() || self.error.is_some()
     }
 
     pub fn unavailable(&self) -> Option<&str> {
@@ -428,7 +469,7 @@ impl ScreenModel {
 
     /// The text of an empty list, or None when it has windows or a search is shown.
     pub fn empty_text(&self) -> Option<&'static str> {
-        if self.search.is_some() || !self.windows().is_empty() || !self.loaded() || self.unavailable.is_some() || self.error.is_some() {
+        if self.search.is_some() || self.recent.as_ref().is_some_and(|r| !r.captures.is_empty()) || !self.loaded() || self.unavailable.is_some() || self.error.is_some() {
             return None;
         }
         Some("Captures appear here once screen capture has read a window.")
@@ -492,6 +533,13 @@ pub fn short_time(iso: &str, offset_secs: i32) -> String {
         Some(time) => format!("{date}, {time}"),
         None => date,
     }
+}
+
+/// The first line of a capture's text, with " \u{2026}" when there are more, as the Mac's list shows it.
+pub fn preview_line(text: &str) -> String {
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let head = lines.next().unwrap_or("").trim().to_string();
+    if lines.next().is_some() { format!("{head} \u{2026}") } else { head }
 }
 
 /// The title of a capture: "App: window", or the address when the window has no title.
@@ -641,9 +689,9 @@ mod tests {
         let client = Client::new(&fake.url, Some("t".into()));
         let mut model = ScreenModel::new();
         assert!(!model.loaded());
-        model.apply_load(load(&client, Range::Today));
+        model.apply_load(load(&client));
         assert_eq!(model.unavailable(), Some("Screen capture is not available on this host"));
-        assert!(model.loaded() && model.windows().is_empty() && model.status().is_none());
+        assert!(model.loaded() && model.recent().is_none() && model.status().is_none());
         assert_eq!(model.empty_text(), None, "the host's reason is shown, not the empty list text");
         assert_eq!(fake.seen.lock().unwrap().len(), 1);
     }
@@ -652,7 +700,7 @@ mod tests {
     fn a_host_with_capture_fills_the_status_and_the_list() {
         let fake = serve(vec![
             (200, r#"{"running":true,"accessibility":true,"screen_recording":true,"paused":false,"capture_count":12,"last_capture":"2026-12-13T11:55:00Z"}"#),
-            (200, r#"{"changes":[{"app":"Mail","window":"Inbox","changes":["09:12 changed | Sam | c3"]}]}"#),
+            (200, r#"{"captures":[{"id":3,"time":"2026-12-13T09:12:00Z","app":"Mail","window":"Inbox","text":"Hello"}],"count":12,"enabled":true,"retention_days":14}"#),
             (200, r#"{"count":0,"hits":[]}"#),
             (200, r#"{"capture":{"id":3,"time":"2026-12-13T09:12:00Z","app":"Mail","window":"Inbox","text":"Hello"}}"#),
             (200, r#"{"running":true,"paused":true,"paused_until":"2026-12-13T12:15:00Z","capture_count":12}"#),
@@ -661,9 +709,10 @@ mod tests {
         ]);
         let client = Client::new(&fake.url, Some("t".into()));
         let mut model = ScreenModel::new();
-        model.apply_load(load(&client, Range::Hour));
+        model.apply_load(load(&client));
         assert_eq!(model.status().unwrap().capture_count, 12);
-        assert_eq!(model.windows().len(), 1);
+        assert_eq!(model.recent().unwrap().captures.len(), 1);
+        assert_eq!(model.recent().unwrap().footer(), "Text is stored on this Mac with secrets redacted, and is deleted after 14 days.");
         assert_eq!(model.empty_text(), None);
         assert_eq!(client.screen_search("q4 budget & more").unwrap().len(), 0);
         assert_eq!(client.screen_capture(3).unwrap().text.as_deref(), Some("Hello"));
@@ -675,7 +724,7 @@ mod tests {
             lines,
             [
                 "GET /v1/screen/status HTTP/1.1",
-                "GET /v1/screen/changes?since=1h HTTP/1.1",
+                "GET /v1/screen/recent?limit=50 HTTP/1.1",
                 "GET /v1/screen/search?q=q4%20budget%20%26%20more&limit=50 HTTP/1.1",
                 "GET /v1/screen/captures/3 HTTP/1.1",
                 "POST /v1/screen/pause HTTP/1.1",
@@ -687,9 +736,16 @@ mod tests {
     }
 
     #[test]
+    fn a_row_shows_the_first_line_and_an_ellipsis_when_there_is_more() {
+        assert_eq!(preview_line("Can you review PR 4649?\nThe deploy waits."), "Can you review PR 4649? \u{2026}");
+        assert_eq!(preview_line("Add screen capture"), "Add screen capture");
+        assert_eq!(preview_line(""), "");
+    }
+
+    #[test]
     fn an_empty_list_says_what_the_mac_says_and_a_search_replaces_the_list() {
         let mut model = ScreenModel::new();
-        model.apply_load(Loaded { status: Ok(Status::default()), windows: Ok(vec![]) });
+        model.apply_load(Loaded { status: Ok(Status::default()), recent: Ok(Recent::default()) });
         assert_eq!(model.empty_text(), Some("Captures appear here once screen capture has read a window."));
         model.apply_search("budget", Ok(vec![Hit { id: 3, snippet: "Q4 budget".into(), ..Hit::default() }]));
         assert_eq!(model.search().unwrap().1.len(), 1);
