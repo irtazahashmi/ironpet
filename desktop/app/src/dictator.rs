@@ -9,21 +9,11 @@ use ironpet_shell_core::voice::{Action, Dictation, Phase, VoiceSettings};
 use ironpet_shell_core::voice_link::{Incoming, Outgoing, VoiceLink};
 
 use crate::paste::{type_text, Typed};
+use crate::pill::Bar;
 use crate::state::AppState;
 use crate::voice_io::{Mic, MicEvent};
 
 const TRANSCRIBE_LIMIT: Duration = Duration::from_secs(120);
-
-/// What the bar shows.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Bar {
-    Hidden,
-    /// Recording, with the loudness of the last moments, newest last.
-    Listening(Vec<f32>),
-    Transcribing,
-    /// A refusal or a note, such as "The text is on the clipboard".
-    Note(String),
-}
 
 pub struct Dictator {
     levels: std::collections::VecDeque<f32>,

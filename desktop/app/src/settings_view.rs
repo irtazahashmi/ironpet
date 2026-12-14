@@ -129,6 +129,8 @@ pub struct SettingsView {
     custom_address: bool,
     /// Why the last typed shortcut was refused, with the shortcut it was for.
     shortcut_error: Option<(ironpet_shell_core::shortcuts::Shortcut, String)>,
+    /// The shortcut whose field is open to type a new combination.
+    shortcut_editing: Option<ironpet_shell_core::shortcuts::Shortcut>,
     pair_mac_open: bool,
     pair_code_open: bool,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
@@ -221,6 +223,7 @@ impl SettingsView {
             link_copied: false,
             custom_address: false,
             shortcut_error: None,
+            shortcut_editing: None,
             pair_mac_open: false,
             pair_code_open: false,
             speaker: None,
@@ -271,6 +274,7 @@ impl SettingsView {
             link_copied: false,
             custom_address: false,
             shortcut_error: None,
+            shortcut_editing: None,
             pair_mac_open: false,
             pair_code_open: false,
             speaker: None,
@@ -300,6 +304,7 @@ impl SettingsView {
         self.phone_link = Some(Ok("ironpet://pair?c=sample-code-for-the-preview&u=https%3A%2F%2F192.168.1.20%3A47380&f=0000".to_string()));
     }
 
+    #[cfg(feature = "previews")]
     pub fn preview_now(&mut self, now: i64) {
         self.now = Some(now);
     }

@@ -754,6 +754,19 @@ fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::s
     (Loaded { status: Ok(status), recent: Ok(recent) }, capture)
 }
 
+/// The dictation bar or the voice pill, as the Mac draws them over the desktop.
+struct PillPreview {
+    bar: crate::pill::Bar,
+}
+
+impl Render for PillPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().items_center().justify_center().bg(rgb(0x5b6b7a)).child(
+            div().w(px(crate::pill::WIDTH)).h(px(crate::pill::HEIGHT)).child(crate::pill::capsule(&self.bar, crate::ui::palette().accent, |_, _| {})),
+        )
+    }
+}
+
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
@@ -2588,6 +2601,19 @@ pub fn run(dir: PathBuf) {
                     requests: notifications,
                 })
             });
+            let pill_cases = [
+                ("dictation-bar", crate::pill::Bar::Listening(vec![0.1, 0.3, 0.2, 0.6, 0.9, 0.5, 0.7, 0.3, 0.4, 0.2, 0.1, 0.0])),
+                ("dictation-transcribing", crate::pill::Bar::Transcribing),
+                ("voice-pill-listening", crate::pill::Bar::Pill { title: "Listening...".into(), subtitle: None, listening: true }),
+                (
+                    "voice-pill-transcribing",
+                    crate::pill::Bar::Pill { title: "Got it...".into(), subtitle: Some("What's going on with my jobs?".into()), listening: false },
+                ),
+            ];
+            let pills: Vec<_> = pill_cases
+                .into_iter()
+                .map(|(name, bar)| (name, cx.open_window(options(crate::pill::WIDTH + 40.0, crate::pill::HEIGHT + 24.0, false), move |_, cx| cx.new(|_| PillPreview { bar }))))
+                .collect();
             let shots: Vec<_> = SHOTS
                 .iter()
                 .map(|shot| {
@@ -2618,6 +2644,15 @@ pub fn run(dir: PathBuf) {
                     ("tray-menu".into(), shoot(cx, menu)),
                     ("notifications".into(), shoot(cx, toast)),
                 ];
+                for (name, task) in pills {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
                 for (name, task) in shots {
                     match task.await {
                         Ok(handle) => {

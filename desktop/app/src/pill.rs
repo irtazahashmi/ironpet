@@ -7,13 +7,59 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 
-use crate::dictator::{Bar, Dictator};
+use crate::dictator::Dictator;
 use crate::ui;
 
 pub const WIDTH: f32 = 230.0;
-pub const HEIGHT: f32 = 44.0;
+pub const HEIGHT: f32 = 52.0;
 /// How many dots the bar draws.
 pub const DOTS: usize = 12;
+
+/// What the bar shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Bar {
+    Hidden,
+    /// Dictation is recording, with the loudness of the last moments, newest last.
+    Listening(Vec<f32>),
+    Transcribing,
+    /// A refusal or a note, such as "The text is on the clipboard".
+    Note(String),
+    /// The spoken conversation: a title, and under it what was heard or what the pet is doing.
+    Pill { title: String, subtitle: Option<String>, listening: bool },
+}
+
+/// What the chat window tells the pill about the spoken conversation.
+struct Conversation {
+    bar: Bar,
+    cancel: bool,
+}
+
+static CONVERSATION: std::sync::Mutex<Conversation> = std::sync::Mutex::new(Conversation { bar: Bar::Hidden, cancel: false });
+
+fn conversation() -> std::sync::MutexGuard<'static, Conversation> {
+    CONVERSATION.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn set_conversation_bar(bar: Bar) {
+    conversation().bar = bar;
+}
+
+pub fn conversation_bar() -> Bar {
+    conversation().bar.clone()
+}
+
+/// The close button of the pill was pressed since the last call.
+pub fn take_cancel() -> bool {
+    std::mem::take(&mut conversation().cancel)
+}
+
+/// What to draw now: the dictation's bar, else the conversation's pill.
+pub fn current(dictator: &Dictator) -> Bar {
+    match dictator.bar() {
+        Bar::Hidden => conversation_bar(),
+        other => other,
+    }
+}
 
 pub struct PillView {
     dictator: Entity<Dictator>,
@@ -51,6 +97,20 @@ pub fn capsule(bar: &Bar, accent: u32, on_close: impl Fn(&mut Window, &mut App) 
         }
         Bar::Transcribing => div().flex_1().flex().items_center().text_size(px(12.0)).text_color(rgb(0xe5e5e7)).child("Transcribing..."),
         Bar::Note(text) => div().flex_1().min_w(px(0.0)).flex().items_center().text_size(px(11.0)).text_color(rgb(0xe5e5e7)).child(text.clone()),
+        Bar::Pill { title, subtitle, listening } => {
+            let lead = if *listening {
+                div().flex_none().child(gpui::svg().path("icons/microphone.svg").size(px(14.0)).text_color(rgb(0xff453a)))
+            } else {
+                div().flex_none().text_size(px(14.0)).text_color(rgb(accent)).child("\u{2026}")
+            };
+            let mut text = div().flex_1().min_w(px(0.0)).flex().flex_col().child(
+                div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0xf2f2f7)).child(title.clone()),
+            );
+            if let Some(subtitle) = subtitle {
+                text = text.child(div().text_size(px(11.0)).text_color(rgb(0x98989d)).overflow_hidden().text_ellipsis().child(subtitle.clone()));
+            }
+            div().flex_1().min_w(px(0.0)).flex().items_center().gap_2().child(lead).child(text)
+        }
         Bar::Hidden => div().flex_1(),
     };
     div()
@@ -70,9 +130,10 @@ pub fn capsule(bar: &Bar, accent: u32, on_close: impl Fn(&mut Window, &mut App) 
 
 impl Render for PillView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bar = self.dictator.read(cx).bar();
+        let bar = current(self.dictator.read(cx));
         let dictator = self.dictator.clone();
         capsule(&bar, ui::palette().accent, move |_, cx| {
+            conversation().cancel = true;
             dictator.update(cx, |d, cx| d.cancel(cx));
         })
     }

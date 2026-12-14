@@ -34,6 +34,8 @@ struct Conversation {
 }
 
 pub(super) struct VoiceState {
+    /// What the last spoken message said, for the pill.
+    last_said: Option<String>,
     jobs: JobUpdates,
     conversation: Option<Conversation>,
     settings: VoiceSettings,
@@ -58,6 +60,7 @@ impl VoiceState {
     pub(super) fn new() -> Self {
         Self {
             conversation: None,
+        last_said: None,
         jobs: JobUpdates::new(),
             settings: VoiceSettings { enabled: None, hold_to_talk: true, speech: false, speak_job_updates: true },
             dictation: Dictation::new(true),
@@ -182,13 +185,28 @@ impl ChatView {
             }
             None => self.listen(cx),
         }
-        self.sync_conversation_flag();
+        self.sync_conversation_flag(cx);
         self.ensure_pump(cx);
     }
 
     /// Tells the "Hey <pet name>" listener whether a conversation holds the microphone.
-    pub(super) fn sync_conversation_flag(&self) {
+    pub(super) fn sync_conversation_flag(&mut self, cx: &mut Context<Self>) {
         crate::wake::set_conversation(self.voice.conversation.is_some());
+        // The floating pill says what the conversation is doing.
+        let bar = match &self.voice.conversation {
+            None => crate::pill::Bar::Hidden,
+            Some(c) if c.detector.is_some() => crate::pill::Bar::Pill { title: "Listening...".into(), subtitle: None, listening: true },
+            Some(c) if c.waiting_since.is_some() => crate::pill::Bar::Pill {
+                title: if self.voice.reading() { "Reading...".into() } else { "Got it...".into() },
+                subtitle: self.voice.last_said.clone(),
+                listening: false,
+            },
+            Some(_) => crate::pill::Bar::Pill { title: "Transcribing...".into(), subtitle: None, listening: false },
+        };
+        crate::pill::set_conversation_bar(bar);
+        if crate::pill::take_cancel() && self.voice.conversation.is_some() {
+            self.end_conversation(cx);
+        }
     }
 
     /// Opens the microphone for the next message of the conversation.
@@ -208,6 +226,8 @@ impl ChatView {
         if self.voice.conversation.take().is_some() {
             self.cancel_dictation(cx);
             self.stop_reading(cx);
+            crate::pill::set_conversation_bar(crate::pill::Bar::Hidden);
+            crate::wake::set_conversation(false);
         }
     }
 
@@ -231,6 +251,7 @@ impl ChatView {
 
     /// A transcript arrived during a conversation: it goes to the chat as a message and the reply is awaited.
     fn conversation_transcript(&mut self, cx: &mut Context<Self>) {
+        self.voice.last_said = Some(self.input.read(cx).text().trim().to_string()).filter(|t| !t.is_empty());
         if let Some(c) = &mut self.voice.conversation {
             c.waiting_since = Some(Instant::now());
         }
@@ -553,7 +574,7 @@ impl ChatView {
             self.drop_link();
         }
         self.conversation_tick(cx);
-        self.sync_conversation_flag();
+        self.sync_conversation_flag(cx);
         // A transcript the host could not make ends the conversation instead of listening again for ever.
         if matches!(self.voice.dictation.phase(), Phase::Error(_)) && self.voice.conversation.is_some() {
             self.voice.conversation = None;

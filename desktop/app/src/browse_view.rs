@@ -259,7 +259,13 @@ impl BrowseView {
                     })),
             );
         }
-        div().flex_shrink(1.0).min_w(px(0.0)).flex().items_center().gap_1p5().child(row).child(
+        // A chip that is cut off by the edge fades out instead of leaving a sliver.
+        let fade = div().absolute().top_0().right_0().h_full().w(px(18.0)).bg(gpui::linear_gradient(
+            90.0,
+            gpui::linear_color_stop(gpui::rgba((p.content_bg << 8) | 0x00), 0.0),
+            gpui::linear_color_stop(gpui::rgba((p.content_bg << 8) | 0xff), 1.0),
+        ));
+        div().flex_shrink(1.0).min_w(px(0.0)).flex().items_center().gap_1p5().child(div().relative().min_w(px(0.0)).flex_shrink(1.0).child(row).child(fade)).child(
             div()
                 .id("memory-cleanup")
                 .flex_none()

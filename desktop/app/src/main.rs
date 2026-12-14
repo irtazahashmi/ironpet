@@ -9,14 +9,12 @@ mod browse_view;
 mod backend;
 mod chat_view;
 mod dashboards_view;
-#[cfg(any(windows, target_os = "macos"))]
 mod dictator;
 #[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
 mod paste;
 mod wake;
 mod whisper;
-#[cfg(any(windows, target_os = "macos"))]
 mod pill;
 mod main_window;
 mod notifications_view;
@@ -192,7 +190,7 @@ fn main() {
                     #[cfg(any(windows, target_os = "macos"))]
                     {
                         // The dictation bar is open while there is something to show, and it never takes the focus.
-                        let show = dictator.read(cx).bar() != dictator::Bar::Hidden;
+                        let show = pill::current(dictator.read(cx)) != pill::Bar::Hidden;
                         let current = std::mem::take(&mut *pill_window.borrow_mut());
                         match (show, current) {
                             (true, pill::Slot::Closed) => pill::open(cx, &dictator, &pill_window),

@@ -346,6 +346,11 @@ pub struct TextInput {
 }
 
 impl TextInput {
+    /// Moves the keyboard focus to this field.
+    pub fn focus(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
+        window.focus(&self.focus, cx);
+    }
+
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         let mut input = Self {
             focus: cx.focus_handle(),

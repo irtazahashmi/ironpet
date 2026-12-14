@@ -561,6 +561,7 @@ impl SettingsView {
             Ok(()) => {
                 let _ = setup.settings.save(&settings);
                 self.shortcut_error = None;
+                self.shortcut_editing = None;
                 self.state.update(cx, |s, _| s.shortcuts_changed = true);
             }
             Err(e) => self.shortcut_error = Some((shortcut, e)),
@@ -568,20 +569,62 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// One shortcut: its title, the field the person types the combination in, and the refusal under it.
-    fn shortcut_row(&self, shortcut: Shortcut, notes: &[&'static str]) -> Div {
-        let input = match shortcut {
-            Shortcut::Voice => self.inputs.shortcut_voice.input.clone(),
-            Shortcut::Dictation => self.inputs.shortcut_dictation.input.clone(),
-            Shortcut::Spoken => self.inputs.shortcut_spoken.input.clone(),
+    /// One shortcut: its title, the combination as a chip (a field while a new one is typed) and a button that turns it off. The
+    /// refusal and the notes of the platform go under it.
+    fn shortcut_row(&self, shortcut: Shortcut, notes: &[&'static str], cx: &mut Context<Self>) -> Div {
+        let (synced, saved_text) = match shortcut {
+            Shortcut::Voice => (&self.inputs.shortcut_voice, self.inputs.shortcut_voice.last.clone()),
+            Shortcut::Dictation => (&self.inputs.shortcut_dictation, self.inputs.shortcut_dictation.last.clone()),
+            Shortcut::Spoken => (&self.inputs.shortcut_spoken, self.inputs.shortcut_spoken.last.clone()),
         };
         let p = ui::palette();
-        let mut row = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .py_2()
-            .child(line(shortcut.title(), None, div().w(px(180.0)).flex().child(framed(input))));
+        let editing = self.shortcut_editing == Some(shortcut);
+        let control = if editing {
+            div().w(px(180.0)).flex().child(framed(synced.input.clone()))
+        } else {
+            let label = if saved_text.is_empty() { "Off".to_string() } else { chip_text(&saved_text) };
+            let input = synced.input.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id(id("shortcut-chip", shortcut.title()))
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(p.field_bg))
+                        .text_size(px(12.0))
+                        .cursor_pointer()
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.shortcut_editing = Some(shortcut);
+                            this.shortcut_error = None;
+                            input.update(cx, |i, cx| i.focus(window, cx));
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .id(id("shortcut-clear", shortcut.title()))
+                        .size(px(18.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(gpui::svg().path("icons/x.svg").size(px(10.0)).text_color(rgb(p.muted)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            match shortcut {
+                                Shortcut::Voice => this.inputs.shortcut_voice.input.update(cx, |i, cx| i.set_text("", cx)),
+                                Shortcut::Dictation => this.inputs.shortcut_dictation.input.update(cx, |i, cx| i.set_text("", cx)),
+                                Shortcut::Spoken => this.inputs.shortcut_spoken.input.update(cx, |i, cx| i.set_text("", cx)),
+                            }
+                            this.save_shortcut(shortcut, cx);
+                        })),
+                )
+        };
+        let mut row = div().flex().flex_col().gap_1().py_2().child(line(shortcut.title(), None, control));
         for note in notes {
             row = row.child(muted(*note));
         }
@@ -630,7 +673,7 @@ impl SettingsView {
 
     /// "Hey <pet name>": the switch, what the listener is doing, and the speech model it needs, which is downloaded only after the
     /// person presses the button that shows its size.
-    fn wake_group(&self, cx: &mut Context<Self>) -> Div {
+    fn wake_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
         use crate::wake::{Command, ModelState};
         use ironpet_shell_core::wake_model::{size_text, MODEL};
         let p = ui::palette();
@@ -674,7 +717,7 @@ impl SettingsView {
             };
             rows.push(model_row);
         }
-        group_with(Some(format!("Hey {pet}").into()), rows, Some(WAKE_NOTE.to_string()))
+        rows
     }
 
     /// "Talk to the chat": the spoken message shortcut, when a message is sent, when listening stops and the job updates.
@@ -688,12 +731,11 @@ impl SettingsView {
             None,
             stepper(SharedString::from("stepper-end-pause"), true, up, down),
         );
-        let silence_row = self.value_stepper_row("voiceMode.silenceSeconds", "s", cx);
-        group(
-            Some("Talk to the chat"),
-            vec![self.shortcut_row(Shortcut::Spoken, &[]), pause_row, silence_row, self.toggle_row("voiceMode.speakJobUpdates", cx)],
-            Some(SPOKEN_NOTE.to_string()),
-        )
+        let mut rows = vec![self.shortcut_row(Shortcut::Spoken, &[], cx)];
+        rows.extend(self.wake_rows(cx));
+        rows.push(pause_row);
+        rows.push(self.toggle_row("voiceMode.speakJobUpdates", cx));
+        group(Some("Talk to the chat"), rows, Some(format!("{SPOKEN_NOTE} {WAKE_NOTE}")))
     }
 
     fn add_project_rule(&mut self, cx: &mut Context<Self>) {
@@ -883,7 +925,7 @@ impl SettingsView {
                     .child(format!("Listening on {address}:{port} (HTTPS)")),
                 crate::phone::Status::Failed(message) => div().text_size(px(11.0)).text_color(rgb(p.warn)).child(message.clone()),
             };
-            let switch = ui::switch("switch-remote", saved.remote_enabled, true)
+            let switch = ui::switch("switch-remote", saved.remote_enabled || matches!(status, crate::phone::Status::Listening { .. }), true)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_remote(cx)));
             sections.push(group(None, vec![line("Remote API", None, switch), line("Status", None, status_text)], Some(REMOTE_NOTE.to_string())));
             if let crate::phone::Status::Listening { .. } = status {
@@ -1085,7 +1127,7 @@ impl SettingsView {
         });
         let refresh = button("refresh-network", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx)));
         let mut rows = vec![
-            self.text_row("remote.machineName", &self.inputs.machine_name.input, true, cx),
+            line("Name", None, div().w(px(280.0)).flex().justify_end().text_size(px(12.0)).child(self.inputs.machine_name.input.clone())),
             line("Network", None, div().flex().items_center().gap_2().child(network).child(refresh)),
         ];
         if self.custom_address {
@@ -1117,11 +1159,12 @@ impl SettingsView {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(0.0))
                                 .flex()
                                 .flex_col()
                                 .items_start()
                                 .gap_2()
-                                .child(div().text_size(px(11.0)).child(QR_NOTE))
+                                .child(div().w_full().whitespace_normal().text_size(px(11.0)).child(QR_NOTE))
                                 .child(button("regenerate-code", "Regenerate code", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx))))
                                 .child(
                                     button("copy-link", if copied { "Copied" } else { "Copy pairing link" }, p.text).on_click(cx.listener(move |this, _, _, cx| {
@@ -2996,23 +3039,24 @@ impl SettingsView {
             );
         }
         let mut sections = vec![
-            group(
-                Some("Talk to the pet"),
+            group_with(
+                Some(format!("Talk to {}", self.pet_name()).into()),
                 vec![
                     self.toggle_row("voice.enabled", cx),
-                    self.shortcut_row(Shortcut::Voice, &[]),
+                    self.shortcut_row(Shortcut::Voice, &[], cx),
                     self.shortcut_row(
                         Shortcut::Dictation,
                         &[(!shortcuts::has_fn_key_event()).then_some(shortcuts::FN_NOTE), crate::paste::row_note()].into_iter().flatten().collect::<Vec<_>>(),
+                        cx,
                     ),
                     self.toggle_row("voice.holdToTalk", cx),
+                    self.toggle_row("voice.removeFillerWords", cx),
                 ],
                 Some(VOICE_NOTE.to_string()),
             ),
-            self.spoken_group(cx),
-            self.wake_group(cx),
         ];
         sections.push(self.speech_group(cx));
+        sections.push(self.spoken_group(cx));
         sections.push(self.words_group(cx));
         sections.push(self.models_group(vec![line("Voice runs on", None, segmented(providers)), muted(in_use).py_2()], !server, cx));
         if server {
@@ -3422,6 +3466,22 @@ fn form_text(form: &ironpet_shell_core::settings_form::SettingsForm, key: &str, 
 }
 
 /// The QR code of a pairing link, painted as squares on a white card with the quiet zone the scanners want.
+/// A shortcut as the chip shows it: the symbols of the modifiers on a Mac ("^⌥V"), the typed text elsewhere.
+fn chip_text(text: &str) -> String {
+    if !cfg!(target_os = "macos") {
+        return text.to_string();
+    }
+    text.split('+')
+        .map(|part| match part.trim().to_lowercase().as_str() {
+            "ctrl" | "control" => "\u{2303}".to_string(),
+            "alt" | "option" | "opt" => "\u{2325}".to_string(),
+            "shift" => "\u{21E7}".to_string(),
+            "cmd" | "command" | "super" | "meta" => "\u{2318}".to_string(),
+            other => other.to_uppercase(),
+        })
+        .collect()
+}
+
 fn qr_block(link: &str) -> Div {
     let size = 150.0;
     let Some((width, dark)) = ironpet_shell_core::qr::modules(link) else {

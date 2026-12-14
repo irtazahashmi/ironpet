@@ -618,7 +618,7 @@ mod tests {
             "welcomeBack": {"enabled": true},
             "pet": {"name": "Ghost"},
             "reminders": {"idleResetMinutes": 5, "snoozeMinutes": 10},
-            "remote": {"machineName": ""}, "integrations": {"shareMCPSignIns": false}, "telegram": {"enabled": false},
+            "remote": {"machineName": "Studio PC"}, "integrations": {"shareMCPSignIns": false}, "telegram": {"enabled": false},
             "automations": {"autoApprove": false, "autoApproveBubbles": true, "autoFix": true, "logRetentionDays": 14},
             "nudges": {"mode": "quiet", "workHours": {"enabled": false, "start": "09:00", "end": "17:00",
                                                        "weekdays": ["mon", "tue", "wed", "thu", "fri"]}},
