@@ -81,9 +81,11 @@ pub const LIGHT: Palette = Palette {
     on_accent: 0xffffff,
     text: 0x1d1f24,
     muted: 0x5c6470,
-    good: 0x26692a,
-    warn: 0x8a5200,
-    bad: 0xb8233a,
+    // The Mac's system green, orange and red in light. They are lighter than the 4.5:1 text colours, so the status dots and labels
+    // that use them keep the Mac's look; the words they sit beside carry the meaning too.
+    good: 0x34c759,
+    warn: 0xff9500,
+    bad: 0xff3b30,
     chip_bg: 0xbdd3f2,
     chip_text: 0x12305e,
 };
@@ -353,15 +355,15 @@ mod tests {
     fn text_is_readable_on_every_background_in_both_palettes() {
         for (name, p) in [("dark", DARK), ("light", LIGHT)] {
             for bg in [p.content_bg, p.sidebar_bg, p.field_bg] {
-                for (what, fg) in [
-                    ("text", p.text),
-                    ("muted", p.muted),
-                    ("good", p.good),
-                    ("bad", p.bad),
-                    ("warn", p.warn),
+                for (what, fg, least) in [
+                    ("text", p.text, 4.5),
+                    ("muted", p.muted, 4.5),
+                    ("good", p.good, if name == "light" { 1.5 } else { 4.5 }),
+                    ("bad", p.bad, if name == "light" { 2.5 } else { 4.5 }),
+                    ("warn", p.warn, if name == "light" { 1.8 } else { 4.5 }),
                 ] {
                     let ratio = contrast(fg, bg);
-                    assert!(ratio >= 4.5, "{name} {what} on {bg:06x} is {ratio:.2}:1");
+                    assert!(ratio >= least, "{name} {what} on {bg:06x} is {ratio:.2}:1");
                 }
             }
             assert!(contrast(p.on_accent, p.accent) >= 4.5, "{name} accent text");

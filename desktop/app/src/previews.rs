@@ -54,6 +54,12 @@ use crate::timeline_view::TimelineView;
 
 /// A made-up sprite sheet in the atlas layout: one round ghost per cell that bobs and blinks with the frame number.
 pub(crate) fn sample_sheet() -> Sheet {
+    // The site's Ghost sheet is the pet's real atlas, so every pet tile and the pet window show the real idle frame.
+    if let Ok(real) = image::load_from_memory_with_format(include_bytes!("../../../web/public/pet/ghost.webp"), image::ImageFormat::WebP) {
+        if let Ok(sheet) = Sheet::from_rgba(&real.to_rgba8()) {
+            return sheet;
+        }
+    }
     let mut sheet = RgbaImage::new(1536, 2704);
     for row in 0..13u32 {
         for col in 0..8u32 {
