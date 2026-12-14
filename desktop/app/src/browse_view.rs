@@ -115,6 +115,112 @@ impl BrowseView {
         );
     }
 
+    fn dismiss_all(&mut self, cx: &mut Context<Self>) {
+        self.on_host(
+            cx,
+            |client| client.dismiss_all_alerts().map_err(|e| e.to_string()),
+            |this, result, cx| match result {
+                Err(e) => this.rows = Some(Err(e)),
+                Ok(()) => this.reload(cx),
+            },
+        );
+    }
+
+    fn ask_about(&mut self, id: String, cx: &mut Context<Self>) {
+        self.on_host(
+            cx,
+            move |client| client.ask_about_alert(&id).map_err(|e| e.to_string()),
+            |this, result, _| {
+                if let Err(e) = result {
+                    this.rows = Some(Err(e));
+                }
+            },
+        );
+    }
+
+    /// One alert as the Mac draws it: the status icon, the title and subtitle, the coloured label with the time since, and the buttons.
+    fn alert_card(&mut self, ix: usize, row: &Row, card: browse::AlertCard, pet: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
+        let colour = match card.tone {
+            Tone::Bad => p.bad,
+            Tone::Warn => p.warn,
+            Tone::Good => p.good,
+            Tone::Neutral => p.accent,
+        };
+        let icon = if card.symbol.contains("eye") {
+            "icons/alert-eye.svg"
+        } else if card.symbol.contains("thumb") {
+            "icons/alert-thumb.svg"
+        } else {
+            "icons/alert-x.svg"
+        };
+        let button = |id: &'static str, label: String, with_icon: bool| {
+            div()
+                .id((id, ix))
+                .flex_none()
+                .h(px(20.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1()
+                .rounded_md()
+                .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+                .text_size(px(11.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(p.field_hover)))
+                .when(with_icon, |b| b.child(gpui::svg().path("icons/sparkle.svg").size(px(11.0)).text_color(rgb(p.text))))
+                .child(SharedString::from(label))
+        };
+        let (open_id, ask_id) = (card.url.clone(), row.id.clone());
+        div()
+            .flex_none()
+            .flex()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .rounded(px(8.0))
+            .bg(rgb(p.card_bg))
+            .child(div().pt_0p5().child(gpui::svg().path(icon).size(px(16.0)).flex_none().text_color(rgb(colour))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(row.title.clone())))
+                    .when(!row.subtitle.is_empty(), |c| {
+                        c.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone())))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .pt_0p5()
+                            .when_some(card.url.clone(), |r, _| {
+                                r.child(button("alert-open", "Open".to_string(), false).on_click(cx.listener(move |_, _, _, _| {
+                                    if let Some(url) = &open_id {
+                                        crate::tasks_view::open_in_browser(url);
+                                    }
+                                })))
+                            })
+                            .when(card.can_ask, |r| {
+                                r.child(button("alert-ask", format!("Ask {pet}"), true).on_click(cx.listener(move |this, _, _, cx| this.ask_about(ask_id.clone(), cx))))
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .text_size(px(11.0))
+                    .child(div().font_weight(gpui::FontWeight::BOLD).text_color(rgb(colour)).child(SharedString::from(row.badge.as_ref().map(|b| b.0.clone()).unwrap_or_default())))
+                    .child(div().text_color(rgb(p.muted)).child(SharedString::from(card.elapsed.clone()))),
+            )
+    }
+
     fn open_text(&mut self, id: String, title: String, cx: &mut Context<Self>) {
         self.detail = Some((title, None));
         self.on_host(
@@ -165,6 +271,7 @@ impl Render for BrowseView {
         };
         let _count = rows.iter().filter(|r| !r.heading).count();
 
+        let pet = self.state.read(cx).chrome.pet_name.clone();
         let mut list = div()
             .id("browse-list")
             .flex_1()
@@ -193,6 +300,10 @@ impl Render for BrowseView {
                         .text_color(rgb(p.muted))
                         .child(SharedString::from(row.title.to_uppercase())),
                 );
+                continue;
+            }
+            if let Some(card) = row.alert.clone() {
+                list = list.child(self.alert_card(ix, &row, card, &pet, cx));
                 continue;
             }
             let id = row.id.clone();
@@ -305,6 +416,18 @@ impl Render for BrowseView {
             .child(
                 ui::view_header(self.kind.title())
                     .child(div().flex_1())
+                    .when(self.kind == Kind::Alerts, |h| {
+                        h.child(
+                            div()
+                                .id("clear-all")
+                                .text_size(px(11.0))
+                                .text_color(rgb(p.muted))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(rgb(p.text)))
+                                .child("Clear all")
+                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_all(cx))),
+                        )
+                    })
                     .when(self.kind.searchable(), |h| h.child(ui::search_box(self.search.clone()))),
             )
             .child(list)

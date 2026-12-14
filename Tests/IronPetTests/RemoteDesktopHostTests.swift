@@ -129,6 +129,26 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertTrue((found.json["path"] as? String)?.hasPrefix("/") == true)
     }
 
+    func testOnlyTheDesktopClearsTheAutomationLogs() async throws {
+        for id in ["a", "b"] {
+            _ = try h.api.automations.create(CreateAutomationRequest(definition: #"{"id":"\#(id)","name":"\#(id)","trigger":{"type":"interval","minutes":45},"action":{"type":"bubble","title":"t"}}"#))
+            _ = try await h.api.automations.runNow(id)
+        }
+        func logged() -> [String] { h.api.automations.logs().map(\.automation) }
+        let before = logged()
+        XCTAssertFalse(before.isEmpty)
+        let denied = try await call("DELETE", "/v1/automations/logs", as: phone)
+        XCTAssertEqual(denied.status, 403)
+        XCTAssertEqual(logged(), before)
+        let one = try await call("DELETE", "/v1/automations/logs?id=a", as: desktop)
+        XCTAssertEqual(one.status, 200)
+        XCTAssertFalse(logged().contains("a"))
+        XCTAssertTrue(logged().contains("b"))
+        let all = try await call("DELETE", "/v1/automations/logs", as: desktop)
+        XCTAssertEqual(all.status, 200)
+        XCTAssertTrue(logged().isEmpty)
+    }
+
     private func patch(_ object: [String: Any], as token: String) async throws -> RemoteReply {
         try await call("PATCH", "/v1/settings", as: token, object)
     }

@@ -317,6 +317,35 @@ pub fn create(host: &dyn EditorHost, draft: &Draft) -> Result<(), Vec<String>> {
     host.create(&body).map_err(|e| host_errors(&e))
 }
 
+/// What the New automation sheet starts with: a reminder that pops a bubble every 45 minutes of keyboard time. The fields are the ones
+/// `automations.schema.json` describes.
+pub const NEW_TEMPLATE: &str = r#"{
+  "name": "Stretch break",
+  "enabled": true,
+  "trigger": {
+    "type": "interval",
+    "minutes": 45,
+    "clock": "active"
+  },
+  "action": {
+    "type": "bubble",
+    "title": "Stretch break",
+    "body": "Stand up and stretch"
+  }
+}"#;
+
+/// Creates an automation from the JSON the person wrote in the New automation sheet.
+pub fn create_json(host: &dyn EditorHost, text: &str) -> Result<(), Vec<String>> {
+    let value: Value = serde_json::from_str(text).map_err(|e| vec![format!("The text is not valid JSON: {e}")])?;
+    let Some(object) = value.as_object() else {
+        return Err(vec!["The text must be a JSON object.".into()]);
+    };
+    if object.get("name").and_then(|n| n.as_str()).is_none_or(|n| n.trim().is_empty()) {
+        return Err(vec!["Give the automation a \"name\".".into()]);
+    }
+    host.create(&value).map_err(|e| host_errors(&e))
+}
+
 /// Sends the text to the chat for the agent to build the automation, as the Mac's "Ask the pet" does.
 pub fn ask(host: &dyn EditorHost, text: &str) -> Result<(), Vec<String>> {
     let text = text.trim();
@@ -703,6 +732,17 @@ mod tests {
         assert!(host.calls.borrow().is_empty());
         save_edit(&host, "a", old, r#"{"name":"B"}"#).unwrap();
         assert_eq!(*host.calls.borrow(), [r#"update a {"name":"B"}"#]);
+    }
+
+    #[test]
+    fn the_new_sheet_sends_its_template_and_refuses_text_that_is_not_an_automation() {
+        let host = Fake::default();
+        assert_eq!(create_json(&host, NEW_TEMPLATE), Ok(()));
+        assert!(host.calls.borrow()[0].starts_with("create {"));
+        assert!(create_json(&host, "{").unwrap_err()[0].starts_with("The text is not valid JSON"));
+        assert_eq!(create_json(&host, "[]").unwrap_err(), vec!["The text must be a JSON object.".to_string()]);
+        assert_eq!(create_json(&host, r#"{"name":" "}"#).unwrap_err().len(), 1);
+        assert_eq!(host.calls.borrow().len(), 1);
     }
 
     #[test]

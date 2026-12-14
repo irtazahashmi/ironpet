@@ -410,9 +410,9 @@ fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::
     match kind {
         BrowseKind::Alerts => alert_rows(
             &[
-                Alert { id: "al1".into(), title: "CI failed on main".into(), subtitle: "ironpet".into(), label: "Failed".into(), mood: "failed".into(), date: "2026-12-14T09:38:00Z".into() },
-                Alert { id: "al2".into(), title: "Sam replied to the Q4 budget".into(), subtitle: "Mail".into(), label: "Needs you".into(), mood: "needsInput".into(), date: "2026-12-14T09:13:00Z".into() },
-                Alert { id: "al3".into(), title: "Two pull requests changed".into(), subtitle: "GitHub PR and CI alerts".into(), label: "Watcher".into(), mood: "info".into(), date: "2026-12-14T06:43:00Z".into() },
+                Alert { id: "al1".into(), title: "Make the settings page responsive".into(), subtitle: "you/web-app #42 · build".into(), label: "CI failed".into(), symbol: "xmark.circle.fill".into(), mood: "failed".into(), date: "2026-12-14T09:40:53Z".into(), can_ask: true, url: Some("https://github.com/you/web-app/pull/42".into()) },
+                Alert { id: "al2".into(), title: "Add rate limiting to public endpoints".into(), subtitle: "you/api-server #17".into(), label: "Review requested".into(), symbol: "eye.fill".into(), mood: "needsInput".into(), date: "2026-12-14T09:27:53Z".into(), can_ask: true, url: Some("https://github.com/you/api-server/pull/17".into()) },
+                Alert { id: "al3".into(), title: "Fix flaky login test".into(), subtitle: "you/demo-app #8".into(), label: "Approved".into(), symbol: "hand.thumbsup.fill".into(), mood: "done".into(), date: "2026-12-14T09:12:53Z".into(), can_ask: false, url: Some("https://github.com/you/demo-app/pull/8".into()) },
             ],
             now,
         ),
@@ -998,24 +998,6 @@ fn sample_chat_options() -> ironpet_shell_core::chat_options::ChatOptions {
 }
 
 /// The form of a once-only reminder with a time that has passed.
-fn sample_draft() -> ironpet_shell_core::automation_editor::Draft {
-    use ironpet_shell_core::automation_editor::{Draft, Kind, Schedule};
-    Draft {
-        name: "Call the dentist".into(),
-        kind: Kind::Reminder,
-        text: "Ask for an appointment next week".into(),
-        schedule: Schedule::Once,
-        at: "2026-12-01 09:00".into(),
-        ..Draft::default()
-    }
-}
-
-/// What the host answers with a 400 for it, one problem per line.
-fn sample_host_errors() -> Vec<String> {
-    vec!["trigger.at is in the past".into()]
-}
-
-/// The host's list as it answers `GET /v1/automations`, indented.
 fn sample_automations_json() -> String {
     r#"{
   "automations": [
@@ -2003,9 +1985,9 @@ fn open_shot(
                 let mut view =
                     AutomationsView::for_preview(state.clone(), window, now, "MacBook Pro", automations_open, cx);
                 match panel {
-                    PanelCase::NewAutomation => view.preview_new(sample_draft(), sample_host_errors(), cx),
+                    PanelCase::NewAutomation => view.preview_new(Vec::new(), cx),
                     PanelCase::AutomationsJson => view.preview_json(&sample_automations_json(), cx),
-                    PanelCase::AutomationLogs => view.preview_logs("a1"),
+                    PanelCase::AutomationLogs => view.preview_logs(),
                     _ => {}
                 }
                 view

@@ -152,6 +152,14 @@ package struct RemoteDesktopHost {
         return ["path": paths.file.path, "exists": FileManager.default.fileExists(atPath: paths.file.path)]
     }
 
+    /// `DELETE /v1/automations/logs`, or with `?id=` one automation's lines only: the log page's Clear. The lines are the host's own, so
+    /// only the desktop app deletes them.
+    package func clearAutomationLogs(id: String?) throws -> [String: Any] {
+        try requireDesktop()
+        api.automations.clearLogs(automation: id)
+        return ["cleared": true]
+    }
+
     // MARK: Settings
 
     /// What a setting's value must be.

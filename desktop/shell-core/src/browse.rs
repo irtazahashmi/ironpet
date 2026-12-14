@@ -66,6 +66,20 @@ pub struct Row {
     pub heading: bool,
     /// The row can be dismissed (an alert) or opened for its text (a meeting).
     pub action: Option<RowAction>,
+    /// An alert's own parts, which its card draws instead of the plain row.
+    pub alert: Option<AlertCard>,
+}
+
+/// What an alert card shows beyond the title and subtitle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertCard {
+    /// The host's SF Symbol name, such as `xmark.circle.fill`.
+    pub symbol: String,
+    pub tone: Tone,
+    /// "3 min, 7 sec".
+    pub elapsed: String,
+    pub url: Option<String>,
+    pub can_ask: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +98,7 @@ impl Row {
             when: None,
             heading: false,
             action: None,
+            alert: None,
         }
     }
 }
@@ -98,9 +113,14 @@ pub struct Alert {
     #[serde(default)]
     pub label: String,
     #[serde(default)]
+    pub symbol: String,
+    #[serde(default)]
     pub mood: String,
     #[serde(default)]
     pub date: String,
+    #[serde(default)]
+    pub can_ask: bool,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -242,7 +262,19 @@ fn mood_tone(mood: &str) -> Tone {
     match mood {
         "failed" | "error" => Tone::Bad,
         "needsInput" | "waiting" | "attention" => Tone::Warn,
+        "done" | "success" => Tone::Good,
         _ => Tone::Neutral,
+    }
+}
+
+/// "7 sec", "3 min, 7 sec" or "2 hr, 5 min": how long ago an alert was raised, as the Mac writes it.
+pub fn elapsed(iso: &str, now: i64) -> String {
+    let Some(then) = crate::inbox::epoch(iso) else { return String::new() };
+    let seconds = (now - then).max(0);
+    match seconds {
+        0..=59 => format!("{seconds} sec"),
+        60..=3599 => format!("{} min, {} sec", seconds / 60, seconds % 60),
+        _ => format!("{} hr, {} min", seconds / 3600, seconds % 3600 / 60),
     }
 }
 
@@ -254,6 +286,13 @@ pub fn alert_rows(alerts: &[Alert], now: i64) -> Vec<Row> {
             badge: (!a.label.is_empty()).then(|| (a.label.clone(), mood_tone(&a.mood))),
             when: ago(&a.date, now),
             action: Some(RowAction::Dismiss),
+            alert: Some(AlertCard {
+                symbol: a.symbol.clone(),
+                tone: mood_tone(&a.mood),
+                elapsed: elapsed(&a.date, now),
+                url: a.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+                can_ask: a.can_ask,
+            }),
             ..Row::new(&a.id, &a.title)
         })
         .collect()
@@ -394,11 +433,23 @@ mod tests {
             label: "Failed".into(),
             mood: "failed".into(),
             date: "2026-12-13T11:55:00Z".into(),
+            ..Default::default()
         }];
         let rows = alert_rows(&alerts, now());
         assert_eq!(rows[0].badge, Some(("Failed".into(), Tone::Bad)));
         assert_eq!(rows[0].when.as_deref(), Some("5 min. ago"));
         assert_eq!(rows[0].action, Some(RowAction::Dismiss));
+        assert_eq!(rows[0].alert.as_ref().unwrap().elapsed, "5 min, 0 sec");
+    }
+
+    #[test]
+    fn elapsed_time_reads_seconds_then_minutes_then_hours() {
+        let at = |iso: &str| elapsed(iso, now());
+        assert_eq!(at("2026-12-13T11:59:53Z"), "7 sec");
+        assert_eq!(at("2026-12-13T11:56:53Z"), "3 min, 7 sec");
+        assert_eq!(at("2026-12-13T09:55:00Z"), "2 hr, 5 min");
+        assert_eq!(at("2026-12-13T12:00:09Z"), "0 sec");
+        assert_eq!(at("nonsense"), "");
     }
 
     #[test]

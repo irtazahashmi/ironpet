@@ -574,6 +574,10 @@ package final class RemoteServer {
         }
         // Before `:id`, which would take "file" for an id.
         router.get("/v1/automations/file") { [self] _, context in await self.desktopHost(context) { try $0.automationsFile() } }
+        router.delete("/v1/automations/logs") { [self] request, context in
+            let id = Self.query(request)["id"]?.first
+            return await self.desktopHost(context) { try $0.clearAutomationLogs(id: id) }
+        }
         router.get("/v1/automations/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).get(id) }

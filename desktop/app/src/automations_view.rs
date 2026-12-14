@@ -214,13 +214,13 @@ fn small_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, 
     div()
         .id(id)
         .flex_none()
-        .h(px(22.0))
-        .px_2p5()
+        .h(px(20.0))
+        .px_2()
         .flex()
         .items_center()
         .rounded_md()
         .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
-        .text_size(px(12.0))
+        .text_size(px(11.0))
         .text_color(rgb(colour))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(p.field_hover)))
@@ -437,8 +437,8 @@ impl AutomationsView {
         let meta = meta_line(&row, next.as_deref(), now);
         let device = if self.device.is_empty() { "the host".to_string() } else { self.device.clone() };
         let on = row.enabled;
-        let (run_id, edit_id, edit_name, delete_id, copy_id, logs_id, toggle_id) =
-            (id.to_string(), id.to_string(), row.name.clone(), id.to_string(), id.to_string(), id.to_string(), id.to_string());
+        let (run_id, edit_id, edit_name, delete_id, copy_id, toggle_id) =
+            (id.to_string(), id.to_string(), row.name.clone(), id.to_string(), id.to_string(), id.to_string());
         let confirming = self.confirm_delete.as_deref() == Some(id);
         let tag_colour = if on { p.good } else { p.muted };
         let summary_row = |ix: usize, glyph: &'static str, label: &'static str, value: gpui::AnyElement| {
@@ -520,7 +520,7 @@ impl AutomationsView {
                                     .items_center()
                                     .gap_1p5()
                                     .text_size(px(11.0))
-                                    .font_family("monospace")
+                                    .font_family(crate::chat_view::MONO)
                                     .text_color(rgb(p.muted))
                                     .cursor_pointer()
                                     .child(SharedString::from(row.id.clone()))
@@ -534,7 +534,7 @@ impl AutomationsView {
                                     .flex()
                                     .flex_wrap()
                                     .gap_1p5()
-                                    .child(small_button("d-logs", "Show logs...", p.text).on_click(cx.listener(move |this, _, _, cx| this.open_logs(Some(logs_id.clone()), cx))))
+                                    .child(small_button("d-logs", "Show logs...", p.text).on_click(cx.listener(move |this, _, _, cx| this.open_logs(None, cx))))
                                     .when(row.action.is_some(), |r| {
                                         r.child(small_button("d-run", "Run now", p.text).on_click(cx.listener(move |this, _, _, cx| {
                                             this.state.read(cx).run_automation_now(&run_id);
@@ -658,7 +658,7 @@ impl AutomationsView {
                     .child(card().p_3().text_size(px(13.0)).whitespace_normal().child(SharedString::from(e.summary.clone())))
                     .when(!e.detail.is_empty(), |c| {
                         c.child(bar("OUTPUT")).child(
-                            card().p_3().text_size(px(11.0)).font_family("monospace").whitespace_normal().child(SharedString::from(e.detail.clone())),
+                            card().p_3().text_size(px(11.0)).font_family(crate::chat_view::MONO).whitespace_normal().child(SharedString::from(e.detail.clone())),
                         )
                     })
             }
@@ -731,6 +731,18 @@ impl AutomationsView {
                                 })),
                         )
                         .child(div().flex_1())
+                        .child(small_button("logs-clear", "Clear", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            let only = this.log_only.clone();
+                            this.on_host(
+                                cx,
+                                move |client| client.clear_automation_logs(only.as_deref()).map_err(|e| e.to_string()),
+                                |this, result, cx| {
+                                    this.notice = result.err();
+                                    let only = this.log_only.clone();
+                                    this.open_logs(only, cx);
+                                },
+                            );
+                        })))
                         .child(small_button("logs-refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| {
                             let only = this.log_only.clone();
                             this.open_logs(only, cx);
@@ -745,7 +757,7 @@ impl AutomationsView {
                             .child(card().w(px(300.0)).flex_none().h_full().child(left))
                             .child(right),
                     )
-                    .child(div().flex_none().text_size(px(11.0)).text_color(rgb(p.muted)).child("Logs older than 14 days are deleted.")),
+                    .child(div().flex_none().text_size(px(11.0)).text_color(rgb(p.muted)).child("Logs older than 14 days are deleted. Change this under Automations in the ironpet window on the host.")),
             )
             .into_any_element()
     }

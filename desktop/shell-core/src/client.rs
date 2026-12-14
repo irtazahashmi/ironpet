@@ -290,6 +290,16 @@ impl Client {
             .map(|_| ())
     }
 
+    /// `POST /v1/alerts/dismiss-all`.
+    pub fn dismiss_all_alerts(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/alerts/dismiss-all", json!({})).map(|_| ())
+    }
+
+    /// `POST /v1/alerts/:id/ask`: the pet takes the question the alert carries.
+    pub fn ask_about_alert(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/alerts/{}/ask", path_segment(id)), json!({})).map(|_| ())
+    }
+
     pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
         Ok(self.get::<crate::browse::AgentList>("/v1/agents")?.agents)
     }
@@ -362,6 +372,15 @@ impl Client {
     pub fn delete_automation(&self, id: &str) -> Result<(), ClientError> {
         self.delete::<serde_json::Value>(&format!("/v1/automations/{}", path_segment(id)))
             .map(|_| ())
+    }
+
+    /// `DELETE /v1/automations/logs`, with `?id=` for one automation's lines. Desktop only.
+    pub fn clear_automation_logs(&self, id: Option<&str>) -> Result<(), ClientError> {
+        let path = match id {
+            Some(id) => format!("/v1/automations/logs?id={}", path_segment(id)),
+            None => "/v1/automations/logs".to_string(),
+        };
+        self.delete::<serde_json::Value>(&path).map(|_| ())
     }
 
     /// `POST /v1/automations/request`: the text goes to the chat and the agent builds the automation.
