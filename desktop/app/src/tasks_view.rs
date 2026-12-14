@@ -404,7 +404,7 @@ impl Render for TasksView {
             )
         };
         let open = all.len();
-        let groups = inbox::groups(&all, &self.filter, now);
+        let groups = inbox::groups(&all, &self.filter, now, local_offset());
         let labels = inbox::all_labels(&all);
         let empty = if !loaded {
             "Loading tasks"
@@ -540,4 +540,10 @@ impl Render for TasksView {
                     .child(status),
             )
     }
+}
+
+/// The local zone in seconds east of UTC, for the Inbox's day buckets.
+fn local_offset() -> i32 {
+    use chrono::Offset;
+    chrono::Local::now().offset().fix().local_minus_utc()
 }

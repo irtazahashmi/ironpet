@@ -29,7 +29,7 @@ pub fn linux_autostart_path(xdg_config_home: Option<&str>, home: &Path) -> PathB
 
 /// The text of the autostart file. `Exec` quotes the path as the desktop entry spec asks, with `"` and `\` escaped.
 pub fn linux_desktop_entry(exe: &Path) -> String {
-    let path = exe.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
+    let path = exe.display().to_string().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
     format!(
         "[Desktop Entry]\nType=Application\nName=IronPet\nComment=Your desktop pet\nExec=\"{path}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
     )
@@ -242,6 +242,8 @@ mod tests {
         assert!(text.contains("Exec=\"/opt/iron pet/ironpet\"\n"));
         assert!(text.contains("Name=IronPet\n"));
         assert!(linux_desktop_entry(Path::new("/a\"b")).contains("Exec=\"/a\\\"b\""));
+        // A percent sign is a field code in Exec, so it is doubled.
+        assert!(linux_desktop_entry(Path::new("/home/a%b/ironpet")).contains("Exec=\"/home/a%%b/ironpet\""));
     }
 
     #[test]

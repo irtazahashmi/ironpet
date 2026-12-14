@@ -90,20 +90,16 @@ pub fn visible(tasks: &[Task], filter: &InboxFilter) -> Vec<Task> {
     found
 }
 
-/// The visible items in groups. `now` is seconds since 1970. Empty groups are left out.
-pub fn groups(tasks: &[Task], filter: &InboxFilter, now: i64) -> Vec<Group> {
+/// The due-date headings in the order the Mac shows them.
+pub const DATE_ORDER: [&str; 6] = ["Overdue", "Today", "Tomorrow", "This week", "Later", "No due date"];
+
+/// The visible items in groups. `now` is seconds since 1970 and `offset_secs` is the local zone east of UTC. Empty groups are left out.
+pub fn groups(tasks: &[Task], filter: &InboxFilter, now: i64, offset_secs: i32) -> Vec<Group> {
     let items = visible(tasks, filter);
     let titled: Vec<(String, Task)> = match filter.group_by {
         GroupBy::None => return vec![Group { title: String::new(), tasks: items }].into_iter().filter(|g| !g.tasks.is_empty()).collect(),
         GroupBy::Source => items.into_iter().map(|t| (source_title(&t).to_string(), t)).collect(),
-        GroupBy::Date => items
-            .into_iter()
-            .map(|t| (date_title(t.created.as_deref().and_then(epoch), now).to_string(), t))
-            .collect(),
-    };
-    let order: &[&str] = match filter.group_by {
-        GroupBy::Source => &SOURCE_ORDER,
-        _ => &["Today", "Yesterday", "This week", "Earlier"],
+        GroupBy::Date => return date_groups(items, now, offset_secs),
     };
     let mut groups: Vec<Group> = Vec::new();
     for (title, task) in titled {
@@ -112,19 +108,44 @@ pub fn groups(tasks: &[Task], filter: &InboxFilter, now: i64) -> Vec<Group> {
             None => groups.push(Group { title, tasks: vec![task] }),
         }
     }
-    groups.sort_by_key(|g| order.iter().position(|t| *t == g.title).unwrap_or(order.len()));
+    groups.sort_by_key(|g| SOURCE_ORDER.iter().position(|t| *t == g.title).unwrap_or(SOURCE_ORDER.len()));
     groups
 }
 
-fn date_title(created: Option<i64>, now: i64) -> &'static str {
-    let Some(at) = created else { return "Earlier" };
-    let age_days = (now - at).max(0) / 86_400;
-    match age_days {
-        0 => "Today",
-        1 => "Yesterday",
-        2..=6 => "This week",
-        _ => "Earlier",
+/// The Mac's due-date buckets. The day an item is due decides: before today is Overdue, then Today, Tomorrow, This week up to the end
+/// of the calendar week (weeks start on Monday), and Later. Inside a bucket the earliest due day comes first, then the newest added.
+/// An item with no due date, or a due text that is not a `yyyy-MM-dd` date, is under No due date, newest first.
+fn date_groups(items: Vec<Task>, now: i64, offset_secs: i32) -> Vec<Group> {
+    let today = crate::timeline::day_key(now, offset_secs);
+    let tomorrow = crate::timeline::shift_day(&today, 1).unwrap_or_else(|| today.clone());
+    let into_week = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        .iter()
+        .position(|d| *d == crate::timeline::weekday(&today))
+        .unwrap_or(0) as i64;
+    let week_end = crate::timeline::shift_day(&today, 7 - into_week).unwrap_or_else(|| tomorrow.clone());
+    let mut buckets: [Vec<(String, Task)>; 6] = Default::default();
+    for task in items {
+        let due = task.due.as_deref().map(str::trim).filter(|d| crate::timeline::shift_day(d, 0).as_deref() == Some(d));
+        let (index, day) = match due {
+            None => (5, String::new()),
+            Some(d) if d < today.as_str() => (0, d.to_string()),
+            Some(d) if d == today => (1, d.to_string()),
+            Some(d) if d == tomorrow => (2, d.to_string()),
+            Some(d) if d < week_end.as_str() => (3, d.to_string()),
+            Some(d) => (4, d.to_string()),
+        };
+        buckets[index].push((day, task));
     }
+    buckets
+        .into_iter()
+        .enumerate()
+        .filter(|(_, b)| !b.is_empty())
+        .map(|(i, mut b)| {
+            // The items arrive newest first, and a stable sort by due day keeps that order inside a day.
+            b.sort_by(|x, y| x.0.cmp(&y.0));
+            Group { title: DATE_ORDER[i].to_string(), tasks: b.into_iter().map(|(_, t)| t).collect() }
+        })
+        .collect()
 }
 
 /// "2 min. ago", "1 hr. ago", "1 day ago", "1 wk. ago", as the Mac writes them. Under a minute is "just now".
@@ -193,9 +214,15 @@ pub fn epoch(iso: &str) -> Option<i64> {
         "" | "Z" => 0,
         z => {
             let sign = if z.starts_with('-') { -1 } else { 1 };
-            let mut p = z[1..].split(':');
-            let oh: i64 = p.next()?.parse().ok()?;
-            let om: i64 = p.next().unwrap_or("0").parse().ok()?;
+            let digits = &z[1..];
+            // `+01:00`, `+0100` and `+01` are all ISO 8601 offsets.
+            let (hours, minutes) = match digits.split_once(':') {
+                Some((h, m)) => (h, m),
+                None if digits.len() == 4 && digits.is_ascii() => digits.split_at(2),
+                None => (digits, "0"),
+            };
+            let oh: i64 = hours.parse().ok()?;
+            let om: i64 = minutes.parse().ok()?;
             sign * (oh * 3600 + om * 60)
         }
     };
@@ -293,28 +320,68 @@ mod tests {
     #[test]
     fn source_groups_follow_the_macs_order_and_names() {
         let now = epoch(NOW).unwrap();
-        let groups = groups(&sample(), &InboxFilter::default(), now);
+        let groups = groups(&sample(), &InboxFilter::default(), now, 0);
         let titles: Vec<_> = groups.iter().map(|g| (g.title.as_str(), g.tasks.len())).collect();
         assert_eq!(titles, [("You", 1), ("Watcher", 1), ("Chat", 2), ("Meeting", 1)]);
     }
 
     #[test]
-    fn date_groups_split_today_from_yesterday() {
+    fn date_groups_follow_the_due_day_and_leave_the_rest_under_no_due_date() {
+        // 2026-12-13 is a Sunday, so the calendar week ends today: Monday is Tomorrow and Tuesday is Later.
         let now = epoch(NOW).unwrap();
         let filter = InboxFilter { group_by: GroupBy::Date, ..Default::default() };
-        let titles: Vec<_> = groups(&sample(), &filter, now).iter().map(|g| (g.title.clone(), g.tasks.len())).collect();
-        assert_eq!(titles, [("Today".to_string(), 4), ("Yesterday".to_string(), 1)]);
+        let mut tasks = sample();
+        tasks[0].due = Some("2026-12-12".into());
+        tasks[1].due = Some("2026-12-13".into());
+        tasks[2].due = Some("2026-12-15".into());
+        tasks[3].due = Some("Friday".into());
+        let titles: Vec<_> = groups(&tasks, &filter, now, 0).iter().map(|g| (g.title.clone(), g.tasks.len())).collect();
+        assert_eq!(
+            titles,
+            [("Overdue".to_string(), 1), ("Today".to_string(), 1), ("Later".to_string(), 1), ("No due date".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn this_week_runs_to_the_end_of_the_calendar_week_and_tomorrow_has_its_own_group() {
+        // Wednesday 2026-12-09: Thursday is Tomorrow, Sunday the 13th is This week, Monday the 14th is Later.
+        let now = epoch("2026-12-09T12:00:00Z").unwrap();
+        let filter = InboxFilter { group_by: GroupBy::Date, ..Default::default() };
+        let mut tasks = sample();
+        tasks[0].due = Some("2026-12-10".into());
+        tasks[1].due = Some("2026-12-13".into());
+        tasks[2].due = Some("2026-12-14".into());
+        let titles: Vec<_> = groups(&tasks, &filter, now, 0).iter().map(|g| g.title.clone()).collect();
+        assert_eq!(titles, ["Tomorrow", "This week", "Later", "No due date"]);
+    }
+
+    #[test]
+    fn the_local_zone_decides_which_day_is_today() {
+        // 23:30 UTC on the 12th is already the 13th at +02:00.
+        let now = epoch("2026-12-12T23:30:00Z").unwrap();
+        let filter = InboxFilter { group_by: GroupBy::Date, ..Default::default() };
+        let mut tasks = vec![sample().remove(0)];
+        tasks[0].due = Some("2026-12-13".into());
+        assert_eq!(groups(&tasks, &filter, now, 0)[0].title, "Tomorrow");
+        assert_eq!(groups(&tasks, &filter, now, 7200)[0].title, "Today");
+    }
+
+    #[test]
+    fn epoch_reads_offsets_without_a_colon() {
+        assert_eq!(epoch("2026-12-13T13:00:00+0100"), epoch(NOW));
+        assert_eq!(epoch("2026-12-13T13:00:00+01"), epoch(NOW));
+        assert_eq!(epoch("2026-12-13T07:00:00-0500"), epoch(NOW));
     }
 
     #[test]
     fn no_grouping_gives_one_untitled_group_and_none_when_empty() {
         let now = epoch(NOW).unwrap();
         let filter = InboxFilter { group_by: GroupBy::None, ..Default::default() };
-        let all = groups(&sample(), &filter, now);
+        let all = groups(&sample(), &filter, now, 0);
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].title, "");
         assert_eq!(all[0].tasks.len(), 5);
-        assert!(groups(&[], &filter, now).is_empty());
+        assert!(groups(&[], &filter, now, 0).is_empty());
     }
 
     #[test]
