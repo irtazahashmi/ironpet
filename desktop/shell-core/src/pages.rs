@@ -63,6 +63,26 @@ pub trait PagesHost {
     fn memory_counts(&self) -> Result<(usize, usize), String> {
         Err("Memory is not available on this host.".into())
     }
+    /// The voices the speech server offers.
+    fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, String> {
+        Err(NO_VOICE.into())
+    }
+    /// Speaks one line on the host's server and returns the audio to play here.
+    fn voice_preview(&self) -> Result<crate::voice_page::Preview, String> {
+        Err(NO_VOICE.into())
+    }
+    fn word_list(&self) -> Result<Vec<crate::voice_page::Word>, String> {
+        Err(NO_VOICE.into())
+    }
+    fn word_add(&self, _term: &str, _misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, String> {
+        Err(NO_VOICE.into())
+    }
+    fn word_update(&self, _id: &str, _term: &str, _misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, String> {
+        Err(NO_VOICE.into())
+    }
+    fn word_remove(&self, _id: &str) -> Result<Vec<crate::voice_page::Word>, String> {
+        Err(NO_VOICE.into())
+    }
     /// The Telegram bot's state.
     fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
         Err(NO_TELEGRAM.into())
@@ -187,6 +207,24 @@ impl PagesHost for Client {
     fn upload_background(&self, bytes: &[u8]) -> Result<serde_json::Value, String> {
         Client::upload_background(self, bytes).map_err(|e| host_message(&e))
     }
+    fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, String> {
+        Client::voice_voices(self).map_err(|e| host_message(&e))
+    }
+    fn voice_preview(&self) -> Result<crate::voice_page::Preview, String> {
+        Client::voice_preview(self).map_err(|e| host_message(&e))
+    }
+    fn word_list(&self) -> Result<Vec<crate::voice_page::Word>, String> {
+        Client::word_list(self).map_err(|e| host_message(&e))
+    }
+    fn word_add(&self, term: &str, misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, String> {
+        Client::word_add(self, term, misheard).map_err(|e| host_message(&e))
+    }
+    fn word_update(&self, id: &str, term: &str, misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, String> {
+        Client::word_update(self, id, term, misheard).map_err(|e| host_message(&e))
+    }
+    fn word_remove(&self, id: &str) -> Result<Vec<crate::voice_page::Word>, String> {
+        Client::word_remove(self, id).map_err(|e| host_message(&e))
+    }
     fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
         Client::telegram_state(self).map_err(|e| host_message(&e))
     }
@@ -214,6 +252,7 @@ impl PagesHost for Client {
     }
 }
 
+const NO_VOICE: &str = "Voice is not available on this host.";
 const NO_TELEGRAM: &str = "Telegram is not available on this host.";
 
 /// What the Data section of Memory says: "6 facts on 4 pages".
@@ -236,6 +275,7 @@ pub struct PagesModel {
     /// "6 facts on 4 pages", once the Memory tab has read it.
     pub memory_summary: Option<String>,
     pub telegram: crate::telegram::TelegramModel,
+    pub voice: crate::voice_page::VoiceModel,
 }
 
 impl PagesModel {
@@ -255,9 +295,13 @@ impl PagesModel {
                 self.form.load(host);
                 self.memory_summary = host.memory_counts().ok().map(|(facts, pages)| memory_summary(facts, pages));
             }
+            SettingsTab::Voice => {
+                self.form.load(host);
+                let on = self.form.bool("voice.enabled");
+                self.voice.load(host, on);
+            }
             SettingsTab::Automations
             | SettingsTab::Inbox
-            | SettingsTab::Voice
             | SettingsTab::Meetings
             | SettingsTab::Screen => self.form.load(host),
             SettingsTab::Prompts => self.prompts.load(host),

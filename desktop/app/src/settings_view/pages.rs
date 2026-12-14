@@ -205,6 +205,10 @@ impl SettingsView {
         let paste_lines = plain("60", cx);
         let tg_token = cx.new(|cx| TextInput::masked("Bot token from BotFather", cx));
         let tg_user = cx.new(|cx| TextInput::new("Add a Telegram user id", cx));
+        let speech_model = plain("mlx-community/Kokoro-82M-bf16", cx);
+        let speech_voice = plain("am_puck", cx);
+        let new_word = cx.new(|cx| TextInput::new("New term", cx));
+        let new_misheard = cx.new(|cx| TextInput::new("Often heard as (comma separated)", cx));
         let work_start = plain("09:00", cx);
         let work_end = plain("17:00", cx);
 
@@ -224,6 +228,10 @@ impl SettingsView {
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
+        on_enter(cx, &speech_voice, |t, cx| t.save_text("speech.voice", cx));
+        on_enter(cx, &speech_model, |t, cx| t.save_text("speech.model", cx));
+        on_enter(cx, &new_word, |t, cx| t.add_word(cx));
+        on_enter(cx, &new_misheard, |t, cx| t.add_word(cx));
         on_enter(cx, &tg_token, |t, cx| t.save_telegram_token(cx));
         on_enter(cx, &tg_user, |t, cx| t.add_telegram_user(cx));
         on_enter(cx, &work_start, |t, cx| t.save_text("nudges.workHours.start", cx));
@@ -255,6 +263,11 @@ impl SettingsView {
             work_end: Synced::new(work_end),
             tg_token,
             tg_user,
+            speech_model: Synced::new(speech_model),
+            speech_voice: Synced::new(speech_voice),
+            new_word,
+            new_misheard,
+            words: Default::default(),
         }
     }
 
@@ -272,6 +285,10 @@ impl SettingsView {
         );
         self.inputs.voice_url.sync(&url, force, cx);
         self.inputs.voice_model.sync(&model, force, cx);
+        let speech_model = text("speech.model");
+        self.inputs.speech_model.sync(&speech_model, force, cx);
+        let speech_voice = text("speech.voice");
+        self.inputs.speech_voice.sync(&speech_voice, force, cx);
         self.inputs.reflect_model.sync(&reflect, force, cx);
         self.inputs.summary_model.sync(&summary, force, cx);
         let number = |key: &str| form.int(key).map(|n| n.to_string()).unwrap_or_default();
@@ -294,6 +311,24 @@ impl SettingsView {
             self.inputs.prompt_shown = shown;
         }
 
+        // One pair of fields for each word of the list.
+        let words = self.pages.voice.words.clone();
+        self.inputs.words.retain(|id, _| words.iter().any(|w| &w.id == id));
+        for word in &words {
+            if !self.inputs.words.contains_key(&word.id) {
+                let term = cx.new(|cx| TextInput::new("Term", cx));
+                let forms = cx.new(|cx| TextInput::new("Often heard as", cx));
+                for input in [&term, &forms] {
+                    let word_id = word.id.clone();
+                    cx.subscribe(input, move |this, _, _: &InputEvent, cx| this.save_word(&word_id, cx)).detach();
+                }
+                self.inputs.words.insert(word.id.clone(), (Synced::new(term), Synced::new(forms)));
+            }
+            if let Some((term, forms)) = self.inputs.words.get_mut(&word.id) {
+                term.sync(&word.term, false, cx);
+                forms.sync(&word.misheard.join(", "), false, cx);
+            }
+        }
         // One field for each rule, so an edit in progress stays when another rule changes.
         let rules = self.pages.writing.rules().to_vec();
         self.inputs
@@ -322,6 +357,8 @@ impl SettingsView {
             Field::VoiceKey => &self.inputs.voice_key,
             Field::ComposioKey => &self.inputs.composio_key,
             Field::ExcludeApp => &self.inputs.exclude_app,
+            Field::NewWord => &self.inputs.new_word,
+            Field::NewMisheard => &self.inputs.new_misheard,
             Field::TelegramToken => &self.inputs.tg_token,
             Field::TelegramUser => &self.inputs.tg_user,
         };
@@ -417,6 +454,58 @@ impl SettingsView {
             rows.push(muted(NO_DEVICES).py_2());
         }
         vec![group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string()))]
+    }
+
+    fn add_word(&mut self, cx: &mut Context<Self>) {
+        let term = self.inputs.new_word.read(cx).text().to_string();
+        let forms = self.inputs.new_misheard.read(cx).text().to_string();
+        if term.trim().is_empty() {
+            return;
+        }
+        self.run_pages(cx, move |pages, client| {
+            pages.voice.add_word(client, &term, &forms);
+            Effect::ClearBoth
+        });
+    }
+
+    fn save_word(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((term, forms)) = self.inputs.words.get(id) else { return };
+        let (term, forms) = (term.input.read(cx).text().to_string(), forms.input.read(cx).text().to_string());
+        let id = id.to_string();
+        self.run_pages(cx, move |pages, client| {
+            pages.voice.update_word(client, &id, &term, &forms);
+            Effect::None
+        });
+    }
+
+    fn remove_word(&mut self, id: String, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.voice.remove_word(client, &id);
+            Effect::None
+        });
+    }
+
+    /// Asks the host's speech server to speak the sample line, and plays the audio here.
+    fn preview_voice(&mut self, cx: &mut Context<Self>) {
+        self.speaker = None;
+        self.run_pages(cx, |pages, client| {
+            pages.voice.run_preview(client);
+            Effect::Play(pages.voice.preview.as_ref().map(|p| p.wavs.clone()).unwrap_or_default())
+        });
+    }
+
+    fn stop_preview(&mut self, cx: &mut Context<Self>) {
+        self.speaker = None;
+        cx.notify();
+    }
+
+    fn step_speed(&mut self, up: bool, cx: &mut Context<Self>) {
+        let current = self.pages.form.float("speech.speed").unwrap_or(1.0);
+        let next = ironpet_shell_core::voice_page::stepped_speed(current, up);
+        self.run_pages(cx, move |pages, client| {
+            pages.form.set(client, "speech.speed", serde_json::json!(next));
+            Effect::None
+        });
     }
 
     fn save_telegram_token(&mut self, cx: &mut Context<Self>) {
@@ -1272,6 +1361,8 @@ impl SettingsView {
         let input = match key {
             "voice.baseUrl" => &self.inputs.voice_url.input,
             "voice.model" => &self.inputs.voice_model.input,
+            "speech.model" => &self.inputs.speech_model.input,
+            "speech.voice" => &self.inputs.speech_voice.input,
             "memory.reflectModel" => &self.inputs.reflect_model.input,
             "meetings.summaryModel" => &self.inputs.summary_model.input,
             "nudges.workHours.start" => &self.inputs.work_start.input,
@@ -2231,6 +2322,8 @@ impl SettingsView {
                 None,
             ),
         ];
+        sections.push(self.speech_group(cx));
+        sections.push(self.words_group(cx));
         if server {
             let key_set = form.voice_key_set();
             let mut key_row = div()
@@ -2253,6 +2346,7 @@ impl SettingsView {
                 vec![
                     self.text_row("voice.baseUrl", &self.inputs.voice_url.input, true, cx),
                     self.text_row("voice.model", &self.inputs.voice_model.input, true, cx),
+                    self.text_row("speech.model", &self.inputs.speech_model.input, true, cx),
                     stacked("API key", Some(key_help), key_row),
                 ]
                 .into_iter()
@@ -2262,6 +2356,104 @@ impl SettingsView {
             ));
         }
         sections
+    }
+
+    /// The pet talks back: the voice, the speed and a preview of both.
+    fn speech_group(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let form = &self.pages.form;
+        let name = self.pet_name();
+        let voice = form.text("speech.voice").unwrap_or("").to_string();
+        let voices = &self.pages.voice.voices;
+        let voice_row = if voices.is_empty() {
+            self.text_row("speech.voice", &self.inputs.speech_voice.input, true, cx)
+        } else {
+            let mut options: Vec<(String, String)> = voices.iter().map(|v| (v.id.clone(), if v.label.is_empty() { v.id.clone() } else { v.label.clone() })).collect();
+            // The saved voice shows even when the server does not list it.
+            if !voice.is_empty() && !options.iter().any(|(id, _)| *id == voice) {
+                options.insert(0, (voice.clone(), voice.clone()));
+            }
+            let menu = self.select(SharedString::from("select-voice"), &voice, options, true, cx, |this, value, cx| {
+                this.run_pages(cx, move |pages, client| {
+                    pages.form.set(client, "speech.voice", serde_json::Value::String(value));
+                    Effect::None
+                })
+            });
+            line("Voice", None, menu)
+        };
+        let speed = form.float("speech.speed").unwrap_or(1.0);
+        let up = cx.listener(|this, _, _, cx| this.step_speed(true, cx));
+        let down = cx.listener(|this, _, _, cx| this.step_speed(false, cx));
+        let speed_row = line(
+            "Speed",
+            None,
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_sm().min_w(px(40.0)).flex().justify_end().child(ironpet_shell_core::voice_page::speed_text(speed)))
+                .child(stepper("stepper-speed".into(), true, up, down)),
+        );
+        let playing = self.speaker.as_ref().is_some_and(crate::voice_io::Speaker::playing);
+        let preview = if playing {
+            button("stop-preview", "Stop", p.text).on_click(cx.listener(|this, _, _, cx| this.stop_preview(cx)))
+        } else {
+            button("preview-voice", "Preview", p.text).on_click(cx.listener(|this, _, _, cx| this.preview_voice(cx)))
+        };
+        let mut rows = vec![voice_row, speed_row, line("Preview", None, preview)];
+        if let Some(result) = &self.pages.voice.preview {
+            rows.push(div().py_1().text_xs().text_color(rgb(if result.ok { p.good } else { p.bad })).child(result.message.clone()));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.text))
+                    .child(format!("{name} talks back")),
+            )
+            .child(group(None, rows, Some(ironpet_shell_core::voice_page::SPEECH_NOTE.to_string())))
+    }
+
+    /// The personal word list: a term and how it tends to come out wrong.
+    fn words_group(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let mut rows = Vec::new();
+        for word in &self.pages.voice.words {
+            let Some((term, forms)) = self.inputs.words.get(&word.id) else { continue };
+            let id_value = word.id.clone();
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_2()
+                    .child(div().flex_1().child(framed(term.input.clone())))
+                    .child(div().flex_1().child(framed(forms.input.clone())))
+                    .child(
+                        button(id("remove-word", &word.id), "Remove", p.bad)
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_word(id_value.clone(), cx))),
+                    ),
+            );
+        }
+        let can_add = !self.inputs.new_word.read(cx).text().trim().is_empty();
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_2()
+                .child(div().flex_1().child(framed(self.inputs.new_word.clone())))
+                .child(div().flex_1().child(framed(self.inputs.new_misheard.clone())))
+                .child(
+                    button("add-word", "Add", if can_add { p.text } else { p.muted })
+                        .on_click(cx.listener(|this, _, _, cx| this.add_word(cx))),
+                ),
+        );
+        group(Some("Word list"), rows, Some(ironpet_shell_core::voice_page::WORDS_NOTE.to_string()))
     }
 
     fn meetings_page(&self, cx: &mut Context<Self>) -> Vec<Div> {

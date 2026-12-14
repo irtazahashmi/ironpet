@@ -1046,7 +1046,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-14T07:42:30Z"),
         device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-13T15:43:00Z"),
     ]);
-    PagesModel { form, prompts, writing, connections, usage, data, devices, pets: Default::default(), memory_summary: None, telegram: Default::default() }
+    PagesModel { form, prompts, writing, connections, usage, data, devices, pets: Default::default(), memory_summary: None, telegram: Default::default(), voice: Default::default() }
 }
 
 /// The setup screens read their data through the same models the app uses. With a host they read it from the host.

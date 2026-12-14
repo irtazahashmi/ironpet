@@ -1002,6 +1002,22 @@ package final class RemoteServer {
         }
         // The Mac's Test connection: one second of a quiet tone sent to the saved voice server. The key is read from the secret store and
         // is in neither the answer nor a log line.
+        router.get("/v1/settings/voices") { [self] _, context in await self.desktopHost(context) { try await $0.voiceVoices() } }
+        router.post("/v1/settings/voice-preview") { [self] _, context in await self.desktopHost(context) { try await $0.voicePreview() } }
+        router.get("/v1/voice/words") { [self] _, context in await self.desktopHost(context) { try $0.wordList() } }
+        router.post("/v1/voice/words") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.addWord(body) }
+        }
+        router.patch("/v1/voice/words/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.updateWord(id, body) }
+        }
+        router.delete("/v1/voice/words/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.removeWord(id) }
+        }
         router.get("/v1/settings/telegram") { [self] _, context in await self.desktopHost(context) { try $0.telegramState() } }
         router.put("/v1/settings/telegram/token") { [self] request, context in
             let body = try await Self.object(request, context)

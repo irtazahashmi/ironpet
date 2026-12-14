@@ -331,13 +331,84 @@ package struct RemoteDesktopHost {
                                      "weekdays": c.nudges.workHours.weekdays]],
             "voice": ["enabled": c.voice.enabled, "baseUrl": c.voice.baseUrl, "model": c.voice.model, "holdToTalk": c.voice.holdToTalk,
                       "provider": c.voice.provider.rawValue, "key_set": voiceKeySet, "removeFillerWords": c.voice.removeFillerWords],
-            "speech": ["model": c.speech.model, "speed": c.speech.speed],
+            "speech": ["model": c.speech.model, "voice": c.speech.voice, "speed": c.speech.speed],
             "chat": ["pasteAttachmentChars": c.chat.pasteAttachmentChars, "pasteAttachmentLines": c.chat.pasteAttachmentLines],
             "integrations": ["shareMCPSignIns": c.integrations.shareMCPSignIns],
             "telegram": ["enabled": c.telegram.enabled],
             "automations": ["autoApprove": c.automations.autoApprove, "autoApproveBubbles": c.automations.autoApproveBubbles,
                             "autoFix": c.automations.autoFix, "logRetentionDays": c.automations.logRetentionDays],
         ]
+    }
+
+    // MARK: Voice: voices, preview and the word list
+
+    /// `GET /v1/settings/voices`: the voice names the speech server offers for the saved speech model, each with the label the Mac shows.
+    /// Empty when the server has no list or voice is not reachable.
+    package func voiceVoices() async throws -> [String: Any] {
+        try requireDesktop()
+        let names = await api.voice.voices()
+        return ["voices": names.map { ["id": $0, "label": Synthesizer.label(for: $0)] }]
+    }
+
+    /// `POST /v1/settings/voice-preview`: one line spoken with the saved voice, speed and speech model. The audio comes back as WAV chunks in
+    /// base64 for the desktop app to play, and nothing plays on the host. A server that cannot speak answers `ok: false` with its message.
+    package func voicePreview() async throws -> [String: Any] {
+        try requireDesktop()
+        let line = "Hi, I'm \(api.settings.config.pet.name). This is how I'll read your replies."
+        do {
+            var chunks: [String] = []
+            for try await chunk in try api.voice.audio(SpeakRequest(text: line)) { chunks.append(chunk.audio.base64EncodedString()) }
+            return ["ok": true, "message": "The server spoke the preview.", "chunks": chunks]
+        } catch {
+            return ["ok": false, "message": (error as? APIError)?.message ?? error.localizedDescription, "chunks": [String]()]
+        }
+    }
+
+    private static func word(_ term: WordTerm) -> [String: Any] { ["id": term.id, "term": term.term, "misheard": term.misheard] }
+
+    private static func cleanedForms(_ value: Any?) throws -> [String] {
+        guard let list = value as? [String], list.count <= 20, list.allSatisfy({ $0.count <= 100 }) else {
+            throw RemoteFailure.invalid("misheard must be a list of up to 20 texts")
+        }
+        return list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    private static func termText(_ value: Any?) throws -> String {
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 100 else {
+            throw RemoteFailure.invalid("term must be text of 1 to 100 characters")
+        }
+        return text
+    }
+
+    /// `GET /v1/voice/words`: the word list, each entry with its `id` (the term in lower case).
+    package func wordList() throws -> [String: Any] {
+        try requireDesktop()
+        return ["words": VoiceVocabulary.shared.wordList.terms.map(Self.word)]
+    }
+
+    /// `POST /v1/voice/words` with `{term, misheard}`: adds a term, or merges the forms into the entry with the same spelling.
+    package func addWord(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        VoiceVocabulary.shared.wordList.add(try Self.termText(body["term"]), misheard: try Self.cleanedForms(body["misheard"] ?? []))
+        return try wordList()
+    }
+
+    /// `PATCH /v1/voice/words/:id` with `{term, misheard}`. A rename onto another entry's spelling is `409`.
+    package func updateWord(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let list = VoiceVocabulary.shared.wordList
+        guard list.terms.contains(where: { $0.id == id }) else { throw RemoteFailure(status: 404, code: "not_found", message: "no word \"\(id)\"") }
+        guard list.update(id: id, term: try Self.termText(body["term"]), misheard: try Self.cleanedForms(body["misheard"] ?? [])) else {
+            throw RemoteFailure(status: 409, code: "conflict", message: "another entry has that spelling")
+        }
+        return try wordList()
+    }
+
+    /// `DELETE /v1/voice/words/:id`.
+    package func removeWord(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        VoiceVocabulary.shared.wordList.remove(id: id)
+        return try wordList()
     }
 
     // MARK: Telegram

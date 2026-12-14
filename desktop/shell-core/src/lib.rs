@@ -42,6 +42,7 @@ pub mod transcript;
 pub mod transcripts;
 pub mod usage;
 pub mod voice;
+pub mod voice_page;
 pub mod voice_link;
 pub mod writing_style;
 

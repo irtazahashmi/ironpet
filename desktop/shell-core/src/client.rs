@@ -499,6 +499,61 @@ impl Client {
         Self::decode(Self::finish(request.send_bytes(bytes))?)
     }
 
+    /// `GET /v1/settings/voices`.
+    pub fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct List {
+            #[serde(default)]
+            voices: Vec<crate::voice_page::Voice>,
+        }
+        Ok(self.get::<List>("/v1/settings/voices")?.voices)
+    }
+
+    /// `POST /v1/settings/voice-preview`: the saved voice speaks one line on the host's server, and the audio comes back to play here.
+    pub fn voice_preview(&self) -> Result<crate::voice_page::Preview, ClientError> {
+        use base64::Engine;
+        let answer: serde_json::Value = self.post("/v1/settings/voice-preview", json!({}))?;
+        let wavs = answer
+            .get("chunks")
+            .and_then(|c| c.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|c| c.as_str())
+                    .filter_map(|c| base64::engine::general_purpose::STANDARD.decode(c).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(crate::voice_page::Preview {
+            ok: answer.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
+            message: answer.get("message").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            wavs,
+        })
+    }
+
+    fn words(answer: serde_json::Value) -> Vec<crate::voice_page::Word> {
+        answer.get("words").and_then(|w| serde_json::from_value(w.clone()).ok()).unwrap_or_default()
+    }
+
+    /// `GET /v1/voice/words`.
+    pub fn word_list(&self) -> Result<Vec<crate::voice_page::Word>, ClientError> {
+        Ok(Self::words(self.get("/v1/voice/words")?))
+    }
+
+    /// `POST /v1/voice/words`.
+    pub fn word_add(&self, term: &str, misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, ClientError> {
+        Ok(Self::words(self.post("/v1/voice/words", json!({ "term": term, "misheard": misheard }))?))
+    }
+
+    /// `PATCH /v1/voice/words/:id`.
+    pub fn word_update(&self, id: &str, term: &str, misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, ClientError> {
+        Ok(Self::words(self.patch(&format!("/v1/voice/words/{}", path_segment(id)), json!({ "term": term, "misheard": misheard }))?))
+    }
+
+    /// `DELETE /v1/voice/words/:id`.
+    pub fn word_remove(&self, id: &str) -> Result<Vec<crate::voice_page::Word>, ClientError> {
+        Ok(Self::words(self.delete(&format!("/v1/voice/words/{}", path_segment(id)))?))
+    }
+
     /// `GET /v1/settings/telegram`: the bot's state. The token is never in it.
     pub fn telegram_state(&self) -> Result<crate::telegram::TelegramState, ClientError> {
         self.get("/v1/settings/telegram")

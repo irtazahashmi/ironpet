@@ -55,6 +55,10 @@ enum Effect {
     Export(Vec<ExportFile>),
     /// Open a file of the host's computer with the system's program for it.
     OpenPath(String),
+    /// Play the WAV sentences of a voice preview on this computer's speaker.
+    Play(Vec<Vec<u8>>),
+    /// Empty the two fields of a new word.
+    ClearBoth,
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +67,8 @@ enum Field {
     VoiceKey,
     ComposioKey,
     ExcludeApp,
+    NewWord,
+    NewMisheard,
     TelegramToken,
     TelegramUser,
 }
@@ -107,6 +113,8 @@ pub struct SettingsView {
     pet_confirm: Option<String>,
     /// The Telegram accordion is open.
     tg_open: bool,
+    /// The speaker that plays a voice preview. Dropping it stops the sound.
+    speaker: Option<crate::voice_io::Speaker>,
     /// Turning on MCP sign-in sharing waits for the person's go.
     mcp_confirm: bool,
     /// The idle frame of each pet's sheet by the sheet's hash, and the hash of each pet by its id.
@@ -145,6 +153,12 @@ struct PageInputs {
     work_end: Synced,
     tg_token: Entity<TextInput>,
     tg_user: Entity<TextInput>,
+    speech_model: Synced,
+    speech_voice: Synced,
+    new_word: Entity<TextInput>,
+    new_misheard: Entity<TextInput>,
+    /// The term and the forms of each word of the list, by the word's id.
+    words: HashMap<String, (Synced, Synced)>,
 }
 
 impl SettingsView {
@@ -173,6 +187,7 @@ impl SettingsView {
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
+            speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
             thumb_of: HashMap::new(),
@@ -211,6 +226,7 @@ impl SettingsView {
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
+            speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
             thumb_of: HashMap::new(),
@@ -351,6 +367,24 @@ impl SettingsView {
         .detach();
     }
 
+    pub(super) fn play_preview(&mut self, wavs: Vec<Vec<u8>>) {
+        if wavs.is_empty() {
+            return;
+        }
+        match crate::voice_io::Speaker::open() {
+            Ok(speaker) => {
+                for wav in &wavs {
+                    if let Err(e) = speaker.play(wav) {
+                        self.local_error = Some(e);
+                        break;
+                    }
+                }
+                self.speaker = Some(speaker);
+            }
+            Err(e) => self.local_error = Some(e),
+        }
+    }
+
     fn load_tab(&mut self, cx: &mut Context<Self>) {
         let tab = self.tab;
         self.run_pages(cx, move |pages, client| {
@@ -399,6 +433,11 @@ impl SettingsView {
                     Effect::Clear(field) => this.clear_field(field, cx),
                     Effect::Export(files) => this.choose_export_folder(files, cx),
                     Effect::OpenPath(path) => open_path(&path),
+                    Effect::Play(wavs) => this.play_preview(wavs),
+                    Effect::ClearBoth => {
+                        this.clear_field(Field::NewWord, cx);
+                        this.clear_field(Field::NewMisheard, cx);
+                    }
                 }
                 cx.notify();
                 this.pump(cx);

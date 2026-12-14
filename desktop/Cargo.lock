@@ -3096,6 +3096,7 @@ dependencies = [
 name = "ironpet-shell-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "imagesize 0.13.0",
  "serde",
  "serde_json",

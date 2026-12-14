@@ -945,3 +945,79 @@ final class RemoteTelegramRouteTests: XCTestCase {
     }
 }
 
+
+/// The voice list, the preview and the word list of the desktop app.
+@MainActor
+final class RemoteVoiceRouteTests: XCTestCase {
+    private var h: RemoteServerHarness!
+    private var config: ConfigStore!
+    private var desktop = ""
+    private var phone = ""
+    private var saved: VoiceVocabulary!
+
+    override func setUp() async throws {
+        TestMemory.isolate()
+        saved = VoiceVocabulary.shared
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("words-\(UUID().uuidString).json")
+        VoiceVocabulary.shared = VoiceVocabulary(wordList: WordListStore(url: file), entityNames: { [] })
+        config = ConfigStore(memory: Config())
+        // Nothing listens here, so the voice list is empty and the preview fails with the server's answer.
+        config.update { $0.speech.model = "test-model"; $0.voice.baseUrl = "http://127.0.0.1:1/v1" }
+        h = RemoteServerHarness(config: config)
+        try await h.start()
+        config.update { $0.remote.enabled = true; $0.remote.port = h.port }
+        await h.controller.settled()
+        desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
+        phone = try await h.pairDevice(name: "Phone").token
+    }
+
+    override func tearDown() async throws {
+        VoiceVocabulary.shared = saved
+        await h.stop()
+    }
+
+    private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil) async throws -> RemoteReply {
+        try await h.request(method, path, token: token, body: body)
+    }
+
+    func testAPhoneCannotReadOrChangeTheWordListOrPreview() async throws {
+        for (method, path) in [("GET", "/v1/voice/words"), ("POST", "/v1/voice/words"), ("GET", "/v1/settings/voices"), ("POST", "/v1/settings/voice-preview")] {
+            let denied = try await call(method, path, as: phone, method == "GET" ? nil : ["term": "x"])
+            XCTAssertEqual(denied.status, 403, "\(method) \(path)")
+        }
+    }
+
+    func testTheWordListAddsMergesRenamesAndRemoves() async throws {
+        let added = try await call("POST", "/v1/voice/words", as: desktop, ["term": "Langfuse", "misheard": ["length fuse"]])
+        XCTAssertEqual(added.status, 200)
+        let merged = try await call("POST", "/v1/voice/words", as: desktop, ["term": "langfuse", "misheard": ["lang fuse", " "]])
+        let words = try XCTUnwrap(merged.json["words"] as? [[String: Any]])
+        XCTAssertEqual(words.count, 1)
+        XCTAssertEqual(words[0]["id"] as? String, "langfuse")
+        XCTAssertEqual(words[0]["misheard"] as? [String], ["length fuse", "lang fuse"])
+
+        _ = try await call("POST", "/v1/voice/words", as: desktop, ["term": "Ghost"])
+        let clash = try await call("PATCH", "/v1/voice/words/ghost", as: desktop, ["term": "LANGFUSE", "misheard": []])
+        XCTAssertEqual(clash.status, 409)
+        let renamed = try await call("PATCH", "/v1/voice/words/ghost", as: desktop, ["term": "Ghosty", "misheard": ["ghosty"]])
+        XCTAssertEqual((renamed.json["words"] as? [[String: Any]])?.map { $0["term"] as? String }, ["langfuse", "Ghosty"])
+        let missing = try await call("PATCH", "/v1/voice/words/nothing", as: desktop, ["term": "x"])
+        XCTAssertEqual(missing.status, 404)
+        let bad = try await call("POST", "/v1/voice/words", as: desktop, ["term": "  "])
+        XCTAssertEqual(bad.status, 400)
+
+        let removed = try await call("DELETE", "/v1/voice/words/langfuse", as: desktop)
+        XCTAssertEqual((removed.json["words"] as? [[String: Any]])?.map { $0["id"] as? String }, ["ghosty"])
+    }
+
+    func testTheVoiceListIsEmptyWithoutAServerAndAFailedPreviewSaysWhy() async throws {
+        let voices = try await call("GET", "/v1/settings/voices", as: desktop)
+        XCTAssertEqual(voices.status, 200)
+        XCTAssertEqual((voices.json["voices"] as? [Any])?.count, 0)
+        let preview = try await call("POST", "/v1/settings/voice-preview", as: desktop)
+        XCTAssertEqual(preview.status, 200)
+        XCTAssertEqual(preview.json["ok"] as? Bool, false)
+        XCTAssertFalse((preview.json["message"] as? String ?? "").isEmpty)
+        XCTAssertEqual((preview.json["chunks"] as? [Any])?.count, 0)
+    }
+}
