@@ -38,6 +38,13 @@ enum MicLog {
 protocol MicAudioSession: AnyObject {
     /// Sets the recording category and activates the session. Called once per start and once per rebuild, never on the main thread.
     func activate(voiceProcessing: Bool) async throws
+    /// Ends the session so the microphone indicator goes out and the next start finds it free. The system refuses while audio still
+    /// runs, which is fine: the reply that plays keeps its own session.
+    func deactivate() async
+}
+
+extension MicAudioSession {
+    func deactivate() async {}
 }
 
 /// The shared `AVAudioSession`. `setActive` blocks until the system answers, which on the main thread is an "AVAudioSession Hang Risk"
@@ -93,6 +100,8 @@ final class SystemMicSession: MicAudioSession {
             }
         }
     }
+
+    func deactivate() async { await Self.deactivate() }
 
     func activate(voiceProcessing: Bool) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in

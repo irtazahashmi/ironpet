@@ -736,7 +736,8 @@ final class VoiceModel {
         }
         for id in awaitingChat { onSend(.failed(id: id, reason: "The connection to the Mac closed.")) }
         awaitingChat = []
-        if state != .idle {
+        // Voice mode waiting for a reply has state idle, so it ends here too and the Live Activity follows.
+        if state != .idle || voiceModeOn {
             endVoiceMode()
             mic?.stop()
             mic = nil
