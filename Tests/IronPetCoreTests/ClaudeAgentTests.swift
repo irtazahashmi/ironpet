@@ -200,7 +200,7 @@ final class ClaudeAgentTests: XCTestCase {
 
         XCTAssertEqual(ClaudeAgent.installedVersion, "2.1.2")
         XCTAssertEqual(try Data(contentsOf: ClaudeAgent.executable), v2)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: ClaudeAgent.directory.appendingPathComponent("claude.previous").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ClaudeAgent.directory.appendingPathComponent("\(ClaudeAgent.executableName).previous").path))
     }
 
     func testUpdateCheckDueRespectsDailyInterval() throws {
@@ -217,17 +217,23 @@ final class ClaudeAgentTests: XCTestCase {
         let managed = ClaudeAgent.executable
         try FileManager.default.createDirectory(at: ClaudeAgent.directory, withIntermediateDirectories: true)
         try fakeBinary(marker: "managed").write(to: managed)
+        #if !os(Windows)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: managed.path)
+        #endif
 
         let pathDir = dir.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: pathDir, withIntermediateDirectories: true)
-        let onPath = pathDir.appendingPathComponent("claude")
+        let onPath = pathDir.appendingPathComponent(ClaudeAgent.executableName)
         try fakeBinary(marker: "path").write(to: onPath)
+        #if !os(Windows)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: onPath.path)
+        #endif
 
         let custom = dir.appendingPathComponent("custom-claude")
         try fakeBinary(marker: "custom").write(to: custom)
+        #if !os(Windows)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: custom.path)
+        #endif
 
         // Managed binary is found when PATH has no claude.
         XCTAssertEqual(ClaudeAgent.resolvedExecutable(programs: [:], path: "/nonexistent")?.path, managed.path)
@@ -268,6 +274,9 @@ final class ClaudeAgentTests: XCTestCase {
     }
 
     func testClaudeAuthStatusAndSignInRunAgainstStubCLI() async throws {
+        #if os(Windows)
+        throw XCTSkip("drives a #!/bin/sh stub as the claude CLI, which Windows cannot run")
+        #endif
         let marker = dir.appendingPathComponent("signed-in")
         let cli = dir.appendingPathComponent("fake-claude")
         let script = """
@@ -305,6 +314,9 @@ final class ClaudeAgentTests: XCTestCase {
     }
 
     func testClaudeAuthSignInThrowsWhenPostLoginStatusReportsSignedOut() async throws {
+        #if os(Windows)
+        throw XCTSkip("drives a #!/bin/sh stub as the claude CLI, which Windows cannot run")
+        #endif
         let cli = dir.appendingPathComponent("fake-claude-still-out")
         let script = """
         #!/bin/sh
