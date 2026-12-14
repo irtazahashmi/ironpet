@@ -1083,6 +1083,21 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { try $0.removeWord(id) }
         }
+        router.get("/v1/onboarding/agent-models") { [self] request, context in
+            let agent = Self.query(request)["agent"]?.first ?? ""
+            return await self.desktopHost(context) { try await $0.onboardingAgentModels(agent: agent) }
+        }
+        router.get("/v1/onboarding/builtin-agent") { [self] _, context in await self.desktopHost(context) { try $0.builtinAgentState() } }
+        router.post("/v1/onboarding/builtin-agent/install") { [self] _, context in await self.desktopHost(context) { try $0.builtinAgentInstall() } }
+        router.put("/v1/onboarding/builtin-agent/key") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.builtinAgentSaveKey(body) }
+        }
+        router.get("/v1/onboarding/pet") { [self] _, context in await self.desktopHost(context) { try $0.onboardingPetState() } }
+        router.post("/v1/onboarding/pet") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.onboardingPetStart(body) }
+        }
         router.get("/v1/settings/speech-models") { [self] _, context in await self.desktopHost(context) { try $0.speechModelsState() } }
         router.post("/v1/settings/speech-models/download") { [self] request, context in
             let body = try await Self.object(request, context)

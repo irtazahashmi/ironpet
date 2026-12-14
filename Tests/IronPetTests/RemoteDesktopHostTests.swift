@@ -1270,3 +1270,125 @@ final class RemoteSpeechModelsRouteTests: XCTestCase {
         XCTAssertEqual(bad.status, 400)
     }
 }
+
+/// The first-run routes, over a host that records what it was asked.
+@MainActor
+private final class FakeOnboardingHost: OnboardingHostControl {
+    var offered: [String: [ChatModel]] = ["claude": [ChatModel(id: "default", name: "Default"), ChatModel(id: "sonnet", name: "Sonnet 4.5"), ChatModel(id: "haiku", name: "Haiku 4.5")]]
+    var builtinState: BuiltinAgentSetup.State = .notInstalled
+    var provider = BuiltinAgentProvider.anthropic
+    var keys: [BuiltinAgentProvider: String] = [:]
+    var petState: PetCreation.State = .idle
+    var calls: [String] = []
+
+    var builtinProvider: BuiltinAgentProvider { provider }
+    func models(agent id: String) async -> [ChatModel]? { offered[id] }
+    func installBuiltin() {
+        calls.append("install")
+        builtinState = .installing(.init(phase: "Downloading the built-in agent", fraction: 0.4, detail: "20 MB of 50 MB"))
+    }
+    func builtinKeySet(_ provider: BuiltinAgentProvider) -> Bool { keys[provider] != nil }
+    func saveBuiltinKey(_ key: String, provider: BuiltinAgentProvider) -> Bool {
+        calls.append("key \(provider.rawValue) \(key.isEmpty ? "blank" : "set")")
+        keys[provider] = key.isEmpty ? nil : key
+        self.provider = provider
+        return true
+    }
+    func startPet(description: String) {
+        calls.append("pet \(description)")
+        petState = .creating(description: description)
+    }
+}
+
+@MainActor
+final class RemoteOnboardingRouteTests: XCTestCase {
+    private var h: RemoteServerHarness!
+    private var config: ConfigStore!
+    private var desktop = ""
+    private var phone = ""
+    private var fake: FakeOnboardingHost!
+
+    override func setUp() async throws {
+        TestMemory.isolate()
+        config = ConfigStore(memory: Config())
+        h = RemoteServerHarness(config: config)
+        try await h.start()
+        config.update { $0.remote.enabled = true; $0.remote.port = h.port }
+        await h.controller.settled()
+        desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
+        phone = try await h.pairDevice(name: "Phone").token
+        fake = FakeOnboardingHost()
+    }
+
+    override func tearDown() async throws { await h.stop() }
+
+    private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil) async throws -> RemoteReply {
+        try await h.request(method, path, token: token, body: body)
+    }
+
+    func testAHostWithoutTheSetupHelpersAnswers503AndAPhoneIsRefused() async throws {
+        let none = try await call("GET", "/v1/onboarding/builtin-agent", as: desktop)
+        XCTAssertEqual(none.status, 503)
+        XCTAssertEqual((none.json["error"] as? [String: Any])?["message"] as? String, "The first-run setup is not available on this host")
+        h.api.attach(onboardingHost: fake)
+        for (verb, path) in [("GET", "/v1/onboarding/agent-models?agent=claude"), ("GET", "/v1/onboarding/builtin-agent"),
+                             ("POST", "/v1/onboarding/builtin-agent/install"), ("GET", "/v1/onboarding/pet")] {
+            let denied = try await call(verb, path, as: phone)
+            XCTAssertEqual(denied.status, 403, path)
+        }
+    }
+
+    func testAnAgentsModelsLeaveOutItsDefaultAndAnUnknownAgentIsUnavailable() async throws {
+        h.api.attach(onboardingHost: fake)
+        let list = try await call("GET", "/v1/onboarding/agent-models?agent=claude", as: desktop)
+        XCTAssertEqual(list.status, 200, String(decoding: list.data, as: UTF8.self))
+        XCTAssertEqual((list.json["models"] as? [[String: Any]])?.map { $0["id"] as? String }, ["sonnet", "haiku"])
+        XCTAssertEqual(list.json["available"] as? Bool, true)
+        let none = try await call("GET", "/v1/onboarding/agent-models?agent=codex", as: desktop)
+        XCTAssertEqual(none.status, 200)
+        XCTAssertEqual(none.json["available"] as? Bool, false)
+        XCTAssertEqual((none.json["models"] as? [Any])?.count, 0)
+        let missing = try await call("GET", "/v1/onboarding/agent-models", as: desktop)
+        XCTAssertEqual(missing.status, 400)
+    }
+
+    func testTheBuiltinAgentDownloadsAndTakesAKeyWithoutEverAnsweringIt() async throws {
+        h.api.attach(onboardingHost: fake)
+        let before = try await call("GET", "/v1/onboarding/builtin-agent", as: desktop)
+        XCTAssertEqual(before.json["state"] as? String, "not_installed")
+        XCTAssertEqual(before.json["provider"] as? String, "anthropic")
+        let started = try await call("POST", "/v1/onboarding/builtin-agent/install", as: desktop)
+        XCTAssertEqual(started.json["state"] as? String, "installing")
+        XCTAssertEqual(started.json["fraction"] as? Double, 0.4)
+        XCTAssertEqual(started.json["detail"] as? String, "20 MB of 50 MB")
+        let bad = try await call("PUT", "/v1/onboarding/builtin-agent/key", as: desktop, ["provider": "nope", "key": "x"])
+        XCTAssertEqual(bad.status, 400)
+        let saved = try await call("PUT", "/v1/onboarding/builtin-agent/key", as: desktop, ["provider": "openai", "key": " sk-secret-1234 "])
+        XCTAssertEqual(saved.status, 200)
+        XCTAssertEqual(saved.json["provider"] as? String, "openai")
+        let providers = try XCTUnwrap(saved.json["providers"] as? [[String: Any]])
+        XCTAssertEqual(providers.first { $0["id"] as? String == "openai" }?["key_set"] as? Bool, true)
+        XCTAssertFalse(String(decoding: saved.data, as: UTF8.self).contains("sk-secret"), "the key never comes back")
+        _ = try await call("PUT", "/v1/onboarding/builtin-agent/key", as: desktop, ["provider": "openai", "key": ""])
+        XCTAssertEqual(fake.calls, ["install", "key openai set", "key openai blank"])
+        XCTAssertNil(fake.keys[.openai])
+    }
+
+    func testAPetIsDrawnInTheBackgroundAndTheStateIsRead() async throws {
+        h.api.attach(onboardingHost: fake)
+        let idle = try await call("GET", "/v1/onboarding/pet", as: desktop)
+        XCTAssertEqual(idle.json["state"] as? String, "idle")
+        let blank = try await call("POST", "/v1/onboarding/pet", as: desktop, ["description": "  "])
+        XCTAssertEqual(blank.status, 400)
+        let started = try await call("POST", "/v1/onboarding/pet", as: desktop, ["description": "a red fox with a scarf"])
+        XCTAssertEqual(started.json["state"] as? String, "creating")
+        XCTAssertEqual(started.json["description"] as? String, "a red fox with a scarf")
+        fake.petState = .failed(description: "a red fox with a scarf", reason: "The agent stopped before it saved a sheet.")
+        let failed = try await call("GET", "/v1/onboarding/pet", as: desktop)
+        XCTAssertEqual(failed.json["state"] as? String, "failed")
+        XCTAssertEqual(failed.json["reason"] as? String, "The agent stopped before it saved a sheet.")
+        fake.petState = .ready(description: "a red fox", name: "Fox")
+        let ready = try await call("GET", "/v1/onboarding/pet", as: desktop)
+        XCTAssertEqual(ready.json["name"] as? String, "Fox")
+    }
+}

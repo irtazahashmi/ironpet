@@ -199,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         creation.onChange = { [weak self] state in self?.petCreationChanged(state) }
         return creation
     }()
+    private lazy var onboardingHost = MacOnboardingHost(spawner: platform.processes, creation: petCreation)
     private lazy var telegram = TelegramBridge(
         client: TelegramAPI(token: { [telegramTokens] in telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
         storage: .init(
@@ -945,6 +946,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
             return rep.representation(using: .png, properties: [:])
         }
+        api.attach(onboardingHost: onboardingHost)
         pet.journal = JournalTimelineModel(api: journalAPI)
         settingsModel.journal = journalAPI
         pet.onJournalSummary = { [weak self] text in self?.sendToChat(text, show: true, title: "Journal", busyBody: "Send the summary request to the chat?") }
@@ -1498,6 +1500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The drawing of an onboarding pet finished or failed. The user is told in a bubble even when the window is closed.
     private func petCreationChanged(_ state: PetCreation.State) {
         onboardingWindow?.petCreationChanged(state)
+        onboardingHost.record(state)
         switch state {
         case .ready(_, let name):
             announcer.automation(AutomationNotice(id: "pet-created", symbol: "sparkles", tint: .good, title: "Your new pet is ready",

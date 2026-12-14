@@ -140,6 +140,103 @@ package struct RemoteDesktopHost {
         return Self.prompt(try failing { try api.prompts.keepMine(id) })
     }
 
+    // MARK: First run
+
+    private func onboardingHost() throws -> any OnboardingHostControl {
+        guard let host = api.onboardingHost else { throw Self.unavailable("The first-run setup") }
+        return host
+    }
+
+    /// `GET /v1/onboarding/agent-models?agent=<id>`: the models the agent offers, read without a chat. `{models: [{id, name}], available}`;
+    /// `available` is false, with no models, when the agent cannot start, needs a sign-in or lists none. An entry the agent calls its
+    /// default is left out, because the picker has one Default that saves no model. Desktop only.
+    package func onboardingAgentModels(agent id: String) async throws -> [String: Any] {
+        try requireDesktop()
+        let host = try onboardingHost()
+        guard !id.isEmpty else { throw RemoteFailure.invalid("agent is required") }
+        let models = (await host.models(agent: id) ?? []).filter { $0.id.lowercased() != "default" }
+        return ["models": models.map { ["id": $0.id, "name": $0.name] }, "available": !models.isEmpty]
+    }
+
+    private func builtinState(_ host: any OnboardingHostControl) -> [String: Any] {
+        var object: [String: Any] = [
+            "provider": host.builtinProvider.rawValue,
+            "providers": BuiltinAgentProvider.allCases.map { ["id": $0.rawValue, "name": $0.displayName, "key_set": host.builtinKeySet($0)] as [String: Any] },
+        ]
+        switch host.builtinState {
+        case .notInstalled: object["state"] = "not_installed"
+        case .installing(let progress):
+            object["state"] = "installing"
+            object["phase"] = progress.phase
+            object["detail"] = progress.detail
+            if let fraction = progress.fraction { object["fraction"] = fraction }
+        case .ready(let version): object["state"] = "ready"; object["version"] = version
+        case .failed(let message): object["state"] = "failed"; object["message"] = message
+        }
+        return object
+    }
+
+    /// `GET /v1/onboarding/builtin-agent`: `{state: not_installed|installing|ready|failed, phase?, detail?, fraction?, version?, message?,
+    /// provider, providers: [{id, name, key_set}]}`. The key is never in the answer. Desktop only.
+    package func builtinAgentState() throws -> [String: Any] {
+        try requireDesktop()
+        return builtinState(try onboardingHost())
+    }
+
+    /// `POST /v1/onboarding/builtin-agent/install`: starts the download of the Pi release, checked against the release's published
+    /// SHA-256 sums as the Mac does, and answers the state at once. Desktop only.
+    package func builtinAgentInstall() throws -> [String: Any] {
+        try requireDesktop()
+        let host = try onboardingHost()
+        host.installBuiltin()
+        return builtinState(host)
+    }
+
+    /// `PUT /v1/onboarding/builtin-agent/key` with `{provider, key}`: stores the key in the secret store, makes the provider the built-in
+    /// agent's, and answers the state. A blank key removes the saved one. Desktop only.
+    package func builtinAgentSaveKey(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let host = try onboardingHost()
+        guard let raw = body["provider"] as? String, let provider = BuiltinAgentProvider(rawValue: raw) else {
+            throw RemoteFailure.invalid("provider must be anthropic, openai or openrouter")
+        }
+        guard let key = body["key"] as? String else { throw RemoteFailure.invalid("key is required") }
+        guard key.count <= 512 else { throw RemoteFailure.invalid("The key can have up to 512 characters.") }
+        guard host.saveBuiltinKey(key.trimmingCharacters(in: .whitespacesAndNewlines), provider: provider) else {
+            throw RemoteFailure(status: 500, code: "secret_store", message: "the host's secret store did not take the key")
+        }
+        return builtinState(host)
+    }
+
+    private func petState(_ host: any OnboardingHostControl) -> [String: Any] {
+        switch host.petState {
+        case .idle: return ["state": "idle"]
+        case .creating(let description): return ["state": "creating", "description": description]
+        case .ready(let description, let name): return ["state": "ready", "description": description, "name": name]
+        case .failed(let description, let reason): return ["state": "failed", "description": description, "reason": reason]
+        }
+    }
+
+    /// `GET /v1/onboarding/pet`: how the pet the person asked for is coming along: `{state: idle|creating|ready|failed, description?, name?,
+    /// reason?}`. `ready` means the new pet is already the host's pet. Desktop only.
+    package func onboardingPetState() throws -> [String: Any] {
+        try requireDesktop()
+        return petState(try onboardingHost())
+    }
+
+    /// `POST /v1/onboarding/pet` with `{description}`: draws a pet from the sentence as a background job on the chat's agent, as the Mac's
+    /// "Create your own" does, and answers the state at once (`400` for a blank description). The pet the person has stays until the
+    /// new sheet is in use. Desktop only.
+    package func onboardingPetStart(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let host = try onboardingHost()
+        guard let text = body["description"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RemoteFailure.invalid("description is required")
+        }
+        host.startPet(description: text)
+        return petState(host)
+    }
+
     // MARK: Writing style
 
     private static func rule(_ r: WritingRule) -> [String: Any] {
