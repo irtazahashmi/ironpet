@@ -1197,7 +1197,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         account: account.map(str::to_string),
     };
     let connections = ConnectionsModel::with_status(match case {
-        PagesCase::SignedOut => Status {
+        PagesCase::SignedOut | PagesCase::SignedOutKey => Status {
             state: "signed_out".into(),
             ..Default::default()
         },
@@ -1482,6 +1482,10 @@ enum PagesCase {
     PromptUpdate,
     /// No Composio account.
     SignedOut,
+    /// No Composio account, with the Use my own API key disclosure open.
+    SignedOutKey,
+    /// Meetings scrolled down to Keep recordings, the summary and the Start or stop shortcut.
+    MeetingsBottom,
     /// A host without screen capture or meeting recording (the Windows and Linux host).
     NoCapture,
     /// The Forget Everything question is open on the Memory tab.
@@ -1529,7 +1533,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 96] = [
+const SHOTS: [Shot; 98] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1879,6 +1883,32 @@ const SHOTS: [Shot; 96] = [
         open_tools: &[],
         settings_tab: SettingsTab::Connections,
         pages: PagesCase::SignedOut,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-own-key",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::SignedOutKey,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-meetings-bottom",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Meetings,
+        pages: PagesCase::MeetingsBottom,
         panel: PanelCase::None,
     },
     Shot {
@@ -2731,6 +2761,8 @@ fn open_shot(
                     PagesCase::WritingSlack => view.preview_writing(Some("app:com.tinyspeck.slackmacgap"), false),
                     PagesCase::WritingAdd => view.preview_writing(None, true),
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
+                    PagesCase::SignedOutKey => view.preview_composio_key(),
+                    PagesCase::MeetingsBottom => view.preview_scroll(900.0),
                     PagesCase::WritingDraft => {
                         view.preview_draft(1);
                         view.preview_scroll(300.0);

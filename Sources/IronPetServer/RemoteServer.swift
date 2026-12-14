@@ -117,6 +117,8 @@ package final class RemoteServer {
     package var identityRotated: (() -> Void)?
     /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
     package var composio: ComposioAPI?
+    /// Makes the listener of one Composio browser sign-in. Set by a host that signs in itself, as the Windows and Linux host does.
+    package var composioRedirect: (@Sendable () -> any ComposioRedirectListener)?
     /// Starts "Review all now" on the inbox. Nil when the host has no reviewer, and the route answers `503`.
     package var reviewInbox: (@MainActor () -> Void)?
     private var listeners: [HTTPListener] = []
@@ -1018,6 +1020,7 @@ package final class RemoteServer {
             let refresh = Self.query(request)["refresh"]?.first == "1"
             return await self.composioCall(context) { try await $0.status(refresh: refresh) }
         }
+        router.post("/v1/composio/sign-in") { [self] _, context in await self.composioCall(context) { try await $0.signIn() } }
         router.put("/v1/composio/key") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.composioCall(context) { try await $0.saveKey(body) }
@@ -1190,7 +1193,7 @@ package final class RemoteServer {
 
     private func composioCall(_ context: RemoteContext, _ body: @MainActor (RemoteComposio) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)))) } catch {
+        do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local), redirect: composioRedirect))) } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
     }

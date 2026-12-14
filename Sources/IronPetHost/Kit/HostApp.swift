@@ -143,6 +143,7 @@ package final class HostApp {
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         })
         server.composio = composio
+        server.composioRedirect = { HostComposioRedirect() }
         server.reviewInbox = { [reviewer] in reviewer.reviewAllNow() }
         // Telegram runs on this host too. A pairing request shows as a bubble the desktop app can answer, and the Integrations page lists it too.
         let telegramTokens = TelegramToken(secrets: secrets)

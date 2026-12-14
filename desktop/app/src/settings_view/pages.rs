@@ -2780,6 +2780,15 @@ impl SettingsView {
         });
     }
 
+    /// Starts the browser sign-in. The host answers the Composio page, which opens here in the system browser, and the host finishes
+    /// the sign-in itself when the browser is sent back to it.
+    fn sign_in_composio(&mut self, cx: &mut Context<Self>) {
+        self.run_pages(cx, |pages, client| match pages.connections.sign_in(client) {
+            Some(url) => Effect::Open(url),
+            None => Effect::None,
+        });
+    }
+
     fn connect_app(&mut self, slug: String, cx: &mut Context<Self>) {
         self.run_pages(cx, move |pages, client| {
             match pages.connections.connect(client, &slug) {
@@ -3253,19 +3262,49 @@ impl SettingsView {
         }
         let status = connections.status();
         let account: Vec<Div> = match connections.account() {
-            Account::SignedOut => vec![stacked(
-                "Composio API key",
-                None,
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(framed(self.inputs.composio_key.clone()))
-                    .child(
-                        button("save-composio-key", "Save key", p.text)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_composio_key(cx))),
+            Account::SignedOut => {
+                let typed = !self.inputs.composio_key.read(cx).text().trim().is_empty();
+                let mut save = button("save-composio-key", "Save key", if typed { p.text } else { p.muted });
+                if typed {
+                    save = save.on_click(cx.listener(|this, _, _, cx| this.save_composio_key(cx)));
+                }
+                let open = self.composio_key_open;
+                let mut rows = vec![
+                    div().py_2().flex().child(
+                        button("composio-sign-in", ironpet_shell_core::connections::SIGN_IN_LABEL, p.text)
+                            .on_click(cx.listener(|this, _, _, cx| this.sign_in_composio(cx))),
                     ),
-            )],
-            Account::SigningIn => vec![text_line("Finish signing in in your browser on the host\u{2026}")],
+                    div().child(
+                        div()
+                            .id("composio-own-key")
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .child(glyph(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }, 10.0, p.muted))
+                            .child(ironpet_shell_core::connections::OWN_KEY_LABEL)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.composio_key_open = !this.composio_key_open;
+                                cx.notify();
+                            })),
+                    ),
+                ];
+                if open {
+                    rows.push(
+                        div()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().child(framed(self.inputs.composio_key.clone())))
+                            .child(save),
+                    );
+                }
+                rows
+            }
+            Account::SigningIn => vec![text_line(ironpet_shell_core::connections::WAITING_TEXT)],
             Account::SignedIn => vec![
                 line("Signed in as", None, muted_value(status.account.clone().unwrap_or_default())),
                 div().py_2().flex().child(button("composio-sign-out", "Sign out", p.text).on_click(cx.listener(|this, _, _, cx| {

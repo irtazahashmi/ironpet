@@ -137,6 +137,9 @@ pub struct SettingsView {
     tg_open: bool,
     /// A refresh of the model downloads is running.
     models_poll: bool,
+    /// The "Use my own API key" disclosure of Connections is open, and the sign-in is being waited for.
+    composio_key_open: bool,
+    composio_poll: bool,
     /// The link a phone scans, made from the host's pairing code, or why there is none.
     phone_link: Option<Result<String, String>>,
     pairing_busy: bool,
@@ -251,6 +254,8 @@ impl SettingsView {
             pet_confirm: None,
             tg_open: false,
             models_poll: false,
+            composio_key_open: false,
+            composio_poll: false,
             phone_link: None,
             pairing_busy: false,
             rotate_confirm: false,
@@ -311,6 +316,8 @@ impl SettingsView {
             pet_confirm: None,
             tg_open: false,
             models_poll: false,
+            composio_key_open: false,
+            composio_poll: false,
             phone_link: None,
             pairing_busy: false,
             rotate_confirm: false,
@@ -360,6 +367,12 @@ impl SettingsView {
     #[cfg(feature = "previews")]
     pub fn show_tab(&mut self, tab: SettingsTab) {
         self.tab = tab;
+    }
+
+    /// Opens the Use my own API key disclosure of Connections, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_composio_key(&mut self) {
+        self.composio_key_open = true;
     }
 
     /// Scrolls the page down, for previews of a part below the first screen.
@@ -570,6 +583,38 @@ impl SettingsView {
         .detach();
     }
 
+    /// While the browser sign-in waits, reads the account every two seconds. It stops when the host says signed in or signed out, or
+    /// when the tab changes.
+    fn poll_composio(&mut self, cx: &mut Context<Self>) {
+        use ironpet_shell_core::connections::Account;
+        let waiting = |this: &Self| this.tab == SettingsTab::Connections && this.pages.connections.account() == Account::SigningIn;
+        if self.composio_poll || !waiting(self) {
+            return;
+        }
+        self.composio_poll = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    let keep = waiting(this);
+                    if keep {
+                        this.run_pages(cx, |pages, client| {
+                            pages.connections.load(client, false);
+                            Effect::None
+                        });
+                    } else {
+                        this.composio_poll = false;
+                    }
+                    keep
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn play_preview(&mut self, wavs: Vec<Vec<u8>>) {
         if wavs.is_empty() {
             return;
@@ -651,6 +696,7 @@ impl SettingsView {
                 }
                 cx.notify();
                 this.poll_models(cx);
+                this.poll_composio(cx);
                 this.ensure_pairing(cx);
                 this.pump(cx);
             });

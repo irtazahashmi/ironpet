@@ -1,5 +1,5 @@
 //! Settings, Connections: the Composio account and the apps connected through it. The host holds the account (`GET /v1/composio`). The
-//! desktop app signs in with an API key, since the browser sign-in is only on the Mac. No GUI code.
+//! desktop app signs in through the browser, which the host drives, or with the person's own API key. No GUI code.
 
 use serde::Deserialize;
 
@@ -42,7 +42,10 @@ pub enum Account {
 }
 
 /// What the Composio section says about itself, as the Mac words it.
-pub const ABOUT: &str = "Composio connects your agents to Gmail, Calendar, Slack and more than 1,000 other apps. This app signs in with a Composio API key, because the browser sign-in is only on the Mac. Composio stores your app connections. ironpet keeps the key on the host and gives it to every agent it runs. Anything that sends, posts, deletes or pays asks you first. Reading and drafting do not.";
+pub const ABOUT: &str = "Composio connects your agents to Gmail, Calendar, Slack and more than 1,000 other apps. Signing in opens Composio's page in your browser, where you can also create an account. Composio stores your app connections. ironpet keeps the sign-in on the host and gives it to every agent it runs. Anything that sends, posts, deletes or pays asks you first. Reading and drafting do not.";
+pub const SIGN_IN_LABEL: &str = "Sign up or sign in with Composio";
+pub const OWN_KEY_LABEL: &str = "Use my own API key";
+pub const WAITING_TEXT: &str = "Finish signing in in your browser\u{2026}";
 
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionsModel {
@@ -134,6 +137,22 @@ impl ConnectionsModel {
         }
     }
 
+    /// Starts the browser sign-in. The answer is the page to open, and the account reads as signing in until the host sees the redirect.
+    pub fn sign_in(&mut self, host: &dyn PagesHost) -> Option<String> {
+        match host.composio_sign_in() {
+            Ok(url) => {
+                self.status.state = "signing_in".into();
+                self.status.error = None;
+                self.notice = None;
+                Some(url)
+            }
+            Err(e) => {
+                self.notice = Some(e);
+                None
+            }
+        }
+    }
+
     /// Signs in with an API key. The key is not kept.
     pub fn save_key(&mut self, host: &dyn PagesHost, key: &str) -> bool {
         let key = key.trim();
@@ -214,6 +233,26 @@ mod tests {
         assert!(model.problem().is_none());
         assert!(model.sign_out(&host));
         assert_eq!(model.account(), Account::SignedOut);
+    }
+
+    #[test]
+    fn the_browser_sign_in_answers_the_page_and_waits_until_the_host_says_signed_in() {
+        let host = FakePages::new();
+        let mut model = ConnectionsModel::new();
+        model.load(&host, false);
+        assert_eq!(model.account(), Account::SignedOut);
+        assert_eq!(model.sign_in(&host).as_deref(), Some("https://auth.composio.dev/authorize?client_id=c"));
+        assert_eq!(model.account(), Account::SigningIn);
+        // The host finished the sign-in when the browser came back.
+        *host.composio.borrow_mut() = signed_in();
+        model.load(&host, false);
+        assert_eq!(model.account(), Account::SignedIn);
+        // A host with no listener says so, and the account stays as it was.
+        let mut other = ConnectionsModel::new();
+        *host.fail.borrow_mut() = Some("Signing in with the browser is not available on this host".into());
+        assert_eq!(other.sign_in(&host), None);
+        assert_eq!(other.problem(), Some("Signing in with the browser is not available on this host"));
+        assert_eq!(other.account(), Account::SignedOut);
     }
 
     #[test]

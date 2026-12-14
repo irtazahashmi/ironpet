@@ -622,7 +622,7 @@ final class RemoteComposioRouteTests: XCTestCase {
     }
 
     func testEveryComposioRouteRefusesOtherDevicesReadsIncluded() async throws {
-        for (method, path) in [("GET", "/v1/composio"), ("PUT", "/v1/composio/key"), ("DELETE", "/v1/composio"),
+        for (method, path) in [("GET", "/v1/composio"), ("PUT", "/v1/composio/key"), ("DELETE", "/v1/composio"), ("POST", "/v1/composio/sign-in"),
                                ("POST", "/v1/composio/apps/gmail/connect"), ("POST", "/v1/composio/apps/gmail/disconnect"),
                                ("PUT", "/v1/settings/voice-key")] {
             let reply = try await call(method, path, as: phone, ["PUT", "POST"].contains(method) ? ["key": "k"] : nil)
@@ -646,6 +646,70 @@ final class RemoteComposioRouteTests: XCTestCase {
         XCTAssertNil(ComposioCredentialStore(store: secrets).load())
         let blank = try await call("PUT", "/v1/composio/key", as: desktop, ["key": "  "])
         XCTAssertEqual(blank.status, 400)
+    }
+
+    /// The listener of a sign-in the test controls: it answers the redirect address and then waits for the test to send the browser back.
+    private final class StubRedirect: ComposioRedirectListener, @unchecked Sendable { // `waiting` is touched only under `lock`.
+        private let lock = NSLock()
+        private var back: URL?
+        private var waiting: CheckedContinuation<URL, Error>?
+        func start() async throws -> String { "http://127.0.0.1:5555/callback" }
+        func result() async throws -> URL {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.lock()
+                if let back { lock.unlock(); continuation.resume(returning: back) } else { waiting = continuation; lock.unlock() }
+            }
+        }
+        func send(_ url: URL) {
+            lock.lock()
+            back = url
+            let continuation = waiting
+            waiting = nil
+            lock.unlock()
+            continuation?.resume(returning: url)
+        }
+    }
+
+    func testTheBrowserSignInAnswersTheComposioPageAndFinishesWhenTheBrowserIsSentBack() async throws {
+        let noListener = try await call("POST", "/v1/composio/sign-in", as: desktop, [:])
+        XCTAssertEqual(noListener.status, 503, "a host with no redirect listener cannot sign in with the browser")
+        XCTAssertTrue(((noListener.json["error"] as? [String: Any])?["message"] as? String ?? "").contains("is not available on this host"))
+
+        let redirect = StubRedirect()
+        h.controller.server!.composioRedirect = { redirect }
+        h.controller.server!.composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: { request in
+            func reply(_ object: [String: Any]) -> (Data, Int) { ((try? JSONSerialization.data(withJSONObject: object)) ?? Data(), 200) }
+            switch request.url?.path ?? "" {
+            case "/.well-known/oauth-protected-resource": return reply(["authorization_servers": ["https://auth.composio.dev"]])
+            case "/.well-known/oauth-authorization-server":
+                return reply(["authorization_endpoint": "https://auth.composio.dev/authorize", "token_endpoint": "https://auth.composio.dev/token",
+                              "registration_endpoint": "https://auth.composio.dev/register"])
+            case "/register": return reply(["client_id": "client-1"])
+            case "/token": return reply(["access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 3600])
+            default: return reply([:])
+            }
+        })
+        let started = try await call("POST", "/v1/composio/sign-in", as: desktop, [:])
+        XCTAssertEqual(started.status, 200)
+        let page = try XCTUnwrap(URL(string: started.json["url"] as? String ?? ""))
+        XCTAssertEqual(page.host, "auth.composio.dev")
+        let items = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let state = try XCTUnwrap(items.first { $0.name == "state" }?.value)
+        XCTAssertEqual(items.first { $0.name == "redirect_uri" }?.value, "http://127.0.0.1:5555/callback")
+
+        let waiting = try await call("GET", "/v1/composio", as: desktop)
+        XCTAssertEqual(waiting.json["state"] as? String, "signing_in")
+        let again = try await call("POST", "/v1/composio/sign-in", as: desktop, [:])
+        XCTAssertEqual(again.status, 409)
+
+        redirect.send(try XCTUnwrap(URL(string: "http://127.0.0.1:5555/callback?code=the-code&state=\(state)")))
+        var signedIn = false
+        for _ in 0..<100 where !signedIn {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            signedIn = try await call("GET", "/v1/composio", as: desktop).json["state"] as? String == "signed_in"
+        }
+        XCTAssertTrue(signedIn)
+        XCTAssertEqual(ComposioCredentialStore(store: secrets).load()?.secret, "access-1")
     }
 
     func testAnAppIsNamedBySlugOnly() async throws {

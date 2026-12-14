@@ -4,15 +4,29 @@ import IronPetKit
 /// The Composio account the Mac's Settings → Connections page shows, for the desktop app. Every route here, reads too, is for the desktop
 /// app on this machine: the list of apps is account data. The API key goes to the host's secret store and is never answered or logged.
 @MainActor
+/// The half of Composio's browser sign-in that waits for the redirect. Composio sends the browser back to a loopback address, and
+/// the host that signs in owns that address. The Mac app listens itself (`ComposioBrowserSignIn`), and the Windows and Linux host
+/// supplies one for `POST /v1/composio/sign-in`.
+package protocol ComposioRedirectListener: Sendable {
+    /// Starts listening and answers the redirect address to register with Composio.
+    func start() async throws -> String
+    /// Waits for the one redirect and answers the address the browser was sent to. Throws when none arrives in time.
+    func result() async throws -> URL
+}
+
+@MainActor
 package struct RemoteComposio {
-    /// `desktop` is the answer of `RemoteDesktopHost.isLocalDesktop(_:local:)` for the calling device and connection.
-    package init(composio: ComposioAPI?, desktop: Bool) {
+    /// `desktop` is the answer of `RemoteDesktopHost.isLocalDesktop(_:local:)` for the calling device and connection. `redirect`
+    /// makes the listener of one browser sign-in, and is nil on a host that has none.
+    package init(composio: ComposioAPI?, desktop: Bool, redirect: (@Sendable () -> any ComposioRedirectListener)? = nil) {
         self.composio = composio
         self.desktop = desktop
+        self.redirect = redirect
     }
 
     private let composio: ComposioAPI?
     private let desktop: Bool
+    private let redirect: (@Sendable () -> any ComposioRedirectListener)?
 
     private func account() throws -> ComposioAPI {
         guard desktop else { throw RemoteDesktopHost.desktopOnly() }
@@ -49,6 +63,36 @@ package struct RemoteComposio {
         await composio.loadCredential()
         if composio.isSignedIn, refresh || composio.apps.isEmpty { await composio.refreshApps() }
         return Self.object(composio)
+    }
+
+    /// `POST /v1/composio/sign-in`: starts the browser sign-in and answers `{url}`, the Composio page the desktop app opens in the
+    /// system browser. The host finishes the sign-in itself when Composio redirects the browser to the host's loopback listener, and
+    /// `GET /v1/composio` then says `signed_in` (or `signed_out` with the error). Until then the state is `signing_in`.
+    package func signIn() async throws -> [String: Any] {
+        let composio = try account()
+        guard let makeListener = redirect else { throw RemoteDesktopHost.unavailable("Signing in with the browser") }
+        // The saved credential is read first, so that reading it later cannot overwrite the state of this sign-in.
+        await composio.loadCredential()
+        if case .signingIn = composio.state {
+            throw RemoteFailure(status: 409, code: APIError.Code.conflict.rawValue, message: "a sign-in is already waiting for the browser")
+        }
+        let listener = makeListener()
+        let (links, link) = AsyncStream<URL?>.makeStream()
+        let browser = ComposioAPI.Browser(redirect: { try await listener.start() }, authorize: { url in
+            link.yield(url)
+            return try await listener.result()
+        })
+        Task {
+            await composio.signIn(browser: browser)
+            // A sign-in that ended before it had a page to open (Composio did not answer) ends the wait with no address.
+            link.yield(nil)
+            link.finish()
+        }
+        for await url in links {
+            guard let url else { break }
+            return ["url": url.absoluteString]
+        }
+        throw RemoteFailure(status: 502, code: "composio", message: composio.error ?? "Composio's sign-in could not start")
     }
 
     /// `PUT /v1/composio/key` with `{key}`.

@@ -29,6 +29,10 @@ pub trait PagesHost {
     fn composio_key(&self, key: &str) -> Result<Status, String>;
     fn composio_sign_out(&self) -> Result<Status, String>;
     fn composio_connect(&self, slug: &str) -> Result<String, String>;
+    /// Starts the browser sign-in and answers the page to open.
+    fn composio_sign_in(&self) -> Result<String, String> {
+        Err("Signing in with the browser is not available on this host.".into())
+    }
     fn composio_disconnect(&self, slug: &str) -> Result<Status, String>;
     fn usage(&self, days: u32) -> Result<Usage, String>;
     /// Adds a fact to a memory page. Returns the fact's ref.
@@ -223,6 +227,9 @@ impl PagesHost for Client {
     }
     fn composio_connect(&self, slug: &str) -> Result<String, String> {
         Client::composio_connect(self, slug).map_err(|e| host_message(&e))
+    }
+    fn composio_sign_in(&self) -> Result<String, String> {
+        Client::composio_sign_in(self).map_err(|e| host_message(&e))
     }
     fn composio_disconnect(&self, slug: &str) -> Result<Status, String> {
         Client::composio_disconnect(self, slug).map_err(|e| host_message(&e))
@@ -694,6 +701,11 @@ pub(crate) mod fake {
             self.check("composio_sign_out".into())?;
             self.composio.borrow_mut().state = "signed_out".into();
             Ok(self.composio.borrow().clone())
+        }
+        fn composio_sign_in(&self) -> Result<String, String> {
+            self.check("composio_sign_in".into())?;
+            self.composio.borrow_mut().state = "signing_in".into();
+            Ok("https://auth.composio.dev/authorize?client_id=c".into())
         }
         fn composio_connect(&self, slug: &str) -> Result<String, String> {
             self.check(format!("composio_connect {slug}"))?;

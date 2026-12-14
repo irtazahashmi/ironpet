@@ -960,6 +960,18 @@ impl Client {
         self.delete("/v1/composio")
     }
 
+    /// `POST /v1/composio/sign-in`: starts the browser sign-in on the host and answers the Composio page to open. The host finishes the
+    /// sign-in when Composio sends the browser back to it, and `GET /v1/composio` then says `signed_in`.
+    pub fn composio_sign_in(&self) -> Result<String, ClientError> {
+        let request = self.request("POST", "/v1/composio/sign-in").timeout(Duration::from_secs(60));
+        let answer: serde_json::Value = Self::decode(Self::finish(request.send_json(json!({})))?)?;
+        answer
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the host sent no address".into()))
+    }
+
     /// `POST /v1/composio/apps/:slug/connect`: the address where the person approves the connection.
     pub fn composio_connect(&self, slug: &str) -> Result<String, ClientError> {
         let answer: serde_json::Value = self.post(
@@ -1580,6 +1592,18 @@ mod tests {
         assert_eq!(seen[1].body, "abcdef");
         assert_eq!(seen[2].line, "POST /v1/meeting-uploads/u1/complete HTTP/1.1");
         assert_eq!(seen[5].line, "POST /v1/meetings/m/regenerate?mode=summary HTTP/1.1");
+    }
+
+    #[test]
+    fn the_composio_sign_in_posts_and_answers_the_page_to_open() {
+        let fake = serve(vec![
+            (200, r#"{"url":"https://auth.composio.dev/authorize?state=s"}"#),
+            (503, r#"{"error":{"code":"unavailable","message":"Signing in with the browser is not available on this host"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.composio_sign_in().unwrap(), "https://auth.composio.dev/authorize?state=s");
+        assert_eq!(host_message(&client.composio_sign_in().unwrap_err()), "Signing in with the browser is not available on this host");
+        assert_eq!(fake.seen.lock().unwrap()[0].line, "POST /v1/composio/sign-in HTTP/1.1");
     }
 
     #[test]
