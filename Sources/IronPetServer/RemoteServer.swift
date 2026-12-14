@@ -881,6 +881,29 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.addFact(body) }
         }
+        router.get("/v1/memory/pages/:ref/details") { [self] _, context in
+            let ref = Self.parameter(context, "ref")
+            return await self.desktopHost(context) { try $0.memoryPageDetails(ref) }
+        }
+        router.post("/v1/memory/pages/:ref/rename") { [self] request, context in
+            let ref = Self.parameter(context, "ref")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.renameMemoryPage(ref, body) }
+        }
+        router.post("/v1/memory/pages/:ref/merge") { [self] request, context in
+            let ref = Self.parameter(context, "ref")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.mergeMemoryPages(ref, body) }
+        }
+        router.post("/v1/memory/facts/:ref/edit") { [self] request, context in
+            let ref = Self.parameter(context, "ref")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.editMemoryFact(ref, body) }
+        }
+        router.post("/v1/memory/user/remove") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.removeFromMemoryUser(body) }
+        }
         router.post("/v1/memory/cleanup") { [self] _, context in await self.desktopHost(context) { try await $0.memoryCleanup() } }
         router.post("/v1/memory/cleanup/apply") { [self] request, context in
             let body = try await Self.object(request, context)

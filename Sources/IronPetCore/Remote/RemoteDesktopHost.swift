@@ -356,6 +356,80 @@ package struct RemoteDesktopHost {
         }
     }
 
+    private func pageDetail(_ ref: String) throws -> MemoryDetail {
+        guard let detail = try memory().detail(ref) else { throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no page with that id") }
+        return detail
+    }
+
+    /// `GET /v1/memory/pages/:ref/details`: what the Mac's page shows beyond `GET /v1/memory/pages/:ref`. `{name, markdown, relation,
+    /// user_name, duplicates: [{id, name, facts}]}`. `markdown` is what Export page saves, `relation` the "Your ..." line, `user_name` the
+    /// name on the About me page, and `duplicates` the pages that may be the same one.
+    package func memoryPageDetails(_ ref: String) throws -> [String: Any] {
+        try requireDesktop()
+        let detail = try pageDetail(ref)
+        var out: [String: Any] = ["name": detail.title, "markdown": detail.markdown,
+                                  "duplicates": detail.possibleDuplicates.map { ["id": $0.page, "name": $0.name, "facts": $0.facts] }]
+        if let relation = detail.relationLabel { out["relation"] = relation }
+        if detail.entity.type == .me, let name = try memory().userIdentity().name { out["user_name"] = name }
+        return out
+    }
+
+    /// `POST /v1/memory/pages/:ref/rename` with `{name}`. On the About me page it sets the user's name, and an empty name clears it. On
+    /// another page it renames the page and keeps the old name as an alias.
+    package func renameMemoryPage(_ ref: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let name = (body["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let detail = try pageDetail(ref)
+        let memory = try memory()
+        if detail.entity.type == .me {
+            switch memory.setUserName(name) {
+            case .success(let user): return ["name": user.name ?? ""]
+            case .failure(let failure): throw RemoteFailure.invalid(failure.message)
+            }
+        }
+        guard !name.isEmpty else { throw RemoteFailure.invalid("name is required") }
+        switch memory.renamePage(detail.entity.id, to: name) {
+        case .success(let entity): return ["name": entity.name]
+        case .failure(let failure): throw RemoteFailure.invalid(failure.message)
+        }
+    }
+
+    /// `POST /v1/memory/pages/:ref/merge` with `{pages: [page ids]}`: merges those pages of the same type into this one.
+    package func mergeMemoryPages(_ ref: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let others = body["pages"] as? [String], !others.isEmpty, others.count <= 50, others.allSatisfy({ !$0.isEmpty && $0.count <= 200 }) else {
+            throw RemoteFailure.invalid("pages must list the pages to merge")
+        }
+        let detail = try pageDetail(ref)
+        switch try memory().mergePages(others, into: detail.entity.id) {
+        case .success(let merge): return ["kept": merge.kept.ref, "facts": merge.facts, "merged": merge.merged.map { ["name": $0.name, "facts": $0.facts, "links": $0.links] }]
+        case .failure(let failure): throw RemoteFailure.invalid(failure.message)
+        }
+    }
+
+    /// `POST /v1/memory/facts/:ref/edit` with `{text}`: replaces one fact's text.
+    package func editMemoryFact(_ ref: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 2000 else {
+            throw RemoteFailure.invalid("text is required")
+        }
+        let memory = try memory()
+        guard let claim = memory.claim(ref: ref) else { throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no fact with that id") }
+        switch memory.editClaim(claim.id, to: text) {
+        case .success(let edited): return ["ref": edited.ref, "text": edited.text]
+        case .failure(let failure): throw RemoteFailure.invalid(failure.message)
+        }
+    }
+
+    /// `POST /v1/memory/user/remove` with `{value}`: removes a wrong alias or address from the About me page, and it is not learned again.
+    package func removeFromMemoryUser(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let value = (body["value"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty, value.count <= 200 else {
+            throw RemoteFailure.invalid("value is required")
+        }
+        return ["removed": try memory().removeFromUser(value)]
+    }
+
     /// `POST /v1/memory/cleanup`: the Mac's "Clean up". Looks for notes on the wrong page and duplicate pages and answers what it would change:
     /// `{proposals: [{id, title, detail}], model_failed}`. Nothing changes until `/apply`. Desktop only, because it spends the host's agent quota.
     package func memoryCleanup() async throws -> [String: Any] {
