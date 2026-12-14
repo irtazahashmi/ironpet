@@ -378,11 +378,11 @@ impl ChatView {
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(gpui::rgba((p.field_bg << 8) | 0xc0))
+            .bg(gpui::rgba(if ui::mode() == ironpet_shell_core::theme::Mode::Light { 0x00000018 } else { 0xffffff26 }))
             .child(
                 gpui::svg()
                     .path("icons/paw.svg")
-                    .size(px(size * 0.58))
+                    .size(px(size * 0.55))
                     .text_color(rgb(p.text)),
             )
     }
@@ -723,7 +723,7 @@ impl Render for ChatView {
             .p_3()
             .flex()
             .flex_col()
-            .gap_3();
+            .gap_6();
         for (ix, row) in rows.iter().enumerate() {
             transcript = transcript.child(match row {
                 Row::User { text, time, .. } => div()
@@ -751,7 +751,7 @@ impl Render for ChatView {
                     .w_full()
                     .flex()
                     .gap_2()
-                    .child(self.avatar(cx, 24.0))
+                    .child(self.avatar(cx, 20.0))
                     .child(
                         div()
                             .flex_1()
@@ -791,7 +791,7 @@ impl Render for ChatView {
                     .items_center()
                     .gap_2()
                     .px_3()
-                    .h(px(44.0))
+                    .h(px(52.0))
                     .border_b_1()
                     .border_color(crate::ui::divider())
                     .child(self.avatar(cx, 24.0))

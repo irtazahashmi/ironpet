@@ -112,8 +112,8 @@ fn task_from(kind: &str, created: &str, url: bool, mut task: Task) -> Task {
     task
 }
 
-/// 12:00 UTC on the day of the Mac sample. The relative times in the previews are measured from here.
-pub const PREVIEW_NOW: &str = "2026-12-13T12:00:00Z";
+/// 09:44 UTC on the day of the Mac sample. The relative times in the previews are measured from here.
+pub const PREVIEW_NOW: &str = "2026-12-14T09:44:00Z";
 
 fn task(id: &str, title: &str, due: Option<&str>, labels: &[&str]) -> Task {
     Task {
@@ -133,7 +133,7 @@ fn sample_automation(id: &str, name: &str, trigger: &str, enabled: bool) -> Auto
         trigger: trigger.into(),
         next_run: enabled.then(|| {
             // The Mac sample: the three reminders are 44 minutes away, the script is due.
-            if id == "a4" { "2026-12-13T12:00:00Z" } else { "2026-12-13T12:44:00Z" }.to_string()
+            if id == "a4" { "2026-12-14T09:44:00Z" } else { "2026-12-14T10:27:00Z" }.to_string()
         }),
         last_run: Some(AutomationRun {
             outcome: "ok".into(),
@@ -156,40 +156,40 @@ fn sample_lists() -> Lists {
     Lists {
         tasks: ironpet_shell_core::tasks::TasksOutcome {
             tasks: Ok(vec![
-                task_from("user", "2026-12-13T11:58:00Z", false, task(
+                task_from("user", "2026-12-14T09:41:00Z", false, task(
                     "t1",
                     "Register the car",
-                    Some("2026-12-12"),
+                    Some("2026-12-13"),
                     &["car", "errands"],
                 )),
-                task_from("automation", "2026-12-13T11:55:00Z", true, task(
+                task_from("automation", "2026-12-14T09:38:00Z", true, task(
                     "t2",
                     "Reply to Sam about the Q4 budget",
-                    Some("2026-12-13"),
-                    &[],
-                )),
-                task_from("chat", "2026-12-13T11:54:00Z", false, task(
-                    "t3",
-                    "Decide whether to install the new build",
                     Some("2026-12-14"),
                     &[],
                 )),
-                task_from("chat", "2026-12-13T11:00:00Z", true, task(
+                task_from("chat", "2026-12-14T09:37:00Z", false, task(
+                    "t3",
+                    "Decide whether to install the new build",
+                    Some("2026-12-15"),
+                    &[],
+                )),
+                task_from("chat", "2026-12-14T08:43:00Z", true, task(
                     "t4",
                     "Test the V-Bucks flow, then say ship",
-                    Some("2027-01-12"),
+                    Some("2027-01-13"),
                     &[],
                 )),
-                task_from("chat", "2026-12-12T12:00:00Z", false, task("t5", "Ask Priya about the staging access", None, &[])),
-                task_from("chat", "2026-12-06T12:00:00Z", false, task("t6", "Read the vendor contract before Monday", None, &[])),
-                task_from("capture", "2026-12-13T11:51:00Z", true, task(
+                task_from("chat", "2026-12-13T09:43:00Z", false, task("t5", "Ask Priya about the staging access", None, &[])),
+                task_from("chat", "2026-12-07T09:43:00Z", false, task("t6", "Read the vendor contract before Monday", None, &[])),
+                task_from("capture", "2026-12-14T09:34:00Z", true, task(
                     "t7",
                     "Write the RFC for moving prompts out of Langfuse",
-                    Some("2026-12-16"),
+                    Some("2026-12-17"),
                     &[],
                 )),
-                task_from("meeting", "2026-12-13T11:45:00Z", false, task("t8", "Share the load test results", None, &["work"])),
-                task_from("meeting", "2026-12-13T11:45:00Z", false, task(
+                task_from("meeting", "2026-12-14T09:28:00Z", false, task("t8", "Share the load test results", None, &["work"])),
+                task_from("meeting", "2026-12-14T09:28:00Z", false, task(
                     "t9",
                     "Send the design review notes to the team",
                     Some("Friday"),
@@ -273,7 +273,7 @@ enum ChatCase {
 fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
     // The Mac sample: a failed command and a read before the first reply, an edit and a passing command before the second.
     let dated = |mut i: ChatItem| {
-        i.date = Some("2026-12-13T08:00:00Z".into());
+        i.date = Some("2026-12-14T09:39:00Z".into());
         i
     };
     let tool = |id: &str, order: i64, name: &str, ok: bool, text: &str| ChatItem {
@@ -350,9 +350,9 @@ fn sample_log() -> ironpet_shell_core::automations::AutomationsOutcome {
         log: Some((
             "a4".into(),
             Ok(vec![
-                entry(3, "2026-12-13T11:58:00Z", "failed", "gh: could not reach api.github.com"),
-                entry(2, "2026-12-13T11:56:00Z", "fired", "2 pull requests changed"),
-                entry(1, "2026-12-13T11:54:00Z", "baseline", "First look at your pull requests"),
+                entry(3, "2026-12-14T09:41:00Z", "failed", "gh: could not reach api.github.com"),
+                entry(2, "2026-12-14T09:39:00Z", "fired", "2 pull requests changed"),
+                entry(1, "2026-12-14T09:37:00Z", "baseline", "First look at your pull requests"),
             ]),
         )),
     }
@@ -403,17 +403,17 @@ fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::
     match kind {
         BrowseKind::Alerts => alert_rows(
             &[
-                Alert { id: "al1".into(), title: "CI failed on main".into(), subtitle: "ironpet".into(), label: "Failed".into(), mood: "failed".into(), date: "2026-12-13T11:55:00Z".into() },
-                Alert { id: "al2".into(), title: "Sam replied to the Q4 budget".into(), subtitle: "Mail".into(), label: "Needs you".into(), mood: "needsInput".into(), date: "2026-12-13T11:30:00Z".into() },
-                Alert { id: "al3".into(), title: "Two pull requests changed".into(), subtitle: "GitHub PR and CI alerts".into(), label: "Watcher".into(), mood: "info".into(), date: "2026-12-13T09:00:00Z".into() },
+                Alert { id: "al1".into(), title: "CI failed on main".into(), subtitle: "ironpet".into(), label: "Failed".into(), mood: "failed".into(), date: "2026-12-14T09:38:00Z".into() },
+                Alert { id: "al2".into(), title: "Sam replied to the Q4 budget".into(), subtitle: "Mail".into(), label: "Needs you".into(), mood: "needsInput".into(), date: "2026-12-14T09:13:00Z".into() },
+                Alert { id: "al3".into(), title: "Two pull requests changed".into(), subtitle: "GitHub PR and CI alerts".into(), label: "Watcher".into(), mood: "info".into(), date: "2026-12-14T06:43:00Z".into() },
             ],
             now,
         ),
         BrowseKind::Agents => agent_rows(
             &[
-                AgentSession { id: "s1".into(), source_name: "Claude Code".into(), status: "running".into(), status_label: "Running".into(), workspace: "/Users/me/ironpet".into(), prompt: Some("why is the login test flaky?".into()), updated: "2026-12-13T11:59:00Z".into(), ..Default::default() },
-                AgentSession { id: "s2".into(), source_name: "Codex".into(), status: "waiting".into(), status_label: "Needs you".into(), workspace: "/Users/me/api".into(), prompt: Some("run the migration".into()), updated: "2026-12-13T11:40:00Z".into(), ..Default::default() },
-                AgentSession { id: "s3".into(), source_name: "Cursor".into(), status: "done".into(), status_label: "Done".into(), workspace: "/Users/me/web".into(), summary: Some("Fixed the sidebar overflow".into()), updated: "2026-12-13T10:15:00Z".into(), ..Default::default() },
+                AgentSession { id: "s1".into(), source_name: "Claude Code".into(), status: "running".into(), status_label: "Running".into(), workspace: "/Users/me/ironpet".into(), prompt: Some("why is the login test flaky?".into()), updated: "2026-12-14T09:42:00Z".into(), ..Default::default() },
+                AgentSession { id: "s2".into(), source_name: "Codex".into(), status: "waiting".into(), status_label: "Needs you".into(), workspace: "/Users/me/api".into(), prompt: Some("run the migration".into()), updated: "2026-12-14T09:23:00Z".into(), ..Default::default() },
+                AgentSession { id: "s3".into(), source_name: "Cursor".into(), status: "done".into(), status_label: "Done".into(), workspace: "/Users/me/web".into(), summary: Some("Fixed the sidebar overflow".into()), updated: "2026-12-14T07:58:00Z".into(), ..Default::default() },
             ],
             now,
         ),
@@ -431,16 +431,16 @@ fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::
         }),
         BrowseKind::Memory => memory_rows(
             &[
-                MemoryPage { id: "m1".into(), type_label: "Person".into(), name: "Sam".into(), summary: "Owns the Q4 budget. Prefers short mails.".into(), fact_count: 4, updated: Some("2026-12-13T11:00:00Z".into()) },
-                MemoryPage { id: "m2".into(), type_label: "Project".into(), name: "ironpet".into(), summary: "A desktop pet that watches coding agents.".into(), fact_count: 12, updated: Some("2026-12-12T12:00:00Z".into()) },
+                MemoryPage { id: "m1".into(), type_label: "Person".into(), name: "Sam".into(), summary: "Owns the Q4 budget. Prefers short mails.".into(), fact_count: 4, updated: Some("2026-12-14T08:43:00Z".into()) },
+                MemoryPage { id: "m2".into(), type_label: "Project".into(), name: "ironpet".into(), summary: "A desktop pet that watches coding agents.".into(), fact_count: 12, updated: Some("2026-12-13T09:43:00Z".into()) },
                 MemoryPage { id: "m3".into(), type_label: "Person".into(), name: "Priya".into(), summary: "Staging access.".into(), fact_count: 1, updated: None },
             ],
             now,
         ),
         BrowseKind::Transcripts => meeting_rows(
             &[
-                Meeting { id: "mt1".into(), date: "2026-12-13T11:00:00Z".into(), preview: "Design review notes".into(), title: Some("Design review".into()), has_transcript: true, active: false },
-                Meeting { id: "mt2".into(), date: "2026-12-12T15:00:00Z".into(), preview: "Planning for the next sprint".into(), title: None, has_transcript: true, active: false },
+                Meeting { id: "mt1".into(), date: "2026-12-14T08:43:00Z".into(), preview: "Design review notes".into(), title: Some("Design review".into()), has_transcript: true, active: false },
+                Meeting { id: "mt2".into(), date: "2026-12-13T12:43:00Z".into(), preview: "Planning for the next sprint".into(), title: None, has_transcript: true, active: false },
             ],
             now,
         ),
@@ -453,9 +453,9 @@ fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_cor
     let app = |id: &str, name: &str| JournalApp { bundle_id: id.into(), name: name.into() };
     let apps = vec![app("com.apple.Safari", "Safari"), app("com.apple.dt.Xcode", "Xcode"), app("com.apple.mail", "Mail")];
     let today = Day {
-        day: "2026-12-13".into(),
+        day: "2026-12-14".into(),
         finalized: false,
-        updated: "2026-12-13T11:00:00Z".into(),
+        updated: "2026-12-14T08:43:00Z".into(),
         screen_recorded: true,
         top_apps: apps.clone(),
         times: vec![
@@ -474,18 +474,18 @@ fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_cor
 - Read messages from Marko.".into(),
     };
     let quiet = Day {
-        day: "2026-12-12".into(),
+        day: "2026-12-13".into(),
         finalized: true,
-        updated: "2026-12-12T18:00:00Z".into(),
+        updated: "2026-12-13T15:43:00Z".into(),
         screen_recorded: true,
         top_apps: apps[..2].to_vec(),
         times: vec![],
         body: String::new(),
     };
     let none = Day {
-        day: "2026-12-11".into(),
+        day: "2026-12-12".into(),
         finalized: true,
-        updated: "2026-12-11T18:00:00Z".into(),
+        updated: "2026-12-12T15:43:00Z".into(),
         screen_recorded: false,
         top_apps: vec![],
         times: vec![],
@@ -595,7 +595,7 @@ fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::s
         accessibility: true,
         screen_recording: true,
         capture_count: 3,
-        last_capture: Some("2026-12-13T11:59:00Z".into()),
+        last_capture: Some("2026-12-14T09:42:00Z".into()),
         ..Status::default()
     };
     let windows = vec![
@@ -618,7 +618,7 @@ fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::s
     ];
     let capture = Capture {
         id: 3,
-        time: "2026-12-13T11:59:00Z".into(),
+        time: "2026-12-14T09:42:00Z".into(),
         app: "Slack".into(),
         bundle_id: "com.tinyspeck.slackmacgap".into(),
         window: "ana (DM) - Acme".into(),
@@ -914,9 +914,9 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         last_seen: Some(last_seen.into()),
     };
     let devices = DevicesModel::with_devices(vec![
-        device("d-work", "Work iPhone", "phone", true, false, "2026-12-13T09:12:00Z"),
-        device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-13T09:59:30Z"),
-        device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-12T18:00:00Z"),
+        device("d-work", "Work iPhone", "phone", true, false, "2026-12-14T06:55:00Z"),
+        device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-14T07:42:30Z"),
+        device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-13T15:43:00Z"),
     ]);
     PagesModel { form, prompts, writing, connections, usage, data, devices }
 }
@@ -1020,9 +1020,9 @@ fn sample_automations_json() -> String {
       "trigger_type": "interval",
       "action": "bubble",
       "created_by": "user",
-      "next_run": "2026-12-13T12:30:00Z",
+      "next_run": "2026-12-14T10:13:00Z",
       "last_run": {
-        "date": "2026-12-13T11:45:00Z",
+        "date": "2026-12-14T09:28:00Z",
         "outcome": "fired",
         "output": ""
       }
@@ -1035,7 +1035,7 @@ fn sample_automations_json() -> String {
       "trigger_type": "script",
       "action": "none",
       "created_by": "agent:ghost",
-      "next_run": "2026-12-13T12:02:00Z"
+      "next_run": "2026-12-14T09:45:00Z"
     }
   ]
 }"#
@@ -2030,7 +2030,7 @@ fn open_shot(
             settings: cx.new(|cx| {
                 let mut view = SettingsView::with_model(state.clone(), settings, pages, cx);
                 view.show_tab(settings_tab);
-                view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-13T10:00:00Z").unwrap_or(0));
+                view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-14T07:43:00Z").unwrap_or(0));
                 match case_pages {
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);

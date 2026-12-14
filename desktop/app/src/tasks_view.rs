@@ -139,15 +139,35 @@ impl TasksView {
         cx.notify();
     }
 
+    /// A menu in the header: an icon, the choice and a chevron, with no frame.
+    fn menu_button(id: &'static str, icon: &'static str, label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+        let p = ui::palette();
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .h(px(24.0))
+            .px_1p5()
+            .rounded_md()
+            .text_size(px(13.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .child(gpui::svg().path(icon).size(px(14.0)).text_color(rgb(p.text)))
+            .child(label.into())
+            .child(gpui::svg().path("icons/chevron-down.svg").size(px(11.0)).text_color(rgb(p.muted)))
+    }
+
     fn chip(&self, label: SharedString) -> gpui::Div {
         div()
-            .px_2()
-            .h(px(18.0))
+            .px_2p5()
+            .h(px(20.0))
             .flex()
             .items_center()
             .rounded_full()
             .bg(rgb(ui::palette().chip_bg))
-            .text_xs()
+            .text_size(px(11.0))
             .text_color(rgb(ui::palette().chip_text))
             .child(label)
     }
@@ -227,7 +247,7 @@ impl TasksView {
             .items_center()
             .gap_3()
             .px_3()
-            .h(px(40.0))
+            .h(px(34.0))
             .rounded(px(8.0))
             .bg(rgb(p.card_bg))
             .child(
@@ -249,7 +269,8 @@ impl TasksView {
                     .id(("title", ix))
                     .flex_1()
                     .min_w_0()
-                    .text_sm()
+                    .text_size(px(13.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -258,14 +279,28 @@ impl TasksView {
             )
             .children(task.labels.iter().map(|l| self.chip(SharedString::from(l.clone()))))
             .when_some(due, |row, due| {
-                row.child(div().text_xs().text_color(rgb(p.muted)).child(due))
+                row.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(due))
             })
             .when_some(ago, |row, ago| {
-                row.child(div().text_xs().text_color(rgb(p.muted)).child(ago))
+                row.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(ago))
             })
             .when_some(url, |row, url| {
                 row.child(
-                    ui::button(("open", ix), "Open", p.text).on_click(move |_, _, _| open_in_browser(&url)),
+                    div()
+                        .id(("open", ix))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .h(px(20.0))
+                        .rounded_md()
+                        .bg(rgb(p.field_bg))
+                        .text_size(px(11.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(p.field_hover)))
+                        .child("Open")
+                        .child(gpui::svg().path("icons/arrow-up-right.svg").size(px(10.0)).text_color(rgb(p.text)))
+                        .on_click(move |_, _, _| open_in_browser(&url)),
                 )
             })
     }
@@ -392,17 +427,33 @@ impl Render for TasksView {
         let mut ix = 0;
         for group in &groups {
             if !group.title.is_empty() {
+                let icon = match group.title.as_str() {
+                    "You" => Some("icons/person.svg"),
+                    "Watcher" => Some("icons/eye.svg"),
+                    "Chat" => Some("icons/bubble.svg"),
+                    "Screen capture" => Some("icons/screen.svg"),
+                    "Meeting" => Some("icons/transcripts.svg"),
+                    _ => None,
+                };
                 list = list.child(
                     div()
-                        .pt_1()
-                        .text_xs()
+                        .pt_2()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_size(px(11.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(p.muted))
-                        .child(SharedString::from(format!(
-                            "{} {}",
-                            group.title.to_uppercase(),
-                            group.tasks.len()
-                        ))),
+                        .when_some(icon, |d, icon| {
+                            d.child(gpui::svg().path(icon).size(px(12.0)).text_color(rgb(p.muted)))
+                        })
+                        .child(SharedString::from(group.title.to_uppercase()))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::NORMAL)
+                                .opacity(0.7)
+                                .child(SharedString::from(group.tasks.len().to_string())),
+                        ),
                 );
             }
             for task in &group.tasks {
@@ -424,26 +475,10 @@ impl Render for TasksView {
             .gap_2()
             .text_color(rgb(p.text))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .pt_3()
+                ui::view_header("Inbox")
+                    .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(format!("{open} open")))
                     .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(px(15.0))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .child("Inbox"),
-                            ),
-                    )
-                    .child(
-                        ui::button("group-menu", group_label, p.text).on_click(cx.listener(
+                        Self::menu_button("group-menu", "icons/stack.svg", group_label).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.menu = (menu != Some(Menu::Group)).then_some(Menu::Group);
                                 cx.notify();
@@ -452,7 +487,7 @@ impl Render for TasksView {
                     )
                     .child(div().flex_1())
                     .child(
-                        ui::button("labels-menu", label_text, p.text).on_click(cx.listener(
+                        Self::menu_button("labels-menu", "icons/tag.svg", label_text).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.menu = (menu != Some(Menu::Labels)).then_some(Menu::Labels);
                                 cx.notify();
@@ -460,17 +495,29 @@ impl Render for TasksView {
                         )),
                     )
                     .child(
-                        ui::button("add-task", "Add task", p.text).on_click(cx.listener(
-                            |this, _, window, cx| {
+                        div()
+                            .id("add-task")
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .h(px(22.0))
+                            .rounded_md()
+                            .bg(rgb(p.field_bg))
+                            .text_size(px(12.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(p.field_hover)))
+                            .child(gpui::svg().path("icons/plus.svg").size(px(11.0)).text_color(rgb(p.text)))
+                            .child("Add task")
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.adding = !this.adding;
                                 if this.adding {
                                     window.focus(&this.add.read(cx).focus_handle(cx), cx);
                                 }
                                 cx.notify();
-                            },
-                        )),
+                            })),
                     )
-                    .child(div().w(px(150.0)).child(Self::field(&self.search))),
+                    .child(ui::search_box(self.search.clone())),
             )
             .when_some(menu, |col, m| col.child(self.menu_panel(m, labels, cx)))
             .when(self.adding, |col| {

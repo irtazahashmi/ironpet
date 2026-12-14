@@ -381,7 +381,7 @@ impl ChatView {
         let off = self.voice.settings.unavailable_reason().is_some();
         let failed = matches!(self.voice.dictation.phase(), Phase::Error(_));
         // The Mac shows no microphone while voice is off. It appears once voice is set up, or while it is working.
-        if off && !recording && !reading && !failed && !waiting {
+        if (off || self.voice.settings.enabled != Some(true)) && !recording && !reading && !failed && !waiting {
             return div().into_any_element();
         }
         let (background, colour) = if recording {

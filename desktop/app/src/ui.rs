@@ -125,7 +125,7 @@ pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
     let p = palette();
     div()
         .flex_none()
-        .w(px(210.0))
+        .w(px(180.0))
         .h(px(26.0))
         .px_2()
         .flex()
