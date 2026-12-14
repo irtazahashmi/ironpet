@@ -247,6 +247,9 @@ package struct RemoteDesktopHost {
         "meetings.transcriptCharacters": .int(Config.Meetings.transcriptCharactersRange),
         "voice.enabled": .bool, "voice.baseUrl": .url, "voice.model": .text(max: 200), "voice.holdToTalk": .bool,
         "voice.provider": .choice(["server", "onDevice"]),
+        "voiceMode.silenceSeconds": .int(Config.VoiceMode.silenceRange), "voiceMode.endPauseSeconds": .double(Config.VoiceMode.endPauseRange),
+        "voiceMode.speakJobUpdates": .bool,
+        "review.enabled": .bool, "review.weekday": .int(1...7), "review.hour": .int(0...23), "review.minute": .int(0...59),
         "nudges.mode": .choice(["quiet", "proactive"]), "nudges.workHours.enabled": .bool, "nudges.workHours.start": .clock,
         "nudges.workHours.end": .clock, "nudges.workHours.weekdays": .days,
         "speech.enabled": .bool, "speech.voice": .text(max: 64), "speech.model": .text(max: 200),
@@ -334,6 +337,10 @@ package struct RemoteDesktopHost {
             "voice": ["enabled": c.voice.enabled, "baseUrl": c.voice.baseUrl, "model": c.voice.model, "holdToTalk": c.voice.holdToTalk,
                       "provider": c.voice.provider.rawValue, "key_set": voiceKeySet, "removeFillerWords": c.voice.removeFillerWords,
                       "transcriptionModel": c.voice.transcriptionModel.rawValue, "dictationLanguage": c.voice.dictationLanguage.rawValue],
+            "review": ["enabled": c.review.enabled, "weekday": c.review.weekday, "hour": c.review.hour, "minute": c.review.minute,
+                       "projectRules": c.review.projectRules.map { ["pattern": $0.pattern, "project": $0.project] }],
+            "voiceMode": ["silenceSeconds": c.voiceMode.silenceSeconds, "endPauseSeconds": c.voiceMode.endPauseSeconds,
+                          "speakJobUpdates": c.voiceMode.speakJobUpdates, "wakeWord": c.voiceMode.wakeWord],
             "speech": ["model": c.speech.model, "voice": c.speech.voice, "speed": c.speech.speed],
             "chat": ["pasteAttachmentChars": c.chat.pasteAttachmentChars, "pasteAttachmentLines": c.chat.pasteAttachmentLines],
             "remote": ["machineName": c.remote.machineName],
@@ -413,6 +420,24 @@ package struct RemoteDesktopHost {
         try requireDesktop()
         VoiceVocabulary.shared.wordList.remove(id: id)
         return try wordList()
+    }
+
+    // MARK: Project rules
+
+    /// `PUT /v1/settings/project-rules` with `{rules: [{pattern, project}]}`: replaces the rules that name projects in the time ledger. A
+    /// blank or repeated pattern is dropped and at most 50 stay. Answers the saved list.
+    package func setProjectRules(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let list = body["rules"] as? [[String: Any]] else { throw RemoteFailure.invalid("rules must be a list of {pattern, project}") }
+        let rules = try list.map { item -> Config.Review.ProjectRule in
+            guard let pattern = item["pattern"] as? String, let project = item["project"] as? String else {
+                throw RemoteFailure.invalid("every rule needs a pattern and a project")
+            }
+            guard pattern.count <= 200, project.count <= 100 else { throw RemoteFailure.invalid("a rule is too long") }
+            return Config.Review.ProjectRule(pattern: pattern, project: project)
+        }
+        api.settings.update { $0.review.projectRules = rules; $0.review = $0.review.normalized() }
+        return ["rules": api.settings.config.review.projectRules.map { ["pattern": $0.pattern, "project": $0.project] }]
     }
 
     // MARK: Background jobs host and Mac pairing

@@ -4,7 +4,9 @@ use std::str::FromStr;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use ironpet_shell_core::desktop_settings::DesktopSettings;
 use ironpet_shell_core::hotkey::{hotkey_from_setting, Hotkey};
+use ironpet_shell_core::shortcuts::{Press, Shortcut};
 
 /// The setting: `--hotkey <combo>`, else `IRONPET_HOTKEY`, else none.
 pub fn setting() -> Option<String> {
@@ -24,40 +26,67 @@ fn to_hotkey(hotkey: &Hotkey) -> Option<HotKey> {
     Some(HotKey::new(Some(mods), Code::from_str(&hotkey.code).ok()?))
 }
 
-/// Keeps the registration alive. Dropping it releases the hotkey.
+/// What a registered combination did.
+pub enum Pressed {
+    /// The chat hotkey.
+    Chat,
+    /// A shortcut of the Voice page went down or up.
+    Voice(Press),
+}
+
+/// Keeps the registrations alive. Dropping it releases every combination. One manager holds the chat hotkey and the shortcuts of the
+/// Voice page, and one poll drains the OS queue, which is shared by all of them.
 pub struct GlobalHotkey {
     _manager: GlobalHotKeyManager,
-    id: u32,
+    chat: Option<u32>,
+    shortcuts: Vec<(u32, Shortcut)>,
 }
 
 impl GlobalHotkey {
-    /// Registers the hotkey from the setting. A bad setting uses the default, and a combination another app already holds leaves the
-    /// app without a hotkey. Both are said on stderr.
-    pub fn register(setting: Option<&str>) -> Option<Self> {
-        let (hotkey, note) = hotkey_from_setting(setting);
+    /// Registers the chat hotkey from `chat` and the Voice page's shortcuts from the settings. A bad setting uses the default, and a
+    /// combination another app already holds leaves that one without a hotkey. Both are said on stderr.
+    pub fn register(chat: Option<&str>, settings: &DesktopSettings) -> Option<Self> {
+        let (hotkey, note) = hotkey_from_setting(chat);
         if let Some(note) = note {
             eprintln!("ironpet: {note}");
         }
-        let hot = to_hotkey(&hotkey)?;
-        let manager = GlobalHotKeyManager::new()
-            .map_err(|e| eprintln!("ironpet: no global hotkey: {e}"))
-            .ok()?;
-        if let Err(e) = manager.register(hot) {
-            eprintln!("ironpet: cannot register the hotkey, another app may hold it: {e}");
-            return None;
+        let manager = GlobalHotKeyManager::new().map_err(|e| eprintln!("ironpet: no global hotkey: {e}")).ok()?;
+        let mut me = Self { _manager: manager, chat: None, shortcuts: Vec::new() };
+        me.chat = me.add(&hotkey, "the hotkey");
+        for shortcut in Shortcut::ALL {
+            if let Some(hotkey) = shortcut.hotkey(settings) {
+                if let Some(id) = me.add(&hotkey, shortcut.title()) {
+                    me.shortcuts.push((id, shortcut));
+                }
+            }
         }
-        Some(Self {
-            _manager: manager,
-            id: hot.id(),
-        })
+        Some(me)
     }
 
-    /// True once for each press of the hotkey since the last call.
-    pub fn pressed(&self) -> bool {
-        let mut pressed = false;
-        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            pressed |= event.id == self.id && event.state() == HotKeyState::Pressed;
+    fn add(&self, hotkey: &Hotkey, what: &str) -> Option<u32> {
+        let hot = to_hotkey(hotkey)?;
+        match self._manager.register(hot) {
+            Ok(()) => Some(hot.id()),
+            Err(e) => {
+                eprintln!("ironpet: cannot register {what}, another app may hold it: {e}");
+                None
+            }
         }
-        pressed
+    }
+
+    /// The presses since the last call, in order.
+    pub fn poll(&self) -> Vec<Pressed> {
+        let mut out = Vec::new();
+        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
+            let down = event.state() == HotKeyState::Pressed;
+            if Some(event.id) == self.chat {
+                if down {
+                    out.push(Pressed::Chat);
+                }
+            } else if let Some((_, shortcut)) = self.shortcuts.iter().find(|(id, _)| *id == event.id) {
+                out.push(Pressed::Voice(Press { shortcut: *shortcut, down }));
+            }
+        }
+        out
     }
 }

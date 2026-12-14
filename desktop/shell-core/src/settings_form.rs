@@ -157,6 +157,13 @@ pub const FIELDS: &[Field] = &[
     field("screenCapture.retentionDays", "Keep captures for", "", SCREEN_RETENTION_DAYS),
     field("screenCapture.excludedApps", "Never capture", "", Rule::TextList { max: 200 }),
     field("journal.enabled", "Daily journal", "", Rule::Bool),
+    field("review.enabled", "Weekly review", "", Rule::Bool),
+    field("review.weekday", "Day", "", Rule::Int { min: 1, max: 7 }),
+    field("review.hour", "Hour", "", Rule::Int { min: 0, max: 23 }),
+    field("review.minute", "Minute", "", Rule::Int { min: 0, max: 59 }),
+    field("voiceMode.silenceSeconds", "Stop listening after", "", Rule::Int { min: 5, max: 120 }),
+    field("voiceMode.endPauseSeconds", "Send the message after", "", Rule::Float { min: 1.0, max: 10.0 }),
+    field("voiceMode.speakJobUpdates", "Speak job updates", "", Rule::Bool),
     field("journal.retentionDays", "Keep journal entries for", "", JOURNAL_RETENTION_DAYS),
     field("desktopControl.enabled", "Desktop control", "", Rule::Bool),
     // Meetings
@@ -364,6 +371,35 @@ impl SettingsForm {
     /// The text of a setting. A null or a missing value is `None`.
     pub fn text(&self, key: &str) -> Option<&str> {
         self.value(key).and_then(Value::as_str)
+    }
+
+    /// The rules that file time under a project, as (pattern, project).
+    pub fn project_rules(&self) -> Vec<(String, String)> {
+        self.value("review.projectRules")
+            .and_then(Value::as_array)
+            .map(|rules| {
+                rules
+                    .iter()
+                    .filter_map(|r| Some((r.get("pattern")?.as_str()?.to_string(), r.get("project")?.as_str()?.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Saves the rules. The host drops blank and repeated patterns, and its answer is what the form then shows.
+    pub fn set_project_rules(&mut self, host: &dyn PagesHost, rules: &[(String, String)]) -> bool {
+        match host.set_project_rules(rules) {
+            Ok(saved) => {
+                let list: Vec<Value> = saved.iter().map(|(p, j)| serde_json::json!({ "pattern": p, "project": j })).collect();
+                merge_into(&mut self.values, serde_json::json!({ "review": { "projectRules": list } }));
+                self.error = None;
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
     }
 
     pub fn list(&self, key: &str) -> Vec<String> {
@@ -574,6 +610,8 @@ mod tests {
             "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30, "excludedApps": ["com.apple.Notes"]},
             "desktopControl": {"enabled": false},
             "journal": {"enabled": true, "retentionDays": 365},
+            "review": {"enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": []},
+            "voiceMode": {"silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false},
             "meetings": {"enabled": false, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
                          "recogniseSpeakers": false, "summaryAgent": "claude", "summaryModel": null},
             "voice": {"transcriptionModel": "parakeet-ultra", "dictationLanguage": "automatic", "enabled": true, "baseUrl": "http://localhost:8000/v1", "model": "whisper-1", "holdToTalk": true,

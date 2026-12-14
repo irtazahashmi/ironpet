@@ -34,6 +34,9 @@ pub struct Device {
     /// Where the device paired from, as the host noted it.
     #[serde(default)]
     pub origin: Option<String>,
+    /// When the device paired, ISO 8601.
+    #[serde(default)]
+    pub created: Option<String>,
 }
 
 /// A machine that can run the background jobs.
@@ -72,6 +75,8 @@ pub struct DeviceRow {
     /// "iPhone, last seen 5 min. ago".
     pub detail: String,
     pub screen: bool,
+    /// "Paired 2. Dec 2026 at 9:43, last seen 14. Dec 2026 at 9:42, from 100.101.102.103", as the Mac's rows say it.
+    pub lines: Vec<String>,
 }
 
 /// The device kind as a person says it.
@@ -85,7 +90,7 @@ pub fn kind_label(kind: &str) -> &str {
 }
 
 impl Device {
-    fn row(&self, now: i64) -> DeviceRow {
+    fn row(&self, now: i64, offset: i32) -> DeviceRow {
         let seen = match self.last_seen.as_deref().and_then(|t| ago(t, now)) {
             Some(when) => format!("last seen {when}"),
             None => "never seen".to_string(),
@@ -98,7 +103,23 @@ impl Device {
             Some(origin) => format!("{detail}, from {origin}"),
             None => detail,
         };
+        let mut parts = Vec::new();
+        if let Some(created) = self.created.as_deref().filter(|c| !c.is_empty()) {
+            parts.push(format!("Paired {}", crate::transcripts::date_label(created, offset)));
+        }
+        if let Some(seen) = self.last_seen.as_deref().filter(|c| !c.is_empty()) {
+            parts.push(format!("last seen {}", crate::transcripts::date_label(seen, offset)));
+        }
+        if let Some(origin) = self.origin.as_deref().filter(|o| !o.is_empty()) {
+            parts.push(format!("from {origin}"));
+        }
+        let mut line = parts.join(", ");
+        if let Some(first) = line.get(..1) {
+            let upper = first.to_uppercase();
+            line.replace_range(..1, &upper);
+        }
         DeviceRow {
+            lines: if line.is_empty() { Vec::new() } else { vec![line] },
             id: self.id.clone(),
             title: if self.this_device { "This PC".to_string() } else { self.name.clone() },
             detail,
@@ -151,7 +172,12 @@ impl DevicesModel {
 
     /// The rows in order. `now` is seconds since 1970, for the "last seen" text.
     pub fn rows(&self, now: i64) -> Vec<DeviceRow> {
-        self.devices.iter().map(|d| d.row(now)).collect()
+        self.rows_at(now, 0)
+    }
+
+    /// The rows with their dates in the zone `offset` seconds east of UTC names.
+    pub fn rows_at(&self, now: i64, offset: i32) -> Vec<DeviceRow> {
+        self.devices.iter().map(|d| d.row(now, offset)).collect()
     }
 
     pub fn load(&mut self, host: &dyn PagesHost) {
@@ -307,6 +333,7 @@ mod tests {
             this_device: this,
             last_seen: None,
             origin: None,
+            created: None,
         }
     }
 
@@ -338,10 +365,10 @@ mod tests {
         let mut seen = device("d2", "Work iPhone", "phone", true, false);
         seen.last_seen = Some("2027-01-15T07:55:00Z".into());
         let now = crate::inbox::epoch("2027-01-15T08:00:00Z").unwrap();
-        assert_eq!(seen.row(now).detail, "iPhone, last seen 5 min. ago");
-        assert_eq!(device("d1", "PC", "windows", false, true).row(now).detail, "Windows PC, never seen");
-        assert_eq!(device("d4", "Odd", "", false, false).row(now).detail, "never seen");
-        assert_eq!(device("d5", "Mac", "mac", false, false).row(now).detail, "Mac, never seen");
+        assert_eq!(seen.row(now, 0).detail, "iPhone, last seen 5 min. ago");
+        assert_eq!(device("d1", "PC", "windows", false, true).row(now, 0).detail, "Windows PC, never seen");
+        assert_eq!(device("d4", "Odd", "", false, false).row(now, 0).detail, "never seen");
+        assert_eq!(device("d5", "Mac", "mac", false, false).row(now, 0).detail, "Mac, never seen");
     }
 
     #[test]

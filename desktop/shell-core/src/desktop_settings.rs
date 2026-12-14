@@ -28,6 +28,13 @@ pub struct DesktopSettings {
     /// The address phones are told to use, when the person picked one. None uses the address found on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_address: Option<String>,
+    /// The Voice page's shortcuts as typed. None is the default and an empty text is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_hotkey: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictation_hotkey: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken_hotkey: Option<String>,
 }
 
 /// One JSON file next to the pairing file.

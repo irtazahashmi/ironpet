@@ -797,6 +797,9 @@ impl DashboardsView {
                     .flex()
                     .child(
                         ui::button(id("button"), node.label.clone().unwrap_or_default(), colour)
+                            .px_2()
+                            .py(px(2.0))
+                            .text_size(px(11.0))
                             .on_click(cx.listener(move |this, _, _, cx| this.enqueue(Outgoing::click(&handler), cx))),
                     )
                     .into_any_element()

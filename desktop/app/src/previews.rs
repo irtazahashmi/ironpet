@@ -1037,7 +1037,8 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         screen,
         this_device,
         last_seen: Some(last_seen.into()),
-        origin: None,
+        origin: Some("192.168.1.20".into()),
+        created: Some("2026-12-02T08:43:00Z".into()),
     };
     let devices = DevicesModel::with_devices(vec![
         device("d-work", "Work iPhone", "phone", true, false, "2026-12-14T06:55:00Z"),

@@ -135,7 +135,7 @@ pub fn view_header(title: impl Into<SharedString>) -> Div {
         .border_color(divider())
         .child(
             div()
-                .min_w(px(0.0))
+                .min_w(px(36.0))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -172,7 +172,7 @@ pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
 
 pub fn heading(text: &'static str) -> Div {
     div()
-        .text_sm()
+        .text_size(px(13.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(palette().text))
         .child(text)
@@ -180,7 +180,7 @@ pub fn heading(text: &'static str) -> Div {
 
 pub fn muted(text: impl Into<SharedString>) -> Div {
     div()
-        .text_xs()
+        .text_size(px(11.0))
         .text_color(rgb(palette().muted))
         .child(text.into())
 }
@@ -194,10 +194,10 @@ pub fn button(
     div()
         .id(id)
         .px_3()
-        .py_1p5()
+        .py_1()
         .rounded_md()
         .bg(rgb(palette().field_bg))
-        .text_sm()
+        .text_size(px(12.0))
         .text_color(rgb(colour))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(palette().field_hover)))
@@ -213,7 +213,7 @@ pub fn framed(input: Entity<crate::text_input::TextInput>) -> Div {
         .py_1p5()
         .rounded_md()
         .bg(rgb(palette().field_bg))
-        .text_sm()
+        .text_size(px(12.0))
         .text_color(rgb(palette().text))
         .child(input)
 }

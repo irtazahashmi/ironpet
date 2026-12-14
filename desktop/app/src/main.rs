@@ -10,7 +10,11 @@ mod backend;
 mod chat_view;
 mod dashboards_view;
 #[cfg(any(windows, target_os = "macos"))]
+mod dictator;
+#[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
+#[cfg(any(windows, target_os = "macos"))]
+mod paste;
 mod main_window;
 mod notifications_view;
 mod notifier;
@@ -105,8 +109,12 @@ fn main() {
             #[cfg(any(windows, target_os = "macos"))]
             let mut tray = tray::Tray::new(true);
             #[cfg(any(windows, target_os = "macos"))]
-            let mut hotkey =
-                hotkey::GlobalHotkey::register(hotkey::setting().or(saved_hotkey).as_deref());
+            let mut hotkey = hotkey::GlobalHotkey::register(
+                hotkey::setting().or(saved_hotkey).as_deref(),
+                &poll_settings_of(&state),
+            );
+            #[cfg(any(windows, target_os = "macos"))]
+            let dictator = dictator::make(&state, cx);
 
             let poll_state = state.clone();
             let poll_windows = windows.clone();
@@ -125,19 +133,41 @@ fn main() {
                         open_target(cx, &poll_state, &poll_windows, target);
                     }
                     #[cfg(any(windows, target_os = "macos"))]
-                    if let Some(text) = poll_state.update(cx, |s, _| s.pending_hotkey.take()) {
-                        // The old registration is released first, so a small change of the same combination is not refused.
-                        drop(hotkey.take());
-                        hotkey = hotkey::GlobalHotkey::register(Some(&text));
+                    {
+                        let chat = poll_state.update(cx, |s, _| s.pending_hotkey.take());
+                        let shortcuts = poll_state.update(cx, |s, _| std::mem::take(&mut s.shortcuts_changed));
+                        if chat.is_some() || shortcuts {
+                            // The old registrations are released first, so a small change of the same combination is not refused.
+                            drop(hotkey.take());
+                            let settings = poll_settings_of(&poll_state);
+                            let chat = chat.or(settings.hotkey.clone());
+                            hotkey = hotkey::GlobalHotkey::register(chat.as_deref(), &settings);
+                        }
                     }
                     #[cfg(any(windows, target_os = "macos"))]
-                    if hotkey.as_ref().is_some_and(|h| h.pressed()) {
-                        open_target(
-                            cx,
-                            &poll_state,
-                            &poll_windows,
-                            ironpet_shell_core::notify::Target::Chat,
-                        );
+                    for pressed in hotkey.as_ref().map(|h| h.poll()).unwrap_or_default() {
+                        match pressed {
+                            hotkey::Pressed::Chat => open_target(
+                                cx,
+                                &poll_state,
+                                &poll_windows,
+                                ironpet_shell_core::notify::Target::Chat,
+                            ),
+                            hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::Dictation => {
+                                dictator.update(cx, |d, cx| d.press(press, cx));
+                            }
+                            hotkey::Pressed::Voice(press) => {
+                                // The voice note and the spoken message belong to the chat window. A press opens it, and its view
+                                // takes the press from the state.
+                                if press.down {
+                                    open_target(cx, &poll_state, &poll_windows, ironpet_shell_core::notify::Target::Chat);
+                                }
+                                poll_state.update(cx, |s, cx| {
+                                    s.voice_presses.push(press);
+                                    cx.notify();
+                                });
+                            }
+                        }
                     }
                     #[cfg(any(windows, target_os = "macos"))]
                     while let Some(action) = tray.poll() {
@@ -313,4 +343,12 @@ mod tray {
         }
         Icon::from_rgba(rgba, size, size).expect("valid icon")
     }
+}
+
+/// The desktop app's own settings, read again from the file the Settings screen writes.
+#[cfg(any(windows, target_os = "macos"))]
+fn poll_settings_of(state: &gpui::Entity<state::AppState>) -> ironpet_shell_core::desktop_settings::DesktopSettings {
+    // `read` needs an app context, and the callers hold one only through the entity, so the file is read directly.
+    let _ = state;
+    SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load()
 }

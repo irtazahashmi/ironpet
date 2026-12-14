@@ -62,6 +62,9 @@ pub trait PagesHost {
     fn screen_resume(&self) -> Result<crate::screen::Status, String> {
         Err("Screen capture is not available on this host.".into())
     }
+    fn set_project_rules(&self, _rules: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+        Err("Project rules are not available on this host.".into())
+    }
     fn devices_short_code(&self, _code: &str) -> Result<(bool, String), String> {
         Err("Pairing is not available on this host.".into())
     }
@@ -250,6 +253,9 @@ impl PagesHost for Client {
     }
     fn screen_resume(&self) -> Result<crate::screen::Status, String> {
         Client::screen_resume(self).map_err(|e| host_message(&e))
+    }
+    fn set_project_rules(&self, rules: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+        Client::set_project_rules(self, rules).map_err(|e| host_message(&e))
     }
     fn devices_short_code(&self, code: &str) -> Result<(bool, String), String> {
         Client::devices_short_code(self, code).map_err(|e| host_message(&e))

@@ -59,6 +59,8 @@ enum Effect {
     Play(Vec<Vec<u8>>),
     /// Empty the two fields of a new word.
     ClearBoth,
+    /// A project rule was added: empty its two fields.
+    ClearRule,
     /// Pairing with another Mac ended.
     PairDone,
     /// The pairing code is new: make the link a phone scans from it.
@@ -125,6 +127,8 @@ pub struct SettingsView {
     rotate_confirm: bool,
     link_copied: bool,
     custom_address: bool,
+    pair_mac_open: bool,
+    pair_code_open: bool,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
     speaker: Option<crate::voice_io::Speaker>,
     /// Turning on MCP sign-in sharing waits for the person's go.
@@ -170,6 +174,8 @@ struct PageInputs {
     machine_name: Synced,
     remote_custom: Entity<TextInput>,
     pair_code: Entity<TextInput>,
+    rule_pattern: Entity<TextInput>,
+    rule_project: Entity<TextInput>,
     pair_link: Entity<TextInput>,
     new_word: Entity<TextInput>,
     new_misheard: Entity<TextInput>,
@@ -209,6 +215,8 @@ impl SettingsView {
             rotate_confirm: false,
             link_copied: false,
             custom_address: false,
+            pair_mac_open: false,
+            pair_code_open: false,
             speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
@@ -256,6 +264,8 @@ impl SettingsView {
             rotate_confirm: false,
             link_copied: false,
             custom_address: false,
+            pair_mac_open: false,
+            pair_code_open: false,
             speaker: None,
             mcp_confirm: false,
             thumbs: HashMap::new(),
@@ -526,6 +536,10 @@ impl SettingsView {
                     Effect::OpenPath(path) => open_path(&path),
                     Effect::Play(wavs) => this.play_preview(wavs),
                     Effect::MakeLink => this.make_phone_link(cx),
+                    Effect::ClearRule => {
+                        this.inputs.rule_pattern.update(cx, |i, cx| i.set_text("", cx));
+                        this.inputs.rule_project.update(cx, |i, cx| i.set_text("", cx));
+                    }
                     Effect::PairDone => this.pairing_busy = false,
                     Effect::ClearBoth => {
                         this.clear_field(Field::NewWord, cx);
@@ -688,9 +702,9 @@ impl Render for SettingsView {
                     .flex()
                     .flex_col()
                     .gap_5()
-                    .children(page_error.map(|e| div().text_sm().text_color(rgb(p.bad)).child(e)))
+                    .children(page_error.map(|e| div().text_size(px(12.0)).text_color(rgb(p.bad)).child(e)))
                     .children(sections)
-                    .child(div().min_h(px(16.0)).text_xs().text_color(rgb(message_colour)).child(message)),
+                    .child(div().min_h(px(16.0)).text_size(px(11.0)).text_color(rgb(message_colour)).child(message)),
             );
         div()
             .id("settings-root")

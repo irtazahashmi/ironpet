@@ -110,22 +110,34 @@ pub const COLLAPSED_FACTS: usize = 5;
 
 /// "Another page may be this person: Maya Cheng (1 fact) and Maya C (2 facts)." as the Mac's banner says it.
 pub fn duplicates_text(kind: &str, dupes: &[Duplicate]) -> String {
-    let what = if kind == "person" { "person" } else { "page" };
-    let mut out = match dupes.len() {
-        1 => format!("Another page may be this {what}: "),
-        2 => format!("Two other pages may be this {what}: "),
-        n => format!("{n} other pages may be this {what}: "),
-    };
+    let mut out = duplicates_lead(kind, dupes.len());
     for (i, d) in dupes.iter().enumerate() {
         out.push_str(&format!("{} ({})", d.name, facts_text(d.facts.max(0) as usize)));
-        if i + 2 < dupes.len() {
-            out.push_str(", ");
-        } else if i + 2 == dupes.len() {
-            out.push_str(" and ");
-        }
+        out.push_str(duplicates_gap(i, dupes.len()));
     }
     out.push('.');
     out
+}
+
+/// The words before the first name: "Another page may be this person: ".
+pub fn duplicates_lead(kind: &str, count: usize) -> String {
+    let what = if kind == "person" { "person" } else { "page" };
+    match count {
+        1 => format!("Another page may be this {what}: "),
+        2 => format!("Two other pages may be this {what}: "),
+        n => format!("{n} other pages may be this {what}: "),
+    }
+}
+
+/// What follows the name at `index` of `count`: ", ", " and " or nothing.
+pub fn duplicates_gap(index: usize, count: usize) -> &'static str {
+    if index + 2 < count {
+        ", "
+    } else if index + 2 == count {
+        " and "
+    } else {
+        ""
+    }
 }
 
 /// "Show 3 more facts" or "Show fewer facts".

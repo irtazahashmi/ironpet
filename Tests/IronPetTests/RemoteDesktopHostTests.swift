@@ -228,6 +228,43 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(file.json["path"] as? String, Config.file.path)
     }
 
+    func testWeeklyReviewKeysAndProjectRules() async throws {
+        let ok = try await call("PATCH", "/v1/settings", as: desktop, ["review": ["enabled": false, "weekday": 2, "hour": 9, "minute": 30]])
+        XCTAssertEqual(ok.status, 200)
+        XCTAssertEqual(h.api.settings.config.review.weekday, 2)
+        XCTAssertEqual((ok.json["review"] as? [String: Any])?["hour"] as? Int, 9)
+        let bad = try await call("PATCH", "/v1/settings", as: desktop, ["review": ["weekday": 8]])
+        XCTAssertEqual(bad.status, 400)
+        let rules = try await call("PUT", "/v1/settings/project-rules", as: desktop,
+                                   ["rules": [["pattern": "github.com/acme/*", "project": "Acme"], ["pattern": "GitHub.com/acme/*", "project": "Dup"], ["pattern": " ", "project": "x"]]])
+        XCTAssertEqual(rules.status, 200)
+        XCTAssertEqual((rules.json["rules"] as? [[String: String]])?.count, 1)
+        let wrong = try await call("PUT", "/v1/settings/project-rules", as: desktop, ["rules": "nope"])
+        XCTAssertEqual(wrong.status, 400)
+        let phoneTry = try await call("PUT", "/v1/settings/project-rules", as: phone, ["rules": []])
+        XCTAssertEqual(phoneTry.status, 403)
+        let got = try await call("GET", "/v1/settings", as: desktop)
+        XCTAssertEqual(((got.json["review"] as? [String: Any])?["projectRules"] as? [[String: String]])?.first?["project"], "Acme")
+    }
+
+    func testSpokenMessageKeysAreDesktopKeysWithTheirRanges() async throws {
+        let ok = try await call("PATCH", "/v1/settings", as: desktop, ["voiceMode": ["silenceSeconds": 30, "endPauseSeconds": 2.5, "speakJobUpdates": false]])
+        XCTAssertEqual(ok.status, 200)
+        XCTAssertEqual(h.api.settings.config.voiceMode.silenceSeconds, 30)
+        XCTAssertEqual(h.api.settings.config.voiceMode.endPauseSeconds, 2.5)
+        XCTAssertFalse(h.api.settings.config.voiceMode.speakJobUpdates)
+        let voiceMode = ok.json["voiceMode"] as? [String: Any]
+        XCTAssertEqual(voiceMode?["silenceSeconds"] as? Int, 30)
+        for bad in [["silenceSeconds": 4], ["silenceSeconds": 121], ["endPauseSeconds": 0.5], ["endPauseSeconds": 11.0]] as [[String: Any]] {
+            let refused = try await call("PATCH", "/v1/settings", as: desktop, ["voiceMode": bad])
+            XCTAssertEqual(refused.status, 400, "\(bad)")
+        }
+        let wake = try await call("PATCH", "/v1/settings", as: desktop, ["voiceMode": ["wakeWord": true]])
+        XCTAssertEqual(wake.status, 403, "Hey Ghost is not a desktop key until the desktop can hear it")
+        let phone = try await call("PATCH", "/v1/settings", as: phone, ["voiceMode": ["silenceSeconds": 20]])
+        XCTAssertEqual(phone.status, 403)
+    }
+
     func testTheMachineNameIsAKeyAndClearsWithNull() async throws {
         let set = try await call("PATCH", "/v1/settings", as: desktop, ["remote": ["machineName": "Desk"]])
         XCTAssertEqual(set.status, 200)

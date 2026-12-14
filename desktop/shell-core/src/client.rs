@@ -515,6 +515,17 @@ impl Client {
         self.post::<serde_json::Value>("/v1/devices/revoke-others", json!({ "confirm": true })).map(|_| ())
     }
 
+    /// `PUT /v1/settings/project-rules`. Answers the rules the host kept.
+    pub fn set_project_rules(&self, rules: &[(String, String)]) -> Result<Vec<(String, String)>, ClientError> {
+        let list: Vec<serde_json::Value> = rules.iter().map(|(p, j)| json!({ "pattern": p, "project": j })).collect();
+        let answer: serde_json::Value = self.put("/v1/settings/project-rules", json!({ "rules": list }))?;
+        Ok(answer
+            .get("rules")
+            .and_then(|r| r.as_array())
+            .map(|rules| rules.iter().filter_map(|r| Some((r.get("pattern")?.as_str()?.to_string(), r.get("project")?.as_str()?.to_string()))).collect())
+            .unwrap_or_default())
+    }
+
     /// `POST /v1/devices/short-code`: the six digits a waiting phone shows. Answers whether a phone matched, with the line to show.
     pub fn devices_short_code(&self, code: &str) -> Result<(bool, String), ClientError> {
         let answer: serde_json::Value = self.post("/v1/devices/short-code", json!({ "code": code }))?;

@@ -233,7 +233,8 @@ impl BrowseView {
     /// The chips of the Memory list: All, People, Projects, Organizations, Topics and Tools.
     fn filter_chips(&self, cx: &mut Context<Self>) -> gpui::Div {
         let p = ui::palette();
-        let mut row = div().flex_none().flex().items_center().gap_1p5();
+        // The chips give way first when the window is narrow: the title and the search field stay.
+        let mut row = div().flex_shrink(1.0).min_w(px(0.0)).overflow_hidden().flex().items_center().gap_1p5();
         for (ix, chip) in browse::MemoryFilter::ALL.into_iter().enumerate() {
             let on = self.filter == chip;
             row = row.child(

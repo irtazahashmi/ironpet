@@ -102,6 +102,19 @@ impl ChatView {
         );
     }
 
+    /// The voice note shortcut went down or up while the window was open or opening. It does what the microphone button does. The
+    /// spoken message shortcut starts the same recording until the conversation loop is in.
+    pub(super) fn take_voice_presses(&mut self, cx: &mut Context<Self>) {
+        let presses = self.state.update(cx, |s, _| std::mem::take(&mut s.voice_presses));
+        for press in presses {
+            if press.down {
+                self.mic_down(cx);
+            } else {
+                self.mic_up(cx);
+            }
+        }
+    }
+
     pub(super) fn mic_down(&mut self, cx: &mut Context<Self>) {
         if self.voice.dictation.busy() {
             // A second press: toggle mode stops, hold mode ignores it.

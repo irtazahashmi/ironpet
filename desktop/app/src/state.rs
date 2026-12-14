@@ -41,6 +41,10 @@ pub struct AppState {
     pub setup: Option<Setup>,
     /// A hotkey the person saved in Settings. The loop that owns the OS registration takes it and registers it.
     pub pending_hotkey: Option<String>,
+    /// The Voice page changed a shortcut. The loop that owns the OS registrations registers them all again.
+    pub shortcuts_changed: bool,
+    /// Presses of the voice note and spoken message shortcuts that the chat window has not handled yet.
+    pub voice_presses: Vec<ironpet_shell_core::shortcuts::Press>,
     /// The notification a toast click asked to open. The Notifications screen takes it when it is shown.
     pub pending_notification: Option<String>,
     /// What the person chose in Settings. The main window resolves it against the system appearance.
@@ -67,6 +71,8 @@ impl AppState {
             unpaired: false,
             setup: None,
             pending_hotkey: None,
+            shortcuts_changed: false,
+            voice_presses: Vec::new(),
             pending_notification: None,
             theme: ThemeChoice::System,
             chrome: Chrome::default(),

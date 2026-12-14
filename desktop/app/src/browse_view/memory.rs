@@ -628,16 +628,44 @@ impl BrowseView {
                     .gap_2()
                     .text_size(px(12.0))
                     .child(gpui::svg().path("icons/merge.svg").size(px(13.0)).text_color(rgb(p.accent)))
-                    .child(div().flex_1().whitespace_normal().child(SharedString::from(memory::duplicates_text(&page.kind, &details.duplicates))))
                     .child(
-                        small("banner-merge", 0, if confirm { "Press again to merge" } else { "Merge" }, p.accent).on_click(cx.listener(move |this, _, _, cx| {
-                            if this.ui.confirm_merge {
-                                this.do_merge(ids.clone(), cx);
-                            } else {
-                                this.ui.confirm_merge = true;
-                                cx.notify();
-                            }
-                        })),
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .child(SharedString::from(memory::duplicates_lead(&page.kind, details.duplicates.len())))
+                            .children(details.duplicates.iter().enumerate().map(|(i, d)| {
+                                let (open_id, open_name) = (d.id.clone(), d.name.clone());
+                                div()
+                                    .flex()
+                                    .child(
+                                        div()
+                                            .id(("banner-link", i))
+                                            .text_color(rgb(p.accent))
+                                            .cursor_pointer()
+                                            .child(SharedString::from(d.name.clone()))
+                                            .on_click(cx.listener(move |this, _, _, cx| this.open_page(open_id.clone(), open_name.clone(), cx))),
+                                    )
+                                    .child(SharedString::from(format!(
+                                        " ({}){}",
+                                        memory::facts_text(d.facts.max(0) as usize),
+                                        if i + 1 == details.duplicates.len() { "." } else { memory::duplicates_gap(i, details.duplicates.len()) }
+                                    )))
+                            })),
+                    )
+                    .child(
+                        icon_button("banner-merge", "icons/merge.svg")
+                            .when(confirm, |b| b.w_auto().px_2().bg(gpui::rgba((p.accent << 8) | 0x33)))
+                            .when(confirm, |b| b.child(div().text_size(px(11.0)).text_color(rgb(p.accent)).child("Press again to merge")))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.ui.confirm_merge {
+                                    this.do_merge(ids.clone(), cx);
+                                } else {
+                                    this.ui.confirm_merge = true;
+                                    cx.notify();
+                                }
+                            })),
                     )
                     .child(
                         icon_button("banner-dismiss", "icons/x.svg").on_click(cx.listener(|this, _, _, cx| {

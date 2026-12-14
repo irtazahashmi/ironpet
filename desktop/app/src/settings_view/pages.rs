@@ -46,6 +46,8 @@ const REMOTE_NOTE: &str = "Off by default. When on, this app listens on the addr
 const PAIR_CODE_NOTE: &str = "A phone that cannot scan shows six digits while it waits. Type them here and the phone gets its Allow request.";
 const PAIR_MAC_NOTE: &str = "On the other Mac, open Settings, Devices, press Copy pairing link and paste it here. The other Mac then shows an Allow request.";
 const JOB_HOST_NOTE: &str = "The inbox scan, inbox review, memory digest and writing style learning run on one machine. The others take the choice with their next sync.";
+const WEEKLY_REVIEW_NOTE: &str = "Once a week your agent reads the time ledger and what screen capture saw, finds the routines that cost the most time, and posts one report to the chat with a way to make each one faster. The agent can only read: it cannot change files, tasks or automations, or send anything. The report stays on the host.";
+const PROJECT_RULES_NOTE: &str = "The first matching rule files the time under that project. An address pattern such as github.com/acme/* counts every page under it as the project. An app name or bundle id counts everything in that app. Agents read the result with time_report and group_by project.";
 const QR_NOTE: &str = "Scan this with the ironpet app on your phone. The code works once and expires in five minutes.";
 const CUSTOM_ADDRESS_NOTE: &str = "An IPv4 address of this computer makes phones connect to it over HTTPS. Use the address your phone can reach, such as a Tailscale one.";
 const NUDGES_NOTE: &str = "Quiet holds back the welcome-back summary and new task suggestions. Outside work hours, reminders and those bubbles also wait. Approvals, failures and automations you scheduled still come through.";
@@ -87,7 +89,7 @@ fn line(label: impl Into<SharedString>, help: Option<&str>, control: impl IntoEl
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_sm().child(label.into()))
+                .child(div().text_size(px(12.0)).child(label.into()))
                 .children(help.map(|h| muted(h.to_string()))),
         )
         .child(div().flex_none().child(control))
@@ -100,13 +102,13 @@ fn stacked(label: impl Into<SharedString>, help: Option<&str>, control: impl Int
         .flex_col()
         .gap_1p5()
         .py_2()
-        .child(div().text_sm().child(label.into()))
+        .child(div().text_size(px(12.0)).child(label.into()))
         .children(help.map(|h| muted(h.to_string())))
         .child(control)
 }
 
 fn text_line(text: impl Into<SharedString>) -> Div {
-    div().py_2().text_sm().child(text.into())
+    div().py_2().text_size(px(12.0)).child(text.into())
 }
 
 /// A choice among several, drawn as a button that is lit while it is the one in use.
@@ -169,7 +171,7 @@ fn segment(id: impl Into<SharedString>, label: impl Into<SharedString>, chosen: 
         .px_3()
         .py_1()
         .rounded(px(5.0))
-        .text_sm()
+        .text_size(px(12.0))
         .when(chosen, |c| c.bg(rgb(p.field_hover)).font_weight(gpui::FontWeight::SEMIBOLD))
         .when(!enabled, |c| c.opacity(0.4))
         .when(enabled, |c| c.cursor_pointer())
@@ -213,6 +215,8 @@ impl SettingsView {
         let tg_user = cx.new(|cx| TextInput::new("Add a Telegram user id", cx));
         let machine_name = plain("This PC", cx);
         let remote_custom = cx.new(|cx| TextInput::new("https://pc.tailnet.ts.net or 192.168.1.5", cx));
+        let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
+        let rule_project = cx.new(|cx| TextInput::new("Project", cx));
         let pair_code = cx.new(|cx| TextInput::new("123456 or the link on the phone", cx));
         let pair_link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
         let speech_model = plain("mlx-community/Kokoro-82M-bf16", cx);
@@ -238,6 +242,7 @@ impl SettingsView {
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
+        on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
         on_enter(cx, &pair_link, |t, cx| t.submit_pair_link(cx));
         on_enter(cx, &machine_name, |t, cx| t.save_text("remote.machineName", cx));
@@ -282,6 +287,8 @@ impl SettingsView {
             machine_name: Synced::new(machine_name),
             remote_custom,
             pair_code,
+            rule_pattern,
+            rule_project,
             pair_link,
             new_word,
             new_misheard,
@@ -462,9 +469,9 @@ impl SettingsView {
             State::Paused => p.warn,
             State::Off => p.muted,
         };
-        let mut rows = vec![line("Status", None, div().text_sm().text_color(rgb(colour)).child(status.headline(offset)))];
+        let mut rows = vec![line("Status", None, div().text_size(px(12.0)).text_color(rgb(colour)).child(status.headline(offset)))];
         if status.running || status.paused {
-            let permission = |ok: bool| div().text_sm().text_color(rgb(if ok { p.good } else { p.warn })).child(if ok { "Granted" } else { "Not granted" });
+            let permission = |ok: bool| div().text_size(px(12.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(if ok { "Granted" } else { "Not granted" });
             rows.push(line("Accessibility", None, permission(status.accessibility)));
             rows.push(line("Screen recording", None, permission(status.screen_recording)));
         }
@@ -518,6 +525,118 @@ impl SettingsView {
         self.pages.devices.pairing_error = None;
         self.phone_link = None;
         self.ensure_pairing(cx);
+    }
+
+    fn add_project_rule(&mut self, cx: &mut Context<Self>) {
+        let pattern = self.inputs.rule_pattern.read(cx).text().trim().to_string();
+        let project = self.inputs.rule_project.read(cx).text().trim().to_string();
+        if pattern.is_empty() || project.is_empty() {
+            return;
+        }
+        let mut rules = self.pages.form.project_rules();
+        rules.push((pattern, project));
+        self.run_pages(cx, move |pages, client| {
+            if pages.form.set_project_rules(client, &rules) {
+                Effect::ClearRule
+            } else {
+                Effect::None
+            }
+        });
+    }
+
+    fn remove_project_rule(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mut rules = self.pages.form.project_rules();
+        if index >= rules.len() {
+            return;
+        }
+        rules.remove(index);
+        self.run_pages(cx, move |pages, client| {
+            pages.form.set_project_rules(client, &rules);
+            Effect::None
+        });
+    }
+
+    /// Moves the weekly review time by a quarter of an hour, wrapping around midnight.
+    fn step_review_time(&mut self, up: bool, cx: &mut Context<Self>) {
+        let total = self.pages.form.int("review.hour").unwrap_or(16) * 60 + self.pages.form.int("review.minute").unwrap_or(0);
+        let next = (total + if up { 15 } else { -15 }).rem_euclid(24 * 60);
+        self.run_pages(cx, move |pages, client| {
+            pages.form.set_many(client, vec![("review.hour", serde_json::json!(next / 60)), ("review.minute", serde_json::json!(next % 60))]);
+            Effect::None
+        });
+    }
+
+    /// Weekly review: the switch, the day, the time and when it runs.
+    fn weekly_review_group(&self, cx: &mut Context<Self>) -> Div {
+        const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+        let form = &self.pages.form;
+        let on = form.bool("review.enabled");
+        let weekday = form.int("review.weekday").unwrap_or(6).clamp(1, 7);
+        let (hour, minute) = (form.int("review.hour").unwrap_or(16), form.int("review.minute").unwrap_or(0));
+        let options: Vec<(String, String)> = DAYS.iter().enumerate().map(|(i, d)| ((i + 1).to_string(), d.to_string())).collect();
+        let day = self.select(SharedString::from("select-review-day"), &weekday.to_string(), options, on, cx, |this, value, cx| {
+            if let Ok(day) = value.parse::<i64>() {
+                this.run_pages(cx, move |pages, client| {
+                    pages.form.set(client, "review.weekday", serde_json::json!(day));
+                    Effect::None
+                });
+            }
+        });
+        let up = cx.listener(|this, _, _, cx| this.step_review_time(true, cx));
+        let down = cx.listener(|this, _, _, cx| this.step_review_time(false, cx));
+        let time = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().text_size(px(12.0)).child(format!("{hour:02}:{minute:02}")))
+            .child(stepper(SharedString::from("review-time"), on, up, down));
+        let status = if on { format!("Runs on {} at {hour:02}:{minute:02}", DAYS[(weekday - 1) as usize]) } else { "Off".to_string() };
+        group(
+            Some("Weekly review"),
+            vec![
+                self.toggle_row("review.enabled", cx),
+                line("Day", None, day),
+                line("Time", None, time),
+                line("Status", None, muted(status)),
+            ],
+            Some(WEEKLY_REVIEW_NOTE.to_string()),
+        )
+    }
+
+    /// Project rules: the patterns that file time under a project, and the fields that add one.
+    fn project_rules_group(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let rules = self.pages.form.project_rules();
+        let mut rows: Vec<Div> = Vec::new();
+        if rules.is_empty() {
+            rows.push(muted("No rules. Time is grouped by app.").py_2());
+        }
+        for (index, (pattern, project)) in rules.into_iter().enumerate() {
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_2()
+                    .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).child(pattern))
+                    .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(project))
+                    .child(
+                        button(id("remove-rule", &index.to_string()), "Remove", p.text)
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_project_rule(index, cx))),
+                    ),
+            );
+        }
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_2()
+                .child(framed(self.inputs.rule_pattern.clone()))
+                .child(div().w(px(130.0)).flex_none().flex().child(framed(self.inputs.rule_project.clone())))
+                .child(button("add-rule", "Add", p.text).on_click(cx.listener(|this, _, _, cx| this.add_project_rule(cx)))),
+        );
+        group(Some("Project rules"), rows, Some(PROJECT_RULES_NOTE.to_string()))
     }
 
     fn submit_pair_code(&mut self, cx: &mut Context<Self>) {
@@ -584,65 +703,93 @@ impl SettingsView {
         let mut sections: Vec<Div> = Vec::new();
         if crate::phone::available() {
             let status_text = match &status {
-                crate::phone::Status::Off => div().text_sm().text_color(rgb(p.muted)).child("Off"),
-                crate::phone::Status::Listening { address, port } => {
-                    div().text_sm().text_color(rgb(p.good)).child(format!("Listening on {address}:{port} (HTTPS)"))
-                }
-                crate::phone::Status::Failed(message) => div().text_xs().text_color(rgb(p.warn)).child(message.clone()),
+                crate::phone::Status::Off => div().text_size(px(12.0)).text_color(rgb(p.muted)).child("Off"),
+                crate::phone::Status::Listening { address, port } => div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_size(px(12.0))
+                    .text_color(rgb(p.good))
+                    .child(gpui::svg().path("icons/check-circle.svg").size(px(12.0)).text_color(rgb(p.good)))
+                    .child(format!("Listening on {address}:{port} (HTTPS)")),
+                crate::phone::Status::Failed(message) => div().text_size(px(11.0)).text_color(rgb(p.warn)).child(message.clone()),
             };
             let switch = ui::switch("switch-remote", saved.remote_enabled, true)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_remote(cx)));
-            sections.push(group(
-                None,
-                vec![line("Remote API", None, switch), line("Status", None, status_text)],
-                Some(REMOTE_NOTE.to_string()),
-            ));
+            sections.push(group(None, vec![line("Remote API", None, switch), line("Status", None, status_text)], Some(REMOTE_NOTE.to_string())));
             if let crate::phone::Status::Listening { .. } = status {
                 sections.push(self.pair_group(&saved, cx));
             }
         }
         let now = self.now.unwrap_or_else(ironpet_shell_core::inbox::now);
+        let offset = {
+            use chrono::Offset;
+            chrono::Local::now().offset().fix().local_minus_utc()
+        };
         let mut rows: Vec<Div> = Vec::new();
-        for row in devices.rows(now) {
+        for row in devices.rows_at(now, offset) {
             let device_id = row.id.clone();
             let on = row.screen;
             let switch = ui::switch(id("device-screen", &row.id), on, true)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_screen(device_id.clone(), !on, cx)));
-            let mut controls = div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().text_sm().child("Screen text"))
-                .child(switch);
+            let mut controls = div().flex_none().flex().items_center().gap_2().child(div().text_size(px(12.0)).child("Screen text")).child(switch);
             if !devices.is_own(&row.id) {
                 let revoke_id = row.id.clone();
                 controls = controls.child(
-                    button(id("revoke-device", &row.id), "Revoke", p.bad)
+                    button(id("revoke-device", &row.id), "Revoke", p.text)
                         .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(revoke_id.clone(), cx))),
                 );
             }
-            rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .py_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(div().text_sm().child(row.title))
-                            .child(muted(row.detail)),
-                    )
-                    .child(controls),
-            );
+            let mut text = div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(row.title));
+            for line in row.lines {
+                text = text.child(muted(line));
+            }
+            text = text.child(muted(row.detail));
+            rows.push(div().flex().items_center().gap_3().py_2().child(text).child(controls));
         }
         if rows.is_empty() {
             rows.push(muted(NO_DEVICES).py_2());
+        }
+        // Pair with another Mac and Pair with a code: a row with its help and a button that opens the field.
+        let busy = self.pairing_busy;
+        rows.push(self.pair_action_row(
+            "Pair with another Mac",
+            PAIR_MAC_NOTE,
+            "Pair\u{2026}",
+            self.pair_mac_open,
+            "pair-mac-open",
+            self.inputs.pair_link.clone(),
+            "pair-mac-go",
+            if busy { "Waiting\u{2026}" } else { "Pair" },
+            cx,
+            |this, cx| {
+                this.pair_mac_open = !this.pair_mac_open;
+                cx.notify();
+            },
+            |this, cx| {
+                if !this.pairing_busy {
+                    this.submit_pair_link(cx)
+                }
+            },
+        ));
+        rows.push(self.pair_action_row(
+            "Pair with a code",
+            PAIR_CODE_NOTE,
+            "Pair with a code\u{2026}",
+            self.pair_code_open,
+            "pair-code-open",
+            self.inputs.pair_code.clone(),
+            "pair-code-go",
+            "Pair",
+            cx,
+            |this, cx| {
+                this.pair_code_open = !this.pair_code_open;
+                cx.notify();
+            },
+            |this, cx| this.submit_pair_code(cx),
+        ));
+        if let Some((ok, text)) = devices.pair_note.clone() {
+            rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(text));
         }
         if devices.has_others() {
             if self.rotate_confirm {
@@ -652,7 +799,7 @@ impl SettingsView {
                         .flex_col()
                         .gap_1p5()
                         .py_2()
-                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Revoke every device and make a new certificate?"))
+                        .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Revoke every device and make a new certificate?"))
                         .child(muted("Every other device must pair again, and QR codes made earlier stop working. This app stays paired."))
                         .child(
                             div()
@@ -667,7 +814,7 @@ impl SettingsView {
                 );
             } else {
                 rows.push(
-                    div().py_2().child(button("revoke-others", "Revoke all and rotate", p.bad).on_click(cx.listener(|this, _, _, cx| {
+                    div().flex().py_2().child(button("revoke-others", "Revoke all and rotate", p.bad).on_click(cx.listener(|this, _, _, cx| {
                         this.rotate_confirm = true;
                         cx.notify();
                     }))),
@@ -675,43 +822,48 @@ impl SettingsView {
             }
         }
         sections.push(group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string())));
-        sections.push(self.pair_other_group(cx));
         if let Some(group) = self.job_host_group(cx) {
             sections.push(group);
         }
         sections
     }
 
-    /// Pair with a code (a phone that waits with six digits) and Pair with another Mac (its pairing link).
-    fn pair_other_group(&self, cx: &mut Context<Self>) -> Div {
+    /// One row of "Pair with ...": the title with its help, a button that opens the field, and the field with its own button.
+    #[allow(clippy::too_many_arguments)]
+    fn pair_action_row(
+        &self,
+        title: &'static str,
+        help: &'static str,
+        open_label: &'static str,
+        open: bool,
+        open_id: &'static str,
+        input: Entity<TextInput>,
+        go_id: &'static str,
+        go_label: &'static str,
+        cx: &mut Context<Self>,
+        toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        go: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Div {
         let p = ui::palette();
-        let note = self.pages.devices.pair_note.clone();
-        let mut rows = vec![
+        let mut row = div().flex().flex_col().gap_1p5().py_2().child(
             div()
                 .flex()
-                .flex_col()
-                .gap_1p5()
-                .py_2()
-                .child(div().text_sm().child("Pair with a code"))
-                .child(framed(self.inputs.pair_code.clone()))
-                .child(muted(PAIR_CODE_NOTE))
-                .child(div().flex().child(button("pair-code-go", "Pair", p.text).on_click(cx.listener(|this, _, _, cx| this.submit_pair_code(cx))))),
-            div()
-                .flex()
-                .flex_col()
-                .gap_1p5()
-                .py_2()
-                .child(div().text_sm().child("Pair with another Mac"))
-                .child(framed(self.inputs.pair_link.clone()))
-                .child(muted(PAIR_MAC_NOTE))
-                .child(div().flex().child(button("pair-mac-go", if self.pairing_busy { "Waiting\u{2026}" } else { "Pair" }, p.text).on_click(
-                    cx.listener(|this, _, _, cx| if !this.pairing_busy { this.submit_pair_link(cx) }),
-                ))),
-        ];
-        if let Some((ok, text)) = note {
-            rows.push(div().py_1().text_xs().text_color(rgb(if ok { p.good } else { p.warn })).child(text));
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(title)).child(muted(help)))
+                .child(button(open_id, open_label, p.text).on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))),
+        );
+        if open {
+            row = row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(framed(input))
+                    .child(button(go_id, go_label, p.text).on_click(cx.listener(move |this, _, _, cx| go(this, cx)))),
+            );
         }
-        group(Some("Pair another device"), rows, None)
+        row
     }
 
     /// Background jobs: which machine runs the inbox scan, memory digest and the like. Hidden when the host has no choices.
@@ -794,7 +946,7 @@ impl SettingsView {
                                 .flex_col()
                                 .items_start()
                                 .gap_2()
-                                .child(div().text_xs().child(QR_NOTE))
+                                .child(div().text_size(px(11.0)).child(QR_NOTE))
                                 .child(button("regenerate-code", "Regenerate code", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx))))
                                 .child(
                                     button("copy-link", if copied { "Copied" } else { "Copy pairing link" }, p.text).on_click(cx.listener(move |this, _, _, cx| {
@@ -806,10 +958,10 @@ impl SettingsView {
                         ),
                 );
             }
-            Some(Err(reason)) => rows.push(div().py_2().text_xs().text_color(rgb(p.warn)).child(reason.clone())),
+            Some(Err(reason)) => rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(reason.clone())),
             None => {
                 if let Some(e) = &self.pages.devices.pairing_error {
-                    rows.push(div().py_2().text_xs().text_color(rgb(p.warn)).child(e.clone()));
+                    rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(e.clone()));
                     rows.push(div().py_1().child(button("regenerate-code", "Regenerate code", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx)))));
                 } else {
                     rows.push(muted("Making a pairing code\u{2026}").py_2());
@@ -965,8 +1117,8 @@ impl SettingsView {
                     .gap_2()
                     .cursor_pointer()
                     .child(glyph(chevron, 12.0, p.muted))
-                    .child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
-                    .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(status.1)).child(status.0))
+                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
+                    .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(status.1)).child(status.0))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         toggle(this, cx);
                         cx.notify();
@@ -1004,7 +1156,7 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tg::MCP_CONFIRM_TITLE))
+                    .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(tg::MCP_CONFIRM_TITLE))
                     .child(muted(tg::MCP_CONFIRM_TEXT))
                     .child(
                         div()
@@ -1061,7 +1213,7 @@ impl SettingsView {
             }));
         let mut body = vec![muted(tg::TELEGRAM_NOTE)];
         if let Some(detail) = detail.filter(|_| tone != tg::Badge::Quiet) {
-            body.push(div().text_xs().text_color(rgb(colour)).child(detail));
+            body.push(div().text_size(px(11.0)).text_color(rgb(colour)).child(detail));
         }
         if state.keychain_access_needed {
             body.push(muted("The host cannot read the saved bot token until its secret store is unlocked."));
@@ -1079,13 +1231,13 @@ impl SettingsView {
         body.push(token_row);
         body.push(muted(if state.has_token { "A token is saved on the host. Paste a new one to replace it." } else { "No token is saved." }));
         if let Some(e) = &model.token_error {
-            body.push(div().text_xs().text_color(rgb(p.bad)).child(e.clone()));
+            body.push(div().text_size(px(11.0)).text_color(rgb(p.bad)).child(e.clone()));
         }
         if let Some((ok, text)) = &model.test {
-            body.push(div().text_xs().text_color(rgb(if *ok { p.good } else { p.bad })).child(text.clone()));
+            body.push(div().text_size(px(11.0)).text_color(rgb(if *ok { p.good } else { p.bad })).child(text.clone()));
         }
         if !state.pending.is_empty() {
-            body.push(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Waiting for approval"));
+            body.push(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Waiting for approval"));
             for request in &state.pending {
                 let id_value = request.id;
                 body.push(
@@ -1096,7 +1248,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .flex_1()
-                                .child(div().text_sm().child(request.name.clone()))
+                                .child(div().text_size(px(12.0)).child(request.name.clone()))
                                 .child(muted(tg::user_detail(request.username.as_deref(), request.id))),
                         )
                         .child(button(id("tg-allow", &request.id.to_string()), "Allow", p.text).on_click(cx.listener(move |this, _, _, cx| this.decide_telegram(id_value, true, cx))))
@@ -1104,7 +1256,7 @@ impl SettingsView {
                 );
             }
         }
-        body.push(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Allowed users"));
+        body.push(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Allowed users"));
         if state.users.is_empty() {
             body.push(muted("Nobody yet. Message your bot /start and allow the request."));
         }
@@ -1118,7 +1270,7 @@ impl SettingsView {
                     .child(
                         div()
                             .flex_1()
-                            .child(div().text_sm().child(user.name.clone()))
+                            .child(div().text_size(px(12.0)).child(user.name.clone()))
                             .child(muted(tg::user_detail(user.username.as_deref(), user.id))),
                     )
                     .child(button(id("tg-remove-user", &user.id.to_string()), "Remove", p.text).on_click(cx.listener(move |this, _, _, cx| this.remove_telegram_user(id_value, cx)))),
@@ -1137,7 +1289,7 @@ impl SettingsView {
                 ),
         );
         body.push(muted(tg::ALLOWED_NOTE));
-        body.push(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Set up"));
+        body.push(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Set up"));
         body.push(muted(tg::SETUP_NOTE));
         let telegram = self.accordion("telegram", "Telegram", (label.to_string(), colour), self.tg_open, switch, body, |this, _| this.tg_open = !this.tg_open, cx);
         vec![mcp, telegram]
@@ -1226,7 +1378,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().text_sm().min_w(px(56.0)).flex().justify_end().child(format!("{value} {unit}")))
+                .child(div().text_size(px(12.0)).min_w(px(56.0)).flex().justify_end().child(format!("{value} {unit}")))
                 .child(stepper(id("stepper", key), self.pages.form.is_enabled(key), up, down)),
         )
     }
@@ -1379,7 +1531,7 @@ impl SettingsView {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(name))
+                            .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::MEDIUM).child(name))
                             .child(muted(harness)),
                     )
                     .child(right),
@@ -1436,7 +1588,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap_1()
-            .text_sm()
+            .text_size(px(12.0))
             .text_color(rgb(p.muted))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| this.close_pet(cx)))
@@ -1617,7 +1769,7 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .justify_end()
-            .text_sm()
+            .text_size(px(12.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .opacity(if enabled { 1.0 } else { 0.4 })
             .when(enabled, |t| {
@@ -1999,7 +2151,7 @@ impl SettingsView {
                         .flex_col()
                         .gap_1p5()
                         .py_2()
-                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(ask.title))
+                        .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(ask.title))
                         .child(muted(ask.message))
                         .child(
                             div()
@@ -2021,8 +2173,8 @@ impl SettingsView {
             }
         }
         match data.note(action) {
-            Some(Note::Done(text)) => rows.push(div().py_1().text_xs().text_color(rgb(p.good)).child(text.clone())),
-            Some(Note::Failed(text)) => rows.push(div().py_1().text_xs().text_color(rgb(p.bad)).child(text.clone())),
+            Some(Note::Done(text)) => rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(p.good)).child(text.clone())),
+            Some(Note::Failed(text)) => rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(p.bad)).child(text.clone())),
             _ => {}
         }
         rows
@@ -2375,7 +2527,7 @@ impl SettingsView {
                 .iter()
                 .map(|change| {
                     div()
-                        .text_xs()
+                        .text_size(px(11.0))
                         .text_color(rgb(if change.removed { p.bad } else { p.good }))
                         .child(change.text())
                 })
@@ -2388,7 +2540,7 @@ impl SettingsView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().text_sm().child(format!(
+                        .child(div().text_size(px(12.0)).child(format!(
                             "{}'s default for this prompt changed in an update. Your text is kept until you choose.",
                             self.pet_name()
                         )))
@@ -2427,7 +2579,7 @@ impl SettingsView {
                 .p_3()
                 .rounded_md()
                 .bg(rgb(p.field_bg))
-                .text_sm()
+                .text_size(px(12.0))
                 .text_color(rgb(p.text))
                 .child(self.inputs.prompt.clone()),
         );
@@ -2443,7 +2595,7 @@ impl SettingsView {
                 .child(
                     div()
                         .flex_1()
-                        .text_xs()
+                        .text_size(px(11.0))
                         .text_color(rgb(state_colour))
                         .child(prompt.state.label()),
                 )
@@ -2486,7 +2638,7 @@ impl SettingsView {
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(12.0))
                                     .text_color(rgb(if on { p.text } else { p.muted }))
                                     .child(synced.input.clone()),
                             )
@@ -2544,7 +2696,7 @@ impl SettingsView {
             .flex_col()
             .gap_2()
             .py_2()
-            .child(div().text_sm().child("Add rule"))
+            .child(div().text_size(px(12.0)).child("Add rule"))
             .child(
                 div()
                     .flex()
@@ -2567,7 +2719,7 @@ impl SettingsView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(writing.count_text()))
+                .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(writing.count_text()))
                 .child(group(None, rows, None)),
         ]
     }
@@ -2738,13 +2890,13 @@ impl SettingsView {
             return group(Some("Speech models"), rows, None);
         };
         if !state.supported {
-            rows.push(div().py_2().text_xs().text_color(rgb(p.warn)).child(state.message.clone().unwrap_or_default()));
+            rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(state.message.clone().unwrap_or_default()));
         }
         for row in &state.models {
             let id_value = row.id.clone();
             let status = sm::row_status(row);
             let colour = if row.state == "failed" { p.bad } else { p.muted };
-            let mut right = div().flex().items_center().gap_2().child(div().text_sm().max_w(px(260.0)).text_color(rgb(colour)).child(status));
+            let mut right = div().flex().items_center().gap_2().child(div().text_size(px(12.0)).max_w(px(260.0)).text_color(rgb(colour)).child(status));
             match row.state.as_str() {
                 "notDownloaded" | "failed" => {
                     let label = if row.state == "failed" { "Retry" } else { "Download" };
@@ -2840,7 +2992,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().text_sm().min_w(px(40.0)).flex().justify_end().child(ironpet_shell_core::voice_page::speed_text(speed)))
+                .child(div().text_size(px(12.0)).min_w(px(40.0)).flex().justify_end().child(ironpet_shell_core::voice_page::speed_text(speed)))
                 .child(stepper("stepper-speed".into(), true, up, down)),
         );
         let playing = self.speaker.as_ref().is_some_and(crate::voice_io::Speaker::playing);
@@ -2851,7 +3003,7 @@ impl SettingsView {
         };
         let mut rows = vec![voice_row, speed_row, line("Preview", None, preview)];
         if let Some(result) = &self.pages.voice.preview {
-            rows.push(div().py_1().text_xs().text_color(rgb(if result.ok { p.good } else { p.bad })).child(result.message.clone()));
+            rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(if result.ok { p.good } else { p.bad })).child(result.message.clone()));
         }
         div()
             .flex()
@@ -2859,7 +3011,7 @@ impl SettingsView {
             .gap_2()
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(12.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(p.text))
                     .child(format!("{name} talks back")),
@@ -2963,6 +3115,8 @@ impl SettingsView {
             journal.extend(self.data_rows(Action::ClearJournal, "Deletes every entry the host has written.", p.bad, cx));
         }
         sections.push(group(Some("Journal"), journal, Some(JOURNAL_NOTE.to_string())));
+        sections.push(self.weekly_review_group(cx));
+        sections.push(self.project_rules_group(cx));
         // The switches still save. A host with no capture says so where the Mac shows the capture status, and the controls that
         // need capture (pause, permission, the capture count) are not offered.
         if let Some(reason) = form.host_parts().reason(Control::ScreenStatus) {
@@ -3041,7 +3195,7 @@ impl SettingsView {
             head.push(
                 div()
                     .py_2()
-                    .text_sm()
+                    .text_size(px(12.0))
                     .child(usage::summary_line(usage.today_cost, usage.range_cost)),
             );
         }
@@ -3052,7 +3206,7 @@ impl SettingsView {
         }
         for group_ in groups {
             let mut table = div().py_2().flex().flex_col().gap_1p5().child(
-                div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(group_.title),
+                div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(group_.title),
             );
             for row in group_.rows {
                 table = table.child(
@@ -3064,7 +3218,7 @@ impl SettingsView {
                             div()
                                 .flex()
                                 .gap_3()
-                                .text_sm()
+                                .text_size(px(12.0))
                                 .child(div().flex_1().min_w(px(0.0)).child(row.model))
                                 .child(div().child(row.requests))
                                 .children(row.cost.map(|c| div().w(px(70.0)).flex().justify_end().child(c))),

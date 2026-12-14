@@ -398,6 +398,10 @@ package final class RemoteServer {
                 return ["revoked": count, "fingerprint": self.service.identity.fingerprint]
             }
         }
+        router.put("/v1/settings/project-rules") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.setProjectRules(body) }
+        }
         router.get("/v1/settings/job-host") { [self] _, context in await self.desktopHost(context) { try $0.jobHostState() } }
         router.put("/v1/settings/job-host") { [self] request, context in
             let body = try await Self.object(request, context)

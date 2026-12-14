@@ -145,6 +145,7 @@ impl ChatView {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |this, _, cx| {
             this.voice_chat_changed(cx);
+            this.take_voice_presses(cx);
             cx.notify();
         })
         .detach();
@@ -168,6 +169,7 @@ impl ChatView {
             voice: voice::VoiceState::new(),
         };
         view.load_voice_settings(cx);
+        view.take_voice_presses(cx);
         view
     }
 
