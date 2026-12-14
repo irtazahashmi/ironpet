@@ -551,6 +551,17 @@ package final class RemoteServer {
     }
 
     /// The PNG of an app the journal names, behind the same gate as the journal's reads.
+    /// The audio of one meeting for the desktop app, as `audio/mp4`.
+    @MainActor private func meetingAudio(_ id: String, _ context: RemoteContext) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do {
+            let data = try await RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)).meetingAudio(id)
+            return Response(status: .ok, headers: [.contentType: "audio/mp4"], body: .init(byteBuffer: ByteBuffer(bytes: data)))
+        } catch {
+            return Self.errorResponse(RemoteFailure(error))
+        }
+    }
+
     @MainActor private func journalIcon(_ id: String, _ context: RemoteContext) -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         if let refused = screenGate(device, context) { return refused }
@@ -701,6 +712,25 @@ package final class RemoteServer {
         router.get("/v1/meetings") { [self] _, context in await self.phoneFour(context) { api, _ in RemoteMeetings(api: api).list() } }
         router.get("/v1/meetings/state") { [self] _, context in await self.phoneFour(context) { api, _ in RemoteMeetings(api: api).state() } }
         router.post("/v1/meetings/stop") { [self] _, context in await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).stop() } }
+        router.get("/v1/meetings/details") { [self] _, context in await self.desktopHost(context) { try $0.meetingDetails() } }
+        router.get("/v1/meetings/:id/audio") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.meetingAudio(id, context)
+        }
+        router.post("/v1/meetings/:id/title") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "title", body) }
+        }
+        router.post("/v1/meetings/:id/speaker") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "speaker", body) }
+        }
+        router.post("/v1/meetings/:id/suggestions/dismiss") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "dismiss", [:]) }
+        }
         router.get("/v1/meetings/:id/summary") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { api, _ in try await RemoteMeetings(api: api).text(id, .summary) }

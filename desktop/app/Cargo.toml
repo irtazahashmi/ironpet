@@ -23,6 +23,8 @@ unicode-segmentation = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The microphone and the speaker for voice in the chat. No system library on Windows or macOS. Linux needs libasound2-dev to build.
 cpal = "=0.15.3"
+# Decodes a meeting's m4a audio (AAC in an MP4 container) for the player on a transcript page. Pure Rust.
+symphonia = { version = "=0.5.4", default-features = false, features = ["aac", "isomp4"] }
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

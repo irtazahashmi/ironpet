@@ -356,6 +356,90 @@ package struct RemoteDesktopHost {
         }
     }
 
+    // MARK: Meetings
+
+    private func transcriptRecord(_ id: String) throws -> MeetingRecord {
+        api.meetings.reload()
+        guard let record = api.meetings.meetings.first(where: { $0.id == id }) else {
+            throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no meeting with id \"\(id)\"")
+        }
+        return record
+    }
+
+    /// `GET /v1/meetings/details`: the Transcripts list with what the Mac's rows and page show beyond `GET /v1/meetings`. For each meeting
+    /// `{id, date, preview, title, ref, room, active, has_summary, has_transcript, device: {name, symbol}, folder, audio: {state, device},
+    /// can_ask, regenerate_blocked, summary_blocked, can_delete, suggestions: {title, speakers}}`. Then `regeneration: {id, label}`, `import: {stage, error}`,
+    /// `errors` (why a rebuild failed, by meeting id) and `import_extensions`.
+    package func meetingDetails() throws -> [String: Any] {
+        try requireDesktop()
+        let meetings = api.meetings
+        meetings.reload()
+        let active = meetings.activeFolder
+        let infos = Dictionary(meetings.list().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let rows: [[String: Any]] = meetings.meetings.map { record in
+            var row: [String: Any] = ["id": record.id, "date": Self.iso(record.date), "preview": record.preview, "room": record.isRoom,
+                                      "active": record.folder == active, "has_summary": record.hasSummary, "has_transcript": record.hasTranscript,
+                                      "folder": record.folder.path, "can_ask": !record.chatFiles.isEmpty,
+                                      "can_delete": record.folder != active && meetings.regenerationID != record.id]
+            if let title = record.title { row["title"] = title }
+            if let ref = infos[record.id]?.ref { row["ref"] = ref }
+            if let device = record.device { row["device"] = ["name": device.name, "symbol": device.symbol] }
+            switch meetings.audioState(record) {
+            case .none: row["audio"] = ["state": "none"]
+            case .ready: row["audio"] = ["state": "ready"]
+            case .removed: row["audio"] = ["state": "removed"]
+            case .waiting(let device): row["audio"] = ["state": "waiting", "device": device]
+            }
+            if let reason = meetings.regenerationBlocked(record.id) { row["regenerate_blocked"] = reason }
+            if let reason = meetings.regenerationBlocked(record.id, mode: .summaryOnly) { row["summary_blocked"] = reason }
+            if record.isRoom, let found = try? meetings.suggestions(record.id), !found.isEmpty {
+                var suggestions: [String: Any] = ["speakers": found.speakers]
+                if let title = found.title { suggestions["title"] = title }
+                row["suggestions"] = suggestions
+            }
+            return row
+        }
+        var out: [String: Any] = ["meetings": rows, "errors": meetings.regenerationErrors, "import_extensions": meetings.importExtensions]
+        if let id = meetings.regenerationID { out["regeneration"] = ["id": id, "label": meetings.regenerationProgress?.label ?? ""] }
+        var importing: [String: Any] = [:]
+        if let stage = meetings.importStage { importing["stage"] = stage }
+        if let error = meetings.importError { importing["error"] = error }
+        out["import"] = importing
+        return out
+    }
+
+    /// `GET /v1/meetings/:id/audio`: the meeting's compressed audio (`audio/mp4`), made from the recording first when this host recorded it.
+    package func meetingAudio(_ id: String) async throws -> Data {
+        try requireDesktop()
+        _ = try transcriptRecord(id)
+        let url: URL
+        do { url = try await api.meetings.audioFile(id) } catch { throw RemoteFailure(error) }
+        return try Data(contentsOf: url)
+    }
+
+    /// `POST /v1/meetings/:id/title` with `{title}`, `POST /v1/meetings/:id/speaker` with `{label, name}` and
+    /// `POST /v1/meetings/:id/suggestions/dismiss`: what the Mac's Suggestions card does.
+    package func meetingSuggestion(_ id: String, action: String, _ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        _ = try transcriptRecord(id)
+        func text(_ key: String) throws -> String {
+            guard let value = (body[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty, value.count <= 200 else {
+                throw RemoteFailure.invalid("\(key) is required")
+            }
+            return value
+        }
+        let meetings = api.meetings
+        try failing {
+            switch action {
+            case "title": try meetings.acceptTitle(id, title: try text("title"))
+            case "speaker": try meetings.acceptSpeakerSuggestion(id, label: try text("label"), name: try text("name"))
+            default: try meetings.dismissSuggestions(id)
+            }
+        }
+        meetings.reload()
+        return ["id": id]
+    }
+
     private func pageDetail(_ ref: String) throws -> MemoryDetail {
         guard let detail = try memory().detail(ref) else { throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no page with that id") }
         return detail

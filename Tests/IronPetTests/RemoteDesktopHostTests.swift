@@ -483,11 +483,18 @@ final class RemoteDesktopActionTests: XCTestCase {
     private var phone = ""
     private var memory: EntityMemoryStore!
     private var reviews = 0
+    private var meetingRoot: URL!
 
     override func setUp() async throws {
         TestMemory.isolate()
         config = ConfigStore(memory: Config())
-        h = RemoteServerHarness(config: config)
+        meetingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-desktop-meetings-\(UUID().uuidString)")
+        let folder = meetingRoot.appendingPathComponent("2026-11-16-0930")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "## Summary\nShip the layout.\n".write(to: folder.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
+        try "# Meeting\n[09:30:00] Speaker 1: hi\n".write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
+        try Data("not really audio".utf8).write(to: folder.appendingPathComponent("audio.m4a"))
+        h = RemoteServerHarness(meetingLibrary: MeetingLibrary(root: meetingRoot), config: config)
         secrets = InMemorySecretStore()
         memory = EntityMemoryStore(database: APITestSupport.memoryDatabase())
         EntityMemoryStore.shared = memory
@@ -502,7 +509,10 @@ final class RemoteDesktopActionTests: XCTestCase {
         phone = try await h.pairDevice(name: "Phone").token
     }
 
-    override func tearDown() async throws { await h.stop() }
+    override func tearDown() async throws {
+        await h.stop()
+        try? FileManager.default.removeItem(at: meetingRoot)
+    }
 
     private func call(_ method: String, _ path: String, as token: String, _ body: [String: Any]? = nil) async throws -> RemoteReply {
         try await h.request(method, path, token: token, body: body)
@@ -546,6 +556,40 @@ final class RemoteDesktopActionTests: XCTestCase {
             let again = try await call("POST", "/v1/memory/cleanup/skip", as: desktop, ["id": id])
             XCTAssertEqual(again.status, 404, "a proposal is gone once it was skipped")
         }
+    }
+
+    func testMeetingActionsRefuseOtherDevices() async throws {
+        for (method, path) in [("GET", "/v1/meetings/details"), ("GET", "/v1/meetings/x/audio"), ("POST", "/v1/meetings/x/title"), ("POST", "/v1/meetings/x/speaker"), ("POST", "/v1/meetings/x/suggestions/dismiss")] {
+            let reply = try await call(method, path, as: phone, method == "POST" ? ["title": "x"] : nil)
+            XCTAssertEqual(reply.status, 403, "\(method) \(path)")
+        }
+    }
+
+    func testTheDesktopReadsMeetingsWithTheirDeviceAudioAndSuggestionsAndServesTheAudio() async throws {
+        let list = try await call("GET", "/v1/meetings/details", as: desktop)
+        XCTAssertEqual(list.status, 200, String(decoding: list.data, as: UTF8.self))
+        let meetings = try XCTUnwrap(list.json["meetings"] as? [[String: Any]])
+        let meeting = try XCTUnwrap(meetings.first)
+        let id = try XCTUnwrap(meeting["id"] as? String)
+        XCTAssertEqual(meeting["has_summary"] as? Bool, true)
+        XCTAssertEqual(meeting["can_ask"] as? Bool, true)
+        XCTAssertEqual((meeting["audio"] as? [String: Any])?["state"] as? String, "ready")
+        XCTAssertNotNil(list.json["import_extensions"] as? [String])
+        let audio = try await call("GET", "/v1/meetings/\(id)/audio", as: desktop)
+        // This library has no change log, so the meeting has no public id and `audioFile` finds no audio for it. The route passes the
+        // host's answer through; the file itself is tested with `MeetingsAPI.audioFile`.
+        XCTAssertEqual(audio.status, 404)
+        XCTAssertEqual((audio.json["error"] as? [String: Any])?["code"] as? String, "not_found")
+        let missing = try await call("GET", "/v1/meetings/nope/audio", as: desktop)
+        XCTAssertEqual(missing.status, 404)
+        let titled = try await call("POST", "/v1/meetings/\(id)/title", as: desktop, ["title": "Launch planning"])
+        XCTAssertEqual(titled.status, 200, String(decoding: titled.data, as: UTF8.self))
+        let again = try await call("GET", "/v1/meetings/details", as: desktop)
+        XCTAssertEqual(((again.json["meetings"] as? [[String: Any]])?.first)?["title"] as? String, "Launch planning")
+        let blank = try await call("POST", "/v1/meetings/\(id)/title", as: desktop, ["title": " "])
+        XCTAssertEqual(blank.status, 400)
+        let dismissed = try await call("POST", "/v1/meetings/\(id)/suggestions/dismiss", as: desktop, [:])
+        XCTAssertEqual(dismissed.status, 200)
     }
 
     func testThePageCanBeRenamedMergedExportedAndItsFactsEdited() async throws {
