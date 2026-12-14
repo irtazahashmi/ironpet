@@ -4,6 +4,7 @@
 mod pages;
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
@@ -76,6 +77,11 @@ enum AddScope {
 
 type PageWork = Box<dyn FnOnce(&mut PagesModel, &Client) -> Effect + Send>;
 
+/// The person pressed Open Memory: the main window shows the Memory screen.
+pub struct OpenMemory;
+
+impl gpui::EventEmitter<OpenMemory> for SettingsView {}
+
 pub struct SettingsView {
     state: Entity<AppState>,
     model: SettingsModel,
@@ -97,6 +103,11 @@ pub struct SettingsView {
     /// The pet whose details are open on General, and the pet whose Remove was pressed once.
     pet_open: Option<String>,
     pet_confirm: Option<String>,
+    /// The idle frame of each pet's sheet by the sheet's hash, and the hash of each pet by its id.
+    thumbs: HashMap<String, Arc<gpui::RenderImage>>,
+    thumb_of: HashMap<String, String>,
+    /// A download of the thumbnails is running.
+    thumbs_busy: bool,
     /// The destructive data button whose question is open (Forget Everything, Delete all captures, Delete the journal).
     confirm: Pending,
     /// A problem of the screen itself, such as a website that is not one.
@@ -124,6 +135,8 @@ struct PageInputs {
     pet_instructions: Entity<TextInput>,
     paste_chars: Synced,
     paste_lines: Synced,
+    work_start: Synced,
+    work_end: Synced,
 }
 
 impl SettingsView {
@@ -151,6 +164,9 @@ impl SettingsView {
             menu: None,
             pet_open: None,
             pet_confirm: None,
+            thumbs: HashMap::new(),
+            thumb_of: HashMap::new(),
+            thumbs_busy: false,
             local_error: None,
             now: None,
         };
@@ -184,6 +200,9 @@ impl SettingsView {
             menu: None,
             pet_open: None,
             pet_confirm: None,
+            thumbs: HashMap::new(),
+            thumb_of: HashMap::new(),
+            thumbs_busy: false,
             local_error: None,
             now: None,
         };
@@ -250,6 +269,69 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Fetches the idle frame of each pet's sheet that is not here yet, and draws it when it arrives.
+    fn load_thumbs(&mut self, cx: &mut Context<Self>) {
+        if self.thumbs_busy || self.tab != SettingsTab::General {
+            return;
+        }
+        let wanted: Vec<(String, Option<String>)> = self
+            .pages
+            .pets
+            .records()
+            .iter()
+            .filter(|r| !self.thumb_of.contains_key(&r.id))
+            .map(|r| (r.id.clone(), r.pet.clone()))
+            .collect();
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        if wanted.is_empty() {
+            return;
+        }
+        self.thumbs_busy = true;
+        let known: Vec<String> = self.thumbs.keys().cloned().collect();
+        let task = cx.background_spawn(async move {
+            let assets = setup.client.asset_manifest().unwrap_or_default();
+            let mut found: Vec<(String, Option<(String, Arc<gpui::RenderImage>)>)> = Vec::new();
+            for (id, pet) in wanted {
+                let Some(asset) = ironpet_shell_core::pet_records::sheet_asset(pet.as_deref(), &assets) else {
+                    found.push((id, None));
+                    continue;
+                };
+                if known.contains(&asset.sha256) || found.iter().any(|(_, f)| f.as_ref().is_some_and(|(h, _)| *h == asset.sha256)) {
+                    found.push((id, Some((asset.sha256.clone(), Arc::new(gpui::RenderImage::new(Vec::new()))))));
+                    continue;
+                }
+                let frame = setup
+                    .client
+                    .download_asset(&asset.sha256)
+                    .ok()
+                    .and_then(|bytes| crate::backend::Sheet::decode(&bytes).ok())
+                    .and_then(|sheet| sheet.frames(&ironpet_shell_core::atlas::AtlasRow::idle()).and_then(|f| f.first().cloned()));
+                found.push((id, frame.map(|f| (asset.sha256.clone(), f))));
+            }
+            found
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                for (id, frame) in found {
+                    match frame {
+                        Some((hash, image)) => {
+                            // A sheet this screen already had is not replaced by the placeholder of the repeat.
+                            this.thumbs.entry(hash.clone()).or_insert(image);
+                            this.thumb_of.insert(id, hash);
+                        }
+                        None => {
+                            this.thumb_of.insert(id, String::new());
+                        }
+                    }
+                }
+                this.thumbs_busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn load_tab(&mut self, cx: &mut Context<Self>) {
         let tab = self.tab;
         self.run_pages(cx, move |pages, client| {
@@ -291,6 +373,7 @@ impl SettingsView {
                 this.pages = pages;
                 this.busy = false;
                 this.sync_inputs(cx);
+                this.load_thumbs(cx);
                 match effect {
                     Effect::None => {}
                     Effect::Open(url) => crate::tasks_view::open_in_browser(&url),

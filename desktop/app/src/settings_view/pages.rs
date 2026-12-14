@@ -2,6 +2,8 @@
 //! sends one change at a time. The wording, ranges and what each control does are in `ironpet_shell_core::settings_form` and the models
 //! of each tab. This file draws them and wires the clicks.
 
+use std::sync::Arc;
+
 use gpui::{div, prelude::*, px, rgb, Context, Div, Entity, SharedString, Stateful};
 use ironpet_shell_core::connections::{Account, ABOUT as COMPOSIO_ABOUT};
 use ironpet_shell_core::data_actions::{self, Action, ExportFile, Note};
@@ -15,7 +17,7 @@ use ironpet_shell_core::theme::ThemeChoice;
 use ironpet_shell_core::usage::{self, Range};
 use ironpet_shell_core::writing_style::website_scope;
 
-use super::{AddScope, Effect, Field, PageInputs, SettingsView, Synced};
+use super::{AddScope, Effect, Field, OpenMemory, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui::{self, button, framed, heading, muted, pill};
 
@@ -38,6 +40,9 @@ const OCR_NOTE: &str = "Some windows (a canvas, a remote desktop, a game) expose
 const EXCLUDE_NOTE: &str = "These apps are not read at all. Password managers, authenticator apps and private browser windows are always excluded and do not need to be listed.";
 const DESKTOP_NOTE: &str = "Off by default. When on, your pets can read and operate other apps through Accessibility with the desktop_* tools, using the Accessibility access ironpet has. They press buttons, set text, pick options, tick boxes, expand rows and focus elements, open web addresses, and can press keys in one app. They send no mouse events. Password fields, password managers, the apps you excluded from screen capture and private browser windows are never read or operated, and nothing works while capture is paused. An action on an element or window that says send, pay, delete, submit or buy waits for your Approve. So does a key press of Cmd+Return, Cmd+Q or Cmd+W, or of Return or a Cmd combo in such a window.";
 const USAGE_NOTE: &str = "Only what ironpet runs itself: chat (Telegram included), automation prompts, meeting summaries and transcription. Band sessions and Claude Code or Codex sessions started elsewhere are not counted. Numbers come from the harness or provider, never estimated, and stay on the host.";
+const AUTO_APPROVE_NOTE: &str = "Scripts a pet writes can run shell commands without review. A command, script or prompt a pet writes waits for your Approve first, unless auto-approve is on.";
+const AUTO_FIX_NOTE: &str = "When a poll, script, shell command or prompt fails, ironpet sends the error to the current chat and asks your pet to fix it with the automation tools. Changes to a command, script or prompt still wait for your Approve. At most one request per automation every 6 hours, and only after it has run fine since the last one.";
+const NUDGES_NOTE: &str = "Quiet holds back the welcome-back summary and new task suggestions. Outside work hours, reminders and those bubbles also wait. Approvals, failures and automations you scheduled still come through.";
 const PASTE_NOTE: &str = "Pasting more than either limit adds the text to the chat as a pasted-text.txt attachment. The pet still reads all of it. Characters: 500 to 100,000. Lines: 10 to 2,000.";
 const BACKGROUND_NOTE: &str = "Shown behind the messages. A custom image is copied into ~/.ironpet/backgrounds on the host and scaled to fill the panel.";
 const USAGE_TABLE_NOTE: &str = "A dash means the harness or provider did not report it.";
@@ -198,6 +203,8 @@ impl SettingsView {
         let pet_instructions = cx.new(|cx| TextInput::multiline("What this pet should know or do", cx).commit_on_blur());
         let paste_chars = plain("4000", cx);
         let paste_lines = plain("60", cx);
+        let work_start = plain("09:00", cx);
+        let work_end = plain("17:00", cx);
 
         // Enter in a field sends it, as the Save button next to it does.
         let on_enter = |cx: &mut Context<Self>,
@@ -215,6 +222,8 @@ impl SettingsView {
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
+        on_enter(cx, &work_start, |t, cx| t.save_text("nudges.workHours.start", cx));
+        on_enter(cx, &work_end, |t, cx| t.save_text("nudges.workHours.end", cx));
         on_enter(cx, &pet_name, |t, cx| t.save_pet(cx));
         on_enter(cx, &pet_model, |t, cx| t.save_pet(cx));
         on_enter(cx, &pet_instructions, |t, cx| t.save_pet(cx));
@@ -238,6 +247,8 @@ impl SettingsView {
             pet_instructions,
             paste_chars: Synced::new(paste_chars),
             paste_lines: Synced::new(paste_lines),
+            work_start: Synced::new(work_start),
+            work_end: Synced::new(work_end),
         }
     }
 
@@ -261,6 +272,9 @@ impl SettingsView {
         let (chars, lines) = (number("chat.pasteAttachmentChars"), number("chat.pasteAttachmentLines"));
         self.inputs.paste_chars.sync(&chars, force, cx);
         self.inputs.paste_lines.sync(&lines, force, cx);
+        let (start, end) = (text("nudges.workHours.start"), text("nudges.workHours.end"));
+        self.inputs.work_start.sync(&start, force, cx);
+        self.inputs.work_end.sync(&end, force, cx);
 
         // The prompt editor shows the text in use, again after a save, a reset, or another prompt.
         let shown = self
@@ -346,7 +360,8 @@ impl SettingsView {
                 sections.push(self.host_group(cx));
                 sections
             }
-            SettingsTab::Automations | SettingsTab::Integrations => Vec::new(),
+            SettingsTab::Automations => self.automations_page(cx),
+            SettingsTab::Integrations => Vec::new(),
         }
     }
 
@@ -394,6 +409,94 @@ impl SettingsView {
             rows.push(muted(NO_DEVICES).py_2());
         }
         vec![group(Some("Paired devices"), rows, Some(SCREEN_TEXT_HELP.to_string()))]
+    }
+
+    /// The approval, failure, nudge and timing settings that apply to every automation.
+    fn automations_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        if let Some(wait) = self.waiting() {
+            return wait;
+        }
+        let form = &self.pages.form;
+        let modes = vec![
+            ("quiet".to_string(), "Quietly, only when it matters".to_string()),
+            ("proactive".to_string(), "Proactively".to_string()),
+        ];
+        let mode = self.select(
+            SharedString::from("select-nudges"),
+            form.text("nudges.mode").unwrap_or("quiet"),
+            modes,
+            true,
+            cx,
+            |this, value, cx| {
+                this.run_pages(cx, move |pages, client| {
+                    pages.form.set(client, "nudges.mode", serde_json::Value::String(value));
+                    Effect::None
+                })
+            },
+        );
+        let mut nudges = vec![line("Speak up", None, mode), self.toggle_row("nudges.workHours.enabled", cx)];
+        if form.bool("nudges.workHours.enabled") {
+            nudges.push(line("From", None, div().w(px(90.0)).child(framed(self.inputs.work_start.input.clone()))));
+            nudges.push(line("Until", None, div().w(px(90.0)).child(framed(self.inputs.work_end.input.clone()))));
+            let chosen = form.list("nudges.workHours.weekdays");
+            let mut days = div().flex().gap_1();
+            for (key, label) in [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")] {
+                let on = chosen.iter().any(|d| d == key);
+                let mut next: Vec<&str> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+                    .into_iter()
+                    .filter(|d| (*d == key) != chosen.iter().any(|c| c == d))
+                    .collect();
+                next.sort_by_key(|d| ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].iter().position(|x| x == d));
+                let next: Vec<String> = next.into_iter().map(str::to_string).collect();
+                days = days.child(
+                    segment(id("weekday", key), label, on, true).on_click(cx.listener(move |this, _, _, cx| {
+                        let next = next.clone();
+                        this.run_pages(cx, move |pages, client| {
+                            pages.form.set(client, "nudges.workHours.weekdays", serde_json::json!(next));
+                            Effect::None
+                        })
+                    })),
+                );
+            }
+            nudges.push(line("On", None, days));
+        }
+        vec![
+            group(
+                Some("Approval"),
+                vec![self.toggle_row("automations.autoApprove", cx), self.toggle_row("automations.autoApproveBubbles", cx)],
+                Some(AUTO_APPROVE_NOTE.to_string()),
+            ),
+            group(Some("Failures"), vec![self.toggle_row("automations.autoFix", cx)], Some(AUTO_FIX_NOTE.to_string())),
+            group(Some("Nudges"), nudges, Some(NUDGES_NOTE.to_string())),
+            group(
+                Some("Timing"),
+                vec![
+                    self.value_stepper_row("reminders.idleResetMinutes", "min", cx),
+                    self.value_stepper_row("reminders.snoozeMinutes", "min", cx),
+                    self.value_stepper_row("automations.logRetentionDays", "day", cx),
+                ],
+                None,
+            ),
+        ]
+    }
+
+    /// A stepper whose value is drawn beside the arrows, as the Mac draws the Timing rows.
+    fn value_stepper_row(&self, key: &'static str, unit: &str, cx: &mut Context<Self>) -> Div {
+        let field = settings_form::find(key).expect("a key of the table");
+        let value = self.pages.form.int(key).unwrap_or(0);
+        let unit = if unit == "day" && value != 1 { "days".to_string() } else { unit.to_string() };
+        let up = cx.listener(move |this, _, _, cx| this.step(key, true, cx));
+        let down = cx.listener(move |this, _, _, cx| this.step(key, false, cx));
+        line(
+            field.label,
+            None,
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_sm().min_w(px(56.0)).flex().justify_end().child(format!("{value} {unit}")))
+                .child(stepper(id("stepper", key), self.pages.form.is_enabled(key), up, down)),
+        )
     }
 
     /// General: the pets, the chat background, the paste limits, the agent the chat uses and the app's own settings.
@@ -531,6 +634,13 @@ impl SettingsView {
                     .py_2()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_pet(open_id.clone(), cx)))
+                    .child(
+                        div()
+                            .w(px(32.0))
+                            .h(px(35.0))
+                            .flex_none()
+                            .children(self.thumb_of.get(&record.id).and_then(|h| self.thumbs.get(h)).map(Arc::clone).map(|t| gpui::img(t).w(px(32.0)).h(px(35.0)))),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -885,6 +995,8 @@ impl SettingsView {
             "voice.model" => &self.inputs.voice_model.input,
             "memory.reflectModel" => &self.inputs.reflect_model.input,
             "meetings.summaryModel" => &self.inputs.summary_model.input,
+            "nudges.workHours.start" => &self.inputs.work_start.input,
+            "nudges.workHours.end" => &self.inputs.work_end.input,
             _ => return,
         };
         let text = input.read(cx).text().to_string();
@@ -1114,21 +1226,36 @@ impl SettingsView {
     /// the part it needs, or when the host answered 503. A destructive button opens its question under the row first, and the answer
     /// of the call shows under the row.
     fn data_rows(&self, action: Action, help: &'static str, colour: u32, cx: &mut Context<Self>) -> Vec<Div> {
-        let p = ui::palette();
+        match self.data_button(action, colour, cx) {
+            Err(reason) => vec![muted(reason).py_2()],
+            Ok(press) => {
+                let mut rows = vec![line(help, None, press)];
+                rows.extend(self.data_followups(action, cx));
+                rows
+            }
+        }
+    }
+
+    /// The button of a data action, or the reason this host cannot do it.
+    fn data_button(&self, action: Action, colour: u32, cx: &mut Context<Self>) -> Result<Stateful<Div>, String> {
         let parts = self.pages.form.host_parts();
-        let data = &self.pages.data;
         let reason = action
             .control()
             .and_then(|c| parts.reason(c))
             .map(str::to_string)
-            .or_else(|| data.unavailable(action).map(str::to_string));
+            .or_else(|| self.pages.data.unavailable(action).map(str::to_string));
         if let Some(reason) = reason {
-            return vec![muted(reason).py_2()];
+            return Err(reason);
         }
         let id = SharedString::from(format!("data-{action:?}"));
-        let press = button(id, action.label(), colour)
-            .on_click(cx.listener(move |this, _, _, cx| this.press_data(action, cx)));
-        let mut rows = vec![line(help, None, press)];
+        Ok(button(id, action.label(), colour).on_click(cx.listener(move |this, _, _, cx| this.press_data(action, cx))))
+    }
+
+    /// The question of a destructive action that was pressed once, and what the last press of the action ended with.
+    fn data_followups(&self, action: Action, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = ui::palette();
+        let data = &self.pages.data;
+        let mut rows = Vec::new();
         if self.confirm.open() == Some(action) {
             if let Some(ask) = action.confirmation(&self.pet_name()) {
                 rows.push(
@@ -1399,10 +1526,26 @@ impl SettingsView {
         if let Some(reason) = parts.reason(Control::MemoryExport) {
             data_rows.push(muted(reason).py_2());
         } else {
-            data_rows.extend(self.data_rows(Action::ExportMemory, "Saves a Markdown copy of each page to a folder you choose.", ui::palette().text, cx));
-            data_rows.extend(self.data_rows(Action::ForgetMemory, "Deletes everything the pet has learned.", ui::palette().bad, cx));
+            let summary = self.pages.memory_summary.clone().unwrap_or_default();
+            let export = self.data_button(Action::ExportMemory, ui::palette().text, cx);
+            let forget = self.data_button(Action::ForgetMemory, ui::palette().text, cx);
+            let mut buttons = div().flex().gap_2();
+            for press in [export, forget].into_iter().flatten() {
+                buttons = buttons.child(press);
+            }
+            data_rows.push(line(summary, None, buttons));
+            data_rows.extend(self.data_followups(Action::ExportMemory, cx));
+            data_rows.extend(self.data_followups(Action::ForgetMemory, cx));
         }
-        vec![group(
+        let open_memory = line(
+            format!("Browse and search what {} knows", self.pet_name()),
+            None,
+            div().flex().items_center().gap_1p5().child(
+                button("open-memory", "Open Memory", ui::palette().text)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenMemory))),
+            ),
+        );
+        vec![group(None, vec![open_memory], None), group(
             Some("Learning"),
             vec![
                 self.toggle_row("memory.reflect", cx),

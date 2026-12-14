@@ -5,6 +5,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::models::Asset;
 use crate::pages::PagesHost;
 
 /// The help under the list, as the Mac words it.
@@ -43,6 +44,19 @@ impl PetRecord {
     /// The first pet. Its name and image are the settings' own, and it cannot be removed or turned off.
     pub fn is_first(&self) -> bool {
         self.number == 1
+    }
+}
+
+/// The sheet in the host's asset manifest that draws a pet. A pet's `pet` is the path of its sheet on the host, or nothing for the
+/// bundled Ghost, so the sheet is found by its file name, and Ghost by the name `ghost`.
+pub fn sheet_asset<'a>(pet: Option<&str>, assets: &'a [Asset]) -> Option<&'a Asset> {
+    let sprites = || assets.iter().filter(|a| a.kind == "sprite" && a.id.starts_with("sprite:"));
+    match pet.filter(|p| !p.is_empty()) {
+        Some(path) => {
+            let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            sprites().find(|a| a.name == file)
+        }
+        None => sprites().find(|a| a.name.split('.').next().is_some_and(|stem| stem.eq_ignore_ascii_case("ghost"))),
     }
 }
 
@@ -151,6 +165,20 @@ mod tests {
 
     fn record(id: &str, number: i64, name: &str, enabled: bool) -> PetRecord {
         PetRecord { id: id.into(), number, name: name.into(), pet: None, agent_cli: "claude".into(), model: None, instructions: String::new(), enabled }
+    }
+
+    fn asset(name: &str) -> Asset {
+        serde_json::from_value(json!({"id": format!("sprite:{name}"), "kind": "sprite", "name": name, "sha256": format!("h-{name}")})).unwrap()
+    }
+
+    #[test]
+    fn a_pets_sheet_is_found_by_its_file_name_and_ghost_by_its_name() {
+        let assets = [asset("bunny.webp"), asset("ghost.webp")];
+        assert_eq!(sheet_asset(Some("/Users/me/.ironpet/pets/bunny.webp"), &assets).unwrap().name, "bunny.webp");
+        assert_eq!(sheet_asset(Some(r"C:\\pets\\bunny.webp"), &assets).unwrap().name, "bunny.webp");
+        assert_eq!(sheet_asset(None, &assets).unwrap().name, "ghost.webp");
+        assert_eq!(sheet_asset(Some(""), &assets).unwrap().name, "ghost.webp");
+        assert!(sheet_asset(Some("/x/missing.webp"), &assets).is_none());
     }
 
     #[test]

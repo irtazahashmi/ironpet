@@ -59,6 +59,10 @@ pub trait PagesHost {
     fn upload_background(&self, _bytes: &[u8]) -> Result<serde_json::Value, String> {
         Err("The background cannot be changed on this host.".into())
     }
+    /// How many facts and pages the pet's memory holds.
+    fn memory_counts(&self) -> Result<(usize, usize), String> {
+        Err("Memory is not available on this host.".into())
+    }
     /// Where `config.json` is on the host's computer.
     fn settings_file(&self) -> Result<String, String> {
         Err("config.json is not available on this host.".into())
@@ -162,9 +166,19 @@ impl PagesHost for Client {
     fn upload_background(&self, bytes: &[u8]) -> Result<serde_json::Value, String> {
         Client::upload_background(self, bytes).map_err(|e| host_message(&e))
     }
+    fn memory_counts(&self) -> Result<(usize, usize), String> {
+        let pages = Client::memory(self).map_err(|e| host_message(&e))?;
+        Ok((pages.iter().map(|p| p.fact_count).sum(), pages.len()))
+    }
     fn settings_file(&self) -> Result<String, String> {
         Client::settings_file(self).map_err(|e| host_message(&e))
     }
+}
+
+/// What the Data section of Memory says: "6 facts on 4 pages".
+pub fn memory_summary(facts: usize, pages: usize) -> String {
+    let word = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    format!("{} on {}", word(facts, "fact", "facts"), word(pages, "page", "pages"))
 }
 
 /// The models of the new tabs. A tab reads what it shows when it opens.
@@ -178,6 +192,8 @@ pub struct PagesModel {
     pub data: DataModel,
     pub devices: DevicesModel,
     pub pets: PetRecordsModel,
+    /// "6 facts on 4 pages", once the Memory tab has read it.
+    pub memory_summary: Option<String>,
 }
 
 impl PagesModel {
@@ -193,8 +209,11 @@ impl PagesModel {
                 self.form.load(host);
                 self.pets.load(host);
             }
-            SettingsTab::Memory
-            | SettingsTab::Automations
+            SettingsTab::Memory => {
+                self.form.load(host);
+                self.memory_summary = host.memory_counts().ok().map(|(facts, pages)| memory_summary(facts, pages));
+            }
+            SettingsTab::Automations
             | SettingsTab::Inbox
             | SettingsTab::Voice
             | SettingsTab::Meetings
@@ -501,9 +520,25 @@ pub(crate) mod fake {
             self.check(format!("upload_background {}", bytes.len()))?;
             Ok(serde_json::json!({"chat": {"background": "custom"}}))
         }
+        fn memory_counts(&self) -> Result<(usize, usize), String> {
+            self.check("memory_counts".into())?;
+            Ok((6, 4))
+        }
         fn settings_file(&self) -> Result<String, String> {
             self.check("settings_file".into())?;
             Ok("/home/me/.ironpet/config.json".into())
         }
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    #[test]
+    fn the_memory_summary_counts_in_the_macs_words() {
+        assert_eq!(memory_summary(6, 4), "6 facts on 4 pages");
+        assert_eq!(memory_summary(1, 1), "1 fact on 1 page");
+        assert_eq!(memory_summary(0, 0), "0 facts on 0 pages");
     }
 }
