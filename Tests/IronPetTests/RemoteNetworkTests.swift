@@ -32,11 +32,32 @@ final class RemoteNetworkTests: XCTestCase {
         XCTAssertEqual(RemoteNetwork.addresses(from: [.init(name: "en0", ip: "192.168.1.5")], magicDNS: "x.ts.net").count, 1, "no Tailscale address to bind, no name")
     }
 
+    // S1
+    func testAnotherVPNInTheTailscaleRangeIsNotTailscale() {
+        let interfaces: [InterfaceAddress] = [.init(name: "en0", ip: "192.168.68.51"), .init(name: "utun5", ip: "100.96.0.2"), .init(name: "utun17", ip: "100.73.7.100")]
+        let list = RemoteNetwork.addresses(from: interfaces, magicDNS: "mac.tail1234.ts.net", tailscaleIPs: ["100.73.7.100"])
+        XCTAssertEqual(list.map(\.value), ["100.73.7.100", "mac.tail1234.ts.net", "192.168.68.51", "100.96.0.2"])
+        XCTAssertEqual(list.first { $0.value == "mac.tail1234.ts.net" }?.bindIP, "100.73.7.100")
+        XCTAssertEqual(RemoteNetwork.endpoint(setting: "mac.tail1234.ts.net", addresses: list), .direct(bindIP: "100.73.7.100", host: "mac.tail1234.ts.net"))
+    }
+
+    // S2
+    func testWithoutTailscaleIPsTheRangeDecides() {
+        let list = RemoteNetwork.addresses(from: sample, magicDNS: "mac.tail1234.ts.net", tailscaleIPs: [])
+        XCTAssertEqual(list.map(\.value), ["100.96.0.2", "100.73.7.100", "mac.tail1234.ts.net", "192.168.68.51", "10.33.33.1", "192.168.64.1"])
+    }
+
+    func testTailscaleStatusReadsTheIPv4Addresses() {
+        let json = Data(#"{"Self":{"DNSName":"mac.tail1234.ts.net.","TailscaleIPs":["100.73.7.100","fd7a:115c:a1e0::1"]}}"#.utf8)
+        XCTAssertEqual(RemoteNetwork.status(statusJSON: json), TailscaleStatus(magicDNS: "mac.tail1234.ts.net", ips: ["100.73.7.100"]))
+        XCTAssertNil(RemoteNetwork.status(statusJSON: Data("{}".utf8)))
+    }
+
     func testMagicDNSNameIsReadFromTailscaleStatus() {
         let json = Data(#"{"Self":{"DNSName":"mac.tail1234.ts.net.","TailscaleIPs":["100.96.0.2"]}}"#.utf8)
-        XCTAssertEqual(RemoteNetwork.magicDNSName(statusJSON: json), "mac.tail1234.ts.net")
-        XCTAssertNil(RemoteNetwork.magicDNSName(statusJSON: Data("{}".utf8)))
-        XCTAssertNil(RemoteNetwork.magicDNSName(statusJSON: Data("not json".utf8)))
+        XCTAssertEqual(RemoteNetwork.status(statusJSON: json)?.magicDNS, "mac.tail1234.ts.net")
+        XCTAssertNil(RemoteNetwork.status(statusJSON: Data("{}".utf8)))
+        XCTAssertNil(RemoteNetwork.status(statusJSON: Data("not json".utf8)))
     }
 
     func testTheSameAddressOnTwoInterfacesIsListedOnce() {

@@ -63,8 +63,8 @@ final class RemoteController: ObservableObject {
     /// minutes of decision 5 plus this.
     static let statusRefresh: Duration = .seconds(15)
     private let interfaces: () -> [InterfaceAddress]
-    private let magicDNS: () async -> String?
-    private var magicDNSName: String?
+    private let tailscale: () async -> TailscaleStatus?
+    private var tailscaleStatus: TailscaleStatus?
 
     /// A controller for `--render-previews`: a page over sample devices and sample addresses, with no server and no app.
     init(preview service: RemoteService, settings: SettingsAPI, bubbles: BubbleStore, status: Status, interfaces sample: [InterfaceAddress],
@@ -77,7 +77,7 @@ final class RemoteController: ObservableObject {
         server = nil
         self.status = status
         interfaces = { sample }
-        magicDNS = { nil }
+        tailscale = { nil }
         addresses = RemoteNetwork.addresses(from: sample)
         isPreview = true
         refreshDevices()
@@ -85,13 +85,13 @@ final class RemoteController: ObservableObject {
 
     init(api: IronPetAPI, settings: SettingsAPI, database: Database, bubbles: BubbleStore, chime: @escaping () -> Void = {}, activity: ActivityLog?,
          storage: RemoteKeyStorage = FileKeyStorage(), now: @escaping () -> Date = Date.init,
-         interfaces: @escaping () -> [InterfaceAddress] = RemoteNetwork.interfaces, magicDNS: @escaping () async -> String? = RemoteNetwork.readMagicDNS,
+         interfaces: @escaping () -> [InterfaceAddress] = RemoteNetwork.interfaces, tailscale: @escaping () async -> TailscaleStatus? = RemoteNetwork.readTailscale,
          uploads: RemoteUploads? = nil) {
         self.settings = settings
         agentRecords = api.agentRecords
         self.api = api
         self.interfaces = interfaces
-        self.magicDNS = magicDNS
+        self.tailscale = tailscale
         self.bubbles = bubbles
         self.chime = chime
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: storage), now: now)
@@ -214,14 +214,14 @@ final class RemoteController: ObservableObject {
 
     /// Re-reads the Mac's interfaces and the Tailscale name, then moves the listener if the chosen address changed.
     func refreshAddresses() {
-        addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: magicDNSName)
+        addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: tailscaleStatus?.magicDNS, tailscaleIPs: tailscaleStatus?.ips ?? [])
         reconcile()
         Task { [weak self] in
             guard let self else { return }
-            let name = await magicDNS()
-            guard name != magicDNSName else { return }
-            magicDNSName = name
-            addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: name)
+            let status = await tailscale()
+            guard status != tailscaleStatus else { return }
+            tailscaleStatus = status
+            addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: status?.magicDNS, tailscaleIPs: status?.ips ?? [])
             reconcile()
         }
     }

@@ -62,7 +62,7 @@ final class RemoteServerHarness {
         let clock = clock
         controller = RemoteController(api: api, settings: api.settings, database: database, bubbles: bubbles, activity: nil,
                                       storage: MemoryKeyStorage(), now: { clock.now },
-                                      interfaces: { interfaces }, magicDNS: { nil }, uploads: uploads.map { RemoteUploads(directory: $0) })
+                                      interfaces: { interfaces }, tailscale: { nil }, uploads: uploads.map { RemoteUploads(directory: $0) })
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
         configuration.timeoutIntervalForRequest = 10
