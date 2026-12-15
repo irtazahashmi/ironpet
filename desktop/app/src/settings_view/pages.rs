@@ -648,7 +648,12 @@ impl SettingsView {
         let control = if editing {
             div().w(px(180.0)).flex().child(framed(synced.input.clone()))
         } else {
-            let label = if saved_text.is_empty() { "Off".to_string() } else { chip_text(&saved_text) };
+            // Under the portal the desktop may have bound another key than the one typed, and the chip shows the bound one.
+            let label = match crate::shortcut_status::bound_text(Some(shortcut)) {
+                Some(bound) if !saved_text.is_empty() => bound,
+                _ if saved_text.is_empty() => "Off".to_string(),
+                _ => chip_text(&saved_text),
+            };
             let input = synced.input.clone();
             div()
                 .flex()
@@ -694,6 +699,9 @@ impl SettingsView {
         let mut row = div().flex().flex_col().gap_1().py_2().child(line(shortcut.title(), None, control));
         for note in notes {
             row = row.child(muted(*note));
+        }
+        if let Some(note) = crate::shortcut_status::note(Some(shortcut)).filter(|_| !saved_text.is_empty()) {
+            row = row.child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(note));
         }
         if let Some((which, message)) = &self.shortcut_error {
             if *which == shortcut {
@@ -1753,7 +1761,22 @@ impl SettingsView {
         let hotkey = div().w(px(200.0)).child(framed(self.hotkey.clone()));
         sections.push(group(
             Some("Shortcuts"),
-            vec![line("Open chat", Some("Opens the chat from any app. Type a combination and press Enter."), hotkey)],
+            vec![{
+                let mut open_chat = div().flex().flex_col().child(line(
+                    "Open chat",
+                    Some("Opens the chat from any app. Type a combination and press Enter."),
+                    hotkey,
+                ));
+                // On Wayland the desktop may have bound another key than the one typed, and on a desktop with no way to register
+                // shortcuts the line says so.
+                if let Some(bound) = crate::shortcut_status::bound_text(None) {
+                    open_chat = open_chat.child(muted(format!("Bound by this desktop: {bound}")));
+                }
+                if let Some(note) = crate::shortcut_status::note(None) {
+                    open_chat = open_chat.child(div().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(note));
+                }
+                open_chat
+            }],
             None,
         ));
         sections.push(group(

@@ -39,6 +39,7 @@ pub mod screen;
 pub mod secret;
 pub mod settings_form;
 pub mod setup;
+pub mod shortcut_backend;
 pub mod shortcuts;
 pub mod speech_models;
 pub mod tasks;

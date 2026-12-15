@@ -32,11 +32,20 @@ image = { version = "0.25", default-features = false, features = ["png", "webp",
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = "=0.28.0"
+
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+# On Linux it grabs the keys on an X11 server. Wayland has no grab, so the portal below is used there.
 global-hotkey = "=0.11.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The tray icon on Linux: StatusNotifierItem over D-Bus, in pure Rust. It needs no system library.
 ksni = { version = "=0.3.9", features = ["blocking"] }
+# The XDG GlobalShortcuts portal, for Wayland. It talks D-Bus in pure Rust and needs no system library. GPUI already enables the
+# async-io feature of ashpd, and ashpd refuses both runtimes at once, so this uses async-io too. zbus runs its own reactor thread, and
+# the tokio runtime below only drives the portal thread's futures.
+ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "macros"] }
+futures-util = { version = "0.3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Sends Ctrl+V to the app that has the cursor, for dictation into any app.

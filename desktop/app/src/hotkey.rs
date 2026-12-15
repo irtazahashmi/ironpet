@@ -1,4 +1,9 @@
-//! Registers the global hotkey with the operating system. What a hotkey setting means is decided in shell-core.
+//! Registers the global hotkey with the operating system. What a hotkey setting means is decided in shell-core. On Linux an X11
+//! session grabs the keys, a Wayland session binds them through the XDG GlobalShortcuts portal (`hotkey/portal.rs`), and any other
+//! session has none.
+
+#[cfg(target_os = "linux")]
+mod portal;
 
 use std::str::FromStr;
 
@@ -34,29 +39,104 @@ pub enum Pressed {
     Voice(Press),
 }
 
-/// Keeps the registrations alive. Dropping it releases every combination. One manager holds the chat hotkey and the shortcuts of the
-/// Voice page, and one poll drains the OS queue, which is shared by all of them.
+/// Every combination to register: `None` is the chat hotkey, the rest are the shortcuts of the Voice and Meetings pages that are on.
+/// A bad chat setting uses the default and says so on stderr.
+fn requests(chat: Option<&str>, settings: &DesktopSettings) -> Vec<(Option<Shortcut>, Hotkey)> {
+    let (hotkey, note) = hotkey_from_setting(chat);
+    if let Some(note) = note {
+        eprintln!("ironpet: {note}");
+    }
+    let mut out = vec![(None, hotkey)];
+    out.extend(Shortcut::ALL.into_iter().filter_map(|s| s.hotkey(settings).map(|h| (Some(s), h))));
+    out
+}
+
+fn name_of(shortcut: Option<Shortcut>) -> &'static str {
+    shortcut.map_or("the hotkey", Shortcut::title)
+}
+
+/// Keeps the registrations alive. Dropping it releases every combination. One registration holds the chat hotkey and the shortcuts of
+/// the Voice page, and one poll drains the OS queue, which is shared by all of them.
 pub struct GlobalHotkey {
-    _manager: GlobalHotKeyManager,
-    chat: Option<u32>,
-    shortcuts: Vec<(u32, Shortcut)>,
+    inner: Inner,
+}
+
+enum Inner {
+    /// The operating system holds the keys: Windows, macOS and X11.
+    Grab(Grab),
+    /// The XDG GlobalShortcuts portal holds them.
+    #[cfg(target_os = "linux")]
+    Portal(portal::Portal),
+    /// This desktop has no way to register them.
+    #[cfg(target_os = "linux")]
+    None,
 }
 
 impl GlobalHotkey {
     /// Registers the chat hotkey from `chat` and the Voice page's shortcuts from the settings. A bad setting uses the default, and a
     /// combination another app already holds leaves that one without a hotkey. Both are said on stderr.
     pub fn register(chat: Option<&str>, settings: &DesktopSettings) -> Option<Self> {
-        let (hotkey, note) = hotkey_from_setting(chat);
-        if let Some(note) = note {
-            eprintln!("ironpet: {note}");
+        let requests = requests(chat, settings);
+        #[cfg(target_os = "linux")]
+        {
+            use ironpet_shell_core::shortcut_backend::{choose, Backend, Session};
+            let session = Session::current();
+            // Whether the portal answers is found on its own thread. A Wayland session never falls back to the X11 grab.
+            let inner = match choose(session, true) {
+                Backend::X11Grab => match Grab::register(requests) {
+                    Some(grab) => {
+                        crate::shortcut_status::set(Backend::X11Grab, Vec::new(), Default::default());
+                        Inner::Grab(grab)
+                    }
+                    None => {
+                        // The X server refused the connection, so Settings says the shortcuts are not available.
+                        crate::shortcut_status::set(Backend::Unavailable, Vec::new(), Default::default());
+                        Inner::None
+                    }
+                },
+                Backend::Portal => Inner::Portal(portal::Portal::start(requests)),
+                Backend::Unavailable => {
+                    eprintln!("ironpet: no global shortcuts on this desktop, it is not an X11 or Wayland session");
+                    crate::shortcut_status::set(Backend::Unavailable, Vec::new(), Default::default());
+                    Inner::None
+                }
+            };
+            Some(Self { inner })
         }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Some(Self { inner: Inner::Grab(Grab::register(requests)?) })
+        }
+    }
+
+    /// The presses since the last call, in order.
+    pub fn poll(&self) -> Vec<Pressed> {
+        match &self.inner {
+            Inner::Grab(grab) => grab.poll(),
+            #[cfg(target_os = "linux")]
+            Inner::Portal(portal) => portal.poll(),
+            #[cfg(target_os = "linux")]
+            Inner::None => Vec::new(),
+        }
+    }
+}
+
+/// The global-hotkey registrations of one set of combinations.
+struct Grab {
+    _manager: GlobalHotKeyManager,
+    chat: Option<u32>,
+    shortcuts: Vec<(u32, Shortcut)>,
+}
+
+impl Grab {
+    fn register(requests: Vec<(Option<Shortcut>, Hotkey)>) -> Option<Self> {
         let manager = GlobalHotKeyManager::new().map_err(|e| eprintln!("ironpet: no global hotkey: {e}")).ok()?;
         let mut me = Self { _manager: manager, chat: None, shortcuts: Vec::new() };
-        me.chat = me.add(&hotkey, "the hotkey");
-        for shortcut in Shortcut::ALL {
-            if let Some(hotkey) = shortcut.hotkey(settings) {
-                if let Some(id) = me.add(&hotkey, shortcut.title()) {
-                    me.shortcuts.push((id, shortcut));
+        for (shortcut, hotkey) in requests {
+            if let Some(id) = me.add(&hotkey, name_of(shortcut)) {
+                match shortcut {
+                    None => me.chat = Some(id),
+                    Some(shortcut) => me.shortcuts.push((id, shortcut)),
                 }
             }
         }
@@ -74,8 +154,7 @@ impl GlobalHotkey {
         }
     }
 
-    /// The presses since the last call, in order.
-    pub fn poll(&self) -> Vec<Pressed> {
+    fn poll(&self) -> Vec<Pressed> {
         let mut out = Vec::new();
         while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
             let down = event.state() == HotKeyState::Pressed;

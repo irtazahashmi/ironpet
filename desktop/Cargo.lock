@@ -3129,8 +3129,10 @@ dependencies = [
 name = "ironpet-desktop"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "chrono",
  "cpal",
+ "futures-util",
  "global-hotkey",
  "gpui",
  "gpui_platform",
@@ -3145,6 +3147,7 @@ dependencies = [
  "symphonia",
  "tauri-winrt-notification",
  "tempfile",
+ "tokio",
  "tray-icon",
  "unicode-segmentation",
  "whisper-rs",

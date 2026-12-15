@@ -10,11 +10,12 @@ mod backend;
 mod chat_view;
 mod dashboards_view;
 mod dictator;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod hotkey;
 mod paste;
 #[cfg(any(target_os = "linux", test))]
 mod sni;
+mod shortcut_status;
 mod wake;
 mod whisper;
 mod pill;
@@ -111,19 +112,19 @@ fn main() {
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let mut tray = tray::Tray::new(true);
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let mut hotkey = hotkey::GlobalHotkey::register(
                 hotkey::setting().or(saved_hotkey).as_deref(),
                 &poll_settings_of(&state),
             );
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let dictator = dictator::make(&state, cx);
             let mut wake_controller = wake::Controller::new();
             wake_controller.start(
                 poll_settings_of(&state).wake_word,
                 &state.read(cx).pet.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
             );
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let pill_window = Rc::new(RefCell::new(pill::Slot::default()));
 
             let poll_state = state.clone();
@@ -142,7 +143,7 @@ fn main() {
                         }
                         open_target(cx, &poll_state, &poll_windows, target);
                     }
-                    #[cfg(any(windows, target_os = "macos"))]
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     {
                         let chat = poll_state.update(cx, |s, _| s.pending_hotkey.take());
                         let shortcuts = poll_state.update(cx, |s, _| std::mem::take(&mut s.shortcuts_changed));
@@ -154,7 +155,7 @@ fn main() {
                             hotkey = hotkey::GlobalHotkey::register(chat.as_deref(), &settings);
                         }
                     }
-                    #[cfg(any(windows, target_os = "macos"))]
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     for pressed in hotkey.as_ref().map(|h| h.poll()).unwrap_or_default() {
                         match pressed {
                             hotkey::Pressed::Chat => open_target(
@@ -201,7 +202,7 @@ fn main() {
                             poll_state.update(cx, |_, cx| cx.notify());
                         }
                     }
-                    #[cfg(any(windows, target_os = "macos"))]
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     {
                         // The dictation bar is open while there is something to show, and it never takes the focus.
                         let show = pill::current(dictator.read(cx)) != pill::Bar::Hidden;
