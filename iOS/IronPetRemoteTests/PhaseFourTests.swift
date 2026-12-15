@@ -154,7 +154,7 @@ final class PhaseFourTests: XCTestCase {
         XCTAssertTrue(model.gate.isUnlocked)
     }
 
-    /// The scene phase reaches the gate with no Meetings screen involved, which is how MainTabs drives it.
+    /// The scene phase reaches the gate with no Meetings screen involved, which is how the tabs drive it.
     func testScenePhaseChangesLockTheGateWithoutAnyScreen() async throws {
         let model = meetings()
         await model.unlock()

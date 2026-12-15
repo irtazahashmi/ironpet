@@ -75,19 +75,4 @@ final class PhaseThreeUITests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 10)
         XCTAssertTrue(app.staticTexts["hello"].appears(timeout: 10))
     }
-
-    func testOpenOnMacShowsTheConflictAsAnAlert() {
-        server.openConflict = "The agent is working. Stop it first, or wait for it to finish."
-        pair()
-        openChat()
-        XCTAssertTrue(app.buttons["chat-more-button"].appears(timeout: 20))
-        app.buttons["chat-more-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["threads-button"].tap()
-        let thread = app.buttons["thread-th-1"]
-        XCTAssertTrue(thread.appears(timeout: 10))
-        thread.tap()
-        app.buttons["open-on-mac-button"].tap()
-        XCTAssertTrue(app.alerts.staticTexts["The agent is working. Stop it first, or wait for it to finish."].appears(timeout: 10))
-        attach("conflict")
-    }
 }

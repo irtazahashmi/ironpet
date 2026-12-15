@@ -33,7 +33,7 @@ class SocketModel {
     @ObservationIgnored let debouncer = EventDebouncer()
     @ObservationIgnored let client: IronPetClient
     @ObservationIgnored let events: any EventSignalSource
-    @ObservationIgnored let onUnauthorized: () -> Void
+    @ObservationIgnored var onUnauthorized: () -> Void
     @ObservationIgnored let network: NetworkHealth
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var reconnectListener: Task<Void, Never>?
@@ -162,6 +162,9 @@ class SocketModel {
 /// The tabs of the app. Alerts, Automations, Meetings, Screen and Settings sit behind More.
 enum AppTab: Hashable {
     case pet, chat, tasks, agents, more
+
+    /// The tab to open for `tab`: the one the person had last, or Pet when that tab no longer exists. Agents goes when the Mac stops tracking agents.
+    static func resolved(_ tab: AppTab, tracksAgents: Bool) -> AppTab { tab == .agents && !tracksAgents ? .pet : tab }
 
     /// The tab's icon, from the table the Mac's sidebar reads too.
     var symbol: String {

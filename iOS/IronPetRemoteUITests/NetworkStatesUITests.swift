@@ -1,7 +1,7 @@
 import IronPetKit
 import XCTest
 
-/// A network state has one place on screen and does not move the content. The mock Mac runs in the test runner, so the test stops and
+/// A network state has one place on screen and does not move the content. The strip follows the phone's syncs with its Macs and the live reads of the paired Mac. The mock Mac runs in the test runner, so the test stops and
 /// restarts it to drop and restore the connection. `--network-strip-delay` shortens the 10 s wait and `--network-retry-ms` the retry wait.
 /// When the strip shows (`NetworkHealthTests`), the full-page error and its retry (`LoadErrorTests`), the waiting clock and the failed
 /// mark (`OutgoingLookTests`) and the reads after the Mac returns (`NetworkHealthTests`) are unit tests.
@@ -46,7 +46,7 @@ final class NetworkStatesUITests: XCTestCase {
         let before = row.frame
 
         server.stop()
-        // The strip comes 3 s after the drop. Whether it stays away before then is `NetworkHealthTests`.
+        // The strip is the phone's, and a failed live read of the Mac starts its 3 s count. Whether it stays away before then is `NetworkHealthTests`.
         XCTAssertTrue(any("network-strip").appears(timeout: 20), "the strip shows after the delay")
         XCTAssertTrue(app.staticTexts["Can't reach your Mac"].appears(timeout: 5))
         XCTAssertEqual(row.frame, before, "the list did not move when the strip showed")

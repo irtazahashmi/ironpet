@@ -1,0 +1,53 @@
+import Foundation
+import IronPetKit
+
+/// Asks a Mac's sync loop to sync now when that Mac says something it keeps in the synced data changed. The loop stays the one way data
+/// reaches the phone, and its timer the fallback. The event socket is only the nudge, so a change on the Mac shows in about a second and
+/// not after the next 60 s run. A burst of events makes one request, after `debounce`.
+@MainActor
+final class SyncNudge {
+    /// The events that change a synced record: the inbox, automations, dashboards, meetings, and a chat turn that ended.
+    nonisolated static let kinds: Set<String> = [
+        RemoteEvent.suggestionsChanged, RemoteEvent.automationsChanged, RemoteEvent.dashboardsChanged, RemoteEvent.meetingsChanged,
+        RemoteEvent.chatState,
+    ]
+
+    private let events: any EventSignalSource
+    private let debounce: Duration
+    private let nudge: @MainActor () -> Void
+    private var listening: Task<Void, Never>?
+    private var pending: Task<Void, Never>?
+
+    init(events: any EventSignalSource, debounce: Duration = .milliseconds(500), nudge: @escaping @MainActor () -> Void) {
+        self.events = events
+        self.debounce = debounce
+        self.nudge = nudge
+    }
+
+    func start() {
+        guard listening == nil else { return }
+        let stream = events.signals()
+        listening = Task { [weak self] in
+            for await signal in stream {
+                guard let self, case .event(let event) = signal, Self.kinds.contains(event.kind) else { continue }
+                self.schedule()
+            }
+        }
+    }
+
+    func stop() {
+        listening?.cancel(); listening = nil
+        pending?.cancel(); pending = nil
+    }
+
+    private func schedule() {
+        pending?.cancel()
+        let wait = debounce
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self else { return }
+            self.pending = nil
+            self.nudge()
+        }
+    }
+}

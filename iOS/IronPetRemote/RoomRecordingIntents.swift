@@ -80,14 +80,10 @@ final class RecordingLaunch {
     private var running: RoomRecording?
     private var waiting: [UUID: CheckedContinuation<Bool, Never>] = [:]
 
-    /// Sets `fallback` from the pairing in the Keychain. A background launch runs the intent before the app model has loaded or a view
-    /// has appeared, and a weak reference to the model or the phone can be gone by then, so the closures hold what they need.
-    func installFallback(credentials: @escaping () -> PairedDevice?, isDemo: @escaping @MainActor () -> Bool,
-                         phone: @escaping @MainActor () -> RoomRecording?, paired: @escaping @MainActor () -> RoomRecording?) {
-        fallback = {
-            if isDemo() { return nil }
-            return credentials() == nil ? phone() : paired()
-        }
+    /// Sets `fallback` to the phone's own recorder, which every app, paired or not, records with. A background launch runs the intent
+    /// before a view has appeared, so the closures hold what they need.
+    func installFallback(isDemo: @escaping @MainActor () -> Bool, phone: @escaping @MainActor () -> RoomRecording?) {
+        fallback = { isDemo() ? nil : phone() }
     }
 
     /// Drops the registered recorder and any recorder still remembered as running. For tests, which share this instance.

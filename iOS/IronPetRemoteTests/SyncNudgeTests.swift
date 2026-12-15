@@ -1,0 +1,64 @@
+import IronPetKit
+import XCTest
+@testable import IronPetRemote
+
+/// #927: the event socket is only a nudge. A Mac's change event asks its sync loop to run now, once for a burst, and an event about
+/// something that is not synced asks nothing.
+@MainActor
+final class SyncNudgeTests: XCTestCase {
+    private final class ManualEvents: EventSignalSource, @unchecked Sendable {
+        private let stream: AsyncStream<EventSignal>
+        private let continuation: AsyncStream<EventSignal>.Continuation
+        init() { (stream, continuation) = AsyncStream.makeStream() }
+        func signals() -> AsyncStream<EventSignal> { stream }
+        func emit(_ kind: String, seq: Int) { continuation.yield(.event(RemoteEvent(seq: seq, kind: kind, id: nil))) }
+    }
+
+    private func waitUntil(_ timeout: Double = 5, _ condition: @MainActor () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { return XCTFail("timed out waiting") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func testABurstOfChangeEventsAsksForOneSync() async throws {
+        let events = ManualEvents()
+        var syncs = 0
+        let nudge = SyncNudge(events: events, debounce: .milliseconds(50), nudge: { syncs += 1 })
+        nudge.start()
+        defer { nudge.stop() }
+        events.emit(RemoteEvent.suggestionsChanged, seq: 1)
+        events.emit(RemoteEvent.suggestionsChanged, seq: 2)
+        events.emit(RemoteEvent.dashboardsChanged, seq: 3)
+        try await waitUntil { syncs > 0 }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(syncs, 1, "the burst leads to one sync")
+
+        events.emit(RemoteEvent.meetingsChanged, seq: 4)
+        try await waitUntil { syncs == 2 }
+    }
+
+    func testAnEventAboutSomethingThatIsNotSyncedAsksNothing() async throws {
+        let events = ManualEvents()
+        var syncs = 0
+        let nudge = SyncNudge(events: events, debounce: .milliseconds(20), nudge: { syncs += 1 })
+        nudge.start()
+        defer { nudge.stop() }
+        events.emit(RemoteEvent.alertsChanged, seq: 1)
+        events.emit(RemoteEvent.agentsChanged, seq: 2)
+        events.emit(RemoteEvent.chatItem, seq: 3)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(syncs, 0)
+    }
+
+    /// The nudge reaches the Mac's loop through `StandaloneSync`, and a Mac with no loop is ignored.
+    func testSyncNowIgnoresAMacWithNoLoop() {
+        let name = "nudge-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults),
+                                         directory: FileManager.default.temporaryDirectory.appendingPathComponent(name))
+        let sync = StandaloneSync(model: AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults), database: agent.database)
+        sync.syncNow(deviceID: "nobody")
+    }
+}
