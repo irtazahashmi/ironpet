@@ -592,14 +592,16 @@ struct PetAvatar: View {
 
 struct ToolStepsRow: View {
     let steps: [RemoteChatItem]
+    /// Held by the transcript, which keeps it when the saved page gives way to the live one.
+    let expanded: Bool
+    let onToggle: () -> Void
     @Environment(\.ranOnLabels) private var ranOnLabels
-    @State private var expanded = false
     @ChatScale(.caption1) private var scale
 
     var body: some View {
         ChatSystemRow(expanded: expanded, scale: scale, identifier: "tool-steps-\(steps[0].id)",
                       label: Text(ChatMarkdown.inline(ChatToolSteps.header(steps, expanded: expanded))),
-                      toggle: { withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() } },
+                      toggle: { withAnimation(.easeInOut(duration: 0.15)) { onToggle() } },
                       icon: { ChatToolRunIcon(ChatToolSteps.state(steps)) },
                       detail: {
             ChatStepList(count: steps.count) { index in
@@ -624,13 +626,15 @@ struct ToolStepsRow: View {
 /// `ChatSystemRow` as the tool steps, as the Mac does.
 struct NoticeRow: View {
     let notice: ChatNotice
-    @State private var expanded = false
+    /// Held by the transcript, which keeps it when the saved page gives way to the live one.
+    let expanded: Bool
+    let onToggle: () -> Void
     @ChatScale(.caption1) private var scale
 
     var body: some View {
         ChatSystemRow(expanded: expanded, canExpand: !notice.detail.isEmpty, scale: scale, identifier: "notice-label",
                       label: Text(notice.label),
-                      toggle: { withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() } },
+                      toggle: { withAnimation(.easeInOut(duration: 0.15)) { onToggle() } },
                       icon: { Image(systemName: SharedSymbols.settings) },
                       detail: {
             Text(ChatMarkdown.inline(notice.detail)).font(.system(size: 12 * scale)).foregroundStyle(.secondary).textSelection(.enabled)
