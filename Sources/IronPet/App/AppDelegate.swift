@@ -1117,6 +1117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         desktop = service
         setUpDesktopAgent(dependencies)
         api.attach(desktop: service)
+        api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
         registerLocalClient()
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []
@@ -1302,7 +1303,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if new.window.keepOnTop != old.window.keepOnTop { syncPetsOnTop(new.window.keepOnTop) }
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled
             || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
-        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.stop("settings") }
+        // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
+        if !new.desktopControl.enabled { desktopAgent?.stop("settings") } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }
         if !new.meetings.enabled { meeting.dismiss() }

@@ -128,6 +128,14 @@ final class DesktopAgentController {
         if let provider = makeProvider() { Task { await provider.warm() } }
     }
 
+    /// Drops a recording that has not become a request yet. A request that is running goes on.
+    func cancelRecording() {
+        guard recorder.isActive else { return }
+        recorder.cancel()
+        if !agent.isRunning { pill.dismiss() }
+        resolve(false)
+    }
+
     /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
     func stop(_ reason: String) {
         if recorder.isActive { recorder.cancel() }
@@ -180,22 +188,39 @@ final class DesktopAgentController {
         run(text, timing: timing)
     }
 
-    /// Hands a transcript to the agent. The voice shortcut calls it, and so do the debug entry and, in later parts, the voice router
-    /// and the chat's `desktop_do` tool.
+    /// Hands a transcript to the agent. The voice shortcut calls it, and so does the debug entry. The chat's `desktop_do` tool uses `runForChat` instead, and a later part's voice router will call this.
     func run(_ transcript: String, timing: DesktopTiming = DesktopTiming()) {
-        guard let task = agent.start(transcript: transcript, timing: timing) else {
+        guard let task = begin(transcript, timing: timing) else {
             fail("The desktop agent is busy.")
             return
         }
+        Task { [weak self] in
+            let result = await task.value
+            self?.finished(result)
+        }
+    }
+
+    /// The chat's `desktop_do` tool: runs a task like a spoken one and returns how it ended, or nil when a request or a recording is
+    /// already going. The pill, the marker, the questions, pausing and stopping are the shortcut's.
+    func runForChat(_ task: String) async -> DesktopAgentResult? {
+        guard !recorder.isActive, let running = begin(task, timing: DesktopTiming()) else { return nil }
+        let result = await withTaskCancellationHandler {
+            await running.value
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.agent.stop(reason: "the chat request ended") }
+        }
+        finished(result)
+        return result
+    }
+
+    private func begin(_ transcript: String, timing: DesktopTiming) -> Task<DesktopAgentResult, Never>? {
+        guard let task = agent.start(transcript: transcript, timing: timing) else { return nil }
         model.mode = .working
         model.title = "Working…"
         model.detail = transcript
         model.offersSettings = false
         refresh()
-        Task { [weak self] in
-            let result = await task.value
-            self?.finished(result)
-        }
+        return task
     }
 
     private func fail(_ message: String) {

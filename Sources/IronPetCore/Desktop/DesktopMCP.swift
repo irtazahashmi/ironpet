@@ -18,6 +18,12 @@ package enum DesktopMCP {
         let text = { (what: String) -> [String: Any] in ["type": "string", "description": what] }
         let ref = text("A ref from desktop_snapshot or desktop_find")
         return [
+            ["name": "desktop_do",
+             "description": "Hand a whole task on screen to ironpet's desktop agent and wait for it to finish, such as \"click Merge in the open PR\" or \"archive the selected mail\". "
+                + "It reads the front window, acts on it, asks the user before anything that sends, pays or deletes, and returns a summary, the actions it took and whether the user stopped it or refused a question. "
+                + "It is slower than the other desktop_* tools, which you drive one step at a time, and it only sees the front window. Use it for multi-step work in the window that is in front. "
+                + "Returns an error when the desktop agent is already running a request, and when the user refuses or stops it.",
+             "inputSchema": ["type": "object", "properties": ["task": text("What to do, in one plain sentence")], "required": ["task"]]],
             ["name": "desktop_snapshot",
              "description": "Read an app's window live. Returns an outline, one element per line: its role, its text, the number of children and a ref on every element. "
                 + "With root (a ref): the outline of that subtree, deeper. With role (such as button, textfield, row): the elements with that role, optionally only those whose text contains text. "

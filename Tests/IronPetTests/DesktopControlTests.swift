@@ -646,7 +646,7 @@ final class DesktopControlTests: XCTestCase {
 
     func testToolsAreListedAndDescribed() async throws {
         XCTAssertEqual(DesktopMCP.names, ["desktop_snapshot", "desktop_find", "desktop_press", "desktop_set_value", "desktop_type", "desktop_focus", "desktop_screenshot",
-                                          "desktop_key", "desktop_open_url", "desktop_select", "desktop_check", "desktop_expand", "desktop_click", "desktop_scroll"])
+                                          "desktop_key", "desktop_open_url", "desktop_select", "desktop_check", "desktop_expand", "desktop_click", "desktop_scroll", "desktop_do"])
         for tool in DesktopMCP.tools {
             XCTAssertEqual((tool["inputSchema"] as? [String: Any])?["type"] as? String, "object")
             XCTAssertFalse((tool["description"] as? String ?? "").isEmpty)
