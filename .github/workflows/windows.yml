@@ -2,7 +2,8 @@ name: Windows
 
 # Builds IronPetCore with the Swift toolchain for Windows and runs IronPetCoreTests. It runs only when a file the Windows app
 # builds changes: the Windows-only paths, and the shared code the Windows app compiles. Keep the list below in sync with
-# is_windows_only in scripts/ci_changes.sh, which keeps these paths from starting the Mac and iOS jobs in ci.yml.
+# is_windows_only in scripts/ci_changes.sh, which keeps these paths from starting the Mac and iOS jobs in ci.yml. A change to the
+# desktop/ paths also needs the same change in linux-desktop.yml.
 # Pushes to feat/271-* run it too, so the shared branch of the Windows app is tested before its pull request exists.
 on:
   push:
