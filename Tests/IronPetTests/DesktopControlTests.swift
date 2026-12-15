@@ -51,6 +51,8 @@ final class FakeAX: DesktopAX {
         [app.bundleId.lowercased(), app.name.lowercased()].contains(query.lowercased()) ? app : nil
     }
 
+    func frontmostApp() -> CaptureApp? { frontmost ? app : nil }
+
     /// When set, another window holds the keyboard focus and the one titled `windowTitle` does not.
     var keyWindowTitle: String?
 

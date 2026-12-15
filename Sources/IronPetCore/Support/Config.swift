@@ -89,7 +89,8 @@ package struct Config: Codable, Equatable {
             voiceMode: String = Hotkeys.defaultVoiceMode,
             copyVersion: String = "",
             dictation: String = "ctrl+opt+space",
-            replyDraft: String = "ctrl+opt+r"
+            replyDraft: String = "ctrl+opt+r",
+            desktopAgent: String = "ctrl+opt+d"
         ) {
             self.chat = chat
             self.captureWindow = captureWindow
@@ -100,6 +101,7 @@ package struct Config: Codable, Equatable {
             self.copyVersion = copyVersion
             self.dictation = dictation
             self.replyDraft = replyDraft
+            self.desktopAgent = desktopAgent
         }
 
         package var chat = "cmd+opt+g"
@@ -125,6 +127,9 @@ package struct Config: Codable, Equatable {
         /// Reads the conversation in the frontmost window on demand and shows a drafted reply beside the message field. Empty turns it
         /// off. It needs Accessibility, not the screen capture switch.
         package var replyDraft = "ctrl+opt+r"
+        /// Records a request and hands it to the desktop agent, which carries it out on screen. Empty turns it off. Only registered
+        /// while desktop control and voice notes are on, because it needs Accessibility and transcribes with the same server.
+        package var desktopAgent = "ctrl+opt+d"
     }
 
     /// Voice notes: record the mic and send the audio to an OpenAI-compatible transcription server. The API key is
@@ -400,11 +405,18 @@ package struct Config: Codable, Equatable {
     /// Desktop control: agents you run in ironpet read and operate other apps through Accessibility (the `desktop_*` MCP tools). Off by
     /// default. Actions on elements that say send, pay, delete, submit or buy always wait for your approval.
     package struct DesktopControl: Codable, Equatable {
-        package init(enabled: Bool = false) {
+        package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds) {
             self.enabled = enabled
+            self.agentEndPauseSeconds = agentEndPauseSeconds
         }
 
         package var enabled = false
+        /// The desktop agent's shortcut ends a recorded request after this long without speech. Shorter than a chat message's
+        /// `voiceMode.endPauseSeconds`, because a command is one short sentence and every second counts.
+        package var agentEndPauseSeconds = DesktopControl.defaultAgentEndPauseSeconds
+
+        package static let defaultAgentEndPauseSeconds = 0.9
+        package static let agentEndPauseRange = 0.3...5.0
     }
 
     package struct Reminders: Codable, Equatable {
@@ -1156,6 +1168,9 @@ package struct Config: Codable, Equatable {
         c.voiceMode.silenceSeconds = min(VoiceMode.silenceRange.upperBound, max(VoiceMode.silenceRange.lowerBound, c.voiceMode.silenceSeconds))
         c.voiceMode.endPauseSeconds = c.voiceMode.endPauseSeconds.isFinite
             ? min(VoiceMode.endPauseRange.upperBound, max(VoiceMode.endPauseRange.lowerBound, c.voiceMode.endPauseSeconds)) : VoiceMode.defaultEndPauseSeconds
+        c.desktopControl.agentEndPauseSeconds = c.desktopControl.agentEndPauseSeconds.isFinite
+            ? min(DesktopControl.agentEndPauseRange.upperBound, max(DesktopControl.agentEndPauseRange.lowerBound, c.desktopControl.agentEndPauseSeconds))
+            : DesktopControl.defaultAgentEndPauseSeconds
         if c.meetings.summaryModel?.trimmingCharacters(in: .whitespaces).isEmpty == true { c.meetings.summaryModel = nil }
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))

@@ -114,6 +114,91 @@ final class SpokenMessageRecorderTests: XCTestCase {
         XCTAssertEqual(Config().voiceMode.endPauseSeconds, 2.5)
     }
 
+    // MARK: Desktop agent (S6)
+
+    func testTheDesktopAgentEndsTheMessageAfterNineTenthsOfASecondByDefault() async {
+        let desktop = Config.DesktopControl()
+        XCTAssertEqual(desktop.agentEndPauseSeconds, 0.9, "the default is not chat's 2.5 s")
+        recorder.endPauseSeconds = { desktop.agentEndPauseSeconds }
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("scroll down")
+        await settle()
+        XCTAssertEqual(sleeps.last, 0.9)
+        elapse?()
+        await settle()
+        XCTAssertEqual(messages, ["scroll down"])
+    }
+
+    func testChangingTheDesktopSettingChangesTheEndPause() async {
+        var desktop = Config.DesktopControl()
+        recorder.endPauseSeconds = { desktop.agentEndPauseSeconds }
+        desktop.agentEndPauseSeconds = 1.4
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("open Safari")
+        await settle()
+        XCTAssertEqual(sleeps.last, 1.4)
+    }
+
+    func testARecordingForOneRequestEndsWithItsMessageInsteadOfListeningAgain() async {
+        recorder.endsAfterMessage = true
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("new tab")
+        await settle()
+        elapse?()
+        await settle()
+        XCTAssertEqual(messages, ["new tab"])
+        XCTAssertEqual(recorder.state, .idle, "no second message is waited for")
+        XCTAssertEqual(ended, 1)
+        XCTAssertFalse(recorder.isActive)
+    }
+
+    func testTheDesktopEndPauseIsKeptInItsRange() {
+        var config = Config()
+        config.desktopControl.agentEndPauseSeconds = 0.01
+        XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 0.3)
+        config.desktopControl.agentEndPauseSeconds = 99
+        XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 5)
+        config.desktopControl.agentEndPauseSeconds = .nan
+        XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 0.9)
+    }
+
+    func testTheDesktopShortcutDoesNotClashWithAnotherDefault() {
+        let defaults = Config.Hotkeys()
+        XCTAssertEqual(defaults.desktopAgent, "ctrl+opt+d")
+        let others = [defaults.chat, defaults.captureWindow, defaults.captureRegion, defaults.voice, defaults.voiceMode, defaults.dictation,
+                      defaults.replyDraft, defaults.meeting, defaults.copyVersion].filter { !$0.isEmpty }
+        XCTAssertFalse(others.contains(defaults.desktopAgent))
+        XCTAssertNotNil(Shortcut(defaults.desktopAgent))
+    }
+
+    func testTheDesktopShortcutIsRegisteredOnlyWithDesktopControlAndVoiceOn() {
+        var config = Config()
+        XCTAssertNil(DesktopAgentController.hotkey(in: config), "desktop control is off by default")
+        config.desktopControl.enabled = true
+        config.voice.enabled = true
+        XCTAssertEqual(DesktopAgentController.hotkey(in: config), "ctrl+opt+d")
+        config.voice.enabled = false
+        XCTAssertNil(DesktopAgentController.hotkey(in: config))
+        config.voice.enabled = true
+        config.hotkeys.desktopAgent = ""
+        XCTAssertNil(DesktopAgentController.hotkey(in: config))
+    }
+
+    func testAnOlderConfigFileGetsTheDesktopDefaults() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        try #"{"desktopControl":{"enabled":true},"hotkeys":{"chat":"cmd+opt+h"}}"#.write(to: file, atomically: true, encoding: .utf8)
+        let loaded = Config.load(from: file).config
+        XCTAssertTrue(loaded.desktopControl.enabled)
+        XCTAssertEqual(loaded.desktopControl.agentEndPauseSeconds, 0.9)
+        XCTAssertEqual(loaded.hotkeys.desktopAgent, "ctrl+opt+d")
+    }
+
     func testSecondPressAfterAPauseSendsEverythingSaidAtOnce() async {
         await listen()
         mic.startTalking()

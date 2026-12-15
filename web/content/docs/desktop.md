@@ -58,6 +58,40 @@ The chat's own approval card still applies on top of this: a `desktop_*` call as
 
 The check for words like "send" reads text, so a button with only an icon, or a label in another language, doesn't trigger it. See [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md) for the limits.
 
+## Desktop agent
+
+A shortcut that does a task on your Mac from one spoken sentence. Press <kbd>⌃⌥D</kbd>, say "scroll down" or "approve this pull request", and stop talking. ironpet ends the recording after 0.9 seconds of quiet, transcribes it and hands the text to a small agent loop that works from the front window's Accessibility tree. The loop is separate from the chat agent and keeps its own short context.
+
+It needs Desktop control and Voice on, and an Anthropic API key under **Settings → General → Built-in agent**. Without a key the pill says so and has an **Open Settings** button. The model is `claude-haiku-5-5` with thinking off and low effort.
+
+| Setting | Key | Notes |
+|---|---|---|
+| Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Screen → Desktop control → Desktop agent. |
+| End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. Chat's own pause is separate. |
+
+How a request runs:
+
+- Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once.
+- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, open URL, click, click at a point, drag, screenshot, wait, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply.
+- A screenshot is taken only after blind actions (a click at a point or a drag), at most 3 blind actions in a row and 3 screenshots per request.
+- An orange dot marks the element the agent is about to act on.
+
+Before anything that looks like sending, deleting, paying or typing a password, the dot appears and the pill asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A password field is never typed into: the desktop rules still refuse it after a yes.
+
+To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits.
+
+The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
+
+### The timing table
+
+Every request writes one table to the log, with a row per step (listen, transcribe, tree read, each model turn, each action) and two totals, from the shortcut and from your last word. Read it with:
+
+```sh
+log show --last 5m --predicate 'subsystem == "com.ironpet" && category == "desktop-agent"'
+```
+
+The table never contains what you said, typed text or element names.
+
 ## The log
 
 Every action is logged with its time, app, window, element role and name, action and outcome. **Settings → Screen → Desktop control** lists the latest ones. The log is the `desktop.action` kind of the activity log in `~/.ironpet/ironpet.db`, and it's kept for 30 days.
