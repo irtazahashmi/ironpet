@@ -25,18 +25,37 @@ final class SessionChats {
         return ChatModel(client: client, events: events, agentId: agentID, session: session, onUnauthorized: {})
     }
 
+    /// Makes the chat with a Mac's own chat or one of its agents, the one the Chats list opens with no session id. Tests pass their own.
+    var makeDefaultModel: (_ pairing: PairedDevice, _ agentID: String?) -> ChatModel = { pairing, agentID in
+        let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
+        let events = SharedEventSource(EventConnection(client: client))
+        return ChatModel(client: client, events: events, agentId: agentID, onUnauthorized: {})
+    }
+
+    /// The key a Mac's open chat is kept under. A session id never starts with "mac:".
+    nonisolated static func key(pairing: PairedDevice, agentID: String?) -> String { "mac:\(pairing.deviceID):\(agentID ?? "")" }
+
     /// The chat for `session` on the Mac `pairing`: the one already open or still sending, or a new one.
     func model(session: String, pairing: PairedDevice, agentID: String?, device: RemoteDeviceLabel) -> ChatModel {
-        drains[session]?.cancel()
-        drains[session] = nil
-        if let entry = entries[session], entry.endpoint == pairing.endpoint, entry.token == pairing.token {
+        kept(session, pairing: pairing, device: device) { makeModel(session, pairing, agentID) }
+    }
+
+    /// The chat with the Mac's own chat (or one of its agents when `agentID` is set), as the Chat tab of a phone that uses that Mac shows it.
+    func model(pairing: PairedDevice, agentID: String?, device: RemoteDeviceLabel) -> ChatModel {
+        kept(Self.key(pairing: pairing, agentID: agentID), pairing: pairing, device: device) { makeDefaultModel(pairing, agentID) }
+    }
+
+    private func kept(_ key: String, pairing: PairedDevice, device: RemoteDeviceLabel, make: () -> ChatModel) -> ChatModel {
+        drains[key]?.cancel()
+        drains[key] = nil
+        if let entry = entries[key], entry.endpoint == pairing.endpoint, entry.token == pairing.token {
             entry.model.sessionDevice = device
             return entry.model
         }
-        entries[session]?.model.stop()
-        let model = makeModel(session, pairing, agentID)
+        entries[key]?.model.stop()
+        let model = make()
         model.sessionDevice = device
-        entries[session] = Entry(model: model, endpoint: pairing.endpoint, token: pairing.token)
+        entries[key] = Entry(model: model, endpoint: pairing.endpoint, token: pairing.token)
         return model
     }
 
