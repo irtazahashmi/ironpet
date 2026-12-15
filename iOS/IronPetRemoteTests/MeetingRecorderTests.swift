@@ -30,7 +30,7 @@ private final class DeniedMic: MicSource {
 private final class FakeActivity: RecordingActivityControlling {
     private(set) var started: [Date] = []
     private(set) var ended = 0
-    func start(startedAt: Date) { started.append(startedAt) }
+    func start(startedAt: Date) -> Bool { started.append(startedAt); return true }
     private(set) var updates: [MeetingRecordingAttributes.ContentState] = []
     private(set) var last: MeetingRecordingAttributes.ContentState?
     func update(_ content: MeetingRecordingAttributes.ContentState) { updates.append(content) }
@@ -245,7 +245,9 @@ final class MeetingRecorderTests: XCTestCase {
         try await wait { recorder.message != nil }
         XCTAssertEqual(recorder.message, MicError.denied.errorDescription)
         XCTAssertEqual(recorder.state, .idle)
-        XCTAssertTrue(activity.started.isEmpty)
+        // The activity starts before the microphone, as an AudioRecordingIntent needs, and ends again when the start fails.
+        XCTAssertEqual(activity.started.count, 1)
+        XCTAssertEqual(activity.ended, 1)
         XCTAssertEqual(queue.pending, [])
     }
 

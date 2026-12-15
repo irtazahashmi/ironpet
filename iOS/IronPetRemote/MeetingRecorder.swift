@@ -6,7 +6,8 @@ import Observation
 /// Starts and ends the Live Activity of a recording. Tests pass a fake, because Live Activities do not run in the simulator tests.
 @MainActor
 protocol RecordingActivityControlling: AnyObject {
-    func start(startedAt: Date)
+    /// Shows the activity. False when the system refused it or Live Activities are off.
+    @discardableResult func start(startedAt: Date) -> Bool
     func update(_ content: MeetingRecordingAttributes.ContentState)
     /// Ends the activity with a last content that stays on the lock screen for a few seconds.
     func end(_ content: MeetingRecordingAttributes.ContentState)
@@ -16,10 +17,13 @@ protocol RecordingActivityControlling: AnyObject {
 final class RecordingActivity: RecordingActivityControlling {
     private var activity: Activity<MeetingRecordingAttributes>?
 
-    func start(startedAt: Date) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    func start(startedAt: Date) -> Bool {
+        // One the system or the person ended (the swipe, the eight hour limit) does not count as showing.
+        if let activity, activity.activityState == .active { return true }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
         let content = ActivityContent(state: MeetingRecordingAttributes.ContentState(phase: .recording), staleDate: nil)
         activity = try? Activity.request(attributes: MeetingRecordingAttributes(startedAt: startedAt), content: content)
+        return activity != nil
     }
 
     func update(_ content: MeetingRecordingAttributes.ContentState) {
@@ -63,6 +67,7 @@ final class MeetingRecorder: RoomRecording {
     @ObservationIgnored private var source: MicSource?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored private var startCancelled = false
     /// Called after a chunk reached the disk and after the recording ended, so the upload model sends what waits.
     @ObservationIgnored var onChunk: @MainActor () -> Void = {}
 
@@ -99,9 +104,25 @@ final class MeetingRecorder: RoomRecording {
         return recorder
     }
 
-    func start() {
+    func start() { start(requiringLiveActivity: false) }
+
+    /// The system ends the process of an `AudioRecordingIntent` that returns without a running Live Activity and a running recording
+    /// (an assertion in AppIntents, #964). The activity therefore starts before the microphone does, and a request that needs it
+    /// stops here, with the reason in `message`, when the system refuses it. The first request is never throttled: the throttle
+    /// only paces the updates after it.
+    func start(requiringLiveActivity: Bool) {
         guard state == .idle else { return }
         message = nil
+        startCancelled = false
+        // The activity of the last recording ends here at the latest.
+        if lingering != nil { lingering = nil; throttle.reset(); activity.end(MeetingActivityMapping.content(snapshot)) }
+        snapshot = MeetingActivitySnapshot()
+        let shown = activity.start(startedAt: Date())
+        throttle.reset(shown: MeetingActivityMapping.content(snapshot))
+        if requiringLiveActivity, !shown {
+            message = "Live Activities are off for IronPet. Turn them on in Settings > IronPet, because iOS needs one to record from the background."
+            return
+        }
         state = .starting
         let source = makeSource()
         self.source = source
@@ -112,6 +133,12 @@ final class MeetingRecorder: RoomRecording {
             do {
                 let stream = try await source.start()
                 guard let self else { return }
+                if self.startCancelled {
+                    // Stop was pressed or the request timed out while the microphone started.
+                    source.stop()
+                    self.finish(failure: nil)
+                    return
+                }
                 try await self.run(stream)
             } catch {
                 self?.finish(failure: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
@@ -122,6 +149,7 @@ final class MeetingRecorder: RoomRecording {
     /// Ends the recording. The audio so far becomes a meeting.
     func stop() {
         guard state != .idle else { return }
+        if state == .starting { startCancelled = true }
         source?.stop()
     }
 
@@ -131,11 +159,6 @@ final class MeetingRecorder: RoomRecording {
         currentID = recording.id
         startedAt = started
         state = .recording
-        // The activity of the last recording ends here at the latest.
-        if lingering != nil { lingering = nil; throttle.reset(); activity.end(MeetingActivityMapping.content(snapshot)) }
-        snapshot = MeetingActivitySnapshot()
-        activity.start(startedAt: started)
-        throttle.reset(shown: MeetingActivityMapping.content(snapshot))
         control.update(true)
         var buffer = Data()
         for await pcm in stream {

@@ -12,7 +12,7 @@ struct StartVoiceModeIntent: AudioRecordingIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        if let failure = await VoiceLaunch.shared.start() { throw failure }
+        if let failure = await VoiceLaunch.shared.toggle(requireActivity: true) { throw failure }
         return .result()
     }
 }

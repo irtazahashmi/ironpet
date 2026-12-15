@@ -36,14 +36,29 @@ private final class RefusedMic: MicSource {
 @MainActor
 private final class CountingActivity: RecordingActivityControlling {
     private(set) var starts = 0
-    func start(startedAt: Date) { starts += 1 }
+    /// Whether the system shows the activity. False models Live Activities turned off or refused in the background.
+    var shows = true
+    var onStart: () -> Void = {}
+    func start(startedAt: Date) -> Bool { starts += 1; onStart(); return shows }
     func update(_ content: MeetingRecordingAttributes.ContentState) {}
     func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
 
+/// A microphone whose start never answers, as on a cold launch with the audio system busy.
+private final class HangingMic: MicSource {
+    var onFailure: (@Sendable (String) -> Void)?
+    var onInterrupted: (@Sendable (String) -> Void)?
+    private(set) var stopped = false
+    func start() async throws -> AsyncStream<Data> {
+        try await Task.sleep(for: .seconds(30))
+        return AsyncStream<Data>.makeStream().stream
+    }
+    func stop() { stopped = true }
+}
+
 @MainActor
 private final class FakeActivity: RecordingActivityControlling {
-    func start(startedAt: Date) {}
+    func start(startedAt: Date) -> Bool { true }
     func update(_ content: MeetingRecordingAttributes.ContentState) {}
     func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
@@ -380,6 +395,50 @@ final class RoomRecordingIntentTests: XCTestCase {
         XCTAssertNil(result)
         guard case .failed(let reason) = RecordingIntentError.current else { return XCTFail("expected a failure with a reason") }
         XCTAssertTrue(reason.contains("microphone"))
+    }
+
+    // S1, S6: the system ends the process of an AudioRecordingIntent that returns without a running Live Activity and recording.
+    func testTheLiveActivityStartsBeforeTheMicrophoneAndTheRecordingRunsWhenTheIntentReturns() async throws {
+        var order: [String] = []
+        let activity = CountingActivity()
+        activity.onStart = { order.append("activity") }
+        let mic = ScriptedMic()
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { order.append("mic"); return mic }, activity: activity, control: state())
+        RecordingLaunch.shared.fallback = { recorder }
+        let result = await RecordingLaunch.shared.toggle()
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(order, ["activity", "mic"])
+        XCTAssertTrue(recorder.isRecording)
+        XCTAssertEqual(activity.starts, 1)
+    }
+
+    func testTheIntentFailsAndNeverStartsTheMicrophoneWhenNoLiveActivityShows() async throws {
+        let activity = CountingActivity()
+        activity.shows = false
+        var micStarted = false
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { micStarted = true; return ScriptedMic() }, activity: activity, control: state())
+        RecordingLaunch.shared.fallback = { recorder }
+        let result = await RecordingLaunch.shared.toggle()
+        XCTAssertNil(result, "a success here would end the process in AppIntents")
+        XCTAssertFalse(micStarted)
+        XCTAssertFalse(recorder.isRecording)
+        guard case .failed(let reason) = RecordingIntentError.current else { return XCTFail("expected a failure with a reason") }
+        XCTAssertTrue(reason.contains("Live Activities"))
+    }
+
+    func testAStartThatDoesNotFinishInTimeIsStoppedAndReportedAsAFailure() async throws {
+        RecordingLaunch.startTimeout = .milliseconds(100)
+        defer { RecordingLaunch.startTimeout = .seconds(10) }
+        let mic = HangingMic()
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: CountingActivity(), control: state())
+        RecordingLaunch.shared.fallback = { recorder }
+        let result = await RecordingLaunch.shared.toggle()
+        XCTAssertNil(result, "reporting a start that is still pending as running ends the process in AppIntents")
+        XCTAssertTrue(mic.stopped)
+        guard case .failed = RecordingIntentError.current else { return XCTFail("expected a failure with a reason") }
     }
 
     func testNoRecorderAtAllGivesTheGenericError() async throws {
