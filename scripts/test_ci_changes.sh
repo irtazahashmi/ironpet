@@ -20,6 +20,7 @@ expect "mac=false ios=false scripts=false" desktop/Cargo.toml
 expect "mac=false ios=false scripts=false" desktop/src/main.rs Sources/IronPetHost/main.swift
 expect "mac=false ios=false scripts=false" Tests/IronPetHostTests/HostTests.swift
 expect "mac=false ios=false scripts=false" .github/workflows/windows.yml
+expect "mac=false ios=false scripts=false" .github/workflows/linux-desktop.yml desktop/app/src/main.rs
 expect "mac=false ios=false scripts=false" .github/workflows/windows.yml desktop/src/lib.rs README.md
 
 # Shared core paths still start the Mac jobs, and IronPetKit the iOS job too.

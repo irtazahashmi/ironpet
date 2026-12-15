@@ -2,9 +2,9 @@
 # Classifies a change for ci.yml. Reads the changed file paths on stdin, one per line, and prints
 # "mac=<bool> ios=<bool> scripts=<bool>" on stdout, the jobs the change needs. scripts/test_ci_changes.sh checks it.
 #
-# The Windows app has its own workflow, windows.yml, with its own path filter. Its paths are excluded from the Mac, iOS and
-# scripts classes below and are not "unclassified", so a change to them starts no Mac or iOS job. Keep the list in sync with
-# the `paths` of windows.yml.
+# The Windows app has its own workflow, windows.yml, and the desktop shell on Linux has linux-desktop.yml. Each has its own path
+# filter. Their paths are excluded from the Mac, iOS and scripts classes below and are not "unclassified", so a change to them
+# starts no Mac or iOS job. Keep the list in sync with the `paths` of windows.yml and linux-desktop.yml.
 set -euo pipefail
 
 files=()
@@ -15,7 +15,7 @@ done
 # The files only the Windows app builds. Shared code the Windows app also compiles (Sources/IronPetCore, Package.swift, ...) is not here.
 is_windows_only() {
   case "$1" in
-    Sources/IronPetHost/*|Tests/IronPetHostTests/*|desktop/*|.github/workflows/windows.yml) return 0 ;;
+    Sources/IronPetHost/*|Tests/IronPetHostTests/*|desktop/*|.github/workflows/windows.yml|.github/workflows/linux-desktop.yml) return 0 ;;
     *) return 1 ;;
   esac
 }
