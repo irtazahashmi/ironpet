@@ -312,7 +312,7 @@ struct MainTabs: View {
             StandaloneContent(agent: phone.agent, voice: phone.voice, sync: phone.sync, openSettings: { openSettings() },
                               macChat: PhoneMacChatLink(open: { phoneChatOpen = false }, newChat: { phoneChatOpen = false; _ = await chat.newChat() }))
         } else {
-            ChatView(model: chats.current, backgroundID: pet.backgroundID, backgroundImage: pet.backgroundImage,
+            ChatView(model: chats.current,
                      avatar: chats.currentRecord.map { $0.isDefault } ?? true ? PetAvatar.face(of: pet.atlas) : nil,
                      petName: chats.currentRecord.flatMap { $0.isDefault ? nil : $0.displayName } ?? pet.pet?.name ?? "", agents: chats,
                      phoneSessions: phone.flatMap { $0.agent.phoneAgentEnabled ? newChatHooks(phone: $0) : nil })

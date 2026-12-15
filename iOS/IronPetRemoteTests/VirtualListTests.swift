@@ -137,18 +137,19 @@ final class VirtualListTests: XCTestCase {
         XCTAssertTrue(shown.contains("older-page"))
     }
 
-    func testABarFloatingOverTheListGetsABackdropAndTheRowsStayAboveIt() async {
+    func testABarFloatingOverTheListFadesTheRowsAndTheRowsStayAboveIt() async {
         let harness = harness(rows(1...300))
         await settle()
         let list = harness.controller
-        XCTAssertTrue(list.backdrop.isHidden, "a list with no floating bar has no backdrop")
+        XCTAssertNil(list.collectionView.layer.mask, "a list with no floating bar has no fade")
         let barTop: CGFloat = 700
         list.obscuredFromY = barTop
         list.view.layoutIfNeeded()
-        XCTAssertFalse(list.backdrop.isHidden)
-        XCTAssertEqual(list.backdrop.frame.minY, barTop, accuracy: 1, "the backdrop starts at the top of the bar")
-        XCTAssertEqual(list.backdrop.frame.maxY, list.view.bounds.maxY, accuracy: 1, "and runs to the bottom of the screen")
-        XCTAssertFalse(list.backdrop.isUserInteractionEnabled, "touches reach what is under it")
+        XCTAssertTrue(list.collectionView.layer.mask === list.rowsFade, "the rows fade out under the bar")
+        XCTAssertEqual(list.rowsFade.locations?.last?.doubleValue ?? 0, 1, accuracy: 0.001)
+        XCTAssertEqual((list.rowsFade.locations?[2].doubleValue ?? 0) * Double(list.view.bounds.height), Double(barTop), accuracy: 1,
+                       "the rows are gone from the top of the bar")
+        await settle()
         guard let last = frame(harness, "r300") else { return XCTFail("the newest row is on screen") }
         XCTAssertLessThanOrEqual(last.maxY, barTop + 0.5, "the newest row ends above the bar (\(last))")
         // The bar grows with a longer draft, and the newest row follows it up.
@@ -158,7 +159,7 @@ final class VirtualListTests: XCTestCase {
         guard let moved = frame(harness, "r300") else { return XCTFail("the newest row is on screen") }
         XCTAssertLessThanOrEqual(moved.maxY, 600.5, "the newest row stays above a taller bar (\(moved))")
         list.obscuredFromY = nil
-        XCTAssertTrue(list.backdrop.isHidden)
+        XCTAssertNil(list.collectionView.layer.mask, "no bar, no fade")
     }
 
     // S4
