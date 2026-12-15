@@ -72,8 +72,8 @@ final class DesktopAgentTests: XCTestCase {
     var answers: [Bool] = []
     var events = FakeScreen.Events()
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         screen = FakeScreen()
         screen.events = events
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [unowned self] in screen.appExists($0) }))
