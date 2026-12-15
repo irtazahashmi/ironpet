@@ -168,7 +168,7 @@ package final class RemoteSessionChat {
     private func renewClient(after error: Error) -> Bool {
         guard let reconnect, let failure = error as? ClientError else { return false }
         switch failure {
-        case .unauthorized, .transport, .timedOut: break
+        case .unauthorized, .transport, .timedOut, .certificateMismatch: break
         default: return false
         }
         let now = Date()

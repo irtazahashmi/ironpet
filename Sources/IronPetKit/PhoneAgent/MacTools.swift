@@ -203,6 +203,7 @@ struct MacTool: AgentTool {
             switch client {
             case .api(_, _, let message): return AgentError(message)
             case .unauthorized: return AgentError("\(macName) no longer accepts this phone. Pair the phone with it again.")
+            case .certificateMismatch: return AgentError("\(macName) has a new certificate. Pair the phone with it again.")
             case .transport, .timedOut, .invalidResponse, .pairingDenied, .pairingExpired: break
             }
         }

@@ -137,6 +137,9 @@ package final class RemoteService: @unchecked Sendable {
 
     package let store: RemoteStore
     package let identity: RemoteIdentity
+    /// Called after the certificate was replaced, from whatever thread rotated it. A host that serves TLS restarts its listener here,
+    /// since the listener still presents the old certificate and the next pairing link would carry the new hash.
+    package var onIdentityRotated: (() -> Void)?
     private let now: () -> Date
     private let lock = NSLock()
 
@@ -601,6 +604,7 @@ package final class RemoteService: @unchecked Sendable {
         }
         store.closeCodes()
         identity.rotate()
+        onIdentityRotated?()
         closeAllSockets()
         lock.lock()
         pending = [:]

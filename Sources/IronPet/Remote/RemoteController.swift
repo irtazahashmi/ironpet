@@ -114,6 +114,13 @@ final class RemoteController: ObservableObject {
                 self?.pairingNote = "Five wrong codes were sent, so the pairing code is closed. Make a new one."
             }
         }
+        service.onIdentityRotated = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.server?.servedFingerprint != nil else { return }
+                self.pairing = nil
+                self.reconcile()
+            }
+        }
         service.onAuthBurst = { [weak self] in
             Task { @MainActor in if let self { self.bubbles.show(Announcer.remoteBlockedBubble()) } }
         }
