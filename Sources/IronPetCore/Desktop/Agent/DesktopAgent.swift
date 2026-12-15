@@ -9,11 +9,14 @@ package struct DesktopAgentResult: Equatable {
     package var path: String
     /// One sentence for the pill and the log.
     package var summary: String
+    /// The actions that ran and succeeded, in order, by tool name. Never the text that was typed.
+    package var actions: [String]
 
-    package init(kind: Kind, path: String, summary: String) {
+    package init(kind: Kind, path: String, summary: String, actions: [String] = []) {
         self.kind = kind
         self.path = path
         self.summary = summary
+        self.actions = actions
     }
 }
 
@@ -69,6 +72,7 @@ package final class DesktopAgent {
     private var timing = DesktopTiming()
     private var turnResults: [DesktopMessage.Result] = []
     private var finished: String?
+    private var actionLog: [String] = []
 
     /// Whisper writes these for silence and noise. They are never requests.
     private static let phantoms: Set<String> = ["", "thank you", "thanks for watching", "thank you for watching", "you", "bye", "okay"]
@@ -103,9 +107,11 @@ package final class DesktopAgent {
         shotOwed = false
         replayable = []
         finished = nil
+        actionLog = []
         self.timing = timing
         screen.reset()
-        let result = await execute(transcript)
+        var result = await execute(transcript)
+        result.actions = actionLog
         writeLog(timing.table(path: result.path, result: result.kind.rawValue))
         showMarker(nil)
         stopped = false
@@ -296,6 +302,7 @@ package final class DesktopAgent {
             blindSinceShot += 1
             shotOwed = true
         }
+        if !result.isError, !["screenshot", "done", "wait"].contains(call.name) { actionLog.append(call.name) }
         if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "done", "wait"].contains(call.name) {
             replayable.append(call)
         }

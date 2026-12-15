@@ -99,7 +99,7 @@ final class DesktopAgentTests: XCTestCase {
     func testScrollDownRunsWithNoModelCallAndLogsATable() async {
         agent.makeProvider = { XCTFail("the fast path must not ask for a model"); return nil }
         let result = await run("scroll down")
-        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Done."))
+        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Done.", actions: ["scroll"]))
         XCTAssertEqual(screen.performed.map(\.name), ["scroll"])
         XCTAssertEqual(screen.reads, 0, "no tree is read for a fast path")
         let table = try? XCTUnwrap(logged.first)
@@ -144,7 +144,7 @@ final class DesktopAgentTests: XCTestCase {
     func testEachCallRunsAsItArrivesAndTheNextTurnSeesTheNewScreen() async {
         provider = FakeProvider([[call("press", ["id": 2])], [done("Cancelled the dialog.")]])
         let result = await run("close the dialog")
-        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "Fake model", summary: "Cancelled the dialog."))
+        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "Fake model", summary: "Cancelled the dialog.", actions: ["press"]))
         XCTAssertEqual(screen.performed.map(\.name), ["press"])
         guard let second = provider?.histories.last, second.count == 3 else { return XCTFail("history is \(String(describing: provider?.histories.last))") }
         guard case .user(let first) = second[0] else { return XCTFail("first message is the request") }
