@@ -64,6 +64,52 @@ final class BackgroundUITests: XCTestCase {
         XCTAssertTrue(any("chat-background-paws").appears(timeout: 10), "the push is enough, the chat stays open")
     }
 
+    // #943: the phone's own chat draws the chosen background too, in light and dark, behind the composer.
+    func testThePhoneSessionChatShowsTheBackground() {
+        for scheme in ["light", "dark"] {
+            let phone = XCUIApplication()
+            phone.launchArguments = ["--preview-sessions", "--preview-mac-unreachable", "--preview-background", "paws"] + (scheme == "dark" ? ["--force-dark"] : [])
+            phone.launch()
+            XCTAssertTrue(phone.textViews["chat-input"].appears(timeout: 20))
+            XCTAssertTrue(phone.descendants(matching: .any)["chat-background-paws"].appears(timeout: 10), "the phone's chat draws the background")
+            let shot = XCTAttachment(screenshot: phone.screenshot())
+            shot.name = "phone-chat-paws-\(scheme)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            phone.terminate()
+        }
+    }
+
+    // #943: the Mac session's composer area with its pills (Jump to latest, the running capsule) shows the background, light and dark.
+    func testTheComposerPillsSitOverTheBackgroundInLightAndDark() {
+        server.pet = RemotePet(name: "Ghost", mood: "idle", badge: 0, tricks: [], background: "paws")
+        server.chat.items = (1...30).map { RemoteChatItem(id: "old-\($0)", kind: $0 % 2 == 0 ? "assistant" : "user", date: Date(), text: "Earlier message number \($0)") }
+        server.chat.background = [RemoteBackgroundItem(id: "sh-1", kind: "shell", title: "npm run dev", now: "ready on :3000", startedAt: Date().addingTimeInterval(-90),
+                                                       outputFile: "/tmp/dev.out", canStop: true, lines: ["ready on :3000"])]
+        server.chat.runStarted = Date().addingTimeInterval(-9)
+        for scheme in ["light", "dark"] {
+            dark = scheme == "dark"
+            pair()
+            openChat()
+            XCTAssertTrue(any("bubble-old-30").appears(timeout: 20))
+            server.chat.running = true
+            server.chat.state = "running"
+            server.publish(RemoteEvent.chatState)
+            server.streamChunk(item: "m-stream", "First words. ")
+            XCTAssertTrue(any("stop-button").appears(timeout: 10))
+            let transcript = any("transcript").firstMatch
+            transcript.swipeDown(velocity: .fast)
+            transcript.swipeDown(velocity: .fast)
+            for index in 1...40 { server.streamChunk(item: "m-stream", "word\(index) ") }
+            XCTAssertTrue(any("jump-to-latest").appears(timeout: 10), "Jump to latest shows for a reader who scrolled up")
+            XCTAssertTrue(any("background-capsule").exists, "the background work capsule shows")
+            attach("composer-pills-paws-\(scheme)")
+            app.terminate()
+            server.chat.running = false
+            server.chat.state = "done"
+        }
+    }
+
     // S3
     func testPickingABuiltInInSettingsChangesTheMacAndTheChat() {
         pair()

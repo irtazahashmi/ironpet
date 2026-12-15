@@ -152,28 +152,29 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
     var onWillShow: (String) -> Void = { _ in }
     var movingRows: Set<String> = []
     var obscuredFromY: CGFloat? {
-        didSet { if obscuredFromY != oldValue { applyInsets(); layoutBackdrop() } }
+        didSet { if obscuredFromY != oldValue { applyInsets(); layoutRowsFade(); view.setNeedsLayout() } }
     }
     var onFollowChange: (TranscriptFollowState) -> Void = { _ in }
     var followsEnd = true
     var safeInsets = UIEdgeInsets.zero {
         didSet { if safeInsets != oldValue { applyInsets() } }
     }
-    /// Blurs the rows that scroll under a bar floating over the list (see `obscuredFromY`), so their text never reads through the
-    /// composer or the tab bar. It takes no touches and is hidden from accessibility, so it never changes what a test or a finger reaches.
-    let backdrop: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-        view.isUserInteractionEnabled = false
+    /// Fades the rows out where a bar floats over the list (see `obscuredFromY`), so their text never reads through the composer or the
+    /// tab bar. It is a mask on the rows, not a blur, so the chat background stays visible behind the bar. Nil while no bar floats.
+    let rowsFade: CAGradientLayer = {
+        let layer = CAGradientLayer()
+        layer.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
+        return layer
+    }()
+    /// Takes the touches over the area the rows fade out in, so a row scrolled under the bar cannot be tapped while it is invisible. The
+    /// bar's controls sit above this view. It is hidden from accessibility, so a test or VoiceOver user never sees it.
+    let fadeShield: UIView = {
+        let view = UIView()
+        view.backgroundColor = .clear
         view.isAccessibilityElement = false
         view.accessibilityElementsHidden = true
         view.isHidden = true
         return view
-    }()
-    private let backdropFade: CAGradientLayer = {
-        let layer = CAGradientLayer()
-        layer.colors = [UIColor.clear.cgColor, UIColor.black.cgColor]
-        layer.locations = [0, 1]
-        return layer
     }()
     /// The extra space above a chat shorter than the screen, which puts it at the bottom.
     private var shortContentInset: CGFloat = 0
@@ -230,8 +231,7 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        backdrop.layer.mask = backdropFade
-        view.addSubview(backdrop)
+        view.addSubview(fadeShield)
         let registration = UICollectionView.CellRegistration<RowCell, String> { [weak self] cell, _, id in
             guard let self, let row = self.rowsByID[id], let content = self.content else { return }
             self.stats?.configured += 1
@@ -418,7 +418,7 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         }
         alignShortContentToBottom()
         applyInsets()
-        layoutBackdrop()
+        layoutRowsFade()
         let viewport = collectionView.bounds.height
         let content = collectionView.contentSize.height
         if handle.follow.pinned, followsEnd, !order.isEmpty, !collectionView.isDragging, !collectionView.isDecelerating {
@@ -450,21 +450,24 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         return bottom
     }
 
-    /// How far the backdrop's top edge fades in, in points. A fixed length keeps the fade inside the bar's top padding when the
-    /// keyboard is up and the backdrop is tall.
-    private static var backdropFadeLength: CGFloat { 12 }
+    /// How long the rows' fade is, in points, above the top of the bar.
+    private static var fadeLength: CGFloat { 12 }
 
-    /// Covers the list from the top of the floating bar to the bottom of the screen. Its top edge fades in over a few points.
-    private func layoutBackdrop() {
-        guard let obscuredFromY, view.window != nil else { backdrop.isHidden = true; return }
+    /// Fades the rows to nothing from the top of the floating bar to the bottom of the screen, over a few points above the bar.
+    private func layoutRowsFade() {
+        guard let obscuredFromY, view.window != nil else { collectionView.layer.mask = nil; fadeShield.isHidden = true; return }
         let top = min(max(view.convert(CGPoint(x: 0, y: obscuredFromY), from: nil).y, 0), view.bounds.height)
-        backdrop.isHidden = top >= view.bounds.height
-        backdrop.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
+        guard top < view.bounds.height else { collectionView.layer.mask = nil; fadeShield.isHidden = true; return }
+        fadeShield.isHidden = false
+        fadeShield.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        backdropFade.frame = backdrop.bounds
-        let fade = min(1, Self.backdropFadeLength / max(backdrop.bounds.height, 1))
-        backdropFade.locations = [0, NSNumber(value: Double(fade))]
+        // A mask lives in the scrolling layer's own coordinates, so it follows the scroll offset to stay still on screen.
+        rowsFade.frame = collectionView.bounds
+        let height = max(view.bounds.height, 1)
+        let start = max(top - Self.fadeLength, 0)
+        rowsFade.locations = [0, NSNumber(value: start / height), NSNumber(value: top / height), 1]
+        collectionView.layer.mask = rowsFade
         CATransaction.commit()
     }
 
@@ -493,6 +496,7 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if collectionView.layer.mask != nil { layoutRowsFade() }
         // Only the reader's own scrolling takes the list off the end. The list moves itself too, to the end, to a match and to the
         // reader's place after an older page, and none of that is the reader leaving.
         let userDriven = scrollView.isDragging || scrollView.isDecelerating

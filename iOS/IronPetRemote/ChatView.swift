@@ -6,9 +6,8 @@ import UniformTypeIdentifiers
 /// The Chat tab. The Mac has one chat open, and this screen reads and drives it.
 struct ChatView: View {
     let model: ChatModel
-    /// The Mac's chat background: its id, and the picture for `custom`.
-    var backgroundID = ChatBackgrounds.defaultID
-    var backgroundImage: UIImage?
+    /// The chat background the Mac selected, the same for every chat kind (a Mac session, a phone session, a session of a Mac).
+    @Environment(\.macBackground) private var background
     /// The pet's face, which marks the agent's replies as it does on the Mac.
     var avatar: CGImage?
     /// The pet's name, shown beside its face in the header, as the Mac does.
@@ -84,10 +83,10 @@ struct ChatView: View {
                     }
             }
             .background {
-                ChatBackgroundPicture(id: backgroundID, customImage: backgroundImage.map(Image.init(uiImage:)), fallback: SharedTheme.window)
+                ChatBackgroundPicture(id: background.id, customImage: background.image.map(Image.init(uiImage:)), fallback: SharedTheme.window)
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
-                    .accessibilityIdentifier("chat-background-\(backgroundID)")
+                    .accessibilityIdentifier("chat-background-\(background.id)")
             }
             .navigationTitle(petName.isEmpty ? "Chat" : petName)
             .themedScreen()
