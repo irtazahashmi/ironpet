@@ -26,7 +26,7 @@ private struct TwoSentenceTranscriber: SpeechTranscribing {
 
 /// A speech model that cannot run, for example because it failed to load.
 private struct FailingMeetingTranscriber: SpeechTranscribing {
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] { throw AgentError("The speech model failed.") }
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] { throw AgentError("The speech model failed.") }
 }
 
 private let summaryReply = """
