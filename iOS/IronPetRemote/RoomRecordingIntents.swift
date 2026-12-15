@@ -12,10 +12,14 @@ protocol RoomRecording: AnyObject {
     /// Why the last start failed, in words for the person. Nil when it did not fail.
     var startFailure: String? { get }
     func start()
+    /// Starts a recording that an `AudioRecordingIntent` asked for. The system needs a running Live Activity when the intent returns,
+    /// so a recorder that cannot show one does not start and says why in `startFailure`.
+    func start(requiringLiveActivity: Bool)
     func stop()
 }
 
 extension RoomRecording {
+    func start(requiringLiveActivity: Bool) { start() }
     var isStarting: Bool { false }
     var startFailure: String? { nil }
 }
@@ -47,6 +51,16 @@ struct RecordingControlState {
     }
 }
 
+/// Counts the requests from the system that are starting the microphone. The speech model load waits while one runs.
+@MainActor
+final class LaunchGate {
+    static let shared = LaunchGate()
+    private var active = 0
+    var isIdle: Bool { active == 0 }
+    func enter() { active += 1 }
+    func leave() { active = max(0, active - 1) }
+}
+
 /// Hands a start or stop request from the system (the Action button, a control, the lock screen) to the recorder of the running app.
 ///
 /// The intent can run before any view exists, because the system launches the app in the background for it. So the request does not
@@ -60,7 +74,7 @@ final class RecordingLaunch {
     /// How long a request waits for a recorder when there is no fallback.
     static var timeout: Duration = .seconds(10)
     /// How long a request waits for the microphone to start before it reports the start as running.
-    static var startTimeout: Duration = .seconds(3)
+    static var startTimeout: Duration = .seconds(10)
 
     /// The recorder of the current mode, used when the tabs registered none. Set when the app starts.
     var fallback: (@MainActor () -> RoomRecording?)?
@@ -113,12 +127,22 @@ final class RecordingLaunch {
             if recorder.isRecording {
                 recorder.stop()
             } else {
-                recorder.start()
+                // Nothing else loads while the request starts, so a slow model load cannot hold up the microphone.
+                LaunchGate.shared.enter()
+                defer { LaunchGate.shared.leave() }
+                recorder.start(requiringLiveActivity: true)
                 // The microphone starts a moment later. A refusal (no access, a call) must reach the person, not vanish.
                 let deadline = ContinuousClock.now + Self.startTimeout
                 while recorder.isStarting, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-                if !recorder.isRecording, !recorder.isStarting, let failure = recorder.startFailure {
-                    lastFailure = failure
+                // Returning success without a running recording makes AppIntents end the process, so a start that did not finish
+                // in time is stopped and reported as a failure.
+                if recorder.isStarting {
+                    recorder.stop()
+                    lastFailure = "The microphone did not start in time."
+                    return nil
+                }
+                if !recorder.isRecording {
+                    lastFailure = recorder.startFailure ?? "The microphone did not start."
                     return nil
                 }
             }

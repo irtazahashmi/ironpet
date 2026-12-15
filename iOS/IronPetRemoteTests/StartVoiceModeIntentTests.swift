@@ -32,9 +32,12 @@ private final class FakeMic: MicSource, @unchecked Sendable {
     var onFailure: (@Sendable (String) -> Void)?
     let error: Error?
     var onStart: () -> Void = {}
+    /// A start that does not answer for this long, as with a permission prompt or a busy audio session.
+    var delay: Duration?
     init(error: Error? = nil) { self.error = error }
     func start() async throws -> AsyncStream<Data> {
         onStart()
+        if let delay { try await Task.sleep(for: delay) }
         if let error { throw error }
         return AsyncStream<Data>.makeStream().stream
     }
@@ -57,7 +60,8 @@ private final class FakeActivity: VoiceActivityControlling {
     var ends = 0
     var connecting: [Bool] = []
     var onStart: () -> Void = {}
-    func start() -> Bool { starts += 1; onStart(); return true }
+    var shows = true
+    func start() -> Bool { starts += 1; onStart(); return shows }
     func update(connecting: Bool) { self.connecting.append(connecting) }
     func end() { ends += 1 }
 }
@@ -162,6 +166,54 @@ final class StartVoiceModeIntentTests: XCTestCase {
         useModel(sockets: [FakeChannel()], mic: mic)
         _ = await VoiceLaunch.shared.start()
         XCTAssertEqual(order, ["activity", "mic"], "iOS refuses a background recording session before the Live Activity shows")
+    }
+
+    func testAnIntentFailsWithoutAMicrophoneStartWhenNoLiveActivityShows() async {
+        activity.shows = false
+        var micStarted = false
+        let mic = FakeMic()
+        mic.onStart = { micStarted = true }
+        useModel(sockets: [FakeChannel()], mic: mic)
+        let failure = await VoiceLaunch.shared.start(requireActivity: true)
+        XCTAssertEqual(failure, .liveActivityUnavailable, "a success here would end the process in AppIntents")
+        XCTAssertFalse(micStarted)
+    }
+
+    func testAnIntentFailsWhenTheMicrophoneStartIsStillPendingAtTheTimeoutAndTurnsTheLateStartOff() async throws {
+        VoiceLaunch.startTimeout = .milliseconds(100)
+        defer { VoiceLaunch.startTimeout = .seconds(10) }
+        let mic = FakeMic()
+        mic.delay = .milliseconds(400)
+        useModel(sockets: [FakeChannel()], mic: mic)
+        let failure = await VoiceLaunch.shared.start(requireActivity: true)
+        XCTAssertNotNil(failure, "a success here, with the microphone still starting, would end the process in AppIntents")
+        XCTAssertEqual(activity.ends, 1)
+        // The start finishes after the request gave up, and voice mode goes off again.
+        try await Task.sleep(for: .milliseconds(800))
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        XCTAssertFalse(VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token)).voiceModeOn)
+    }
+
+    func testATapOnThePetStillListensWithoutALiveActivity() async {
+        activity.shows = false
+        useModel(sockets: [FakeChannel()])
+        let failure = await VoiceLaunch.shared.start()
+        XCTAssertNil(failure)
+    }
+
+    func testTheSpeechModelsDoNotLoadWhileARequestStartsTheMicrophone() async {
+        var loads = 0
+        let model = VoiceModel(player: ReplyPlayer(engine: SilentEngine()), defaults: UserDefaults(suiteName: "gate-\(UUID().uuidString)")!,
+                               openChannel: { FakeChannel() }, makeMic: { FakeMic() }, idleTimer: Idle())
+        model.warmUp = { loads += 1 }
+        LaunchGate.shared.enter()
+        model.warmModels()
+        XCTAssertEqual(loads, 0)
+        LaunchGate.shared.leave()
+        model.warmModels()
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(loads, 1)
     }
 
     func testAFailedRequestEndsTheLiveActivity() async {
@@ -289,6 +341,22 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertFalse(StartVoiceModeIntent.openAppWhenRun, "the intent must not unlock the phone")
         XCTAssertTrue(StartVoiceModeIntent() is any AudioRecordingIntent, "the system lets it record from the background")
         XCTAssertEqual(IronPetShortcuts.appShortcuts.count, 2, "voice mode and the room recording")
+    }
+
+    // S5: the second run stops voice mode, the third starts it again.
+    @available(iOS 18.0, *)
+    func testRunningTheIntentAgainStopsVoiceModeAndAThirdRunStartsItAgain() async throws {
+        useModel(sockets: [FakeChannel()])
+        _ = try await StartVoiceModeIntent().perform()
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        let model = VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token))
+        XCTAssertTrue(model.voiceModeOn)
+        _ = try await StartVoiceModeIntent().perform()
+        XCTAssertFalse(model.voiceModeOn)
+        XCTAssertEqual(activity.ends, 1)
+        _ = try await StartVoiceModeIntent().perform()
+        XCTAssertTrue(model.voiceModeOn)
+        XCTAssertEqual(activity.starts, 2)
     }
 
     @available(iOS 18.0, *)

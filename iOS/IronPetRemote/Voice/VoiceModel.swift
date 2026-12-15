@@ -266,7 +266,9 @@ final class VoiceModel {
     /// Starts loading the speech models, at low priority and off the main actor. Does nothing while a load runs. After one finished it
     /// asks again, and the models answer at once when they are loaded, so an app that was active before the download still loads.
     func warmModels() {
-        guard let warmUp, loadTask == nil else { return }
+        // A request from the Action button is starting the microphone. The model load (CoreML compile) would compete with it, and the
+        // system ends the process when the intent returns before the recording runs (#964). The next scene change asks again.
+        guard let warmUp, loadTask == nil, LaunchGate.shared.isIdle else { return }
         modelLoading = true
         loadTask = Task(priority: .utility) { [weak self] in
             await warmUp()

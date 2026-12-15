@@ -410,8 +410,7 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
 
     /// Deactivates the session after the engine stopped, so the next start does not find the microphone busy.
     private func releaseSession() {
-        let session = session
-        Task { await session.deactivate() }
+        session.release()
     }
 }
 

@@ -41,10 +41,40 @@ protocol MicAudioSession: AnyObject {
     /// Ends the session so the microphone indicator goes out and the next start finds it free. The system refuses while audio still
     /// runs, which is fine: the reply that plays keeps its own session.
     func deactivate() async
+    /// Asks for the session to end after a stop, without waiting. The request is ordered against activations: one that comes after
+    /// this call cancels it, so a late release never ends the session of the start that follows a stop.
+    func release()
 }
 
 extension MicAudioSession {
     func deactivate() async {}
+    func release() { Task { await deactivate() } }
+}
+
+/// What the system session does, so a test can record the order of activations and deactivations.
+protocol SessionDriver: Sendable {
+    func activate(voiceProcessing: Bool) throws
+    func deactivate()
+}
+
+struct AVSessionDriver: SessionDriver {
+    func activate(voiceProcessing: Bool) throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: voiceProcessing ? .voiceChat : .default, options: EngineMicSource.sessionOptions)
+        try session.setActive(true)
+    }
+
+    func deactivate() { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+}
+
+/// Counts activations, so a deactivation requested before one can tell it is stale.
+final class ActivationEpoch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    /// Called for every activation, before it is queued.
+    func bump() { lock.withLock { value += 1 } }
+    var current: Int { lock.withLock { value } }
 }
 
 /// The shared `AVAudioSession`. `setActive` blocks until the system answers, which on the main thread is an "AVAudioSession Hang Risk"
@@ -52,10 +82,23 @@ extension MicAudioSession {
 final class SystemMicSession: MicAudioSession {
     /// Every activation, for the microphone and for reply clips, goes through this queue and never through the main thread.
     private static let queue = DispatchQueue(label: "dev.ironpet.remote.audio-session", qos: .userInitiated)
+    /// Shared by every activation path, because the audio session is global.
+    static let epoch = ActivationEpoch()
+
+    private let driver: SessionDriver
+    private let queue: DispatchQueue
+    private let epoch: ActivationEpoch
+
+    init(driver: SessionDriver = AVSessionDriver(), queue: DispatchQueue = SystemMicSession.queue, epoch: ActivationEpoch = SystemMicSession.epoch) {
+        self.driver = driver
+        self.queue = queue
+        self.epoch = epoch
+    }
 
     /// Activates the session for a reply clip. The microphone may have set the voice chat mode, which cancels echo, so the category is
     /// only set when it is not `playAndRecord` yet: setting it again would reset the mode.
     static func activateForPlayback() async throws {
+        epoch.bump()
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             queue.async {
                 let session = AVAudioSession.sharedInstance()
@@ -77,6 +120,7 @@ final class SystemMicSession: MicAudioSession {
 
     /// Activates the session for the muted engine of "Keep voice ready", on the session queue like every other activation.
     static func activateForWarmEngine() async throws {
+        epoch.bump()
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             queue.async {
                 let session = AVAudioSession.sharedInstance()
@@ -91,25 +135,41 @@ final class SystemMicSession: MicAudioSession {
         }
     }
 
-    /// Ends the session, so the system's microphone indicator goes out and other audio resumes.
+    /// Ends the session, so the system's microphone indicator goes out and other audio resumes. Does nothing when an activation
+    /// was requested after this call, because that start owns the session now.
     static func deactivate() async {
+        let requested = epoch.current
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async {
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                if epoch.current == requested { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
                 done.resume()
             }
         }
     }
 
-    func deactivate() async { await Self.deactivate() }
+    func deactivate() async {
+        let requested = epoch.current
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async { [driver, epoch] in
+                if epoch.current == requested { driver.deactivate() }
+                done.resume()
+            }
+        }
+    }
+
+    func release() {
+        let requested = epoch.current
+        queue.async { [driver, epoch] in
+            if epoch.current == requested { driver.deactivate() }
+        }
+    }
 
     func activate(voiceProcessing: Bool) async throws {
+        epoch.bump()
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            Self.queue.async {
-                let session = AVAudioSession.sharedInstance()
+            queue.async { [driver] in
                 do {
-                    try session.setCategory(.playAndRecord, mode: voiceProcessing ? .voiceChat : .default, options: EngineMicSource.sessionOptions)
-                    try session.setActive(true)
+                    try driver.activate(voiceProcessing: voiceProcessing)
                     done.resume()
                 } catch {
                     done.resume(throwing: error)

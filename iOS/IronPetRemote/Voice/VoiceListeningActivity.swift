@@ -48,7 +48,8 @@ final class VoiceListeningActivity: VoiceActivityControlling {
     private var activity: Activity<VoiceListeningAttributes>?
 
     func start() -> Bool {
-        guard activity == nil else { return true }
+        // One the system or the person ended does not count as showing.
+        if let activity, activity.activityState == .active { return true }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             Self.logger.error("Live Activities are off for IronPet, so the system may stop the recording")
             return false
