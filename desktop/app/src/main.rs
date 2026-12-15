@@ -13,6 +13,8 @@ mod dictator;
 #[cfg(any(windows, target_os = "macos"))]
 mod hotkey;
 mod paste;
+#[cfg(any(target_os = "linux", test))]
+mod sni;
 mod wake;
 mod whisper;
 mod pill;
@@ -107,7 +109,7 @@ fn main() {
                 open_target(cx, &state, &windows, Target::Chat);
             }
 
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let mut tray = tray::Tray::new(true);
             #[cfg(any(windows, target_os = "macos"))]
             let mut hotkey = hotkey::GlobalHotkey::register(
@@ -212,7 +214,7 @@ fn main() {
                             (_, other) => *pill_window.borrow_mut() = other,
                         }
                     }
-                    #[cfg(any(windows, target_os = "macos"))]
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     while let Some(action) = tray.poll() {
                         run_action(action, cx, &poll_state, &poll_windows, &mut tray);
                     }
@@ -224,7 +226,7 @@ fn main() {
     phone::apply(false);
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn run_action(
     action: MenuAction,
     cx: &mut App,
@@ -386,6 +388,11 @@ mod tray {
         }
         Icon::from_rgba(rgba, size, size).expect("valid icon")
     }
+}
+
+#[cfg(target_os = "linux")]
+mod tray {
+    pub use crate::sni::Tray;
 }
 
 /// The desktop app's own settings, read again from the file the Settings screen writes.
