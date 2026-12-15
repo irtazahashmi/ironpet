@@ -57,12 +57,13 @@ final class FileOutboxStore: OutboxStoring {
     private static var folder: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0] }
 
     /// The store for one pairing. The file name carries a hash of the device token, so messages typed for one Mac never go to
-    /// another after a new pairing. Files of earlier pairings are deleted.
-    static func forToken(_ token: String?) -> FileOutboxStore {
+    /// another after a new pairing. Files of earlier pairings are deleted unless `pruning` is false, which a phone paired with several Macs needs:
+    /// each Mac's chat opens its own file and must not delete the files of the others.
+    static func forToken(_ token: String?, pruning: Bool = true) -> FileOutboxStore {
         let name = "outbox-" + SHA256.hash(data: Data((token ?? "").utf8)).prefix(6).map { String(format: "%02x", $0) }.joined() + ".json"
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         let filesName = String(name.dropLast(".json".count)) + ".files"
-        for old in names where old.hasPrefix("outbox") && old != name && old != filesName {
+        for old in names where pruning && old.hasPrefix("outbox") && old != name && old != filesName {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(old))
         }
         return FileOutboxStore(url: folder.appendingPathComponent(name))

@@ -4,7 +4,7 @@ import Observation
 import UIKit
 
 /// The standalone phone's sync with each Mac it is paired with: one `SyncLoop` per pairing in the Keychain (sync step 3c), and what the
-/// Devices section shows about each. Remote mode never makes one.
+/// Devices section shows about each. A phone with no Mac paired makes none.
 @MainActor @Observable
 final class StandaloneSync {
     @ObservationIgnored let loops: SyncLoops
@@ -16,7 +16,7 @@ final class StandaloneSync {
     private(set) var revision = 0
     /// What the syncs say about the Macs, for the strip and "Updated 5 min ago" on the tabs that read this database. It changes
     /// after each run, and starts from the last success `sync_peers` kept, so a launch with the Mac away still shows when it last synced.
-    let health = NetworkHealth()
+    let health = NetworkHealth.configuredForLaunch()
     /// The Mac chat the Chats list opened, and what it offers on each Mac.
     let macChats = MacChats()
     /// The latest outcome of each Mac's loop, by device id: true after a run that reached the Mac, false after one that did not.
@@ -115,6 +115,9 @@ final class StandaloneSync {
         model?.forgets.send()
     }
     func stop() { loops.stop() }
+
+    /// Asks the loop of one Mac to sync now, as a change event of that Mac does. A Mac with no loop is ignored.
+    func syncNow(deviceID: String) { loops.loop(deviceID: deviceID)?.syncNow() }
 
     /// The user removed a Mac (decision 6): its loop stops, the pairing and its row in `sync_peers` go, and the Mac is asked to forget
     /// this phone. Inbox items, memory and the rest synced from it stay.

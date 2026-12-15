@@ -28,14 +28,21 @@ final class IronPetRemoteUITests: XCTestCase {
         tab.tap()
     }
 
-    /// S1
+    /// S1. The Inbox reads the phone's own copy, which the sync with the Mac fills right after pairing (#927).
     func testPairingByLinkShowsTheInbox() {
+        server.syncLog.addInboxItem(id: "s-1", title: "Send the notes to Bo")
+        server.syncLog.addInboxItem(id: "s-2", title: "Check the flaky build")
         app.launch()
         paste(server.pairingLink)
+        // The unpaired phone has the same tabs, so the paired Pet screen says when pairing is done.
+        XCTAssertTrue(app.buttons["device-button"].appears(timeout: 20), "the paired tabs replace the pairing screen")
+        // The first sync merged the Mac's items, so its summary opens over the tabs. Done closes it.
+        let done = app.buttons["pairing-summary-done"]
+        XCTAssertTrue(done.appears(timeout: 20), "the first sync shows its summary")
+        done.tap()
         openTab("Inbox")
 
         XCTAssertTrue(app.staticTexts["Send the notes to Bo"].appears(timeout: 20), "the Inbox opens after Allow")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'MEETING'")).firstMatch.exists, "the items are grouped by origin")
         XCTAssertTrue(app.buttons["done-s-1"].exists)
         XCTAssertFalse(app.buttons["remove-s-1"].exists, "Remove is a swipe, not a button on the row")
         XCTAssertFalse(app.buttons["section-done"].exists, "there is no task list")

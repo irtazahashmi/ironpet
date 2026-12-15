@@ -4,21 +4,14 @@ import SwiftUI
 /// The Chats list of the standalone phone (mockup 01a): New chat, then every session the phone has, its own and those synced from the
 /// Macs, newest first. Each device's open chat carries the device's icon and name. Tapping one opens it in the chat. Only the phone's own
 /// sessions can be deleted: the device that owns a session is the only one that deletes it (decision 8 of sync step 4).
-/// How the phone's Chats list reaches the computer's chat of a paired phone: back to it, or a new chat on it.
-struct PhoneMacChatLink {
-    var open: () -> Void
-    var newChat: () async -> Void
-}
-
 struct StandaloneHistoryView: View {
     let agent: StandaloneAgentModel
     let sync: StandaloneSync
-    var macChat: PhoneMacChatLink?
     var thisDevice = PhoneDeviceName().current
     @Environment(\.dismiss) private var dismiss
     @State private var sessions: [ChatSessionSummary] = []
     @State private var labels: [String: PhoneSessionDevice] = [:]
-    /// Where a chat can start on a Mac, for a phone that is not in the computer's tabs (`macChat` nil).
+    /// Where a chat can start on a Mac.
     @State private var macChoices: [StandaloneChatChoice] = []
 
     var body: some View {
@@ -30,15 +23,9 @@ struct StandaloneHistoryView: View {
                             sync.macChats.close()
                             agent.newConversation()
                             dismiss()
-                        } label: { Label(macChat == nil && macChoices.isEmpty ? "New chat" : "New chat on this phone", systemImage: SharedSymbols.newChat) }
+                        } label: { Label(macChoices.isEmpty ? "New chat" : "New chat on this phone", systemImage: SharedSymbols.newChat) }
                             .accessibilityIdentifier("standalone-new-chat")
-                        if macChat == nil { macChatRows }
-                        if let macChat {
-                            Button { Task { dismiss(); await macChat.newChat() } } label: { Label("New chat on your Mac", systemImage: "desktopcomputer") }
-                                .accessibilityIdentifier("standalone-new-mac-chat")
-                            Button { dismiss(); macChat.open() } label: { Label("Back to your Mac's chat", systemImage: SharedSymbols.sourceMac) }
-                                .accessibilityIdentifier("standalone-back-to-mac")
-                        }
+                        macChatRows
                     }
                     Section {
                         ForEach(sessions) { session in

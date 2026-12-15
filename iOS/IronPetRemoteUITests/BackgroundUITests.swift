@@ -23,7 +23,7 @@ final class BackgroundUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials", "--stub-photo"] + (dark ? ["--force-dark"] : [])
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         XCTAssertTrue(app.tabBars.buttons["Chat"].appears(timeout: 20))
     }
 

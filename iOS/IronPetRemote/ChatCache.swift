@@ -25,10 +25,11 @@ final class FileChatCache: ChatCaching {
 
     /// The cache for one pairing and one agent. The file name carries a hash of the device token, so a chat saved for one Mac is never shown
     /// for another, and agent 1 keeps the name it always had. Files of earlier pairings are deleted, and those of this pairing's other agents stay.
-    static func forToken(_ token: String?, agentId: String? = nil) -> FileChatCache {
+    /// With `pruning` false no file is deleted, for a phone paired with several Macs.
+    static func forToken(_ token: String?, agentId: String? = nil, pruning: Bool = true) -> FileChatCache {
         let tokenPart = hash(token)
         let name = prefix + tokenPart + (agentId.map { "-" + hash($0) } ?? "") + ".json"
-        for old in files() where old.hasPrefix(prefix) && !old.hasPrefix(prefix + tokenPart) {
+        for old in files() where pruning && old.hasPrefix(prefix) && !old.hasPrefix(prefix + tokenPart) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(old))
         }
         return FileChatCache(url: folder.appendingPathComponent(name))

@@ -69,6 +69,25 @@ final class DashboardsOfflineTests: XCTestCase {
         XCTAssertTrue(model.loaded)
     }
 
+    /// The phone's tabs list and open dashboards from the copy alone, with the Mac reachable or not (#927).
+    func testTheTabsOfThePhoneReadOnlyTheSyncedCopy() async throws {
+        let agent = try syncedPhone(view: tree("Build is green"))
+        let list = DashboardsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
+        list.local = LocalDashboards(database: agent.database)
+        list.localOnly = true
+        await list.reload()
+        XCTAssertEqual(list.dashboards.map(\.title), ["Work"])
+        XCTAssertTrue(list.showsLocal)
+        XCTAssertNil(list.lastError, "the list never asked a Mac")
+        let one = DashboardViewModel(id: "work", client: unreachable, events: NoEvents(), onUnauthorized: {})
+        one.local = LocalDashboards(database: agent.database)
+        one.localOnly = true
+        await one.reload()
+        XCTAssertNotNil(one.view)
+        XCTAssertTrue(one.showsLocal)
+        XCTAssertNil(one.lastError)
+    }
+
     func testWithoutASyncedCopyTheListStaysEmptyWhenTheMacIsOff() async throws {
         let model = DashboardsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
         await model.reload()

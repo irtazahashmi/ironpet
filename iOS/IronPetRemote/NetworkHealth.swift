@@ -55,6 +55,20 @@ final class NetworkHealth {
         self.sleeper = sleep
     }
 
+    /// A health with the launch flags of the UI tests applied: `--network-strip-delay 2` shortens the wait before the strip shows, and
+    /// `--network-retry-ms 100` the wait between tries.
+    static func configuredForLaunch() -> NetworkHealth { configured(NetworkHealth()) }
+
+    static func configured(_ network: NetworkHealth) -> NetworkHealth {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        func value(_ flag: String) -> Double? { arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil } }
+        if let seconds = value("--network-strip-delay") { network.stripDelay = .milliseconds(Int(seconds * 1000)) }
+        if let millis = value("--network-retry-ms") { network.retryPolicy = RetryPolicy(attempts: 3, base: .milliseconds(Int(millis)), maxDelay: .milliseconds(Int(millis) * 4)) }
+        #endif
+        return network
+    }
+
     /// The strip's first line.
     var stripTitle: String { pathSatisfied ? "Can't reach your Mac" : "Offline, changes will sync" }
 
