@@ -57,6 +57,8 @@ final class DashboardsModel: SocketModel {
 
     private func decide(_ dashboard: RemoteDashboard, _ call: @escaping () async throws -> RemoteDashboard) async {
         decisionNotice = nil
+        // A decision is the Mac's, and cannot sync. With the Mac away nothing is sent and nothing changes.
+        guard !showsLocal else { decisionNotice = NeedsMac.message; return }
         var conflict = false
         let result = await run { () async throws -> RemoteDashboard? in
             do { return try await call() } catch ClientError.api(let status, _, _) where status == 409 { conflict = true; return nil }
@@ -71,6 +73,7 @@ final class DashboardsModel: SocketModel {
 
     /// Picks another icon or colour. The Mac applies it and every client follows.
     func setAppearance(_ dashboard: RemoteDashboard, icon: String? = nil, color: String? = nil) async {
+        guard !showsLocal else { decisionNotice = NeedsMac.message; return }
         if let updated = await run({ try await self.client.setDashboardAppearance(id: dashboard.id, icon: icon, color: color) }),
            let index = dashboards.firstIndex(where: { $0.id == updated.id }) {
             dashboards[index] = updated
@@ -153,8 +156,8 @@ final class DashboardViewModel: SocketModel {
     }
 
     func tap(_ handler: String, value: String? = nil) async {
-        // The copy of a view has no Mac behind it. A tap sends no request and shows no error.
-        guard !showsLocal else { return }
+        // The copy of a view has no Mac behind it. A tap sends no request, changes nothing and says it needs the Mac.
+        guard !showsLocal else { notice = NeedsMac.message; return }
         guard let result = await run({ try await self.client.dashboardClick(id: self.id, handler: handler, value: value) }) else { return }
         notice = result.error
         for effect in result.effects {

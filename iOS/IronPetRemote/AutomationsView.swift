@@ -260,12 +260,17 @@ struct AutomationEditor: View {
 /// The automations synced to this phone, read-only. The phone runs none of them: each runs on the device that hosts it.
 struct LocalAutomationsView: View {
     let items: [LocalAutomation]
+    /// Takes the taps on an automation's actions. They cannot sync, so it says they need the Mac. Nil shows the list with no actions.
+    var model: AutomationsModel?
 
     var body: some View {
         List {
             Group {
                 Label("Read only. Automations run on the computer that hosts them.", systemImage: "info.circle")
                     .accessibilityIdentifier("local-automations-notice")
+                if let notice = model?.notice {
+                    Label(notice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityIdentifier("local-automations-needs-mac")
+                }
                 ForEach(items, id: \.id) { item in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name)
@@ -274,6 +279,13 @@ struct LocalAutomationsView: View {
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("local-automation-\(item.id)")
+                    .swipeActions {
+                        if let model {
+                            Button("Delete", role: .destructive) { model.needsMac() }
+                            Button("Run now") { model.needsMac() }.tint(.blue)
+                            Button(item.enabled ? "Pause" : "Resume") { model.needsMac() }.tint(.orange)
+                        }
+                    }
                 }
                 if items.isEmpty {
                     ContentUnavailableView("No automations synced", systemImage: SharedSymbols.automations,
