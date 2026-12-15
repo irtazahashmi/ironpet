@@ -86,3 +86,17 @@ func flip(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #l
     toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -40, dy: 0)).tap()
     XCTAssertTrue(pollUntil(timeout: 3, { (toggle.value as? String) != before }), "\(toggle.identifier) did not change", file: file, line: line)
 }
+
+extension XCUIApplication {
+    /// The first sync with a Mac shows its summary over the tabs, and a sheet hides the tab bar from the accessibility tree. Waits until the
+    /// tab bar or the summary is there, and closes the summary with Done.
+    func closePairingSummaryIfShown(timeout: TimeInterval = 30) {
+        let done = buttons["pairing-summary-done"]
+        let tabs = tabBars.buttons["Chat"]
+        _ = pollUntil(timeout: timeout) { done.exists || tabs.exists }
+        if done.exists {
+            done.tap()
+            _ = done.vanishes(timeout: 10)
+        }
+    }
+}

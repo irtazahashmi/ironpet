@@ -24,6 +24,7 @@ final class BackgroundUITests: XCTestCase {
         app.launch()
         app.enterPairingLink(server.pairingLink)
         app.buttons["pair-button"].tap()
+        app.closePairingSummaryIfShown()
         XCTAssertTrue(app.tabBars.buttons["Chat"].appears(timeout: 20))
     }
 
