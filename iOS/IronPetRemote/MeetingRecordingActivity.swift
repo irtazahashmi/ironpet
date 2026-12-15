@@ -2,11 +2,41 @@ import ActivityKit
 import AppIntents
 import Foundation
 
+/// What a room recording is doing, as the Live Activity shows it.
+enum MeetingPhase: String, Codable, Hashable {
+    case recording, interrupted, saving, queued, transcribingOnPhone, sentToMac, saved, failed
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .recording: "Recording the room"
+        case .interrupted: "Recording interrupted"
+        case .saving: "Saving the recording"
+        case .queued: "Recording queued"
+        case .transcribingOnPhone: "Transcribing on your iPhone"
+        case .sentToMac: "Sent to your Mac"
+        case .saved: "Meeting saved"
+        case .failed: "Recording not saved"
+        }
+    }
+}
+
 /// The Live Activity of a room recording: a running timer and a Stop control. Shared with the widget extension, which draws it.
 struct MeetingRecordingAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable {
-        /// False once Stop was pressed and the audio is being finished.
-        var recording: Bool
+    struct ContentState: Codable, Hashable, LevelledContent {
+        var phase: MeetingPhase
+        /// How loud the room is while `phase` is `.recording`, 0 to `MeetingActivityMapping.levelSteps`. Zero in every other phase.
+        var level = 0
+        /// Why the microphone stopped while `phase` is `.interrupted`.
+        var detail: String?
+
+        init(phase: MeetingPhase, level: Int = 0, detail: String? = nil) {
+            self.phase = phase
+            self.level = level
+            self.detail = detail
+        }
+
+        /// False once Stop was pressed or the microphone stopped, so the Stop button goes away.
+        var recording: Bool { phase == .recording }
     }
 
     /// The timer counts from here, so the system keeps it running while the app sleeps in the background.

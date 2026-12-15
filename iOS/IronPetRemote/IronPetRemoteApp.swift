@@ -190,9 +190,13 @@ struct MainTabs: View {
         _automations = State(initialValue: automationsModel)
         _meetings = State(initialValue: MeetingsModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator), network: network, onUnauthorized: unauthorized))
         let recorder = MeetingRecorder.shared(for: backend.recordings)
-        let uploads = MeetingUploadsModel(queue: backend.uploads, transport: client, recordings: backend.recordings, recordingTransport: client)
+        let reported = MeetingProcessingReport(transport: client, place: .mac) { [weak recorder] id, stage, final in
+            Task { @MainActor in recorder?.processing(id, stage, final: final) }
+        }
+        let uploads = MeetingUploadsModel(queue: backend.uploads, transport: client, recordings: backend.recordings, recordingTransport: reported)
         // Each finished chunk goes to the Mac while the recording runs.
         recorder.onChunk = { [weak uploads] in uploads?.kick() }
+        uploads.onDrained = { [weak recorder] in recorder?.drained() }
         _meetingUploads = State(initialValue: uploads)
         _meetingRecorder = State(initialValue: recorder)
         _screen = State(initialValue: ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator, reason: "Show screen text"),
@@ -281,7 +285,7 @@ struct MainTabs: View {
         .environment(\.macAccent, pet.accent ?? .accentColor)
         // The alert count and the waiting approvals are on their tabs before the user opens it.
         // The demo has no network to watch, and the Action button's recording control belongs to the real Mac.
-        .task { if !isDemo { network.startPathMonitor(); RecordingLaunch.shared.recorder = meetingRecorder }; phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); startMeetingUploads(); deliverQueuedItems(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; chat.isVoiceMode = { [voice] in voice.voiceModeOn } }
+        .task { if !isDemo { network.startPathMonitor(); RecordingLaunch.shared.recorder = meetingRecorder }; phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); startMeetingUploads(); deliverQueuedItems(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; voice.replyText = { [chat] id in chat.items.first { $0.id == id }?.text }; chat.isVoiceMode = { [voice] in voice.voiceModeOn } }
         // The five minutes count from the app going to the background, whichever screen is open. Watching only inside the Meetings
         // screen would leave the text unlocked after the person left it and then left the app.
         .onChange(of: scenePhase) { _, phase in

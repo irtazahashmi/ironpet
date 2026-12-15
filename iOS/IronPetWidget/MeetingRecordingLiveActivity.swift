@@ -10,8 +10,13 @@ struct MeetingRecordingLiveActivity: Widget {
             HStack(spacing: 12) {
                 Image(systemName: "record.circle").font(.title2).foregroundStyle(.red)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Recording the room").font(.headline)
-                    timer(context)
+                    Text(context.state.phase.title).font(.headline)
+                    if context.state.phase == .recording {
+                        timer(context)
+                        LevelMeter(level: context.state.level, steps: 5)
+                    } else if let detail = context.state.detail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
                 }
                 Spacer()
                 stop(context)
@@ -20,14 +25,14 @@ struct MeetingRecordingLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("Recording", systemImage: "record.circle").foregroundStyle(.red)
+                    Label { Text(context.state.phase.title) } icon: { Image(systemName: "record.circle") }.foregroundStyle(.red)
                 }
-                DynamicIslandExpandedRegion(.trailing) { timer(context).font(.title3) }
+                DynamicIslandExpandedRegion(.trailing) { if context.state.phase == .recording { timer(context).font(.title3) } }
                 DynamicIslandExpandedRegion(.bottom) { stop(context) }
             } compactLeading: {
                 Image(systemName: "record.circle").foregroundStyle(.red)
             } compactTrailing: {
-                timer(context).frame(width: 52)
+                if context.state.phase == .recording { timer(context).frame(width: 52) }
             } minimal: {
                 Image(systemName: "record.circle").foregroundStyle(.red)
             }
@@ -45,8 +50,6 @@ struct MeetingRecordingLiveActivity: Widget {
         if context.state.recording {
             Button(intent: StopMeetingRecordingIntent()) { Label("Stop", systemImage: "stop.fill") }
                 .buttonStyle(.borderedProminent).tint(.red)
-        } else {
-            Text("Saving").font(.caption).foregroundStyle(.secondary)
         }
     }
 }

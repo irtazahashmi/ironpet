@@ -37,13 +37,15 @@ private final class RefusedMic: MicSource {
 private final class CountingActivity: RecordingActivityControlling {
     private(set) var starts = 0
     func start(startedAt: Date) { starts += 1 }
-    func end() {}
+    func update(_ content: MeetingRecordingAttributes.ContentState) {}
+    func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
 
 @MainActor
 private final class FakeActivity: RecordingActivityControlling {
     func start(startedAt: Date) {}
-    func end() {}
+    func update(_ content: MeetingRecordingAttributes.ContentState) {}
+    func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
 
 /// The Action button and Control Center entry to a room recording. The button itself and the microphone in the background need a phone.

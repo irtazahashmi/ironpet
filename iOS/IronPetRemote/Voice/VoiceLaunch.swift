@@ -37,7 +37,11 @@ final class VoiceLaunch {
     var credentials: () -> PairedDevice? = { nil }
     /// Builds the voice model for one paired Mac.
     var makeModel: (IronPetClient) -> VoiceModel = VoiceLaunch.liveModel
-    /// The Live Activity that shows the phone is listening.
+    /// The clock of the level throttle. Tests replace it.
+    var now: () -> Date = Date.init
+    /// Runs the trailing level update. Tests replace it.
+    var schedule: ActivitySchedule = sleepThenRun
+    /// The Live Activity that shows what voice mode does.
     var activity: any VoiceActivityControlling = VoiceListeningActivity()
 
     private var current: (token: String?, model: VoiceModel)?
@@ -55,7 +59,7 @@ final class VoiceLaunch {
         if let current, current.token == client.token { return current.model }
         if let current {
             current.model.onVoiceModeChange = nil
-            current.model.onConnection = nil
+            current.model.onActivity = nil
             current.model.stop()
         }
         let model = makeModel(client)
@@ -75,16 +79,25 @@ final class VoiceLaunch {
         // so the activity starts before the session does.
         let shown = activity.start()
         if !shown { Self.logger.error("Live Activities are unavailable, so iOS may refuse the microphone from the background") }
-        model.onConnection = { [weak self] connecting in self?.activity.update(connecting: connecting) }
+        let throttle = ActivityThrottle<VoiceListeningAttributes.ContentState>(now: now, schedule: schedule) { [weak self] in self?.activity.update($0) }
+        model.onActivity = { throttle.submit($0) }
         guard await model.startVoiceMode() else {
             activity.end()
             let failure = model.startFailure ?? .macUnreachable
             Self.logger.error("voice mode did not start: \(String(describing: failure), privacy: .public)")
             return failure
         }
-        model.onVoiceModeChange = { [weak self] on in if !on { self?.activity.end() } }
+        model.onVoiceModeChange = { [weak self, weak model] on in
+            // The model sets the reason before it turns voice mode off, so the last content already names it.
+            if !on { self?.endActivity(model) }
+        }
         Self.logger.info("voice mode listens")
         return nil
+    }
+
+    private func endActivity(_ model: VoiceModel?) {
+        let content = model.map { VoiceActivityMapping.content($0.activitySnapshot) } ?? .init(phase: .stopped)
+        activity.end(content)
     }
 
     /// The tap on the pet: ends voice mode when it runs, wherever it started, and starts it otherwise.
