@@ -249,6 +249,14 @@ struct DesktopControlSections: View {
             if store.config.desktopControl.enabled {
                 Section {
                     ShortcutRow(title: "Desktop agent shortcut", path: \.desktopAgent, model: settings)
+                    Picker("Model", selection: Binding(get: { store.config.desktopControl.agentProvider }, set: { provider in
+                        store.update { $0.desktopControl.agentProvider = provider; $0.desktopControl.agentModel = "" }
+                    })) {
+                        ForEach(DesktopAgentProvider.allCases) { Text($0.displayName).tag($0) }
+                    }
+                    TextField("Model name", text: Binding(get: { store.config.desktopControl.agentModel },
+                                                          set: { name in store.update { $0.desktopControl.agentModel = name } }),
+                              prompt: Text(store.config.desktopControl.agentProvider.modelPlaceholder))
                     Stepper(value: Binding(get: { store.config.desktopControl.agentEndPauseSeconds },
                                            set: { value in store.update { $0.desktopControl.agentEndPauseSeconds = value } }),
                             in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
@@ -257,7 +265,7 @@ struct DesktopControlSections: View {
                 } header: {
                     Text("Desktop agent")
                 } footer: {
-                    Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. It needs voice notes on and an Anthropic key under General, Built-in agent. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut or Esc twice stops it. Each request writes a timing table to the ironpet log.")
+                    Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. It needs voice notes on, and a model: an Anthropic or OpenAI key under General, Built-in agent, or the ChatGPT plan through the Codex CLI (run codex login first). Leave the model name blank for the default, claude-haiku-5-5 or gpt-5-mini. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut or Esc twice stops it. Each request writes a timing table to the ironpet log.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Recent actions") {

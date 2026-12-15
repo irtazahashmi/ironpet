@@ -19,7 +19,10 @@ final class DesktopAgentController {
     private let answer = SpokenMessageRecorder()
     private let transport = URLSessionDesktopTransport()
     private let keys: () -> BuiltinAgentKeys
+    private let codex = DesktopCodexServer(launcher: ProcessDesktopCodexLauncher())
     private let config: () -> Config
+    /// Builds the model for the provider chosen in Settings. Reads the keys when it is used, so a key saved later works.
+    private var providers: DesktopProviders { DesktopProviders(keys: keys(), transport: transport, codex: codex) }
 
     /// The pet's frame, to place the pill next to it.
     var petFrame: () -> CGRect = { .zero }
@@ -102,10 +105,22 @@ final class DesktopAgentController {
         model.onSettings = { [weak self] in self?.openSettings() }
     }
 
+    /// The model the Settings choice names, or nil with the reason in `agent.missingKey`, so no request is sent.
     private func makeProvider() -> DesktopModelProvider? {
-        let store = keys()
-        guard let key = store.load(.anthropic), !key.isEmpty else { return nil }
-        return AnthropicDesktopProvider(key: { store.load(.anthropic) }, transport: transport)
+        switch providers.resolve(config().desktopControl) {
+        case .ready(let provider):
+            return provider
+        case .missing(let problem):
+            agent.missingKey = problem
+            return nil
+        }
+    }
+
+    /// Quits the Codex app-server, so no child process outlives the app.
+    func shutdown() {
+        stop("quit")
+        let codex = codex
+        Task { await codex.shutdown() }
     }
 
     var isActive: Bool { recorder.isActive || agent.isRunning }
