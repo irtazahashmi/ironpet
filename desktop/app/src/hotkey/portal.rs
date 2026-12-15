@@ -26,7 +26,7 @@ impl Portal {
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let spawned = std::thread::Builder::new().name("ironpet-portal".into()).spawn(move || {
             let ids: Vec<&'static str> = requests.iter().map(|(s, _)| portal_id(*s)).collect();
-            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            let runtime = match tokio::runtime::Builder::new_current_thread().build() {
                 Ok(runtime) => runtime,
                 Err(e) => {
                     eprintln!("ironpet: no global shortcuts, the portal thread cannot start: {e}");
