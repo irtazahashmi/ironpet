@@ -389,7 +389,6 @@ mod tray {
 }
 
 /// The desktop app's own settings, read again from the file the Settings screen writes.
-#[cfg(any(windows, target_os = "macos"))]
 fn poll_settings_of(state: &gpui::Entity<state::AppState>) -> ironpet_shell_core::desktop_settings::DesktopSettings {
     // `read` needs an app context, and the callers hold one only through the entity, so the file is read directly.
     let _ = state;
