@@ -515,7 +515,6 @@ enum PreviewRenderer {
         var whisperOn = patterned
         whisperOn.voice.provider = .onDevice
         whisperOn.voice.transcriptionModel = .whisperTurbo
-        whisperOn.voice.dictationLanguage = .serbian
         ConfigStore.shared.usePreview(whisperOn)
         let whisperSuite = UserDefaults(suiteName: "ironpet.preview.whisper")!
         func whisperModels(_ whisper: OnDeviceVoiceModels.State) -> OnDeviceVoiceModels {
@@ -541,7 +540,6 @@ enum PreviewRenderer {
         }
         var supertonicOn = whisperOn
         supertonicOn.voice.transcriptionModel = .parakeetUltra
-        supertonicOn.voice.dictationLanguage = .german
         supertonicOn.speech.choose(onDeviceModel: .supertonic3)
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             ConfigStore.shared.usePreview(whisperOn)

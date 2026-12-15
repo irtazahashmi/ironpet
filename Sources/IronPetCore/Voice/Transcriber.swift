@@ -45,13 +45,11 @@ package struct Transcriber {
         prompt: String? = nil,
         onDevice: OnDeviceSpeech? = nil,
         onDeviceModel: SpeechModelID = .parakeetUltra,
-        onDeviceLanguage: DictationLanguage = .automatic,
         removeFillerWords: Bool = true
     ) {
         self.removeFillerWords = removeFillerWords
         self.onDevice = onDevice
         self.onDeviceModel = onDeviceModel
-        self.onDeviceLanguage = onDeviceLanguage
         self.baseURL = baseURL
         self.model = model
         self.apiKey = apiKey
@@ -77,9 +75,8 @@ package struct Transcriber {
     package var prompt: String?
     /// When set, audio is transcribed by the models on this Mac and nothing is sent anywhere. Nil uses the server.
     package var onDevice: OnDeviceSpeech?
-    /// The on-device engine and the dictation language. Used only with `onDevice`.
+    /// The on-device engine. Used only with `onDevice`.
     package var onDeviceModel = SpeechModelID.parakeetUltra
-    package var onDeviceLanguage = DictationLanguage.automatic
     /// Final text goes through `TranscriptCleanup`. It is the one place every Mac engine's text passes: the server, the on-device
     /// model and a streamed clip. The wake word listens to the engine directly and is not cleaned.
     package var removeFillerWords: Bool
@@ -92,7 +89,7 @@ package struct Transcriber {
         Transcriber(baseURL: voice.baseUrl, model: voice.model, apiKey: apiKey, timeout: timeout,
                     usageFeature: usageFeature, prompt: prompt,
                     onDevice: voice.provider == .onDevice ? OnDeviceSpeech.shared : nil,
-                    onDeviceModel: voice.transcriptionModel, onDeviceLanguage: voice.dictationLanguage,
+                    onDeviceModel: voice.transcriptionModel,
                     removeFillerWords: voice.removeFillerWords)
     }
 
@@ -116,7 +113,8 @@ package struct Transcriber {
         let data = try await send(wav: audio, format: "json", filename: filename, mime: mime)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let text = object["text"] as? String else { throw TranscriptionError.malformedResponse }
-        return TranscriptCleanup.clean(text.trimmingCharacters(in: .whitespacesAndNewlines), language: .automatic, enabled: removeFillerWords)
+        let reported = (object["language"] as? String).flatMap { DictationLanguage(code: $0) }
+        return TranscriptCleanup.cleanAutomatically(text.trimmingCharacters(in: .whitespacesAndNewlines), reported: reported, enabled: removeFillerWords)
     }
 
     /// Runs the on-device model and applies the same silence checks as the server path.
@@ -124,12 +122,12 @@ package struct Transcriber {
         let engine = try onDevice.requireEngine()
         let samples = WAV.floatSamples(of: wav)
         guard !samples.isEmpty else { return [] }
-        return cleaned(SegmentFilter.filter(try await engine.transcribe(samples: samples, model: onDeviceModel, language: onDeviceLanguage), wav: wav))
+        return cleaned(SegmentFilter.filter(try await engine.transcribe(samples: samples, model: onDeviceModel), wav: wav))
     }
 
-    /// The Mac has no dictation language, so only the tokens that are fillers in every language go.
+    /// The language comes from the engine or the text, never from a setting (`TranscriptLanguage`).
     private func cleaned(_ segments: [TimedSegment]) -> [TimedSegment] {
-        TranscriptCleanup.clean(segments, language: .automatic, enabled: removeFillerWords)
+        TranscriptCleanup.cleanAutomatically(segments, enabled: removeFillerWords)
     }
 
     private func segments(of wav: Data, filename: String, mime: String) async throws -> [TimedSegment] {
@@ -183,6 +181,7 @@ package struct Transcriber {
         var timed: [TimedSegment] = []
         var text: String?
         for object in objects {
+            let reported = (object["language"] as? String).flatMap { DictationLanguage(code: $0) }
             if let value = object["text"] as? String { text = (text ?? "") + value }
             let list = (object["segments"] as? [[String: Any]]) ?? (object["sentences"] as? [[String: Any]]) ?? []
             for item in list {
@@ -192,13 +191,15 @@ package struct Transcriber {
                 timed.append(TimedSegment(start: start, end: max(start, end),
                                           text: words.trimmingCharacters(in: .whitespacesAndNewlines),
                                           noSpeechProb: (item["no_speech_prob"] as? NSNumber)?.doubleValue,
-                                          avgLogprob: (item["avg_logprob"] as? NSNumber)?.doubleValue))
+                                          avgLogprob: (item["avg_logprob"] as? NSNumber)?.doubleValue,
+                                          reportedLanguage: reported))
             }
         }
         if !timed.isEmpty { return timed }
         guard let text else { throw TranscriptionError.malformedResponse }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? [] : [TimedSegment(start: 0, end: 0, text: trimmed)]
+        let reported = objects.lazy.compactMap { ($0["language"] as? String).flatMap { DictationLanguage(code: $0) } }.first
+        return trimmed.isEmpty ? [] : [TimedSegment(start: 0, end: 0, text: trimmed, reportedLanguage: reported)]
     }
 
     /// One multipart POST. Returns the body of a 2xx answer.

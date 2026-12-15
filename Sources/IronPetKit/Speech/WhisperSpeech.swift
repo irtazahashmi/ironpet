@@ -82,10 +82,10 @@ public actor WhisperTranscriber: SpeechTranscribing {
         self.onPreparing = onPreparing
     }
 
-    public func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+    public func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         let kit = try await loadedKit()
-        let options = DecodingOptions(task: .transcribe, language: language.whisperCode, usePrefillPrompt: true,
-                                      detectLanguage: language.whisperCode == nil, skipSpecialTokens: true, withoutTimestamps: false)
+        let options = DecodingOptions(task: .transcribe, language: nil, usePrefillPrompt: true,
+                                      detectLanguage: true, skipSpecialTokens: true, withoutTimestamps: false)
         let results: [TranscriptionResult]
         do {
             results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
@@ -94,15 +94,19 @@ public actor WhisperTranscriber: SpeechTranscribing {
         } catch {
             throw OnDeviceSpeechError.failed(error.localizedDescription)
         }
-        return Self.segments(results.flatMap(\.segments).map { ($0.start, $0.end, $0.text) }, language: language)
+        return results.flatMap { result in
+            Self.segments(result.segments.map { ($0.start, $0.end, $0.text) }, detected: DictationLanguage(code: result.language))
+        }
     }
 
-    /// Turns Whisper's segments into transcript segments. Empty ones go, and Serbian is written in Latin script.
-    static func segments(_ raw: [(start: Float, end: Float, text: String)], language: DictationLanguage) -> [TimedSegment] {
+    /// Turns Whisper's segments into transcript segments. Empty ones go, and Serbian that Whisper detected is written in Latin script.
+    static func segments(_ raw: [(start: Float, end: Float, text: String)], detected: DictationLanguage? = nil) -> [TimedSegment] {
         raw.compactMap { piece in
             var text = piece.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if language.writesLatin { text = SerbianScript.latin(text) }
-            return text.isEmpty ? nil : TimedSegment(start: Double(piece.start), end: Double(max(piece.start, piece.end)), text: text)
+            // Whisper writes Serbian in Cyrillic, and the app writes it in Latin script.
+            if detected == .serbian { text = SerbianScript.latin(text) }
+            return text.isEmpty ? nil : TimedSegment(start: Double(piece.start), end: Double(max(piece.start, piece.end)), text: text,
+                                                  reportedLanguage: detected)
         }
     }
 

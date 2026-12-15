@@ -39,13 +39,12 @@ public actor ParakeetTranscriber: SpeechTranscribing {
 
     public init() {}
 
-    public func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+    public func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         let manager = try await loadedManager()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         // Parakeet rejects audio shorter than one second, which a short dictation or the last meeting chunk can be. Silence pads it.
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
-        let hint: Language? = language.usesCroatianHint ? .croatian : nil
-        let result = try await manager.transcribe(padded, decoderState: &state, language: hint)
+        let result = try await manager.transcribe(padded, decoderState: &state, language: nil)
         return ParakeetSegmenter.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
     }
 

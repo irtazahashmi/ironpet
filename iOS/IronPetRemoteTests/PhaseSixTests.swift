@@ -327,7 +327,7 @@ final class PhaseSixTests: XCTestCase {
             await loading?.value
         }
 
-        func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+        func transcribe(samples: [Float]) async throws -> [TimedSegment] {
             try await warmUp()
             return [TimedSegment(start: 0, end: 1, text: "hello")]
         }

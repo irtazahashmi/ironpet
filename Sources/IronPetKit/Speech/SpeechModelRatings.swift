@@ -139,14 +139,12 @@ extension DictationLanguage {
     public var ratingCode: String? { whisperCode }
 }
 
-/// The languages a model row grades. The dictation language when one is chosen. Otherwise English, German and Croatian, the languages the
-/// published benchmarks cover.
+/// The languages a model row grades: English, German and Croatian, the languages the published benchmarks cover. The language of speech
+/// is always detected, so no single language is picked.
 public enum RatingFocus {
     public static let defaults = ["en", "de", "hr"]
 
-    public static func codes(dictation: DictationLanguage = .automatic) -> [String] {
-        dictation.ratingCode.map { [$0] } ?? defaults
-    }
+    public static func codes() -> [String] { defaults }
 
     /// A row with more languages than this shows one overall grade instead of one chip per language, as Handy does.
     public static let overallThreshold = 5

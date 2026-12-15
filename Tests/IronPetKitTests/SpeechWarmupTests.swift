@@ -31,7 +31,7 @@ private actor CountingModel: SpeechTranscribing, SpeechSynthesizing {
         do { try await task.value; loaded = true; loading = nil } catch { loading = nil; throw error }
     }
 
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         try await warmUp()
         transcriptions.append(samples)
         return [TimedSegment(start: 0, end: 1, text: "hello")]
@@ -86,7 +86,7 @@ final class SpeechWarmupTests: XCTestCase {
         let warmup = SpeechWarmup(transcriber: transcriber, synthesizer: CountingModel())
         async let warmed: Void = warmup.run(transcription: true, speech: false)
         try await Task.sleep(for: .milliseconds(20))
-        _ = try await transcriber.transcribe(samples: [], language: .automatic)
+        _ = try await transcriber.transcribe(samples: [])
         await warmed
         let loads = await transcriber.loads
         XCTAssertEqual(loads, 1)

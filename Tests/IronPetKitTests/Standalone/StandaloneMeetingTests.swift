@@ -19,7 +19,7 @@ private struct TwoVoiceDiarizer: SpeakerDiarizing {
 
 /// Hears one sentence per voice in every chunk.
 private struct TwoSentenceTranscriber: SpeechTranscribing {
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         [TimedSegment(start: 1, end: 10, text: "We should ship on Friday."), TimedSegment(start: 16, end: 25, text: "I will write the notes.")]
     }
 }
@@ -103,7 +103,7 @@ final class StandaloneMeetingTests: XCTestCase {
     /// #886: the text of a meeting chunk loses fillers, and a segment that was only a filler is dropped.
     func testMeetingTextLosesFillersUnlessTheSettingIsOff() async throws {
         struct Filler: SpeechTranscribing {
-            func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+            func transcribe(samples: [Float]) async throws -> [TimedSegment] {
                 [TimedSegment(start: 1, end: 2, text: "Hmm."), TimedSegment(start: 2, end: 9, text: "Um, we ship on Friday.")]
             }
         }
@@ -112,7 +112,7 @@ final class StandaloneMeetingTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let store = LocalMeetingStore(database: StandaloneDatabase(directory: folder))
             let processor = LocalMeetingProcessor(directory: folder.appendingPathComponent("work"), meetings: store, transcriber: Filler(), diarizer: nil,
-                                                  makeSummarizer: { nil }, language: { .english }, removeFillerWords: { removing })
+                                                  makeSummarizer: { nil }, removeFillerWords: { removing })
             let queue = MeetingRecordingQueue(folder: folder.appendingPathComponent("queue"))
             let recording = try queue.begin()
             _ = try queue.append(recording.id, wav: AudioFixture.wav(seconds: 30))
@@ -310,7 +310,7 @@ final class StandaloneMeetingTests: XCTestCase {
         private let lock = NSLock()
         private var count = 0
         var calls: Int { lock.lock(); defer { lock.unlock() }; return count }
-        func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+        func transcribe(samples: [Float]) async throws -> [TimedSegment] {
             lock.lock(); count += 1; lock.unlock()
             return []
         }
