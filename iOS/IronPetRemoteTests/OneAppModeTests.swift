@@ -171,3 +171,156 @@ final class OneAppModeTests: XCTestCase {
         XCTAssertEqual(revoked, [pairing.deviceID])
     }
 }
+
+// MARK: Actions with the Mac away (#938)
+
+extension OneAppModeTests {
+    private func agentModel() -> StandaloneAgentModel {
+        StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+    }
+
+    /// S1 and S2: forgetting and pinning a fact on a phone that shows its own copy writes to the phone's database and sends nothing.
+    func testForgettingAndPinningAFactWithTheMacAwayWritesLocally() async throws {
+        server.stop()
+        let agent = agentModel()
+        let id = agent.memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
+        let memory = MemoryModel(client: IronPetClient(endpoint: pairing.endpoint, token: pairing.token), events: NoEvents(), onUnauthorized: {})
+        memory.local = LocalMemorySource(memory: agent.memory)
+        memory.localOnly = true
+        await memory.reload()
+        await memory.loadPage(id)
+        let facts = try XCTUnwrap(memory.pages[id]?.facts)
+        XCTAssertEqual(facts.map(\.text), ["Leads the Oslo team.", "Likes tea."])
+
+        await memory.pin(facts[0], on: id)
+        XCTAssertEqual(memory.pages[id]?.facts.map(\.pinned), [true, false])
+        await memory.forget(facts[1], on: id)
+        XCTAssertEqual(memory.pages[id]?.facts.map(\.text), ["Leads the Oslo team."], "the fact is gone at once")
+        XCTAssertNil(memory.lastError)
+        XCTAssertEqual(try agent.memory.pages().first?.facts, ["Leads the Oslo team."])
+        XCTAssertTrue(server.requests.isEmpty, "nothing reached the Mac")
+    }
+
+    /// S3: an automation action or a dashboard decision or tap on the phone's copy says it needs the Mac and changes nothing.
+    func testAutomationAndDashboardActionsWithTheMacAwaySayTheyNeedTheMac() async throws {
+        server.stop()
+        let agent = agentModel()
+        let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
+
+        let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
+        automations.local = LocalAutomations(database: agent.database)
+        automations.localOnly = true
+        await automations.reload()
+        automations.needsMac()
+        XCTAssertEqual(automations.notice, NeedsMac.message)
+
+        let dashboards = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
+        dashboards.local = LocalDashboards(database: agent.database)
+        dashboards.localOnly = true
+        await dashboards.reload()
+        let dashboard = RemoteDashboard(id: "d", title: "T", icon: "star", color: "blue")
+        await dashboards.approve(dashboard)
+        XCTAssertEqual(dashboards.decisionNotice, NeedsMac.message)
+        await dashboards.deny(dashboard)
+        XCTAssertEqual(dashboards.decisionNotice, NeedsMac.message)
+        await dashboards.setAppearance(dashboard, icon: "bolt")
+        XCTAssertEqual(dashboards.decisionNotice, NeedsMac.message)
+
+        let view = DashboardViewModel(id: "d", client: client, events: NoEvents(), onUnauthorized: {})
+        view.local = LocalDashboards(database: agent.database)
+        view.localOnly = true
+        await view.reload()
+        await view.tap("handler")
+        XCTAssertEqual(view.notice, NeedsMac.message)
+        XCTAssertNil(view.lastError)
+        XCTAssertTrue(server.requests.isEmpty, "nothing reached the Mac")
+    }
+
+    /// S4: a message typed to a Mac session while the Mac is away waits in a file. A new `SessionChats` stands for the relaunch: it finds the
+    /// message waiting, and a second chat for another session of the same Mac does not see it.
+    func testAMessageToAMacSessionWaitsInAFileAndSurvivesARelaunch() async throws {
+        let outboxes = OutboxFiles()
+        let label = RemoteDeviceLabel(name: "Mac", symbol: SharedSymbols.sourceMac)
+        let dead = ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!)
+        let away = PairedDevice(endpoint: dead, token: server.token, deviceID: server.deviceID, nodeID: server.macNodeID, name: server.macName)
+
+        let first = SessionChats()
+        first.makeOutbox = outboxes.make
+        let chat = first.model(session: "s1", pairing: away, agentID: nil, device: label)
+        chat.draft = "hello while away"
+        await chat.send()
+        XCTAssertTrue(chat.hasUnsentMessages)
+        XCTAssertEqual(outboxes.store(for: "session:s1").load().map(\.text), ["hello while away"], "the message is saved on disk")
+        chat.stop()
+
+        let relaunched = SessionChats()
+        relaunched.makeOutbox = outboxes.make
+        let again = relaunched.model(session: "s1", pairing: away, agentID: nil, device: label)
+        XCTAssertTrue(again.hasUnsentMessages, "the message came back as waiting")
+        XCTAssertEqual(again.outbox.map(\.text), ["hello while away"])
+        let other = relaunched.model(session: "s2", pairing: away, agentID: nil, device: label)
+        XCTAssertFalse(other.hasUnsentMessages, "another session has its own outbox")
+
+        // The Mac answers: the same chat, now with the live address, sends the saved message once.
+        let live = SessionChats()
+        live.makeOutbox = outboxes.make
+        let sent = live.model(session: "s1", pairing: pairing, agentID: nil, device: label)
+        sent.start()
+        defer { sent.stop() }
+        try await waitUntil { !sent.hasUnsentMessages }
+        let posts = server.requests.filter { $0.method == "POST" && $0.path == "\(APIPath.chatThreads)/s1/messages" }
+        XCTAssertEqual(posts.count, 1, "the message went once")
+        XCTAssertTrue(String(decoding: posts[0].body, as: UTF8.self).contains("hello while away"))
+        XCTAssertTrue(outboxes.store(for: "session:s1").load().isEmpty)
+    }
+}
+
+extension OneAppModeTests {
+    /// S4 of #938, after a relaunch: a message waiting in the file of a session is sent when the Mac answers, with no one opening the
+    /// session. The files of a Mac that is no longer paired are deleted instead.
+    func testAWaitingSessionMessageIsSentAtLaunchWithoutOpeningTheSession() async throws {
+        let folder = directory.appendingPathComponent("outboxes")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func record(_ text: String) -> OutboxRecord {
+            OutboxRecord(id: UUID(), text: text, date: Date(), queuedAt: Date(), replyItemID: nil, replySelection: nil, failure: nil)
+        }
+        FileOutboxStore.forToken(server.token, scope: "session:x", pruning: false, in: folder).save([record("typed before the relaunch")])
+        FileOutboxStore.forToken("gone-mac-token", scope: "session:y", pruning: false, in: folder).save([record("for a removed Mac")])
+        FileOutboxStore.forToken("gone-mac-token", pruning: false, in: folder).save([record("main chat of a removed Mac")])
+        XCTAssertEqual(FileOutboxStore.waitingScopes(token: server.token, in: folder), ["session:x"])
+
+        // A new app: a new SessionChats over the same folder. The Mac answers, and nobody opens the session.
+        let launched = SessionChats()
+        launched.makeOutbox = { pairing, scope in FileOutboxStore.forToken(pairing.token, scope: scope, pruning: false, in: folder) }
+        launched.waitingScopes = { FileOutboxStore.waitingScopes(token: $0.token, in: folder) }
+        launched.pruneOutboxes = { FileOutboxStore.prune(keepingTokens: $0.map(\.token), in: folder) }
+        launched.sendWaiting(pairings: [pairing], agentID: { _ in nil }, device: { _ in RemoteDeviceLabel(name: "Mac", symbol: SharedSymbols.sourceMac) })
+
+        try await waitUntil { launched.isKept("x") == false }
+        let posts = server.requests.filter { $0.method == "POST" && $0.path == "\(APIPath.chatThreads)/x/messages" }
+        XCTAssertEqual(posts.count, 1, "exactly one send, to session x")
+        XCTAssertTrue(String(decoding: posts[0].body, as: UTF8.self).contains("typed before the relaunch"))
+        XCTAssertTrue(FileOutboxStore.waitingScopes(token: server.token, in: folder).isEmpty, "the file is empty once it went")
+        XCTAssertTrue(FileOutboxStore.forToken("gone-mac-token", scope: "session:y", pruning: false, in: folder).load().isEmpty, "a gone pairing's file is pruned")
+        XCTAssertTrue(FileOutboxStore.forToken("gone-mac-token", pruning: false, in: folder).load().isEmpty)
+
+        // Calling it again while nothing waits starts nothing.
+        launched.sendWaiting(pairings: [pairing], agentID: { _ in nil }, device: { _ in RemoteDeviceLabel(name: "Mac", symbol: SharedSymbols.sourceMac) })
+        XCTAssertFalse(launched.isKept("x"))
+        XCTAssertEqual(server.requests.filter { $0.method == "POST" && $0.path == "\(APIPath.chatThreads)/x/messages" }.count, 1)
+    }
+}
+
+/// One memory outbox per scope, so two `SessionChats` can share them as the file would between launches.
+@MainActor
+private final class OutboxFiles {
+    private var stores: [String: MemoryOutboxStore] = [:]
+    func store(for scope: String?) -> MemoryOutboxStore {
+        let key = scope ?? ""
+        if let store = stores[key] { return store }
+        let store = MemoryOutboxStore()
+        stores[key] = store
+        return store
+    }
+    var make: (PairedDevice, String?) -> any OutboxStoring { { [self] _, scope in store(for: scope) } }
+}

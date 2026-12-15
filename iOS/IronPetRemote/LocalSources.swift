@@ -6,6 +6,11 @@ struct NoEvents: EventSignalSource {
     func signals() -> AsyncStream<EventSignal> { AsyncStream { $0.finish() } }
 }
 
+/// What the phone says when a tap needs a Mac that does not answer. Memory edits sync later; automation actions and dashboard taps cannot.
+enum NeedsMac {
+    static let message = "This needs the Mac and cannot wait for a sync. Nothing changed."
+}
+
 /// The phone's own inbox, shaped as the Mac's items so the Inbox screen shows it unchanged. It is what the Inbox shows when no computer
 /// answers: the items the phone's agent added and those synced from a computer.
 struct LocalInboxSource {
@@ -48,9 +53,18 @@ struct LocalMemorySource {
 
     func page(_ id: String) -> RemoteMemoryPage? {
         guard let page = try? memory.pages().first(where: { $0.id == id }) else { return nil }
-        let facts = page.facts.enumerated().map { RemoteMemoryFact(id: "\(page.id)#\($0.offset)", text: $0.element, date: "", pinned: false, sources: []) }
+        // A fact's id is its ref in the sync log, so a forget or a pin names the same fact on the Mac.
+        let claims = (try? memory.claims(of: page.id)) ?? []
+        let facts = claims.map { RemoteMemoryFact(id: $0.ref, text: $0.text, date: $0.date, pinned: $0.pinned, sources: []) }
         return RemoteMemoryPage(id: page.id, type: "topic", typeLabel: "Topic", title: page.name, facts: facts)
     }
 
     func forgetPage(_ id: String) { try? memory.delete(id: id) }
+
+    /// False when the fact is not on the phone any more.
+    @discardableResult
+    func forgetFact(_ id: String) -> Bool { (try? memory.forget(claim: id)) != nil }
+
+    @discardableResult
+    func pinFact(_ id: String, pinned: Bool) -> Bool { (try? memory.pin(claim: id, pinned: pinned)) != nil }
 }
