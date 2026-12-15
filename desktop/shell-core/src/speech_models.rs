@@ -56,8 +56,6 @@ pub struct ModelsState {
     pub missing_bytes: i64,
     #[serde(default)]
     pub engines: Vec<Choice>,
-    #[serde(default)]
-    pub languages: Vec<Choice>,
 }
 
 /// "500 MB", as the Mac's byte formatter writes a file size (decimal units).
@@ -187,8 +185,7 @@ mod tests {
     #[test]
     fn the_hosts_answer_decodes() {
         let s: ModelsState = serde_json::from_value(serde_json::json!({"supported": true, "message": null, "models": [{"id": "speech", "title": "T", "state": "ready"}],
-            "engines": [{"id": "parakeet-ultra", "name": "Parakeet Ultra"}], "languages": [{"id": "serbian", "title": "Serbian (Latin script)"}]})).unwrap();
-        assert_eq!(s.languages[0].name, "Serbian (Latin script)");
+            "engines": [{"id": "parakeet-ultra", "name": "Parakeet Ultra"}]})).unwrap();
         assert_eq!(s.engines[0].id, "parakeet-ultra");
     }
 }

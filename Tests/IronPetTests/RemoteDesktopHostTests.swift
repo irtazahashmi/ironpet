@@ -1404,7 +1404,6 @@ final class RemoteSpeechModelsRouteTests: XCTestCase {
         XCTAssertEqual(state.json["missing_bytes"] as? Int, 110, "only the required models that are missing count")
         XCTAssertEqual(state.json["total_bytes"] as? Int, 500)
         XCTAssertEqual((state.json["engines"] as? [[String: Any]])?.count, 1)
-        XCTAssertTrue((state.json["languages"] as? [[String: Any]])?.contains { $0["id"] as? String == "serbian" } ?? false)
     }
 
     func testDownloadCancelRemoveAndWarmUpReachTheControl() async throws {
@@ -1424,13 +1423,12 @@ final class RemoteSpeechModelsRouteTests: XCTestCase {
         XCTAssertEqual(fake.calls, ["download all", "download whisper", "cancel", "remove whisper", "remove all", "warm parakeet-ultra"])
     }
 
-    func testTheEngineAndTheLanguageAreKeys() async throws {
-        let patch = try await call("PATCH", "/v1/settings", as: desktop, ["voice": ["transcriptionModel": "whisper-turbo", "dictationLanguage": "serbian"]])
+    func testTheEngineIsAKey() async throws {
+        let patch = try await call("PATCH", "/v1/settings", as: desktop, ["voice": ["transcriptionModel": "whisper-turbo"]])
         XCTAssertEqual(patch.status, 200)
         let voice = patch.json["voice"] as? [String: Any]
         XCTAssertEqual(voice?["transcriptionModel"] as? String, "whisper-turbo")
-        XCTAssertEqual(voice?["dictationLanguage"] as? String, "serbian")
-        let bad = try await call("PATCH", "/v1/settings", as: desktop, ["voice": ["dictationLanguage": "klingon"]])
+        let bad = try await call("PATCH", "/v1/settings", as: desktop, ["voice": ["transcriptionModel": "klingon"]])
         XCTAssertEqual(bad.status, 400)
     }
 }

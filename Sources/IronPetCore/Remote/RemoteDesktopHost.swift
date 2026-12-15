@@ -384,7 +384,6 @@ package struct RemoteDesktopHost {
         "automations.logRetentionDays": .int(1...365),
         "remote.machineName": .optionalText(max: 80), "integrations.shareMCPSignIns": .bool, "telegram.enabled": .bool,
         "voice.transcriptionModel": .choice(SpeechModelID.allCases.map(\.rawValue)),
-        "voice.dictationLanguage": .choice(DictationLanguage.allCases.map(\.rawValue)),
     ]
 
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {
@@ -462,7 +461,7 @@ package struct RemoteDesktopHost {
                                      "weekdays": c.nudges.workHours.weekdays]],
             "voice": ["enabled": c.voice.enabled, "baseUrl": c.voice.baseUrl, "model": c.voice.model, "holdToTalk": c.voice.holdToTalk,
                       "provider": c.voice.provider.rawValue, "key_set": voiceKeySet, "removeFillerWords": c.voice.removeFillerWords,
-                      "transcriptionModel": c.voice.transcriptionModel.rawValue, "dictationLanguage": c.voice.dictationLanguage.rawValue],
+                      "transcriptionModel": c.voice.transcriptionModel.rawValue],
             "review": ["enabled": c.review.enabled, "weekday": c.review.weekday, "hour": c.review.hour, "minute": c.review.minute,
                        "projectRules": c.review.projectRules.map { ["pattern": $0.pattern, "project": $0.project] }],
             "voiceMode": ["silenceSeconds": c.voiceMode.silenceSeconds, "endPauseSeconds": c.voiceMode.endPauseSeconds,
@@ -762,7 +761,6 @@ package struct RemoteDesktopHost {
             "total_bytes": rows.reduce(Int64(0)) { $0 + $1.bytesOnDisk },
             "missing_bytes": missing.reduce(Int64(0)) { $0 + $1.estimatedBytes },
             "engines": models.engines.map { ["id": $0.id, "name": $0.name] },
-            "languages": DictationLanguage.allCases.map { ["id": $0.rawValue, "title": $0.title] },
         ]
     }
 

@@ -3502,21 +3502,6 @@ impl SettingsView {
             })
         });
         rows.push(line("Speech to text engine", None, engine));
-        let languages: Vec<(String, String)> = state.languages.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
-        let language = self.select(
-            SharedString::from("select-language"),
-            &form_text(&self.pages.form, "voice.dictationLanguage", "automatic"),
-            languages,
-            true,
-            cx,
-            |this, value, cx| {
-                this.run_pages(cx, move |pages, client| {
-                    pages.form.set(client, "voice.dictationLanguage", serde_json::Value::String(value));
-                    Effect::None
-                })
-            },
-        );
-        rows.push(line("Dictation language", None, language));
         let mut actions = div().flex().items_center().gap_2().py_2();
         if state.downloading {
             actions = actions.child(button("cancel-models", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| this.model_call(cx, |m, host| m.cancel(host)))));
