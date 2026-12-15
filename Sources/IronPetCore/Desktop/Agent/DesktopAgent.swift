@@ -193,7 +193,8 @@ package final class DesktopAgent {
         if let failure = tree.failure { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
         history.append(.user(DesktopAgentPrompt.firstMessage(request: request, screen: tree.text, now: now())))
         var lastText = ""
-        for turn in 1...maxTurns {
+        let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
+        for turn in 1...turnLimit {
             await waitIfPaused()
             if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
             turnResults = []
@@ -231,7 +232,7 @@ package final class DesktopAgent {
             history.append(.assistant(text: outcome.text, calls: outcome.calls))
             history.append(.results(turnResults, screen: next.failure ?? next.text, image: shot))
         }
-        return DesktopAgentResult(kind: .failed, path: path, summary: "Stopped after \(maxTurns) model turns. " + lastText)
+        return DesktopAgentResult(kind: .failed, path: path, summary: "Stopped after \(turnLimit) model turns. " + lastText)
     }
 
     private func readTree(label: String) async -> DesktopTree {

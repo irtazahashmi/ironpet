@@ -1576,7 +1576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillTerminate(_ notification: Notification) {
         WakeWordController.shared.listener.setEnabled(false)
         spokenMessages.recorder.cancel()
-        desktopAgent?.stop("quit")
+        desktopAgent?.shutdown()
         meeting.prepareForQuit()
         agentPets?.stop()
         supervisor?.stopAll()
