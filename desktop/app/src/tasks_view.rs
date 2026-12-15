@@ -80,6 +80,7 @@ impl Render for TasksView {
             .collect();
         let none = rows.is_empty();
 
+        let open = rows.len();
         div()
             .id("tasks")
             .size_full()
@@ -87,6 +88,26 @@ impl Render for TasksView {
             .flex_col()
             .bg(rgb(0x1b1d23))
             .text_color(rgb(0xe0e0e0))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .px_3()
+                    .pt_3()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Tasks"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x9aa5b1))
+                            .child(format!("{open} open")),
+                    ),
+            )
             .child(
                 div()
                     .m_3()
@@ -120,6 +141,10 @@ impl Render for TasksView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(8.0))
+                                    .bg(rgb(0x23262d))
                                     .child(
                                         div()
                                             .flex_1()
