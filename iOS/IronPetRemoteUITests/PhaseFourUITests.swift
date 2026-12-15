@@ -22,7 +22,7 @@ final class PhaseFourUITests: XCTestCase {
     private func pairAndOpenMore(_ entry: String) {
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         let more = app.tabBars.buttons["More"]
         XCTAssertTrue(more.appears(timeout: 20))
         more.tap()

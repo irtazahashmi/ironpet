@@ -22,7 +22,7 @@ final class NetworkStatesUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials", "--auto-unlock", "--network-strip-delay", "3", "--network-retry-ms", "100"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         XCTAssertTrue(app.tabBars.buttons["Agents"].appears(timeout: 20))
     }
 

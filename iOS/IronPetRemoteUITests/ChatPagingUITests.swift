@@ -20,7 +20,7 @@ class ChatPagingUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
     }
 
     private func openChat() {

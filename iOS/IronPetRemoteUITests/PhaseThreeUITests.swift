@@ -19,7 +19,7 @@ final class PhaseThreeUITests: XCTestCase {
     private func pair() {
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
     }
 
     private func openChat() {

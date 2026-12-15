@@ -31,7 +31,7 @@ final class ChatCacheUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         openChat()
         XCTAssertTrue(any("bubble-k-3").appears(timeout: 20), "the chat loads from the Mac once")
 
